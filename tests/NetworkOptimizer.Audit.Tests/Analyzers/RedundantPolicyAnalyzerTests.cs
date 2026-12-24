@@ -1,6 +1,7 @@
 using FluentAssertions;
 using NetworkOptimizer.Audit.Analyzers;
 using NetworkOptimizer.Audit.Models;
+using NetworkOptimizer.UniFi.Models;
 using Xunit;
 using static NetworkOptimizer.Audit.Tests.Analyzers.PolicyFixture;
 
@@ -54,7 +55,6 @@ public class RedundantPolicyAnalyzerTests
     }
 
     [Theory]
-    [InlineData("""{"predefined":true}""", "{}")]
     [InlineData("""{"enabled":false}""", "{}")]
     [InlineData("{}", """{"logging":true}""")]
     [InlineData("{}", """{"create_allow_respond":true}""")]
@@ -63,6 +63,84 @@ public class RedundantPolicyAnalyzerTests
     [InlineData("{}", """{"predefined":true}""")]
     public void NoFinding_WhenRemovingItWouldChangeSomething(string broad, string narrow) =>
         Run(Broad(1, more: broad), Narrow(2, more: narrow)).Should().BeEmpty();
+
+    private const string Predefined = """{"predefined":true}""";
+    private static readonly string Isolated = Policy("Isolated Networks", "BLOCK", 30002, Ips("192.0.2.0/24"),
+        more: """{"predefined":true,"origin_type":"network_config"}""");
+    private static readonly string Replies = Policy("Return", "ALLOW", 30000, more: """{"predefined":true,"connection_state_type":"RESPOND_ONLY"}""");
+
+    private static string FileShares(string ports = "445,2049", string more = """{"protocol":"tcp_udp"}""") =>
+        Policy("Block NAS", "BLOCK", 10015, Nets("n-lan"), Ips("198.51.100.20").With(Ports(ports)), more: more);
+
+    [Fact]
+    public void APolicyABuiltInOneCovers_IsRedundant_AndMayBeKept()
+    {
+        var issue = Run(FileShares(), Replies, Isolated).Should().ContainSingle().Subject;
+
+        issue.Severity.Should().Be(AuditSeverity.Informational);
+        issue.ScoreImpact.Should().Be(0);
+        issue.Message.Should().Contain("\"Block NAS\" (Internal to Internal) is redundant: UniFi's built-in Block policy \"Isolated Networks\"");
+        issue.RecommendedAction.Should().Be("Remove \"Block NAS\", or keep it as a second layer in case \"Isolated Networks\" stops covering this traffic.");
+    }
+
+    [Fact]
+    public void ABuiltInPolicy_IsNeverTheRedundantOne_EvenWhenBothMatchTheSame()
+    {
+        var own = Policy("Own", "BLOCK", 10000, Ips("192.0.2.0/24"));
+
+        Run(own, Isolated).Should().ContainSingle().Which.Metadata!["rule_name"].Should().Be("Own");
+        Run(Broad(1, "BLOCK"), Policy("Block All Traffic", "BLOCK", 2, Ips("192.0.2.5"), more: Predefined)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Block All Traffic", null, true)]
+    [InlineData("Block 192.0.2.0/24 Internet Access", "network_config", true)]
+    [InlineData("Post-Authorization Restrictions", null, false)]
+    [InlineData("Block Unauthorized Traffic", null, false)]
+    [InlineData("Block Non-Permitted Networks Out WAN", null, false)]
+    [InlineData("Block Non-Permitted Networks Out WAN", "network_config", false)]
+    public void ABuiltInPolicy_Counts_OnlyWhenTheGatewayEnforcesWhatTheApiReports(string name, string? origin, bool covers)
+    {
+        var builtIn = Policy(name, "BLOCK", 30001, more: Predefined.With($$"""{"origin_type":{{(origin == null ? "null" : $"\"{origin}\"")}}}"""));
+
+        Run(FileShares(), builtIn).Should().HaveCount(covers ? 1 : 0);
+    }
+
+    [Fact]
+    public void AnAllowBeforeTheBuiltInPolicy_KeepsTheBlockAboveIt()
+    {
+        var allow = Policy("Gaming to Home", "ALLOW", 10016, Nets("n-lan"), Ips("198.51.100.0/24"));
+
+        Run(FileShares(), allow, Replies, Isolated).Should().BeEmpty("the block keeps the shares out of that allow");
+        Run(FileShares(), allow.With("""{"enabled":false}"""), Replies, Isolated).Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("41641", """{"protocol":"udp"}""")]
+    [InlineData("445,41641", """{"protocol":"tcp_udp"}""")]
+    [InlineData("50000", """{"protocol":"tcp"}""")]
+    [InlineData("445", """{"protocol":"all"}""")]
+    public void ABlockThatAlsoDropsReplies_IsNotRedundant(string ports, string more)
+    {
+        Run(FileShares(ports, more), Replies, Isolated).Should().BeEmpty();
+        Run(FileShares(ports, more), Isolated).Should().ContainSingle("nothing lets replies through ahead of the built-in block");
+    }
+
+    [Fact]
+    public void ABlockWithoutPorts_DropsReplies_UnlessItMatchesNewConnectionsOnly()
+    {
+        var all = Policy("Block all", "BLOCK", 10015, Nets("n-lan"), Ips("198.51.100.20"));
+
+        Run(all, Replies, Isolated).Should().BeEmpty();
+        Run(all.With("""{"connection_state_type":"CUSTOM","connection_states":["NEW"]}"""), Replies, Isolated).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void NetworkOptimizersOwnPolicies_AreNeverRaised_AgainstBuiltInOnes()
+    {
+        foreach (var name in new[] { ManagedFirewallPolicies.Blocklist, ManagedFirewallPolicies.PublicLists })
+            Run(Policy(name, "BLOCK", 10000, Ips("192.0.2.5")), Isolated).Should().BeEmpty();
+    }
 
     [Fact]
     public void ACoverThroughAFixedIp_SaysSo()

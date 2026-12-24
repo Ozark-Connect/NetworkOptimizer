@@ -1,11 +1,12 @@
 using NetworkOptimizer.Audit.Models;
+using NetworkOptimizer.Core;
 using NetworkOptimizer.UniFi.Models;
 
 namespace NetworkOptimizer.Audit.Analyzers;
 
 /// <summary>
-/// Custom policies another custom policy with the same action already covers, so removing one changes no traffic.
-/// Predefined policies never count as the covering one: a policy restating a UniFi default is deliberate.
+/// Custom policies another policy with the same action already covers, so removing one changes no traffic. UniFi's
+/// predefined policies count as covering, and are never the redundant one: a user cannot remove them.
 /// </summary>
 public static class RedundantPolicyAnalyzer
 {
@@ -25,16 +26,16 @@ public static class RedundantPolicyAnalyzer
             for (var x = 0; x < ordered.Count; x++)
             {
                 var narrow = ordered[x];
-                if (!IsCandidate(narrow)) continue;
+                if (narrow.Predefined || !IsCandidate(narrow)) continue;
                 for (var y = 0; y < ordered.Count; y++)
                 {
                     var broad = ordered[y];
-                    if (y == x || !IsCandidate(broad) || !SameAction(broad, narrow) || !KeepsSideEffects(broad, narrow)) continue;
+                    if (y == x || !IsCandidate(broad) || (broad.Predefined && !IsWhatItSays(broad)) || !SameAction(broad, narrow) || !KeepsSideEffects(broad, narrow)) continue;
                     if (coverage.Covers(broad, narrow) is not { } cover) continue;
                     // Of two policies that cover each other, only the later one is redundant.
-                    if (y > x && KeepsSideEffects(narrow, broad) && coverage.Covers(narrow, broad) != null) continue;
+                    if (y > x && !broad.Predefined && KeepsSideEffects(narrow, broad) && coverage.Covers(narrow, broad) != null) continue;
                     // The narrower policy ahead of a policy with the other action is what carves its traffic out.
-                    if (y > x && ordered.Skip(x + 1).Take(y - x - 1).Any(b => !SameAction(b, narrow) && coverage.MayOverlap(b, narrow)))
+                    if (y > x && ordered.Skip(x + 1).Take(y - x - 1).Any(b => !SameAction(b, narrow) && CarvesOut(narrow, b, coverage)))
                         continue;
 
                     issues.Add(BuildIssue(narrow, broad, cover, zoneNames));
@@ -45,8 +46,27 @@ public static class RedundantPolicyAnalyzer
         return issues;
     }
 
+    /// <summary>
+    /// Whether <paramref name="narrow"/> takes traffic ahead of <paramref name="other"/>. A block above a return-traffic
+    /// allow also drops replies, on purpose for some, so it is only let go when its ports are never a reply's.
+    /// </summary>
+    private static bool CarvesOut(FirewallRule narrow, FirewallRule other, FirewallRuleCoverage coverage) =>
+        coverage.MayOverlap(other, narrow)
+        && !(other.ActionType.IsAllowAction() && !other.AllowsNewConnections() && !FirewallRuleCoverage.MayMatchReplies(narrow));
+
+    /// <summary>
+    /// Whether the gateway enforces the predefined policy as the API reports it. Several read as "everything" but carry a
+    /// limit the API leaves out (Post-Authorization Restrictions: an address list; Block Non-Permitted Networks Out: one
+    /// WAN). Never swap this list for "any predefined policy": it would call a block that is needed redundant.
+    /// </summary>
+    [VendorSpecific("UniFi", "Predefined policy names and origin_type; the API omits some policies' limits")]
+    private static bool IsWhatItSays(FirewallRule rule) =>
+        rule.Name is "Block All Traffic" or "Allow All Traffic"
+        || (rule.OriginType == "network_config"
+            && (rule.Name == "Isolated Networks" || rule.Name?.EndsWith(" Internet Access", StringComparison.Ordinal) == true));
+
     private static bool IsCandidate(FirewallRule rule) =>
-        !rule.Predefined && !ManagedFirewallPolicies.IsManaged(rule.Name)
+        !ManagedFirewallPolicies.IsManaged(rule.Name)
         && (rule.ActionType.IsAllowAction() || rule.ActionType.IsBlockAction());
 
     /// <summary>Block drops silently and Reject answers, so removing one of the two is a change a device can see.</summary>
@@ -66,14 +86,16 @@ public static class RedundantPolicyAnalyzer
         IReadOnlyDictionary<string, string>? zoneNames)
     {
         var zones = $"{FirewallPolicyText.Zone(zoneNames, narrow.SourceZoneId)} to {FirewallPolicyText.Zone(zoneNames, narrow.DestinationZoneId)}";
-        var message = $"{FirewallPolicyText.Policy(narrow)} ({zones}) is redundant: {FirewallPolicyText.Policy(broad)} already covers all of its traffic";
+        var message = $"{FirewallPolicyText.Policy(narrow)} ({zones}) is redundant: {(broad.Predefined ? "UniFi's built-in " : "")}{FirewallPolicyText.Policy(broad)} already covers all of its traffic";
         if (cover.ThroughFixedIps) message += " while its devices keep their fixed IPs";
         return new AuditIssue
         {
             Type = IssueTypes.RedundantRule,
             Severity = AuditSeverity.Informational,
             Message = message + ".",
-            RecommendedAction = narrow.ActionType.IsAllowAction()
+            RecommendedAction = broad.Predefined
+                ? $"Remove \"{narrow.Name}\", or keep it as a second layer in case \"{broad.Name}\" stops covering this traffic."
+                : narrow.ActionType.IsAllowAction()
                 ? $"Remove \"{narrow.Name}\". If you meant to limit this traffic, narrow \"{broad.Name}\" instead."
                 : $"Remove \"{narrow.Name}\".",
             Metadata = new Dictionary<string, object>

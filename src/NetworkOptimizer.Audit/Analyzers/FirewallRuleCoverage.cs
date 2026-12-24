@@ -17,6 +17,15 @@ public sealed class FirewallRuleCoverage
     /// <param name="ThroughFixedIps">The cover holds only while the narrower policy's devices keep their fixed IPs.</param>
     public sealed record Result(bool ThroughFixedIps);
 
+    /// <summary>
+    /// UDP ports only a server listens on. Other UDP services (WireGuard, Tailscale, NTP, IPsec) also send from their
+    /// own port, so a reply can carry it as its destination: never add one of those here.
+    /// </summary>
+    private static readonly HashSet<int> UdpServerPorts = [80, 443, 445, 2049, 3389];
+
+    /// <summary>Below every range an operating system picks a TCP client port from.</summary>
+    private const int FirstTcpClientPort = 10000;
+
     private enum Side { Source, Destination }
 
     private static readonly string[] KnownProtocols = ["tcp", "udp", "icmp", "icmpv6"];
@@ -76,6 +85,21 @@ public sealed class FirewallRuleCoverage
             return false;
         return !Apart(a, b, Side.Source) && !Apart(a, b, Side.Destination)
             && !PortsApart(a, b, Side.Source) && !PortsApart(a, b, Side.Destination);
+    }
+
+    /// <summary>
+    /// Whether the policy could match a reply to a connection the other side opened. False only for policies on NEW
+    /// alone, or to service ports no client sends from.
+    /// </summary>
+    public static bool MayMatchReplies(FirewallRule rule)
+    {
+        if (!rule.MatchedConnectionStates().Overlaps(["ESTABLISHED", "RELATED"])) return false;
+        var protocols = Protocols(rule, rule, rule);
+        if (!protocols.IsSubsetOf(["tcp", "udp"])) return true;
+        var (ports, opposite, unresolved) = Ports(rule, Side.Destination);
+        if (unresolved || opposite || string.IsNullOrEmpty(ports) || ReadPorts(ports) is not { } read) return true;
+        return (protocols.Contains("tcp") && read.Any(p => p >= FirstTcpClientPort))
+            || (protocols.Contains("udp") && !read.IsSubsetOf(UdpServerPorts));
     }
 
     private static bool SameZones(FirewallRule a, FirewallRule b) =>
