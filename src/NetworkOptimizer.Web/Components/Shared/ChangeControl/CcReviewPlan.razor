@@ -10,12 +10,26 @@
 @inject UniFiConnectionService ConnectionService
 @inject IDisplayTimeZone DisplayTime
 
-<PageTitle>Review Plan - Network Optimizer</PageTitle>
+<PageTitle>@Heading - Network Optimizer</PageTitle>
 
 <div class="page-header">
     <PageBackButton />
-    <h1>Review Plan @if (_view != null) { <span class="page-header-suffix">@_view.Plan.Name</span> }</h1>
-    <p class="page-description">Nothing is written until you apply. Every item below is what Network Optimizer will change on the UniFi Console.</p>
+    <h1>@Heading @if (_view != null) { <span class="page-header-suffix">@_view.Plan.Name</span> }</h1>
+    <p class="page-description">
+        @if (_view == null)
+        {
+            @* Blank until the plan loads: which line is true depends on its status. *@
+            <text>&nbsp;</text>
+        }
+        else if (IsEditable(_view.Plan.Status))
+        {
+            <text>Nothing is written until you apply. Every item below is what Network Optimizer will change on the UniFi Console.</text>
+        }
+        else
+        {
+            @StatusLine(_view.Plan)
+        }
+    </p>
 </div>
 
 <ConsoleConnectionBanner />
@@ -36,7 +50,7 @@ else
 {
     var plan = _view.Plan;
     var doc = _view.Doc;
-    var editable = plan.Status is ConfigPlanStatus.Draft or ConfigPlanStatus.PendingApproval or ConfigPlanStatus.Approved or ConfigPlanStatus.Scheduled;
+    var editable = IsEditable(plan.Status);
     var tierCount = doc.Operations.Count(o => o.Tier == PlanTiers.Acknowledge);
     var acked = doc.Operations.Count(o => o.Tier == PlanTiers.Acknowledge && _acks.Items.Contains(o.Key));
     var leftOut = PlanReadiness.LeftOut(doc, _acks.Excluded);
@@ -507,7 +521,7 @@ else
     {
         <div class="card" id="cc-result">
             <div class="card-header">
-                <h3 class="card-title">Result<span class="card-title-suffix">@CcFormat.PlanStatusText(plan.Status)@(plan.Message != null ? $": {plan.Message}" : "")</span></h3>
+                <h3 class="card-title">Result<span class="card-title-suffix">@StatusLine(plan)</span></h3>
                 @if (plan.ReportJson != null)
                 {
                     <button class="btn btn-contrast btn-sm" @onclick="DownloadReportAsync">Before / After Report (PDF)</button>
@@ -567,11 +581,14 @@ else
         <div class="cc-card-footer cc-plan-footer">
             <div class="cc-remaining">
                 <div class="cc-state-track">
-                    @foreach (var (label, statuses) in Track)
+                    @{ var track = TrackSteps(plan, _view.ApprovalRequired); }
+                    @for (var i = 0; i < track.Count; i++)
                     {
-                        var failed = label == "Applied" && plan.Status == ConfigPlanStatus.Failed;
-                        <span class="@(statuses.Contains(plan.Status) ? "on" : "") @(failed ? "danger-text" : "")"><span class="cc-dot"></span> @(failed ? "Failed" : label)</span>
-                        @if (label != "Applied") { <span>-</span> }
+                        var step = track[i];
+                        <span class="cc-state-step @step.State">
+                            <span class="cc-step-num @step.State">@if (step.State is "failed" or "discarded") { <AppIcon Name="close" /> } else if (step.State is "done" or "reverted") { <AppIcon Name="check" /> } else { @(i + 1) }</span>
+                            @step.Label
+                        </span>
                     }
                 </div>
                 @if (editable && _view.Remaining.Count > 0)
@@ -644,13 +661,60 @@ else
     /// <summary>The Source tile's short value: what kind of plan this is.</summary>
     private static string KindLabel(ConfigPlanKind kind) => ChangeDescriber.PlanKindName(kind);
 
-    private static readonly (string Label, ConfigPlanStatus[] Statuses)[] Track =
-    [
-        ("Draft", [ConfigPlanStatus.Draft]),
-        ("Pending approval", [ConfigPlanStatus.PendingApproval]),
-        ("Approved", [ConfigPlanStatus.Approved, ConfigPlanStatus.Scheduled]),
-        ("Applied", [ConfigPlanStatus.Applying, ConfigPlanStatus.Watching, ConfigPlanStatus.Applied, ConfigPlanStatus.Reverted, ConfigPlanStatus.Failed]),
-    ];
+    private string Heading => _view == null || IsEditable(_view.Plan.Status) ? "Review Plan" : "Plan Result";
+
+    /// <summary>True until the plan starts to apply or is discarded.</summary>
+    internal static bool IsEditable(ConfigPlanStatus status) =>
+        status is ConfigPlanStatus.Draft or ConfigPlanStatus.PendingApproval or ConfigPlanStatus.Approved or ConfigPlanStatus.Scheduled;
+
+    /// <summary>"Applied", or "Failed: why". A message that opens with the status word stands alone ("Reverted by Admin").</summary>
+    internal static string StatusLine(ConfigPlan plan)
+    {
+        var status = CcFormat.PlanStatusText(plan.Status);
+        return string.IsNullOrEmpty(plan.Message) ? status
+            : plan.Message.StartsWith(status, StringComparison.Ordinal) ? plan.Message
+            : $"{status}: {plan.Message}";
+    }
+
+    /// <summary>One step of the footer's track. State: done, current, failed, reverted, discarded, or "" for not reached.</summary>
+    internal sealed record TrackStep(string Label, string State);
+
+    /// <summary>The steps this plan goes through, ending on what happened. Approval shows only where the plan needs or had it.</summary>
+    internal static List<TrackStep> TrackSteps(ConfigPlan plan, bool approvalRequired)
+    {
+        var status = plan.Status;
+        var steps = new List<TrackStep> { new("Draft", status == ConfigPlanStatus.Draft ? "current" : "done") };
+
+        // A plan sent back to Draft keeps its old submit and approval times; neither counts any more.
+        var submitted = status == ConfigPlanStatus.PendingApproval || (status != ConfigPlanStatus.Draft && plan.SubmittedAt != null);
+        var approved = status == ConfigPlanStatus.Approved
+            || (status is not (ConfigPlanStatus.Draft or ConfigPlanStatus.PendingApproval) && plan.ApprovedAt != null);
+        if (submitted || approved || (approvalRequired && IsEditable(status)))
+        {
+            steps.Add(new("Pending approval", status == ConfigPlanStatus.PendingApproval ? "current" : submitted || approved ? "done" : ""));
+            if (approved || IsEditable(status))
+                steps.Add(new("Approved", status == ConfigPlanStatus.Approved ? "current" : approved ? "done" : ""));
+        }
+        if (status == ConfigPlanStatus.Scheduled) steps.Add(new("Scheduled", "current"));
+
+        switch (status)
+        {
+            case ConfigPlanStatus.Applying or ConfigPlanStatus.Watching:
+                steps.Add(new(CcFormat.PlanStatusText(status), "current"));
+                break;
+            case ConfigPlanStatus.Failed:
+                steps.Add(new(CcFormat.PlanStatusText(status), "failed"));
+                break;
+            case ConfigPlanStatus.Cancelled:
+                steps.Add(new(CcFormat.PlanStatusText(status), "discarded"));
+                break;
+            default:
+                steps.Add(new("Applied", IsEditable(status) ? "" : "done"));
+                if (status == ConfigPlanStatus.Reverted) steps.Add(new(CcFormat.PlanStatusText(status), "reverted"));
+                break;
+        }
+        return steps;
+    }
 
     private PlanView? _view;
     private PlanAcknowledgements _acks = new();
