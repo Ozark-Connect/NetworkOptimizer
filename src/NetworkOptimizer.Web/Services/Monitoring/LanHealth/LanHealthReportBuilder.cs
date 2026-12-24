@@ -330,9 +330,10 @@ public static class LanHealthReportBuilder
             var gap = (int)Math.Round((measured[i].HourStart - measured[i - 1].HourStart).TotalHours) - 1;
             if (gap < MeshRestartGapHours) continue;
             double Level(IEnumerable<LanHealthLinkHour> side) => LanHealthDetectors.Median(side.Select(r => (double)r.MeshSignalDbm!.Value))!.Value;
-            var drop = Level(measured.Take(i).Skip(Math.Max(start, i - MeshRestartLevelHours))) - Level(measured.Skip(i).Take(MeshRestartLevelHours));
-            if (drop < LanHealthDetectors.MeshSignalDropDb) continue;
-            latest = new MeshSignalRestart(measured[i].HourStart, gap, drop);
+            var before = Level(measured.Take(i).Skip(Math.Max(start, i - MeshRestartLevelHours)));
+            var after = Level(measured.Skip(i).Take(MeshRestartLevelHours));
+            if (before - after < LanHealthDetectors.MeshSignalDropDb) continue;
+            latest = new MeshSignalRestart(measured[i].HourStart, gap, before, after);
             start = i;
         }
         return latest;
