@@ -825,6 +825,12 @@
     private System.Threading.Timer? _applyPoll;
     private bool _applying => _applyRun?.Running == true;
 
+    // After the writes, the radio list is re-read until every radio is on its new channel.
+    private static readonly TimeSpan RadioReadEvery = TimeSpan.FromSeconds(10);
+    private DateTime? _followUntil;
+    private DateTime _nextRadioRead;
+    private bool _pollBusy;
+
     /// <summary>
     /// Picks up a run started earlier, from this page or another. A run still going opens its band's
     /// plan and is followed; a finished one only shows once that plan is open.
@@ -839,6 +845,7 @@
         {
             _applyRun = null; // a role that cannot read it simply sees no panel
         }
+        if (_applyRun is { Settling: true }) FollowRadios();
         if (_applyRun is not { Running: true }) return;
         if (!_showRecommendations) await RunRecommendation();
         _selectedBand = _applyRun.Band;
@@ -860,22 +867,64 @@
 
     private async Task PollApplyRunAsync()
     {
-        var wasRunning = _applying;
-        _applyRun = await ChannelApply.GetRunAsync();
-        if (_applying)
+        // A read can outlast the 2 s tick.
+        if (_pollBusy || _disposed) return;
+        _pollBusy = true;
+        try
         {
+            var wasRunning = _applying;
+            _applyRun = await ChannelApply.GetRunAsync();
             StateHasChanged();
-            return;
-        }
-        _applyPoll?.Dispose();
-        _applyPoll = null;
-        StateHasChanged();
-        // The radios moved, so the plan and the current channels both need a fresh read.
-        if (wasRunning)
-        {
-            await RefreshData();
+            if (_applying) return;
+            if (wasRunning)
+            {
+                // The radios moved, so the plan and the current channels both need a fresh read.
+                await RefreshData();
+                await OnPlanApplied.InvokeAsync();
+                if (RadiosSettling) FollowRadios();
+                else StopApplyPolling();
+                return;
+            }
+            if (RadiosSettling && DateTime.UtcNow < _followUntil)
+            {
+                if (DateTime.UtcNow < _nextRadioRead) return;
+                _nextRadioRead = DateTime.UtcNow + RadioReadEvery;
+                _accessPoints = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
+                AnalyzeChannels();
+                StateHasChanged();
+                return;
+            }
+            StopApplyPolling();
+            await ReadDataAsync();
+            StateHasChanged();
             await OnPlanApplied.InvokeAsync();
         }
+        catch
+        {
+            // Best effort: a failed read is tried again on the next tick, or by Refresh.
+        }
+        finally
+        {
+            _pollBusy = false;
+        }
+    }
+
+    /// <summary>A radio is still on its way: the run is watching one, or UniFi still reports an old channel.</summary>
+    private bool RadiosSettling => _applyRun?.Settling == true
+        || _accessPoints.Any(ap => ap.Radios.Any(r => r.ReportedChannel.HasValue));
+
+    /// <summary>Keeps the radio list current while radios move, a little past the point the run gives up.</summary>
+    private void FollowRadios()
+    {
+        _followUntil = DateTime.UtcNow + ChannelMemoryHelper.LiveStatsLag + TimeSpan.FromSeconds(30);
+        _nextRadioRead = DateTime.UtcNow + RadioReadEvery;
+        if (_applyPoll == null) StartApplyPolling();
+    }
+
+    private void StopApplyPolling()
+    {
+        _applyPoll?.Dispose();
+        _applyPoll = null;
     }
 
     private async Task CloseApply()
@@ -927,6 +976,10 @@
                 @if (outcome != null)
                 {
                     <span class="@ApplyStatusClass(outcome.Status)">@ApplyStatusText(outcome)</span>
+                    @if (outcome.Status == ChannelApplyStatus.Moving)
+                    {
+                        <span class="spinner-sm"></span>
+                    }
                 }
                 else if (run.Running && run.ItemWaves[i] == run.CurrentWave)
                 {
@@ -954,6 +1007,7 @@
     private static string ApplyStatusText(ChannelApplyOutcome outcome) => outcome.Status switch
     {
         ChannelApplyStatus.Applied => "Applied",
+        ChannelApplyStatus.Moving => "Changing channel",
         ChannelApplyStatus.Unconfirmed => $"Not confirmed: {outcome.Reason}",
         ChannelApplyStatus.Failed => $"Failed: {outcome.Reason}",
         _ => $"Skipped: {outcome.Reason}"
@@ -1036,22 +1090,28 @@
 
         try
         {
-            _accessPoints = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
-            _regulatoryData = await WiFiService.GetRegulatoryChannelsAsync();
-            _healthScore = await WiFiService.GetSiteHealthScoreAsync(forceRefresh: true);
-            AnalyzeChannels();
-
-            // Re-run recommendations if they're currently displayed
-            if (_showRecommendations)
-            {
-                var options = new RecommendationOptions { DfsPreference = _dfsPreference };
-                _channelPlans = await WiFiService.GetAllChannelRecommendationsAsync(options, forceRefresh: true);
-            }
+            await ReadDataAsync();
         }
         finally
         {
             _loading = false;
             StateHasChanged();
+        }
+    }
+
+    /// <summary>Reads everything the tab shows, without the loading state.</summary>
+    private async Task ReadDataAsync()
+    {
+        _accessPoints = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
+        _regulatoryData = await WiFiService.GetRegulatoryChannelsAsync();
+        _healthScore = await WiFiService.GetSiteHealthScoreAsync(forceRefresh: true);
+        AnalyzeChannels();
+
+        // Re-run recommendations if they're currently displayed
+        if (_showRecommendations)
+        {
+            var options = new RecommendationOptions { DfsPreference = _dfsPreference };
+            _channelPlans = await WiFiService.GetAllChannelRecommendationsAsync(options, forceRefresh: true);
         }
     }
 
