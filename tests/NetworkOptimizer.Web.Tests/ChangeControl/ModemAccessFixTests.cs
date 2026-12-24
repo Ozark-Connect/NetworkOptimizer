@@ -191,22 +191,24 @@ public class ModemAccessFixTests
 
     private static JsonObject FromIot() => new() { ["zone_id"] = "z-int", ["matching_target"] = "NETWORK", ["network_ids"] = new JsonArray("n-iot"), ["port_matching_type"] = "ANY" };
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AnEarlierFix_IsWidened_NotRepeated(bool deviceAllowAbove)
+    [Fact]
+    public void AnEarlierFixOnThePortsOnly_StillStands() =>
+        ModemAccessFix.Build(Site((JsonObject)GuestBlocked.DeepClone(), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10000)), Modem, Equipment())
+            .Should().BeNull("the management ports are blocked");
+
+    [Fact]
+    public void AnEarlierFix_BelowADevicesAllow_IsMovedAndWidened_NotRepeated()
     {
         var agent = new ManagementHost("10.0.30.9", "Agent");
-        JsonObject[] above = deviceAllowAbove ? [Policy("nvr-out", "ALLOW", Side("z-int", ["10.0.30.5"]), Side("z-ext"), 10000)] : [];
-        var live = Site([(JsonObject)GuestBlocked.DeepClone(), .. above,
+        var live = Site([(JsonObject)GuestBlocked.DeepClone(), Policy("nvr-out", "ALLOW", Side("z-int", ["10.0.30.5"]), Side("z-ext"), 10000),
             PortsOnly("Allow Agent to Dish", "ALLOW", Side("z-int", ["10.0.30.9"]), 10001), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10002)]);
-        Exposed(live, Equipment(agent)).Should().Be(1, "Telnet and the rest are open");
+        Exposed(live, Equipment(agent)).Should().Be(1, "the device gets past the block");
 
         var (planned, doc, _) = Fix(live, Equipment(agent));
 
         doc.Errors.Should().BeEmpty();
         doc.Operations.Should().NotContain(o => o.Action == PlanAction.Create || o.Action == PlanAction.Delete);
-        Order(planned, "z-int").Should().Equal(["Allow Agent to Dish", "Block Access to Dish", .. above.Select(p => p["name"]!.ToString()), "int-ext"]);
+        Order(planned, "z-int").Should().Equal("Allow Agent to Dish", "Block Access to Dish", "nvr-out", "int-ext");
         Exposed(planned, Equipment(agent)).Should().Be(0);
         ZonePaths.Allows(planned, "n-iot", Modem, "udp", 12345).Should().BeFalse();
         planned.Get("firewall_policy").Single(p => p["name"]!.ToString() == "Allow Agent to Dish")["protocol"]!.ToString().Should().Be("all", "the agent still pings the device");

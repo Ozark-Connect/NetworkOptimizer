@@ -44,7 +44,7 @@ public class ModemAccessAnalyzerTests
         issue.Severity.Should().Be(AuditSeverity.Recommended);
         issue.ScoreImpact.Should().Be(3);
         issue.Message.Should().Contain("IoT").And.Contain("Guest").And.NotContain("Default")
-            .And.Contain("Dish and Cable Modem (192.168.100.1)").And.Contain("22, 23, 80, 443, 5510, 8080, 8443, 9200");
+            .And.Contain("Dish and Cable Modem (192.168.100.1)").And.Contain("on TCP 22, 80, 443, 9200.");
         issue.RecommendedAction.Should().Contain("Keep an Allow policy for Site Agent");
     }
 
@@ -54,7 +54,9 @@ public class ModemAccessAnalyzerTests
         Run([new(Modem, "Dish")], Out("Block Modem", "BLOCK", 100, Any, Ips(Modem))).Should().BeEmpty();
         Run([new(Modem, "Dish")], Out("Block Private", "BLOCK", 100, Nets("n-iot", "n-guest"), Ips("192.168.0.0/16"))).Should().BeEmpty();
         Run([new(Modem, "Dish")], Out("Block Web", "BLOCK", 100, Any, Ips(Modem).With(Ports("80,443")), """{"protocol":"tcp"}"""))
-            .Should().ContainSingle().Which.Message.Should().EndWith("on TCP 22, 23, 5510, 8080, 8443.");
+            .Should().ContainSingle().Which.Message.Should().EndWith("on TCP 22.");
+        Run([new(Modem, "Dish", 9200)], Out("Block Management", "BLOCK", 100, Any, Ips(Modem).With(Ports("22,80,443,9200")), """{"protocol":"tcp"}"""))
+            .Should().BeEmpty("a block on the management ports is enough");
         Run([new(Modem, "Dish")], Out("Device Allow", "ALLOW", 50, Ips("192.168.20.9"), Any), Out("Block Modem", "BLOCK", 100, Any, Ips(Modem)))
             .Should().BeEmpty("one device is not the network");
     }
