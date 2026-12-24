@@ -38,7 +38,6 @@
 @inject IDisplayTimeZone DisplayTime
 @inject ITailscaleDirectory Tailscale
 @inject IClientIcons ClientIcons
-@inject ILogger<SpeedTest> Logger
 
 <PageTitle>LAN Speed Test - Network Optimizer</PageTitle>
 
@@ -1775,11 +1774,8 @@
     /// <summary>The site's client icons, for the results table. Empty until loaded.</summary>
     private ClientIconMap _clientIcons = ClientIconMap.Empty;
 
-    private PageLoadTimer _loadTimer = null!;
-
     protected override async Task OnInitializedAsync()
     {
-        _loadTimer = new PageLoadTimer(Logger, "LAN Speed Test");
         _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _clientIcons = map; StateHasChanged(); }));
         _canConfigure = AuthState is null
             || (await Authz.AuthorizeAsync((await AuthState).User, SiteContext.Slug, Policies.SiteAdmin)).Succeeded;
@@ -1790,25 +1786,19 @@
         PtrState.RefreshCallback = () => LoadHistory();
         PtrState.NotifyStateChanged = StateHasChanged;
 
-        _loadTimer.Mark("sign-in check");
         _tailnet = await Tailscale.GetPeersAsync();
-        _loadTimer.Mark("Tailscale peers");
         _sshKey = await LoadSiteSshKey();
         _globalDeviceKeyFileConfigured =
             !string.IsNullOrWhiteSpace((await SshService.GetSettingsAsync())?.PrivateKeyPath);
 
-        _loadTimer.Mark("SSH key");
         _liveViewLinkEnabled = await Readiness.IsHistoricPlaybackAvailableAsync();
-        _loadTimer.Mark("playback check");
 
         // Check schedule banner dismissal and local iperf3 availability
         _lanScheduleBannerDismissed = await SettingsService.GetAsync(SiteContext.Slug, "banner.lan_schedule_dismissed") != null;
         localIperf3Status = await SettingsService.CheckLocalIperf3Async();
-        _loadTimer.Mark("local iperf3 check");
 
         // Wait for UniFi controller connection (auto-connect happens in background on startup)
         await ConnectionService.WaitForConnectionAsync();
-        _loadTimer.Mark("console connection wait");
 
         try
         {
@@ -1821,14 +1811,17 @@
 
         try
         {
-            await _loadTimer.RunAsync(CheckSshConfiguration, LoadGatewayConfiguration, LoadDevices, LoadHistory,
-                LoadDiscoveredDevices, LoadApMarkers);
+            await CheckSshConfiguration();
+            await LoadGatewayConfiguration();
+            await LoadDevices();
+            await LoadHistory();
+            await LoadDiscoveredDevices();
+            await LoadApMarkers();
             ApplyLinkedDevice();
         }
         finally
         {
             _initialLoading = false;
-            _loadTimer.Done();
         }
 
         await RefreshAgentAvailabilityAsync();
@@ -2192,7 +2185,6 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender) _loadTimer.Drawn();
         if (_scrollToSection is { } section && !_initialLoading)
         {
             _scrollToSection = null;
