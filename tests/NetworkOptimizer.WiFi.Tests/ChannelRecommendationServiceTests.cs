@@ -2611,6 +2611,73 @@ public class ChannelRecommendationServiceTests
     }
 
     [Fact]
+    public void Optimize_NewLoudNeighbor_LoudNeighborsEverywhere_DoesNotBounceBack()
+    {
+        // The radio left ch11 for one loud neighbor and met another on ch6. Free to move, but no
+        // channel is better, so it stays instead of hopping between them.
+        const string mac = "aa:bb:cc:dd:ee:01";
+        NeighborNetwork Loud(int channel, string bssid) => new() { Bssid = bssid, Channel = channel, Width = 20, Signal = -20 };
+        var onSix = Loud(6, "02:11:22:33:44:50");
+        var scans = new List<ChannelScanResult>
+        {
+            new()
+            {
+                ApMac = mac,
+                Band = RadioBand.Band2_4GHz,
+                Neighbors = new() { onSix, Loud(11, "02:11:22:55:44:50"), Loud(1, "02:11:22:77:44:50") }
+            }
+        };
+        var soak = new Dictionary<string, ChannelSoakInfo>
+        {
+            [mac] = new()
+            {
+                SoakedChannels = new HashSet<int> { 11 },
+                LastChangeAt = DateTimeOffset.UtcNow.AddHours(-2),
+                SoakEndsAt = DateTimeOffset.UtcNow.AddHours(14),
+                NewLoudNeighbor = onSix
+            }
+        };
+
+        var graph = _service.BuildInterferenceGraph(
+            new() { CreateAp(mac, "AP-1", RadioBand.Band2_4GHz, 6, width: 20) },
+            RadioBand.Band2_4GHz, null, scans, null, null, null, soak);
+        var rec = _service.Optimize(graph, RadioBand.Band2_4GHz, null).Recommendations[0];
+
+        rec.IsSoaking.Should().BeFalse();
+        rec.RecommendedChannel.Should().Be(6);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Optimize_NewLoudNeighbor_HeardByAMeshChild_FreesThePair(bool heard)
+    {
+        const string leader = "aa:bb:cc:dd:ee:01", child = "aa:bb:cc:dd:ee:02";
+        var aps = new List<AccessPointSnapshot>
+        {
+            CreateAp(leader, "Leader", RadioBand.Band5GHz, 36),
+            CreateAp(child, "Child", RadioBand.Band5GHz, 36, isMeshChild: true, meshParentMac: leader,
+                meshUplinkBand: RadioBand.Band5GHz, meshUplinkChannel: 36)
+        };
+        var soak = new Dictionary<string, ChannelSoakInfo>
+        {
+            [child] = new()
+            {
+                SoakedChannels = new HashSet<int> { 149 },
+                LastChangeAt = DateTimeOffset.UtcNow.AddHours(-2),
+                SoakEndsAt = DateTimeOffset.UtcNow.AddHours(14),
+                NewLoudNeighbor = heard ? new NeighborNetwork { Bssid = "02:11:22:33:44:50", Channel = 36, Signal = -13 } : null
+            }
+        };
+
+        var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band5GHz, null, null, null, null, null, soak);
+        var plan = _service.Optimize(graph, RadioBand.Band5GHz, null);
+
+        plan.Recommendations.Should().OnlyContain(r => r.IsSoaking == !heard);
+        plan.Recommendations.Select(r => r.RecommendedChannel).Distinct().Should().ContainSingle("a mesh pair shares a channel");
+    }
+
+    [Fact]
     public void Optimize_SoakWouldEmptyCandidates_InvalidChannelApStillMoves()
     {
         // A 2.4 GHz AP on non-standard ch3 must always move to 1/6/11. Even if all three are

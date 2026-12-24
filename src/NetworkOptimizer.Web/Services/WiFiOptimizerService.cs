@@ -1381,7 +1381,7 @@ public class WiFiOptimizerService : IWiFiScanService
     /// <see cref="ChannelMemoryHelper.FindNewLoudNeighbor"/>). Without the memory nothing can be
     /// called new, so the soak stands.
     /// </summary>
-    private static Dictionary<string, ChannelSoakInfo>? WithNewLoudNeighbors(
+    internal static Dictionary<string, ChannelSoakInfo>? WithNewLoudNeighbors(
         Dictionary<string, ChannelSoakInfo>? soak,
         List<AccessPointSnapshot> bandAps,
         RadioBand band,
