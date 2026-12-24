@@ -21,6 +21,7 @@ public class PageLoadOverlayTests
         <div class="main-content"><header class="top-bar">Bar</header>
         <main class="page-content"><article class="content" data-page="/audit"><span id="no-display-tz" hidden></span><div id="page" style="height:3000px">Audit</div></article></main>
         <footer class="app-footer">Footer</footer></div></div>
+        <div id="components-reconnect-modal"></div>
         <script src="/js/page-load-overlay.js"></script>
         <script>
           const el = document.querySelector('.content');
@@ -116,6 +117,48 @@ public class PageLoadOverlayTests
         await page.EvaluateAsync("go('/alerts'); history.replaceState(null, '', '/monitoring')");
         await WaitUpAsync(page);
         await page.EvaluateAsync("draw('/monitoring')");
+        Assert.Equal(0, await UpAsync(page));
+        await page.CloseAsync();
+    }
+
+    [BrowserFact]
+    public async Task TheFirstPageArriving_AfterASecondClick_KeepsItForTheSecond()
+    {
+        var page = await OpenAsync();
+        await page.EvaluateAsync("go('/settings')");
+        await WaitUpAsync(page);
+        await page.EvaluateAsync("go('/alerts')");
+        await page.EvaluateAsync("draw('/settings')");
+        await WaitUpAsync(page);
+        await page.WaitForTimeoutAsync(400);
+        Assert.Equal(1, await UpAsync(page));
+        await page.EvaluateAsync("draw('/alerts')");
+        Assert.Equal(0, await UpAsync(page));
+        await page.CloseAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData("document.querySelector('.app-container').remove()")]   // sign-in: a page with another layout
+    [InlineData("document.getElementById('components-reconnect-modal').className = 'components-reconnect-show'")]
+    public async Task AnotherLayout_OrADroppedConnection_EndsIt(string change)
+    {
+        var page = await OpenAsync();
+        await page.EvaluateAsync("go('/settings')");
+        await WaitUpAsync(page);
+        await page.EvaluateAsync(change);
+        await page.WaitForFunctionAsync("window.up() === 0", null, new PageWaitForFunctionOptions { Timeout = 2000 });
+        await page.CloseAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData("/sites/caf%C3%A9", "/sites/café")]
+    [InlineData("/settings/", "/settings")]
+    public async Task TheSamePage_SpelledDifferently_EndsIt(string address, string drawn)
+    {
+        var page = await OpenAsync();
+        await page.EvaluateAsync($"go('{address}')");
+        await WaitUpAsync(page);
+        await page.EvaluateAsync($"draw('{drawn}')");
         Assert.Equal(0, await UpAsync(page));
         await page.CloseAsync();
     }
