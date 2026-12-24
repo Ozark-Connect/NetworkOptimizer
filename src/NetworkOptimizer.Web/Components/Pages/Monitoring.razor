@@ -2281,8 +2281,10 @@
     private string? _soloOntId;
     private string? _soloStarlinkId;
 
+    // Only a run someone started here: a scheduled run's results wait behind the review banner.
     private bool _upstreamDiscoveryPendingSave =>
-        UpstreamTracer.State.Step == NetworkOptimizer.Web.Services.Monitoring.TracerStep.ReviewingResults;
+        !_upstreamNeedsReview
+        && UpstreamTracer.State.Step == NetworkOptimizer.Web.Services.Monitoring.TracerStep.ReviewingResults;
 
     private SnmpDetectionState _snmpState = SnmpDetectionState.NotChecked;
     private bool _detecting;
