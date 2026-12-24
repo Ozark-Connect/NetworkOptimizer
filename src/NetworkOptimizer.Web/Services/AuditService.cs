@@ -1835,6 +1835,7 @@ public partial class AuditService : IAuditScanService
             }
             var liveWanGroups = await LiveWanGroupsAsync();
             var (modemAddresses, managementHosts) = await MonitoredEquipmentAsync();
+            modemAddresses = await WithFoundModemsAsync(modemAddresses, managementHosts, networkConfigs, trafficRoutes, deviceDataJson);
 
             // The gateway's own firewall, to check it enforces what UniFi Network says. Skipped without gateway SSH.
             Audit.Models.GatewayFirewallSnapshot? gatewayFirewall = null;
@@ -2029,6 +2030,41 @@ public partial class AuditService : IAuditScanService
         {
             _logger.LogWarning(ex, "Failed to read the site's modem monitoring; the modem management access check covers UniFi modems only");
             return (null, null);
+        }
+    }
+
+    /// <summary>
+    /// The monitored modems and those that answer at a common address (<see cref="ModemDiscovery"/>). Dials only from a
+    /// vantage on the site's own network, its On-Site Agent or this server on one of its LANs: from anywhere else an
+    /// answer describes another network.
+    /// </summary>
+    private async Task<List<Audit.Models.ModemManagementAddress>?> WithFoundModemsAsync(List<Audit.Models.ModemManagementAddress>? monitored,
+        List<Audit.Models.ManagementHost>? hosts, List<NetworkOptimizer.UniFi.Models.UniFiNetworkConfig>? networks,
+        List<NetworkOptimizer.UniFi.Models.UniFiTrafficRouteResponse>? trafficRoutes, string deviceDataJson)
+    {
+        if (monitored == null || networks == null || trafficRoutes == null || _tunnelRouting == null || _connectionService.Client is not { } client)
+            return monitored;
+        try
+        {
+            var slug = _siteContext.Slug;
+            if (!(await _tunnelRouting.IsViaAgentAsync(slug) ? _tunnelRouting.IsAgentOnline(slug)
+                    : _siteContext.IsDefault && ModemDiscovery.IsOnLan(networks, hosts?.Select(h => h.Ip) ?? [])))
+                return monitored;
+            // Without the routes an address over a VPN would read as a modem.
+            if (await client.GetStaticRoutesAsync() is not { } staticRoutes) return monitored;
+            using var devices = JsonDocument.Parse(deviceDataJson);
+            var known = monitored.Concat(Audit.Analyzers.ModemAccessAnalyzer.UniFiModemsOf(devices.RootElement)).Select(m => m.Address);
+            var candidates = ModemDiscovery.Candidates(new ModemDiscovery.SiteConfig(networks, staticRoutes, trafficRoutes, devices.RootElement), known);
+            var found = await ModemDiscovery.FindAsync(_tunnelRouting.DialerFor(slug), candidates);
+            if (found.Count > 0)
+                _logger.LogInformation("{Count} of {Candidates} common modem addresses answered: {Addresses}",
+                    found.Count, candidates.Count, string.Join(", ", found.Select(m => m.Address)));
+            return [.. monitored, .. found];
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to look for modems at common addresses; the modem management access check covers monitored modems only");
+            return monitored;
         }
     }
 

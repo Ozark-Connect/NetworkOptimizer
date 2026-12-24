@@ -55,21 +55,32 @@ public sealed partial class ChangeControlService
             throw new InvalidOperationException(unreadable);
         var devices = await Engine.Api.SendAsync(UniFiApiScope.SiteV1, HttpMethod.Get, "stat/device", null, cancellationToken);
         var groups = await Engine.Api.SendAsync(UniFiApiScope.SiteV1, HttpMethod.Get, "rest/firewallgroup", null, cancellationToken);
-        if (devices.Status != 200 || groups.Status != 200)
+        // The fix goes above a device's own Allow, which only the client lists can place on a network.
+        var clients = await Engine.Api.SendAsync(UniFiApiScope.SiteV1, HttpMethod.Get, "stat/sta", null, cancellationToken);
+        var history = await Engine.Api.SendAsync(UniFiApiScope.SiteV2, HttpMethod.Get, "clients/history?withinHours=720", null, cancellationToken);
+        if (devices.Status != 200 || groups.Status != 200 || clients.Status != 200 || history.Status != 200)
             throw new InvalidOperationException("The plan could not be built. Check the UniFi Console connection and try again.");
         ModemAccessFix.Equipment equipment;
         using (var doc = JsonDocument.Parse(devices.Body))
         using (var groupsDoc = JsonDocument.Parse(groups.Body))
+        using (var clientsDoc = JsonDocument.Parse(clients.Body))
+        using (var historyDoc = JsonDocument.Parse(history.Body))
         using (var scope = _scopes.CreateScope())
         {
             scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_site.Slug);
             var reader = scope.ServiceProvider.GetRequiredService<AuditEquipmentReader>();
             var overrides = await scope.ServiceProvider.GetRequiredService<ISystemSettingsService>()
                 .GetAsync(_site.Slug, AuditOptions.NetworkPurposeOverridesKey);
-            equipment = new ModemAccessFix.Equipment(await reader.GetModemAddressesAsync(), ModemAccessAnalyzer.UniFiModemsOf(doc.RootElement),
+            var modems = await reader.GetModemAddressesAsync();
+            // The audit found this one by its answer, not from monitoring.
+            if (address != null && modems.All(m => m.Address != address))
+                modems.Add(new Audit.Models.ModemManagementAddress(address, null, Found: true));
+            equipment = new ModemAccessFix.Equipment(modems, ModemAccessAnalyzer.UniFiModemsOf(doc.RootElement),
                 await reader.GetManagementHostsAsync(),
                 string.IsNullOrEmpty(overrides) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(overrides),
-                groupsDoc.RootElement.UnwrapDataArray().Select(g => g.Deserialize<UniFiFirewallGroup>()).OfType<UniFiFirewallGroup>().ToList());
+                groupsDoc.RootElement.UnwrapDataArray().Select(g => g.Deserialize<UniFiFirewallGroup>()).OfType<UniFiFirewallGroup>().ToList(),
+                Audit.Models.KnownClient.Index(clientsDoc.RootElement.UnwrapDataArray().Select(c => c.Deserialize<UniFiClientResponse>()).OfType<UniFiClientResponse>(),
+                    historyDoc.RootElement.UnwrapDataArray().Select(c => c.Deserialize<UniFiClientDetailResponse>()).OfType<UniFiClientDetailResponse>()));
         }
         var fix = ModemAccessFix.Build(live, address, equipment)
             ?? throw new InvalidOperationException("Nothing to fix: no untrusted network can reach this address now. Run the audit again.");

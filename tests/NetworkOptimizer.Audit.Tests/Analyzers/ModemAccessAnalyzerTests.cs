@@ -44,7 +44,7 @@ public class ModemAccessAnalyzerTests
         issue.Severity.Should().Be(AuditSeverity.Recommended);
         issue.ScoreImpact.Should().Be(3);
         issue.Message.Should().Contain("IoT").And.Contain("Guest").And.NotContain("Default")
-            .And.Contain("Dish and Cable Modem (192.168.100.1)").And.Contain("22, 80, 443, 9200");
+            .And.Contain("Dish and Cable Modem (192.168.100.1)").And.Contain("22, 23, 80, 443, 5510, 8080, 8443, 9200");
         issue.RecommendedAction.Should().Contain("Keep an Allow policy for Site Agent");
     }
 
@@ -54,9 +54,92 @@ public class ModemAccessAnalyzerTests
         Run([new(Modem, "Dish")], Out("Block Modem", "BLOCK", 100, Any, Ips(Modem))).Should().BeEmpty();
         Run([new(Modem, "Dish")], Out("Block Private", "BLOCK", 100, Nets("n-iot", "n-guest"), Ips("192.168.0.0/16"))).Should().BeEmpty();
         Run([new(Modem, "Dish")], Out("Block Web", "BLOCK", 100, Any, Ips(Modem).With(Ports("80,443")), """{"protocol":"tcp"}"""))
-            .Should().ContainSingle().Which.Message.Should().EndWith("on TCP 22.");
+            .Should().ContainSingle().Which.Message.Should().EndWith("on TCP 22, 23, 5510, 8080, 8443.");
         Run([new(Modem, "Dish")], Out("Device Allow", "ALLOW", 50, Ips("192.168.20.9"), Any), Out("Block Modem", "BLOCK", 100, Any, Ips(Modem)))
             .Should().BeEmpty("one device is not the network");
+    }
+
+    private static readonly KnownClient Recorder = new() { Mac = HardwareMac, Name = "NVR", NetworkId = "n-sec", Ip = "192.168.40.5" };
+
+    /// <summary>A Security network with Internet Access off, which one recorder leaves through its own policy.</summary>
+    private static ModemAccessAnalyzer.Inputs Security(params string[] policies)
+    {
+        NetworkInfo[] networks = [Lan, Network("n-sec", "Cameras", "192.168.40.0/24", NetworkPurpose.Security, internet: false)];
+        var rules = Parse([.. policies, Default]);
+        return new()
+        {
+            Rules = rules,
+            Networks = networks,
+            ExternalZoneId = External,
+            Modems = [new(Modem, "Dish")],
+            Clients = Clients(Recorder),
+            ZoneNames = ZoneNames,
+            IncompleteBlocks = IncompleteBlockAnalyzer.Analyze(new() { Rules = rules, Networks = networks, ExternalZoneId = External, Clients = Clients(Recorder) }),
+        };
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ADevicesOwnInternetAllow_IsAFinding_WithNoBlockAnywhere(bool byMac)
+    {
+        var issue = ModemAccessAnalyzer.Analyze(Security(Out("NVR Out", "ALLOW", 50, byMac ? Macs(HardwareMac) : Ips("192.168.40.5"), Any)))
+            .Should().ContainSingle().Subject;
+
+        issue.Message.Should().StartWith("Allow policy \"NVR Out\" lets NVR").And.Contain("on Cameras (Security) reach the management of Dish (192.168.100.1) on TCP 22,");
+        issue.RecommendedAction.Should().StartWith("Block all traffic to 192.168.100.1").And.Contain("from Cameras");
+    }
+
+    [Fact]
+    public void ADevicesAllow_IsFine_WhenItCannotReachTheModem()
+    {
+        var allow = Out("NVR Out", "ALLOW", 50, Macs(HardwareMac), Any);
+        ModemAccessAnalyzer.Analyze(Security()).Should().BeEmpty();
+        ModemAccessAnalyzer.Analyze(Security(Out("Block Modem", "BLOCK", 40, Any, Ips(Modem)), allow)).Should().BeEmpty("the block comes first");
+        ModemAccessAnalyzer.Analyze(Security(Out("NVR Block", "BLOCK", 40, Macs(HardwareMac), Ips(Modem)), allow)).Should().BeEmpty();
+        ModemAccessAnalyzer.Analyze(Security(Out("To Modem", "ALLOW", 50, Macs(HardwareMac), Ips(Modem)))).Should().BeEmpty("naming the modem is deliberate");
+        ModemAccessAnalyzer.Analyze(Security(Out("Unknown Out", "ALLOW", 50, Macs(PrivateMac), Any))).Should().BeEmpty("its network is not known");
+    }
+
+    [Fact]
+    public void ADevicesAllow_AboveABlockOnThePortsOnly_IsAFinding()
+    {
+        var ports = Out("Block Ports", "BLOCK", 100, Any, Ips(Modem).With(Ports("22,80,443")), """{"protocol":"tcp"}""");
+        ModemAccessAnalyzer.Analyze(Security(Out("NVR Out", "ALLOW", 50, Macs(HardwareMac), Any), ports)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ADevicesAllow_AnIncompleteBlockAlreadyNames_IsNotReportedTwice()
+    {
+        var site = Security(Out("NVR Out", "ALLOW", 50, Macs(HardwareMac), Any), Out("Block Modem", "BLOCK", 100, Any, Ips("192.168.100.0/24")));
+
+        site.IncompleteBlocks.Should().ContainSingle();
+        ModemAccessAnalyzer.Analyze(site).Should().BeEmpty();
+        ModemAccessAnalyzer.Exposures(site).Should().ContainSingle("the fix still has to go above that policy").Which.DeviceOpen.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ADeviceOnAnOpenNetwork_AddsNothingToTheMessage()
+    {
+        var iot = Recorder with { NetworkId = "n-iot", Ip = "192.168.20.5" };
+        var issue = ModemAccessAnalyzer.Analyze(new()
+        {
+            Rules = Parse(Out("TV Out", "ALLOW", 50, Macs(HardwareMac), Any), Default),
+            Networks = [Lan, Iot],
+            ExternalZoneId = External,
+            Modems = [new(Modem, "Dish")],
+            Clients = Clients(iot),
+        }).Should().ContainSingle().Subject;
+
+        issue.Message.Should().StartWith("The firewall lets IoT").And.NotContain("TV Out");
+    }
+
+    [Fact]
+    public void AFoundDevice_IsNotCalledAModem_UnlessMonitoringNamesIt()
+    {
+        Run([new("192.168.18.1", null, Found: true)]).Should().ContainSingle().Which.Message.Should().Contain("a device that answers at 192.168.18.1");
+        Run([new("192.168.18.1", null)]).Should().ContainSingle().Which.Message.Should().Contain("the modem or ONT at 192.168.18.1");
+        Run([new("192.168.1.1", null, Found: true)]).Should().BeEmpty("it is on the LAN");
     }
 
     [Fact]
