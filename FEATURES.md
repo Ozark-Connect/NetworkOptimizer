@@ -704,7 +704,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Gateway management open to the internet: Direct Remote Connection, or an allow from the External zone
   - WANs with Passthrough VLANs, which UniFi does not filter with the firewall
   - Policy-Based Routes to a VPN client with Kill Switch on and no Block policy keeping their devices off every WAN (zone-based firewall; paused VPN clients included; a WAN added later is flagged until the policy names it)
-  - Policies another policy already covers, by network, device, address, port, and protocol (zone-based firewall)
+  - Policies another policy already covers, one of UniFi's built-in policies included, by network, device, address, port, and protocol (zone-based firewall)
   - Remote subnets and modem networks you block for one network but an untrusted network, or a device with its own Allow policy, can still reach (zone-based firewall)
   - Untrusted networks, or a device with its own Allow policy, that can reach the SSH or web UI of a modem, ONT, or Starlink dish you monitor, or of a UniFi cellular modem (zone-based firewall)
     - Telnet, AT command, and alternate web UI ports too, on a monitored device that answers on them
