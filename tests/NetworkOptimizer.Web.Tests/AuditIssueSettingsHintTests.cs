@@ -8,7 +8,7 @@ namespace NetworkOptimizer.Web.Tests;
 public class AuditIssueSettingsHintTests
 {
     [Theory]
-    [InlineData("To leave a network out, tick Port 53 under DNS Exclusions.", true)]
+    [InlineData("To leave a network out, tick Port 53 under DNS Security Exclusions.", true)]
     [InlineData("Configure the grace period before flagging disconnected ports in Settings.", true)]
     [InlineData("smart-tvs", false)]
     [InlineData("printers", false)]

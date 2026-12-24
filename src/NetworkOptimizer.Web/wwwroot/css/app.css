@@ -6382,7 +6382,7 @@ input.form-control::-webkit-date-and-time-value {
     left: calc(140px + 0.5rem);
 }
 
-/* Security Audit - Network Reference: DNS Exclusions checkboxes, one row per network */
+/* Security Audit - Network Reference: DNS Security Exclusions checkboxes, one row per network */
 .dns-exclusions-cell {
     display: flex;
     align-items: center;
@@ -30436,6 +30436,10 @@ body:has(.top-bar-hidden) .btn-fit {
     flex-wrap: wrap;
     font-size: 0.875rem;
     color: var(--text-muted);
+}
+
+.change-control .cc-state-track + .warning-text {
+    margin-top: 0.75rem;
 }
 
 .change-control .cc-state-step {

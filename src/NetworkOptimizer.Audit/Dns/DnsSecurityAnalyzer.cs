@@ -1233,17 +1233,17 @@ public class DnsSecurityAnalyzer
     internal const string GuestSettingHint =
         "To leave guests out, turn on Allow Guest / Hotspot Public DNS.";
 
-    /// <summary>The guest hint for the public DNS finding, whose recommendation does not name DNS Exclusions.</summary>
+    /// <summary>The guest hint for the public DNS finding, whose recommendation does not name DNS Security Exclusions.</summary>
     internal const string GuestPublicDnsHint =
-        "To leave guests out, turn on Allow Guest / Hotspot Public DNS, or tick Port 53 under DNS Exclusions.";
+        "To leave guests out, turn on Allow Guest / Hotspot Public DNS, or tick Port 53 under DNS Security Exclusions.";
 
-    /// <summary>The Settings hint on a coverage finding, naming the check's box under DNS Exclusions.</summary>
-    internal const string ExcludePort53Hint = "To leave a network out, tick Port 53 under DNS Exclusions.";
-    internal const string ExcludeDohHint = "To leave a network out, tick DoH under DNS Exclusions.";
-    internal const string ExcludeDotDoqHint = "To leave a network out, tick DoT / DoQ under DNS Exclusions.";
+    /// <summary>The Settings hint on a coverage finding, naming the check's box under DNS Security Exclusions.</summary>
+    internal const string ExcludePort53Hint = "To leave a network out, tick Port 53 under DNS Security Exclusions.";
+    internal const string ExcludeDohHint = "To leave a network out, tick DoH under DNS Security Exclusions.";
+    internal const string ExcludeDotDoqHint = "To leave a network out, tick DoT / DoQ under DNS Security Exclusions.";
 
     /// <summary>The way out of a port 53 or DNAT coverage finding, for a network that is uncovered on purpose.</summary>
-    internal const string ExcludeNetworkStep = "To leave one out, tick Port 53 under DNS Exclusions in Network Reference.";
+    internal const string ExcludeNetworkStep = "To leave one out, tick Port 53 under DNS Security Exclusions in Network Reference.";
 
     /// <summary>
     /// Points a DNS coverage finding that names a guest network at the setting that leaves guests out (the Settings icon
@@ -1278,9 +1278,9 @@ public class DnsSecurityAnalyzer
     }
 
     /// <summary>
-    /// Points a port 53 coverage finding at the ways to leave a LAN DNS server's own lookups alone, when a network it
-    /// names holds that server: a source exclusion in the rule, or, for a network of only DNS servers, the
-    /// Port 53 box under DNS Exclusions. Never excluded on its own: other devices on that network could then bypass the server unseen.
+    /// Gives the network that holds a LAN DNS server its own step in a port 53 coverage finding: a block that leaves the
+    /// server out, never a DNAT rule, which can loop the server's own lookups and take DNS down. The Settings hint names the
+    /// Port 53 box for a network of only DNS servers. Never excluded on its own: other devices there could bypass the server unseen.
     /// </summary>
     private static void AddResolverNetworkHint(DnsSecurityResult result, List<NetworkInfo> networks)
     {
@@ -1293,17 +1293,35 @@ public class DnsSecurityAnalyzer
         {
             if (issue.Type is not (IssueTypes.DnsNo53Block or IssueTypes.Dns53PartialCoverage or IssueTypes.DnsDnatPartialCoverage))
                 continue;
-            var named = (IEnumerable<string>?)NamedNetworks(issue, result) ?? networks.Select(n => n.Name);
-            var hit = named.Where(holders.ContainsKey).Distinct(StringComparer.OrdinalIgnoreCase).Select(n => holders[n]).ToList();
+            var named = ((IEnumerable<string>?)NamedNetworks(issue, result) ?? networks.Select(n => n.Name)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var hit = named.Where(holders.ContainsKey).Select(n => holders[n]).ToList();
             if (hit.Count == 0) continue;
 
             var one = hit.Count == 1;
-            var where = string.Join(", ", hit.Select(h => $"{h.Network.Name} ({string.Join(", ", h.Ips)})"));
-            var hint = $"{where} {(one ? "holds your DNS server" : "hold your DNS servers")}. Exclude {(one ? "it" : "them")} from the source of your " +
-                       $"port 53 rules, or tick Port 53 under DNS Exclusions if the network holds only DNS servers.";
+            var names = string.Join(", ", hit.Select(h => h.Network.Name));
+            // A network the finding lists but does not call exposed is redirected already, so it needs no step.
+            var exposed = issue.Metadata?.GetValueOrDefault("exposed_networks") as IEnumerable<string>;
+            if (issue.Severity != AuditSeverity.Informational || exposed?.Any(holders.ContainsKey) == true)
+            {
+                var open = exposed?.Any() == true ? exposed.ToList() : named;
+                var openHolders = open.Where(holders.ContainsKey).Select(n => holders[n]).ToList();
+                if (openHolders.Count > 0)
+                {
+                    var single = openHolders.Count == 1;
+                    var step = $"{string.Join(", ", openHolders.Select(h => $"{h.Network.Name} ({string.Join(", ", h.Ips)})"))} " +
+                               $"{(single ? "holds your DNS server" : "hold your DNS servers")}: block port 53 there for every other device. " +
+                               "Do not add a DNAT rule there, it can loop the server's own lookups and take DNS down.";
+                    // The way to leave a network out stays last.
+                    var action = issue.RecommendedAction ?? "";
+                    var leaveOut = action.EndsWith(ExcludeNetworkStep, StringComparison.Ordinal);
+                    if (leaveOut) action = action[..^ExcludeNetworkStep.Length];
+                    issue.RecommendedAction = (open.All(holders.ContainsKey) ? step : $"{action.TrimEnd('.', ' ')}. {step}") + (leaveOut ? " " + ExcludeNetworkStep : "");
+                }
+            }
+
             // It names the Port 53 box itself, so it takes the place of the plain exclusion hint.
             if (issue.Metadata?.GetValueOrDefault("configurable_setting") is ExcludePort53Hint) issue.Metadata.Remove("configurable_setting");
-            AppendSettingHint(issue, hint);
+            AppendSettingHint(issue, $"If {names} {(one ? "holds" : "hold")} only DNS servers, tick Port 53 under DNS Security Exclusions.");
         }
     }
 
@@ -1793,10 +1811,17 @@ public class DnsSecurityAnalyzer
                 });
             }
 
+            var totalNetworks = result.DnatCoveredNetworks.Count + regularUncoveredNetworks.Count;
+
+            // The DNS server's own network is no DNAT gap once port 53 is blocked there: nothing can leak, and
+            // redirecting it can loop the server's lookups back to itself. Unblocked, it stays listed.
+            var resolverNetworks = ResolverNetworks(result, networks ?? []);
+            regularUncoveredNetworks = regularUncoveredNetworks
+                .Where(n => !resolverNetworks.ContainsKey(n) || !result.Dns53CoveredNetworks.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList();
+
             // Only create the regular partial coverage issue if there are non-DMZ uncovered networks
             if (regularUncoveredNetworks.Any())
             {
-                var totalNetworks = result.DnatCoveredNetworks.Count + regularUncoveredNetworks.Count;
                 var coverageRatio = totalNetworks > 0 ? (double)result.DnatCoveredNetworks.Count / totalNetworks : 0;
 
                 // Severity is shaped by absolute block coverage, evaluated PER NETWORK: a DNAT gap on a
@@ -1813,6 +1838,9 @@ public class DnsSecurityAnalyzer
                 string message;
                 string action;
                 string? settingHint = ExcludePort53Hint;
+                // AddResolverNetworkHint gives the DNS server's own network its step, which is never a DNAT rule.
+                var toRedirect = exposedNetworks.Where(n => !resolverNetworks.ContainsKey(n)).ToList();
+                var redirectNames = toRedirect.Count == exposedNetworks.Count ? null : string.Join(", ", toRedirect);
 
                 if (!exposedNetworks.Any())
                 {
@@ -1822,12 +1850,9 @@ public class DnsSecurityAnalyzer
                     scoreImpact = 0;
                     message = $"DNAT DNS rules don't cover all networks ({string.Join(", ", firewallBackstoppedNetworks)} not covered), but firewall port 53 blocking covers them.";
 
-                    // Never name the DNS server's own network here: redirecting it loops the server's lookups back to itself.
-                    var resolverNetworks = ResolverNetworks(result, networks ?? []);
-                    var toRedirect = firewallBackstoppedNetworks.Where(n => !resolverNetworks.ContainsKey(n)).ToList();
-                    if (toRedirect.Count > 0 && result.DnatCoveredNetworks.Count > toRedirect.Count)
+                    if (result.DnatCoveredNetworks.Count > firewallBackstoppedNetworks.Count)
                     {
-                        action = $"Add DNAT rules to match your other networks: {string.Join(", ", toRedirect)}. {ExcludeNetworkStep}";
+                        action = $"Add DNAT rules to match your other networks: {string.Join(", ", firewallBackstoppedNetworks)}. {ExcludeNetworkStep}";
                         settingHint = null;
                     }
                     else
@@ -1844,7 +1869,7 @@ public class DnsSecurityAnalyzer
                     severity = AuditSeverity.Informational;
                     scoreImpact = 0;
                     message = $"DNAT DNS rules don't cover {string.Join(", ", exposedNetworks)}. These networks are also flagged as exposed by your firewall DNS-53 coverage (scored there); this notes the DNAT gap.";
-                    action = "Add DNAT rules for these networks, or extend the firewall port 53 block to cover them.";
+                    action = $"Add DNAT rules for {redirectNames ?? "these networks"}, or extend the firewall port 53 block to cover them.";
                 }
                 else
                 {
@@ -1855,7 +1880,7 @@ public class DnsSecurityAnalyzer
                     message = $"DNAT DNS rules provide partial coverage. Networks without DNAT coverage: {string.Join(", ", exposedNetworks)}. Devices on these networks can bypass DNS settings.";
                     if (firewallBackstoppedNetworks.Any())
                         message += $" ({string.Join(", ", firewallBackstoppedNetworks)} are not redirected but are covered by firewall port 53 blocking.)";
-                    action = "Add DNAT rules for the remaining networks, create a firewall rule to block outbound UDP port 53, or exclude intentionally uncovered networks in Settings";
+                    action = $"Add DNAT rules for {redirectNames ?? "the remaining networks"}, create a firewall rule to block outbound UDP port 53, or exclude intentionally uncovered networks in Settings";
                 }
 
                 result.Issues.Add(new AuditIssue
