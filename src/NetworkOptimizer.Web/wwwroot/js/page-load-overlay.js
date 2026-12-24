@@ -8,7 +8,7 @@
     const GIVE_UP_MS = 30000;     // a page that never draws must not leave the content covered
 
     let path = location.pathname;
-    let pending = null;           // { from, showTimer, endTimer, observer }
+    let pending = null;           // { showTimer, endTimer, poll, observer }
     let overlay = null;
 
     const content = () => document.querySelector('.main-content .content[data-page]');
@@ -41,6 +41,7 @@
         if (pending) {
             clearTimeout(pending.showTimer);
             clearTimeout(pending.endTimer);
+            clearInterval(pending.poll);
             pending.observer.disconnect();
             pending = null;
         }
@@ -48,14 +49,20 @@
         overlay = null;
     }
 
-    // Drawn: the layout names another page than the one we left (or the one we are on, after going back to it),
-    // and the page has put something there. A page still being authorized leaves the content empty.
+    // The same page however it is spelled: the server and the address bar can escape a path differently.
+    function samePage(a, b) {
+        const plain = p => { try { p = decodeURI(p); } catch { } return p.replace(/\/+$/, '').toLowerCase(); };
+        return plain(a) === plain(b);
+    }
+
+    // Drawn: the layout names the page in the address bar (not one clicked away from while it loaded), and that
+    // page has put something there. A page still being authorized leaves the content empty.
     function drawn() {
         const el = content();
-        if (!el) return true;
-        const page = el.dataset.page;
-        if (page === pending.from && page !== location.pathname) return false;
-        return Array.from(el.children).some(c => c.id !== 'no-display-tz' && !c.classList.contains('page-back-float'));
+        if (!el) return true;   // a page with another layout, such as sign-in
+        if (document.querySelector('#components-reconnect-modal[class*="components-reconnect-"]:not(.components-reconnect-hide)')) return true;
+        return samePage(el.dataset.page, location.pathname)
+            && Array.from(el.children).some(c => c.id !== 'no-display-tz' && !c.classList.contains('page-back-float'));
     }
 
     function check() {
@@ -68,9 +75,10 @@
         if (!el) return;   // sign-in and other pages without the layout
         const observer = new MutationObserver(check);
         pending = {
-            from: el.dataset.page,
             showTimer: setTimeout(show, SHOW_AFTER_MS),
             endTimer: setTimeout(end, GIVE_UP_MS),
+            // The observer sees this layout only; leaving it, or losing the connection, is caught here.
+            poll: setInterval(check, 250),
             observer: observer
         };
         observer.observe(el, { attributes: true, attributeFilter: ['data-page'], childList: true });
