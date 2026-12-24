@@ -51,14 +51,14 @@ public class ModemDiscoveryTests
     }
 
     [Fact]
-    public void AWansPrivateNextHop_IsACandidate_AndAPublicOneIsNot()
+    public void AWansPrivateNextHop_IsACandidate_AndAPublicOrCarrierNatOneIsNot()
     {
         const string devices = """
-            [{"type":"udm","uplink":{"gateways":["192.168.77.1","203.0.113.1"]}},{"type":"usw","uplink":{"gateways":["192.168.66.1"]}},{"type":"uxg","uplink":"none"}]
+            [{"type":"udm","uplink":{"gateways":["192.168.77.1","203.0.113.1","100.64.0.1"]}},{"type":"usw","uplink":{"gateways":["192.168.66.1"]}},{"type":"uxg","uplink":"none"}]
             """;
         var staticWan = new UniFiNetworkConfig { Id = "wan2", Purpose = "wan", WanGateway = "10.0.0.1" };
 
-        Candidates([Wan, staticWan, Lan], devices: devices).Should().Contain(["192.168.77.1", "10.0.0.1"]).And.NotContain(["203.0.113.1", "192.168.66.1"]);
+        Candidates([Wan, staticWan, Lan], devices: devices).Should().Contain(["192.168.77.1", "10.0.0.1"]).And.NotContain(["203.0.113.1", "100.64.0.1", "192.168.66.1"]);
     }
 
     [Fact]

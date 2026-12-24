@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using NetworkOptimizer.Audit.Analyzers;
 using NetworkOptimizer.Audit.Models;
@@ -42,7 +43,8 @@ public static class ModemDiscovery
 
     /// <summary>
     /// The addresses worth a dial: the common ones and each WAN's private next hop, without those already known and those
-    /// that are on the site's own networks or lead over a VPN or to an internal router.
+    /// that are on the site's own networks or lead over a VPN or to an internal router. A carrier NAT next hop (100.64.0.0/10)
+    /// is the ISP's equipment, never one at the site.
     /// </summary>
     public static List<string> Candidates(SiteConfig site, IEnumerable<string> known)
     {
@@ -54,7 +56,7 @@ public static class ModemDiscovery
             .OfType<string>().Where(s => s.Length > 0).ToList();
         var skip = known.ToHashSet();
         return CommonAddresses.Concat(NextHops(site)).Distinct()
-            .Where(a => NetworkUtilities.IsPrivateIpAddress(a) && !skip.Contains(a) && !elsewhere.Any(entry => NetworkUtilities.IsIpInEntry(a, entry)))
+            .Where(a => IPAddress.TryParse(a, out var ip) && NetworkUtilities.IsRfc1918(ip) && !skip.Contains(a) && !elsewhere.Any(entry => NetworkUtilities.IsIpInEntry(a, entry)))
             .ToList();
     }
 
