@@ -43,11 +43,11 @@ public class PerfTweaksDeploymentServiceTests
     [InlineData("ucgfiber", "6.1.12")]
     [InlineData("ucg-max", "6.1.12")]
     [InlineData("ucgmax", "6.1.12")]
-    [InlineData("uxg-fiber", "6.1.11")]
-    [InlineData("uxgfiber", "6.1.11")]
-    [InlineData("uxg-max", "6.1.11")]
-    [InlineData("uxgmax", "6.1.11")]
-    [InlineData("uxgb", "6.1.11")]
+    [InlineData("uxg-fiber", "6.1.13")]
+    [InlineData("uxgfiber", "6.1.13")]
+    [InlineData("uxg-max", "6.1.13")]
+    [InlineData("uxgmax", "6.1.13")]
+    [InlineData("uxgb", "6.1.13")]
     public void MaxSupportedFirmwareFor_ReturnsTheModelsVerifiedCeiling(string modelLower, string expected)
     {
         PerfTweaksDeploymentService.MaxSupportedFirmwareFor(modelLower).Should().Be(Version.Parse(expected));
