@@ -313,7 +313,7 @@ public class PdfReportGenerator
                     .Text(dns.GetDohStatusDisplay()).FontSize(9);
 
                 // DNS Leak Prevention row
-                var leakStatus = dns.DnsLeakProtection ? "Protected" : (dns.HasDns53BlockRule ? "Partial" : "Unprotected");
+                var leakStatus = dns.DnsLeakProtection ? "Protected" : (dns.HasDns53BlockRule || dns.DnsLeakPartial ? "Partial" : "Unprotected");
                 var leakStatusColor = dns.DnsLeakProtection ? successColor : warningColor;
 
                 table.Cell().Border(0.5f).BorderColor(Colors.Grey.Lighten2).Padding(6)
@@ -354,7 +354,7 @@ public class PdfReportGenerator
                 table.Cell().Border(0.5f).BorderColor(Colors.Grey.Lighten2).Padding(6)
                     .Text(bypassStatus).FontSize(9).FontColor(bypassStatusColor);
                 table.Cell().Border(0.5f).BorderColor(Colors.Grey.Lighten2).Padding(6)
-                    .Text(dns.DohBypassBlocked ? (dns.DohProvidesFullCoverage ? "Public DoH providers blocked" : "Public DoH providers partially blocked") : "Devices can use external DoH").FontSize(9);
+                    .Text(DisplayFormatters.GetDohBypassDisplay(dns.DohBypassBlocked, dns.DohProvidesFullCoverage, doh3Blocked: false, dns.DohGap)).FontSize(9);
 
                 // WAN DNS Configuration row
                 var neutralColor = "#666666";

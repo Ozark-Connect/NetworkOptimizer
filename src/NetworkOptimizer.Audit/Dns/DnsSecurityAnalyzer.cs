@@ -31,6 +31,9 @@ public class DnsSecurityAnalyzer
     // from rules that incidentally block one or two DoH IPs for unrelated reasons.
     private const int MinDohIpMatches = 3;
 
+    // A block of fewer required providers than this is likely aimed at one service, not at DoH.
+    private const int MinPartialDohProviders = 2;
+
     // Null only on the coverage-only analyzer (AnalyzeCoverage), which never probes.
     private readonly ThirdPartyDnsDetector? _thirdPartyDetector;
 
@@ -122,6 +125,7 @@ public class DnsSecurityAnalyzer
         result.DohExcludedEverywhere = Exclude(dohExcludedVlanIds, result.DohUncoveredNetworks, result.DohExcludedNetworks);
         result.DotExcludedEverywhere = Exclude(dotDoqExcludedVlanIds, result.DotUncoveredNetworks, result.DotExcludedNetworks);
         result.DoqExcludedEverywhere = Exclude(dotDoqExcludedVlanIds, result.DoqUncoveredNetworks, result.DoqExcludedNetworks);
+        foreach (var name in result.DohExcludedNetworks) result.DohMissingProviders.Remove(name);
         if (result.HasDohBlockRule) result.DohProvidesFullCoverage = result.DohUncoveredNetworks.Count == 0;
         if (result.HasDotBlockRule) result.DotProvidesFullCoverage = result.DotUncoveredNetworks.Count == 0;
         if (result.HasDoqBlockRule) result.DoqProvidesFullCoverage = result.DoqUncoveredNetworks.Count == 0;
@@ -620,6 +624,9 @@ public class DnsSecurityAnalyzer
 
     private void AnalyzeFirewallRules(List<FirewallRule> firewallRules, List<NetworkInfo>? networks, DnsSecurityResult result, string? externalZoneId, IpFamily family = IpFamily.IPv4)
     {
+        // The required DoH providers blocked for each network across every rule: several rules can cover them together.
+        var dohProviders = new Dictionary<string, (HashSet<string> Doh, HashSet<string> Doh3, List<string> Rules)>(StringComparer.OrdinalIgnoreCase);
+
         // Analyze parsed firewall rules to find DNS-related rules. Only rules that match the
         // family count: an IPv6-only block leaves IPv4 DNS open, and the reverse.
         foreach (var rule in firewallRules)
@@ -675,6 +682,18 @@ public class DnsSecurityAnalyzer
 
             // Which DNS controls this rule provides; the sections below record them.
             var blocks = BlocksOf(rule, externalZoneId, family);
+
+            if (networks != null && (blocks.DohProviders.Count > 0 || blocks.Doh3Providers.Count > 0))
+            {
+                foreach (var network in networks.Where(n => rule.AppliesToSourceNetwork(n, family)))
+                {
+                    if (!dohProviders.TryGetValue(network.Id, out var blocked))
+                        dohProviders[network.Id] = blocked = (new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), []);
+                    blocked.Doh.UnionWith(blocks.DohProviders);
+                    blocked.Doh3.UnionWith(blocks.Doh3Providers);
+                    if (blocks.DohProviders.Count > 0) blocked.Rules.Add(name);
+                }
+            }
 
             // Port-based detection: rule must target ALL destinations in the zone.
             // Rules with specific destination IPs/networks/domains/apps don't block all DNS.
@@ -879,13 +898,30 @@ public class DnsSecurityAnalyzer
         if (networks != null)
         {
             AddInternetBlockedCoverage(networks, firewallRules, externalZoneId, family, result);
+            foreach (var network in networks)
+            {
+                if (!dohProviders.TryGetValue(network.Id, out var blocked)) continue;
+                if (RequiredDohProviders.IsSubsetOf(blocked.Doh3)) result.HasDoh3BlockRule = true;
+                if (result.DohCoveredNetworkIds.Contains(network.Id)) continue;
+                if (RequiredDohProviders.IsSubsetOf(blocked.Doh))
+                {
+                    foreach (var rule in blocked.Rules)
+                        AddCoverage(result.DohCoveredNetworkIds, result.DohRuleCoverage, network, string.IsNullOrWhiteSpace(rule) ? "(unnamed rule)" : rule);
+                    result.HasDohBlockRule = true;
+                    result.DohRuleName ??= blocked.Rules[0];
+                }
+                else if (blocked.Doh.Count >= MinPartialDohProviders && !string.IsNullOrEmpty(network.Name))
+                {
+                    result.DohMissingProviders[network.Name] = RequiredDohProviders.Where(p => !blocked.Doh.Contains(p)).ToList();
+                }
+            }
             if (result.HasDns53BlockRule)
                 result.Dns53ProvidesFullCoverage = CalculateCoverage(networks, result.Dns53CoveredNetworkIds, result.Dns53CoveredNetworks, result.Dns53UncoveredNetworks, "DNS53");
             if (result.HasDotBlockRule)
                 result.DotProvidesFullCoverage = CalculateCoverage(networks, result.DotCoveredNetworkIds, result.DotCoveredNetworks, result.DotUncoveredNetworks, "DoT");
             if (result.HasDoqBlockRule)
                 result.DoqProvidesFullCoverage = CalculateCoverage(networks, result.DoqCoveredNetworkIds, result.DoqCoveredNetworks, result.DoqUncoveredNetworks, "DoQ");
-            if (result.HasDohBlockRule)
+            if (result.HasDohBlockRule || result.DohMissingProviders.Count > 0)
                 result.DohProvidesFullCoverage = CalculateCoverage(networks, result.DohCoveredNetworkIds, result.DohCoveredNetworks, result.DohUncoveredNetworks, "DoH");
         }
     }
@@ -1004,6 +1040,11 @@ public class DnsSecurityAnalyzer
         public bool Doq => DoqPort || DoqApp;
         public bool Doh => DohWeb || DohIp || DohApp;
         public bool Doh3 => Doh3Web || Doh3Ip || Doh3App;
+
+        /// <summary>The required DoH providers the rule blocks on TCP 443, by domain or address, complete or not.</summary>
+        public IReadOnlySet<string> DohProviders { get; init; } = new HashSet<string>();
+        /// <summary>The same for DoH3 (UDP 443).</summary>
+        public IReadOnlySet<string> Doh3Providers { get; init; } = new HashSet<string>();
     }
 
     /// <summary>
@@ -1036,13 +1077,24 @@ public class DnsSecurityAnalyzer
         var dotPort = any && outward && Blocks("853", "tcp");
         var doqPort = any && outward && Blocks("853", "udp");
 
+        // The credit takes every required provider; the providers a partial rule blocks are kept for the combined check.
+        HashSet<string> dohProviders = [], doh3Providers = [];
+        void Record(HashSet<string> matched, bool tcp, bool udp)
+        {
+            var required = RequiredDohProviders.Where(matched.Contains).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (tcp) dohProviders = required;
+            if (udp) doh3Providers = required;
+        }
+
         // Web domains: every required provider, so a partial block gets no credit.
         bool dohWeb = false, doh3Web = false;
-        if (outward && target == "WEB" && rule.WebDomains?.Count > 0
-            && RequiredDohProviders.IsSubsetOf(DohProviderRegistry.MatchKnownDohDomains(rule.WebDomains).MatchedProviders))
+        if (outward && target == "WEB" && rule.WebDomains?.Count > 0)
         {
-            dohWeb = Blocks("443", "tcp");
-            doh3Web = Blocks("443", "udp");
+            var (tcp, udp) = (Blocks("443", "tcp"), Blocks("443", "udp"));
+            var providers = DohProviderRegistry.MatchKnownDohDomains(rule.WebDomains).MatchedProviders;
+            Record(providers, tcp, udp);
+            if (RequiredDohProviders.IsSubsetOf(providers))
+                (dohWeb, doh3Web) = (tcp, udp);
         }
 
         // Provider addresses: enough of them, across every required provider, in the family checked.
@@ -1053,6 +1105,7 @@ public class DnsSecurityAnalyzer
             if (tcp || udp)
             {
                 var (count, providers) = DohProviderRegistry.MatchKnownDohIps(rule.DestinationIps.Where(ip => IsAddressOfFamily(ip, family)));
+                Record(providers, tcp, udp);
                 if (count >= MinDohIpMatches && RequiredDohProviders.IsSubsetOf(providers))
                     (dohIp, doh3Ip) = (tcp, udp);
             }
@@ -1072,7 +1125,48 @@ public class DnsSecurityAnalyzer
             doh3App = apps.Any(DnsAppIds.IsPort443App) && udp;
         }
 
-        return new DnsRuleBlocks(dns53Port, dotPort, doqPort, dohWeb, doh3Web, dohIp, doh3Ip, dns53App, dotApp, doqApp, dohApp, doh3App);
+        return new DnsRuleBlocks(dns53Port, dotPort, doqPort, dohWeb, doh3Web, dohIp, doh3Ip, dns53App, dotApp, doqApp, dohApp, doh3App)
+        {
+            DohProviders = dohProviders,
+            Doh3Providers = doh3Providers,
+        };
+    }
+
+    /// <summary>
+    /// What a partial DoH block leaves open: the providers it misses when that is the whole gap, else each uncovered
+    /// network, with the providers it misses when it has some of them blocked.
+    /// </summary>
+    private static string DohGapMessage(bool someCovered, List<string> uncovered, Dictionary<string, List<string>> missing, string overIpv6)
+    {
+        var gaps = uncovered.Select(n => missing.TryGetValue(n, out var m) ? string.Join(", ", m) : "").ToList();
+        if (!someCovered && gaps[0].Length > 0 && gaps.Distinct().Count() == 1)
+            return $"The DoH block{overIpv6} is missing: {gaps[0]}.";
+        var names = uncovered.Zip(gaps, (n, gap) => gap.Length > 0 ? $"{n} (missing {gap})" : n);
+        return $"Public DoH provider blocking has partial coverage{overIpv6}. Uncovered networks: {string.Join(", ", names)}";
+    }
+
+    /// <summary>
+    /// The step for a partial DoH block: the missing providers with their domain and addresses, and
+    /// <paramref name="extend"/> when a network has no DoH block at all.
+    /// </summary>
+    private static string DohGapStep(List<string> uncovered, Dictionary<string, List<string>> missing, IpFamily family, string extend)
+    {
+        var providers = AllMissing(uncovered.Where(missing.ContainsKey).Select(n => missing[n]));
+        if (providers.Count == 0) return extend;
+        var step = "Add to your DoH block: " + string.Join("; ", providers.Select(name =>
+        {
+            var info = DohProviderRegistry.Providers.Values.First(p => p.Name == name);
+            var ips = (family == IpFamily.IPv6 ? info.Ipv6Addresses ?? [] : info.DnsIps).Take(2);
+            return $"{name} ({string.Join(", ", ips.Prepend(info.Hostnames[0]))})";
+        })) + ".";
+        return uncovered.All(missing.ContainsKey) ? step : $"{step} {extend}";
+    }
+
+    /// <summary>Every provider missing on some network, in the order the check lists them.</summary>
+    internal static List<string> AllMissing(IEnumerable<List<string>> missing)
+    {
+        var all = missing.SelectMany(m => m).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return RequiredDohProviders.Where(all.Contains).ToList();
     }
 
     private static bool IsAddressOfFamily(string ipOrCidr, IpFamily family)
@@ -1137,7 +1231,16 @@ public class DnsSecurityAnalyzer
             : rules.Where(r => !(r.Predefined && r.ActionType.IsBlockAction() && zoneLookup.IsHotspotZone(r.SourceZoneId))).ToList();
 
     internal const string GuestSettingHint =
-        "To leave Guest and Hotspot networks out, turn on Allow Guest / Hotspot Public DNS in Settings → Audit Settings, or tick DNS Exclusions for one network in Network Reference.";
+        "To leave guests out, turn on Allow Guest / Hotspot Public DNS.";
+
+    /// <summary>The guest hint for the public DNS finding, whose recommendation does not name DNS Exclusions.</summary>
+    internal const string GuestPublicDnsHint =
+        "To leave guests out, turn on Allow Guest / Hotspot Public DNS, or tick Port 53 under DNS Exclusions.";
+
+    /// <summary>The Settings hint on a coverage finding, naming the check's box under DNS Exclusions.</summary>
+    internal const string ExcludePort53Hint = "To leave a network out, tick Port 53 under DNS Exclusions.";
+    internal const string ExcludeDohHint = "To leave a network out, tick DoH under DNS Exclusions.";
+    internal const string ExcludeDotDoqHint = "To leave a network out, tick DoT / DoQ under DNS Exclusions.";
 
     /// <summary>The way out of a port 53 or DNAT coverage finding, for a network that is uncovered on purpose.</summary>
     internal const string ExcludeNetworkStep = "To leave one out, tick Port 53 under DNS Exclusions in Network Reference.";
@@ -1161,7 +1264,7 @@ public class DnsSecurityAnalyzer
                 _ => [],
             };
             if (!named.Any(guests.Contains)) continue;
-            AppendSettingHint(issue, GuestSettingHint);
+            AppendSettingHint(issue, issue.Type == IssueTypes.DnsExternalBypass ? GuestPublicDnsHint : GuestSettingHint);
         }
     }
 
@@ -1176,8 +1279,8 @@ public class DnsSecurityAnalyzer
 
     /// <summary>
     /// Points a port 53 coverage finding at the ways to leave a LAN DNS server's own lookups alone, when a network it
-    /// names holds that server: a source exclusion in the rule, or, for a network of only DNS servers, its VLAN in
-    /// Excluded VLANs. Never excluded on its own: other devices on that network could then bypass the server unseen.
+    /// names holds that server: a source exclusion in the rule, or, for a network of only DNS servers, the
+    /// Port 53 box under DNS Exclusions. Never excluded on its own: other devices on that network could then bypass the server unseen.
     /// </summary>
     private static void AddResolverNetworkHint(DnsSecurityResult result, List<NetworkInfo> networks)
     {
@@ -1196,11 +1299,10 @@ public class DnsSecurityAnalyzer
 
             var one = hit.Count == 1;
             var where = string.Join(", ", hit.Select(h => $"{h.Network.Name} ({string.Join(", ", h.Ips)})"));
-            var vlans = string.Join(", ", hit.Select(h => h.Network.VlanId));
-            var hint = $"{where} {(one ? "holds your DNS server" : "hold your DNS servers")}. To leave a server's own lookups alone, " +
-                       "exclude it from the source of your port 53 DNAT or block rule. " +
-                       $"If {(one ? "that network holds" : "those networks hold")} only DNS servers, you can instead add {(one ? "VLAN" : "VLANs")} {vlans} " +
-                       "to Port 53 Blocking / DNAT: Excluded VLANs in Settings → Audit Settings.";
+            var hint = $"{where} {(one ? "holds your DNS server" : "hold your DNS servers")}. Exclude {(one ? "it" : "them")} from the source of your " +
+                       $"port 53 rules, or tick Port 53 under DNS Exclusions if the network holds only DNS servers.";
+            // It names the Port 53 box itself, so it takes the place of the plain exclusion hint.
+            if (issue.Metadata?.GetValueOrDefault("configurable_setting") is ExcludePort53Hint) issue.Metadata.Remove("configurable_setting");
             AppendSettingHint(issue, hint);
         }
     }
@@ -1232,7 +1334,7 @@ public class DnsSecurityAnalyzer
         {
             IssueTypes.DnsNoDotBlock when result.HasDotBlockRule => result.DotUncoveredNetworks,
             IssueTypes.DnsNoDoqBlock when result.HasDoqBlockRule => result.DoqUncoveredNetworks,
-            IssueTypes.DnsNoDohBlock when result.HasDohBlockRule => result.DohUncoveredNetworks,
+            IssueTypes.DnsNoDohBlock when result.HasDohBlockRule || result.DohMissingProviders.Count > 0 => result.DohUncoveredNetworks,
             _ => null,
         };
         return partial is { Count: > 0 } ? partial : null;
@@ -1710,7 +1812,7 @@ public class DnsSecurityAnalyzer
                 int scoreImpact;
                 string message;
                 string action;
-                string? settingHint = "Exclude VLANs from coverage checks in Settings → Audit Settings → Port 53 Blocking / DNAT: Excluded VLANs";
+                string? settingHint = ExcludePort53Hint;
 
                 if (!exposedNetworks.Any())
                 {
@@ -1874,13 +1976,14 @@ public class DnsSecurityAnalyzer
                 Metadata = new Dictionary<string, object>
                 {
                     { "uncovered_networks", result.DotUncoveredNetworks.ToList() },
-                    { "configurable_setting", "Exclude VLANs from coverage checks in Settings → Audit Settings → DoT / DoQ Blocking: Excluded VLANs" }
+                    { "configurable_setting", ExcludeDotDoqHint }
                 }
             });
         }
 
         // Issue: No DoH bypass blocking
-        if (!result.HasDohBlockRule && result.DohConfigured && !result.DohExcludedEverywhere)
+        var someDohBlocked = result.HasDohBlockRule || result.DohMissingProviders.Count > 0;
+        if (!someDohBlocked && result.DohConfigured && !result.DohExcludedEverywhere)
         {
             result.Issues.Add(new AuditIssue
             {
@@ -1897,22 +2000,23 @@ public class DnsSecurityAnalyzer
                 }
             });
         }
-        else if (result.HasDohBlockRule && !result.DohProvidesFullCoverage && result.DohUncoveredNetworks.Count > 0 && result.DohConfigured)
+        else if (someDohBlocked && !result.DohProvidesFullCoverage && result.DohUncoveredNetworks.Count > 0 && result.DohConfigured)
         {
             result.Issues.Add(new AuditIssue
             {
                 Type = IssueTypes.DnsNoDohBlock,
                 Severity = AuditSeverity.Recommended,
                 DeviceName = result.GatewayName,
-                Message = $"Public DoH provider blocking has partial coverage. Uncovered networks: {string.Join(", ", result.DohUncoveredNetworks)}",
-                RecommendedAction = "Extend the DoH blocking rule to cover all networks, or create additional rules for uncovered networks.",
+                Message = DohGapMessage(result.HasDohBlockRule, result.DohUncoveredNetworks, result.DohMissingProviders, ""),
+                RecommendedAction = DohGapStep(result.DohUncoveredNetworks, result.DohMissingProviders, IpFamily.IPv4,
+                    "Extend the DoH blocking rule to cover all networks, or create additional rules for uncovered networks."),
                 RuleId = "DNS-LEAK-003",
                 ScoreImpact = 3,
                 CoveringRules = BuildCoveringRules(result.DohRuleCoverage),
                 Metadata = new Dictionary<string, object>
                 {
                     { "uncovered_networks", result.DohUncoveredNetworks.ToList() },
-                    { "configurable_setting", "Exclude VLANs from coverage checks in Settings → Audit Settings → DoH Blocking: Excluded VLANs" }
+                    { "configurable_setting", ExcludeDohHint }
                 }
             });
         }
@@ -1946,7 +2050,7 @@ public class DnsSecurityAnalyzer
                 Metadata = new Dictionary<string, object>
                 {
                     { "uncovered_networks", result.DoqUncoveredNetworks.ToList() },
-                    { "configurable_setting", "Exclude VLANs from coverage checks in Settings → Audit Settings → DoT / DoQ Blocking: Excluded VLANs" }
+                    { "configurable_setting", ExcludeDotDoqHint }
                 }
             });
         }
@@ -2049,25 +2153,26 @@ public class DnsSecurityAnalyzer
             }
         }
 
-        var expectedProvider = await IdentifyExpectedDnsProviderAsync(result);
-        if (expectedProvider == null)
+        var expected = await IdentifyExpectedDnsAsync(result);
+        if (expected == null)
         {
             _logger.LogDebug("Could not identify DoH provider for WAN DNS validation");
             return;
         }
 
-        result.ExpectedDnsProvider = expectedProvider.Name;
+        result.ExpectedDnsProvider = expected.Names;
 
-        var validationResults = await ValidateAllWanInterfacesAsync(result, expectedProvider);
+        var validationResults = await ValidateAllWanInterfacesAsync(result, expected);
 
         result.WanDnsMatchesDoH = validationResults.CorrectInterfaces.Any() &&
                                   !validationResults.MismatchedInterfaces.Any() &&
                                   !validationResults.NoStaticDnsInterfaces.Any();
 
-        if (result.WanDnsMatchesDoH)
-            result.HardeningNotes.Add($"WAN DNS correctly configured for {expectedProvider.Name}");
+        var matchedProviders = result.WanInterfaces.SelectMany(w => w.MatchedProviders).Distinct().ToList();
+        if (result.WanDnsMatchesDoH && matchedProviders.Count > 0)
+            result.HardeningNotes.Add($"WAN DNS correctly configured for {string.Join(", ", matchedProviders)}");
 
-        AddDnsMismatchIssues(result, expectedProvider, validationResults.MismatchedInterfaces);
+        AddDnsMismatchIssues(result, expected, validationResults.MismatchedInterfaces);
         AddDnsOrderIssues(result);
         AddNoStaticDnsIssues(result, validationResults.NoStaticDnsInterfaces);
     }
@@ -2084,8 +2189,8 @@ public class DnsSecurityAnalyzer
             return;
 
         var thirdPartyIpv6 = result.Ipv6ThirdPartyDnsServers.Select(t => t.DnsServerIp).ToList();
-        var expectedProvider = result.DohConfigured ? await IdentifyExpectedDnsProviderAsync(result) : null;
-        result.Ipv6ExpectedDnsProvider = expectedProvider?.Name;
+        var expected = result.DohConfigured ? await IdentifyExpectedDnsAsync(result) : null;
+        result.Ipv6ExpectedDnsProvider = expected?.Names;
 
         foreach (var wan in ipv6Wans)
         {
@@ -2100,24 +2205,26 @@ public class DnsSecurityAnalyzer
                 wan.Ipv6DnsServers.All(s => thirdPartyIpv6.Any(t => NetworkUtilities.IpAddressesAreEqual(t, s))))
                 continue;
 
-            if (expectedProvider == null)
+            if (expected == null)
                 continue;
 
             var mismatched = new List<string>();
             var ptrResults = new List<string?>();
+            var serverProviders = new List<string?>();
             foreach (var server in wan.Ipv6DnsServers)
             {
                 var (provider, reverseDns) = await DohProviderRegistry.IdentifyProviderFromIpWithPtrAsync(server);
                 ptrResults.Add(reverseDns);
-                if (provider?.Name != expectedProvider.Name)
+                serverProviders.Add(provider?.Name);
+                if (!expected.Accepts(provider))
                     mismatched.Add($"{server} ({provider?.Name ?? (string.IsNullOrEmpty(reverseDns) ? "Unknown" : reverseDns)})");
             }
 
             if (mismatched.Count > 0)
             {
-                result.Ipv6WanDnsMismatches.Add(new Ipv6WanDnsMismatch(wan.InterfaceName, wan.PortName, mismatched, expectedProvider));
+                result.Ipv6WanDnsMismatches.Add(new Ipv6WanDnsMismatch(wan.InterfaceName, wan.PortName, mismatched, expected));
             }
-            else if (expectedProvider.Name == "NextDNS" && ptrResults.Count >= 2)
+            else if (StartsWithTwoNextDnsServers(serverProviders))
             {
                 var roles = wan.Ipv6DnsServers.Select((s, i) => NextDnsIpv6Role(s, ptrResults[i])).ToList();
                 if (roles[0]?.StartsWith("dns2") == true && roles[1]?.StartsWith("dns1") == true)
@@ -2140,22 +2247,25 @@ public class DnsSecurityAnalyzer
         return null;
     }
 
-    private async Task<DohProviderInfo?> IdentifyExpectedDnsProviderAsync(DnsSecurityResult result)
+    /// <summary>NextDNS wants dns1 before dns2; the order means nothing between two providers.</summary>
+    private static bool StartsWithTwoNextDnsServers(List<string?> serverProviders) =>
+        serverProviders.Count >= 2 && serverProviders[0] == "NextDNS" && serverProviders[1] == "NextDNS";
+
+    private static DohProviderInfo? ProviderOf(DnsServerConfig server) =>
+        server.StampInfo?.ProviderInfo ?? server.Provider ?? DohProviderRegistry.IdentifyProviderFromName(server.ServerName)
+        ?? (server.StampInfo?.Hostname != null ? DohProviderRegistry.IdentifyProvider(server.StampInfo.Hostname) : null);
+
+    /// <summary>
+    /// The providers WAN DNS may use: every enabled DoH server's. With a DoH server that cannot be identified, the first
+    /// provider found on the WANs counts too, since it may be that one. Null when no provider can be identified.
+    /// </summary>
+    private async Task<ExpectedWanDns?> IdentifyExpectedDnsAsync(DnsSecurityResult result)
     {
-        var primaryServer = result.ConfiguredServers.FirstOrDefault(s => s.Enabled);
-        if (primaryServer == null)
-            return null;
+        var configured = result.ConfiguredServers.Where(s => s.Enabled).Select(ProviderOf).ToList();
+        var providers = configured.OfType<DohProviderInfo>().DistinctBy(p => p.Name).ToList();
+        var hasUnidentified = configured.Contains(null);
 
-        // Try multiple sources to identify the provider
-        var provider = primaryServer.StampInfo?.ProviderInfo ?? primaryServer.Provider;
-
-        if (provider == null)
-            provider = DohProviderRegistry.IdentifyProviderFromName(primaryServer.ServerName);
-
-        if (provider == null && primaryServer.StampInfo?.Hostname != null)
-            provider = DohProviderRegistry.IdentifyProvider(primaryServer.StampInfo.Hostname);
-
-        if (provider == null && result.WanDnsServers.Any())
+        if (hasUnidentified)
         {
             // Last resort: identify from WAN DNS IPs
             foreach (var wanDns in result.WanDnsServers)
@@ -2164,12 +2274,13 @@ public class DnsSecurityAnalyzer
                 if (wanProvider != null)
                 {
                     _logger.LogInformation("Identified DoH provider from WAN DNS IP {Ip}: {Provider}", wanDns, wanProvider.Name);
-                    return wanProvider;
+                    if (providers.All(p => p.Name != wanProvider.Name)) providers.Add(wanProvider);
+                    break;
                 }
             }
         }
 
-        return provider;
+        return providers.Count > 0 ? new ExpectedWanDns(providers, hasUnidentified) : null;
     }
 
     private record WanValidationResults(
@@ -2177,7 +2288,7 @@ public class DnsSecurityAnalyzer
         List<(string Interface, string? PortName, List<string> Servers)> MismatchedInterfaces,
         List<string> NoStaticDnsInterfaces);
 
-    private async Task<WanValidationResults> ValidateAllWanInterfacesAsync(DnsSecurityResult result, DohProviderInfo expectedProvider)
+    private async Task<WanValidationResults> ValidateAllWanInterfacesAsync(DnsSecurityResult result, ExpectedWanDns expected)
     {
         var correctInterfaces = new List<string>();
         var mismatchedInterfaces = new List<(string Interface, string? PortName, List<string> Servers)>();
@@ -2191,7 +2302,7 @@ public class DnsSecurityAnalyzer
                 continue;
             }
 
-            var mismatchedServers = await ValidateSingleWanInterfaceAsync(result, wanInterface, expectedProvider);
+            var mismatchedServers = await ValidateSingleWanInterfaceAsync(result, wanInterface, expected);
 
             if (wanInterface.MatchesDoH)
                 correctInterfaces.Add(wanInterface.InterfaceName);
@@ -2205,8 +2316,9 @@ public class DnsSecurityAnalyzer
     private async Task<List<string>> ValidateSingleWanInterfaceAsync(
         DnsSecurityResult result,
         WanInterfaceDns wanDns,
-        DohProviderInfo expectedProvider)
+        ExpectedWanDns expected)
     {
+        var serverProviders = new List<string?>();
         var matchingServers = new List<string>();
         var mismatchedServers = new List<string>();
         var ptrResults = new List<string?>();
@@ -2215,14 +2327,18 @@ public class DnsSecurityAnalyzer
         {
             var (wanProvider, reverseDns) = await DohProviderRegistry.IdentifyProviderFromIpWithPtrAsync(dnsServer);
             ptrResults.Add(reverseDns);
+            serverProviders.Add(wanProvider?.Name);
             wanDns.DetectedProvider = wanProvider?.Name;
+            if (!expected.Accepts(wanProvider))
+                wanDns.MismatchedServers.Add(dnsServer);
 
             if (wanProvider != null)
             {
                 result.WanDnsProvider = wanProvider.Name;
-                if (wanProvider.Name == expectedProvider.Name)
+                if (expected.Accepts(wanProvider))
                 {
                     matchingServers.Add(dnsServer);
+                    if (!wanDns.MatchedProviders.Contains(wanProvider.Name)) wanDns.MatchedProviders.Add(wanProvider.Name);
                     if (!string.IsNullOrEmpty(reverseDns))
                         _logger.LogDebug("WAN DNS {Ip} verified as {Provider} via PTR: {ReverseDns}", dnsServer, wanProvider.Name, reverseDns);
                 }
@@ -2230,6 +2346,10 @@ public class DnsSecurityAnalyzer
                 {
                     mismatchedServers.Add($"{dnsServer} ({wanProvider.Name})");
                 }
+            }
+            else if (expected.Accepts(null))
+            {
+                matchingServers.Add(dnsServer);
             }
             else
             {
@@ -2242,7 +2362,7 @@ public class DnsSecurityAnalyzer
         wanDns.MatchesDoH = matchingServers.Count > 0 && mismatchedServers.Count == 0;
 
         // For NextDNS, verify correct ordering (dns1 before dns2)
-        if (wanDns.MatchesDoH && expectedProvider.Name == "NextDNS" && ptrResults.Count >= 2)
+        if (wanDns.MatchesDoH && StartsWithTwoNextDnsServers(serverProviders))
             CheckNextDnsOrdering(wanDns, ptrResults);
 
         return mismatchedServers;
@@ -2266,23 +2386,19 @@ public class DnsSecurityAnalyzer
 
     private void AddDnsMismatchIssues(
         DnsSecurityResult result,
-        DohProviderInfo expectedProvider,
+        ExpectedWanDns expected,
         List<(string Interface, string? PortName, List<string> Servers)> mismatchedInterfaces)
     {
         foreach (var (interfaceName, portName, mismatchedServers) in mismatchedInterfaces)
         {
             var displayName = NetworkFormatHelpers.FormatWanInterfaceName(interfaceName, portName);
-            var expectedIps = expectedProvider.DnsIps.Where(ip => !ip.EndsWith('.')).Take(2).ToList();
-            var expectedIpsStr = expectedIps.Any() ? string.Join(", ", expectedIps) : "";
-            var recommendation = expectedIps.Any()
-                ? $"Set DNS to {expectedProvider.Name} servers: {expectedIpsStr}"
-                : $"Set DNS to {expectedProvider.Name} servers";
+            var recommendation = expected.Step("Set DNS to", p => p.DnsIps.Where(ip => !ip.EndsWith('.')));
 
             result.Issues.Add(new AuditIssue
             {
                 Type = IssueTypes.DnsWanMismatch,
                 Severity = AuditSeverity.Recommended,
-                Message = $"{displayName} uses {string.Join(", ", mismatchedServers)} instead of {expectedProvider.Name}",
+                Message = $"{displayName} uses {string.Join(", ", mismatchedServers)} instead of {expected.Names}",
                 RecommendedAction = recommendation,
                 DeviceName = result.GatewayName,
                 Port = NetworkFormatHelpers.FormatWanInterfaceName(interfaceName, null),
@@ -2293,8 +2409,8 @@ public class DnsSecurityAnalyzer
                 {
                     { "interface", interfaceName },
                     { "port_name", portName ?? "" },
-                    { "expected_provider", expectedProvider.Name },
-                    { "expected_ips", expectedProvider.DnsIps },
+                    { "expected_provider", expected.Names },
+                    { "expected_ips", expected.Providers.SelectMany(p => p.DnsIps).ToArray() },
                     { "actual_servers", mismatchedServers }
                 }
             });
@@ -3288,7 +3404,11 @@ public class DnsSecurityAnalyzer
 
         // Networks excluded from the DoH check take no part in it over IPv6 either.
         var dohChecked = ipv6Networks.Where(n => !dohExcluded.Contains(n.Name)).ToList();
-        result.Ipv6DohUnblocked = result.HasDohBlockRule && !ipv6.HasDohBlockRule && dohChecked.Count > 0;
+        foreach (var network in dohChecked)
+            if (result.DohCoveredNetworkIds.Contains(network.Id) && ipv6.DohMissingProviders.TryGetValue(network.Name, out var missing))
+                result.Ipv6DohMissingProviders[network.Name] = missing;
+        result.Ipv6DohBlockedSomewhere = ipv6.HasDohBlockRule;
+        result.Ipv6DohUnblocked = result.HasDohBlockRule && !ipv6.HasDohBlockRule && result.Ipv6DohMissingProviders.Count == 0 && dohChecked.Count > 0;
         // With no IPv6 DoH block at all, the site-wide finding says it; otherwise name the networks it misses.
         if (!result.Ipv6DohUnblocked)
             foreach (var network in dohChecked)
@@ -3390,15 +3510,12 @@ public class DnsSecurityAnalyzer
         foreach (var mismatch in result.Ipv6WanDnsMismatches)
         {
             var displayName = NetworkFormatHelpers.FormatWanInterfaceName(mismatch.InterfaceName, mismatch.PortName);
-            var expectedIps = mismatch.ExpectedProvider.Ipv6Addresses?.Take(2).ToList() ?? [];
             result.Issues.Add(new AuditIssue
             {
                 Type = IssueTypes.DnsWanMismatch,
                 Severity = AuditSeverity.Recommended,
-                Message = $"{displayName} uses {string.Join(", ", mismatch.Servers)} instead of {mismatch.ExpectedProvider.Name}{IpFamilyText.OverIpv6}",
-                RecommendedAction = expectedIps.Count > 0
-                    ? $"Set IPv6 DNS to {mismatch.ExpectedProvider.Name} servers: {string.Join(", ", expectedIps)}"
-                    : $"Set IPv6 DNS to {mismatch.ExpectedProvider.Name} servers",
+                Message = $"{displayName} uses {string.Join(", ", mismatch.Servers)} instead of {mismatch.Expected.Names}{IpFamilyText.OverIpv6}",
+                RecommendedAction = mismatch.Expected.Step("Set IPv6 DNS to", p => p.Ipv6Addresses ?? []),
                 DeviceName = result.GatewayName,
                 Port = NetworkFormatHelpers.FormatWanInterfaceName(mismatch.InterfaceName, null),
                 PortName = mismatch.PortName,
@@ -3408,7 +3525,7 @@ public class DnsSecurityAnalyzer
                 {
                     { "interface", mismatch.InterfaceName },
                     { "port_name", mismatch.PortName ?? "" },
-                    { "expected_provider", mismatch.ExpectedProvider.Name },
+                    { "expected_provider", mismatch.Expected.Names },
                     { "actual_servers", mismatch.Servers }
                 }, ipv6Only: true)
             });
@@ -3551,8 +3668,9 @@ public class DnsSecurityAnalyzer
                 Type = IssueTypes.DnsNoDohBlock,
                 Severity = AuditSeverity.Recommended,
                 DeviceName = result.GatewayName,
-                Message = $"Public DoH provider blocking has partial coverage{IpFamilyText.OverIpv6}. Uncovered networks: {string.Join(", ", result.Ipv6DohUncoveredNetworks)}",
-                RecommendedAction = "Extend DoH blocking to IPv6 for the uncovered networks.",
+                Message = DohGapMessage(result.Ipv6DohBlockedSomewhere, result.Ipv6DohUncoveredNetworks, result.Ipv6DohMissingProviders, IpFamilyText.OverIpv6),
+                RecommendedAction = DohGapStep(result.Ipv6DohUncoveredNetworks, result.Ipv6DohMissingProviders, IpFamily.IPv6,
+                    "Extend DoH blocking to IPv6 for the uncovered networks."),
                 RuleId = "DNS-LEAK-003",
                 ScoreImpact = 3,
                 Metadata = IpFamilyText.Tag(new Dictionary<string, object>
@@ -3931,6 +4049,8 @@ public class DnsSecurityResult
     public List<string> DohCoveredNetworks { get; } = new();
     /// <summary>Network names not covered by any DoH blocking rule</summary>
     public List<string> DohUncoveredNetworks { get; } = new();
+    /// <summary>The required DoH providers a network's rules miss, by network name, when they block some of them</summary>
+    public Dictionary<string, List<string>> DohMissingProviders { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Maps each contributing DoH blocking rule name to the network names it covers</summary>
     public Dictionary<string, List<string>> DohRuleCoverage { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -3944,6 +4064,10 @@ public class DnsSecurityResult
     public List<string> Ipv6DoqUncoveredNetworks { get; } = new();
     /// <summary>DoH providers are blocked over IPv4 but not over IPv6 while IPv6 is enabled on a network</summary>
     public bool Ipv6DohUnblocked { get; set; }
+    /// <summary>Some network's DoH is fully blocked over IPv6</summary>
+    public bool Ipv6DohBlockedSomewhere { get; set; }
+    /// <summary>The required DoH providers a network's IPv6 rules miss, by network name, when they block some of them</summary>
+    public Dictionary<string, List<string>> Ipv6DohMissingProviders { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Network names with DoH blocked over IPv4 but not over IPv6, when some IPv6 DoH block exists</summary>
     public List<string> Ipv6DohUncoveredNetworks { get; } = new();
     /// <summary>Third-party LAN resolvers handed out over DHCPv6/RDNSS (IPv4 ones are in <see cref="ThirdPartyDnsServers"/>)</summary>
@@ -4065,7 +4189,30 @@ public class DeviceDnsInfo
 /// <summary>
 /// A WAN whose static IPv6 DNS servers are not the expected DoH provider's.
 /// </summary>
-public record Ipv6WanDnsMismatch(string InterfaceName, string? PortName, List<string> Servers, DohProviderInfo ExpectedProvider);
+public record Ipv6WanDnsMismatch(string InterfaceName, string? PortName, List<string> Servers, ExpectedWanDns Expected);
+
+/// <summary>The providers WAN DNS may use, one per enabled DoH provider.</summary>
+/// <param name="Providers">The identified providers, at least one.</param>
+/// <param name="HasUnidentified">A DoH server could not be identified, so an unidentified WAN server may be its provider's.</param>
+public record ExpectedWanDns(IReadOnlyList<DohProviderInfo> Providers, bool HasUnidentified)
+{
+    /// <summary>The providers' names: "Google", "Google or Cloudflare", "Google, Cloudflare or Quad9".</summary>
+    public string Names => Providers.Count == 1
+        ? Providers[0].Name
+        : $"{string.Join(", ", Providers.SkipLast(1).Select(p => p.Name))} or {Providers[^1].Name}";
+
+    /// <summary>Whether a WAN DNS server of this provider (null when unidentified) is one the DoH settings allow.</summary>
+    public bool Accepts(DohProviderInfo? provider) => provider == null ? HasUnidentified : Providers.Any(p => p.Name == provider.Name);
+
+    /// <summary>The step that sets WAN DNS to an accepted provider, with up to two addresses each.</summary>
+    public string Step(string verb, Func<DohProviderInfo, IEnumerable<string>> addresses)
+    {
+        var ips = Providers.Select(p => string.Join(", ", addresses(p).Take(2))).ToList();
+        if (Providers.Count == 1)
+            return ips[0].Length > 0 ? $"{verb} {Names} servers: {ips[0]}" : $"{verb} {Names} servers";
+        return $"{verb} {string.Join(" or ", Providers.Zip(ips, (p, ip) => ip.Length > 0 ? $"{p.Name} ({ip})" : p.Name))} servers";
+    }
+}
 
 /// <summary>
 /// WAN interface DNS configuration details
@@ -4086,6 +4233,16 @@ public class WanInterfaceDns
     /// PTR lookup results for each DNS server IP, in order
     /// </summary>
     public List<string?> ReverseDnsResults { get; set; } = new();
+
+    /// <summary>
+    /// The IPv4 DNS servers of no enabled DoH provider. Empty when the servers were not checked.
+    /// </summary>
+    public List<string> MismatchedServers { get; } = new();
+
+    /// <summary>
+    /// The enabled DoH providers this WAN's IPv4 DNS servers belong to.
+    /// </summary>
+    public List<string> MatchedProviders { get; } = new();
 
     /// <summary>
     /// Whether the WAN runs IPv6 (networkconf wan_type_v6 set and not "disabled").

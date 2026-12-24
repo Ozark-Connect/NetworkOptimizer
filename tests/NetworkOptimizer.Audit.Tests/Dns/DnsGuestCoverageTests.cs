@@ -173,7 +173,7 @@ public class DnsGuestCoverageTests : IDisposable
         finding.Message.Should().Contain("Guest").And.Contain("Family").And.NotContain("just for your awareness");
         finding.RecommendedAction.Should().Be($"Add DNAT rules to match your other networks: Family, Guest. {DnsSecurityAnalyzer.ExcludeNetworkStep}", "DNS holds the DNS server");
         finding.Metadata!["configurable_setting"].ToString().Should().EndWith(DnsSecurityAnalyzer.GuestSettingHint)
-            .And.NotContain("Exclude VLANs from coverage checks", "the recommendation already says how to leave one out");
+            .And.NotContain("To leave a network out", "the recommendation already says how to leave one out");
         result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsGuestThirdPartyInfo);
     }
 
@@ -216,7 +216,22 @@ public class DnsGuestCoverageTests : IDisposable
         var finding = result.Issues.Single(i => i.Type == IssueTypes.DnsDnatPartialCoverage);
         finding.Message.Should().EndWith("This is just for your awareness.");
         finding.RecommendedAction.Should().EndWith("Otherwise, this can be ignored.");
-        finding.Metadata!["configurable_setting"].ToString().Should().StartWith("Exclude VLANs from coverage checks");
+        finding.Metadata!["configurable_setting"].ToString().Should().Contain("tick Port 53 under DNS Exclusions");
+    }
+
+    [Fact]
+    public async Task ACombinedHint_SaysEachThingOnce_AndStaysShort()
+    {
+        foreach (var redirected in new[] { 1, 3 })
+        {
+            var result = await AnalyzeDnatSite(AllBlocked(), allowGuestPublicDns: false, redirected: redirected);
+
+            foreach (var hint in result.Issues.Where(i => i.Metadata?.ContainsKey("configurable_setting") == true).Select(i => i.Metadata!["configurable_setting"].ToString()!))
+            {
+                hint.Split("DNS Exclusions").Length.Should().BeLessThanOrEqualTo(2, hint);
+                hint.Split(' ').Length.Should().BeLessThanOrEqualTo(45, hint);
+            }
+        }
     }
 
     /// <summary>Three LANs redirected to a LAN DNS server (or fewer), and Family, Guest, and the server's own network not.</summary>

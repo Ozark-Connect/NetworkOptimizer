@@ -151,6 +151,10 @@ public class DnsSecurityInfo
     /// tracked per network read a block as covering every network.
     /// </summary>
     public bool DohProvidesFullCoverage { get; set; } = true;
+    /// <summary>What a partial DoH block leaves open ("missing OpenDNS over IPv6"), or null.</summary>
+    public string? DohGap { get; set; }
+    /// <summary>Port 53 is blocked or redirected over IPv4 but not over IPv6.</summary>
+    public bool DnsLeakPartial { get; set; }
 
     /// <summary>
     /// Whether DoH3 bypass (public DoH providers on UDP 443/HTTP3) is blocked

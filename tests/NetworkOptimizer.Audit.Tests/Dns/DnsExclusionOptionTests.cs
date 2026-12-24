@@ -185,8 +185,8 @@ public class DnsExclusionOptionTests : IDisposable
     {
         var result = await Analyze([Guest("8.8.8.8")]);
 
-        result.Issues.Single(i => i.Type == IssueTypes.DnsExternalBypass).Metadata!["configurable_setting"].Should().Be(DnsSecurityAnalyzer.GuestSettingHint);
-        DnsSecurityAnalyzer.GuestSettingHint.Should().Contain("Allow Guest / Hotspot Public DNS").And.Contain("DNS Exclusions");
+        result.Issues.Single(i => i.Type == IssueTypes.DnsExternalBypass).Metadata!["configurable_setting"].Should().Be(DnsSecurityAnalyzer.GuestPublicDnsHint);
+        DnsSecurityAnalyzer.GuestPublicDnsHint.Should().Contain("Allow Guest / Hotspot Public DNS").And.Contain("DNS Exclusions");
     }
 
     [Theory]

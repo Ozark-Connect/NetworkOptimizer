@@ -605,6 +605,14 @@ public class DnsSecuritySummaryTests
     }
 
     [Fact]
+    public void GetDnsLeakProtectionDetail_RedirectedOverIpv4Only_ReturnsPartiallyBlocked()
+    {
+        var dns = new DnsSecuritySummary { DnsLeakProtection = false, DnsLeakPartial = true, DnatProvidesFullCoverage = true };
+
+        dns.GetDnsLeakProtectionDetail().Should().Be("External DNS queries partially blocked");
+    }
+
+    [Fact]
     public void GetDnsLeakProtectionDetail_Dns53Only_ReturnsBlocked()
     {
         // Arrange

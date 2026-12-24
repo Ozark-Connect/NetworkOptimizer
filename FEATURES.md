@@ -720,10 +720,10 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Port Automations that put a device on a trusted network by its vendor or MAC OUI
   - UniFi Express 7 in AP mode, whose ports only the UniFi mobile app can change
   - UniFi Express as the gateway, whose LAN port has no VLAN settings: findings point to a managed switch instead
-- **DNS Security** - DoH setup, DNS leak prevention, DoT, DoQ, and DoH bypass, WAN DNS order, DNAT coverage
+- **DNS Security** - DoH setup, DNS leak prevention, DoT, DoQ, and DoH bypass, WAN DNS provider (any of your enabled DoH providers) and order, DNAT coverage
   - Third-party DNS detection (Pi-hole, AdGuard Home, Technitium, NextDNS, ControlD), IPv6 DNS bypass
-  - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included
-  - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it
+  - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included, over IPv4 and IPv6
+  - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it; a block missing a required provider is named with what it misses
   - **Fix it for me** extends your DNAT and DNS block rules to uncovered networks, or adds a block where none exists, as a [Change Control](#change-control) plan (zone-based firewall)
   - Per-network exclusions for each check (port 53 and DNAT, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
 - **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards

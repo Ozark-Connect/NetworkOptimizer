@@ -1171,6 +1171,8 @@ public partial class AuditService : IAuditScanService
                 DoqProvidesFullCoverage = result.DnsSecurity.DoqProvidesFullCoverage,
                 DohBypassBlocked = result.DnsSecurity.DohBypassBlocked,
                 DohProvidesFullCoverage = result.DnsSecurity.DohProvidesFullCoverage,
+                DohGap = result.DnsSecurity.DohGap,
+                DnsLeakPartial = result.DnsSecurity.DnsLeakPartial,
                 FullyProtected = result.DnsSecurity.FullyProtected,
                 WanDnsServers = result.DnsSecurity.WanDnsServers.ToList(),
                 WanDnsPtrResults = result.DnsSecurity.WanDnsPtrResults.ToList(),
@@ -2307,6 +2309,8 @@ public partial class AuditService : IAuditScanService
                 DoqProvidesFullCoverage = dns.DoqProvidesFullCoverage,
                 DohBypassBlocked = dns.DohBypassBlocked,
                 DohProvidesFullCoverage = dns.DohProvidesFullCoverage,
+                DohGap = dns.DohGap,
+                DnsLeakPartial = dns.DnsLeakPartial,
                 Doh3Blocked = dns.Doh3Blocked,
                 FullyProtected = dns.FullyProtected,
                 WanDnsServers = dns.WanDnsServers.ToList(),
@@ -2852,6 +2856,10 @@ public class DnsSecurityReference
     public bool DohBypassBlocked { get; set; }
     /// <summary>True by default, so an audit stored before DoH coverage was tracked reads as it did.</summary>
     public bool DohProvidesFullCoverage { get; set; } = true;
+    /// <summary>What a partial DoH block leaves open ("missing OpenDNS over IPv6"), or null.</summary>
+    public string? DohGap { get; set; }
+    /// <summary>Port 53 is blocked or redirected over IPv4 but not over IPv6.</summary>
+    public bool DnsLeakPartial { get; set; }
     public bool Doh3Blocked { get; set; }
     public bool FullyProtected { get; set; }
     public List<string> WanDnsServers { get; set; } = new();
@@ -2945,6 +2953,12 @@ public class AuditIssue
     /// If set, UI shows a link to configure this setting
     /// </summary>
     public string? ConfigurableSetting { get; set; }
+
+    /// <summary>
+    /// Whether <see cref="ConfigurableSetting"/> is a hint to show, a sentence, rather than a device type's bare settings key ("smart-tvs").
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsSettingsHint => ConfigurableSetting?.Contains(' ') == true;
 
     /// <summary>A page that fixes the finding, shown as a button under the recommendation; null for none.</summary>
     public string? ActionHref { get; set; }

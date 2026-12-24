@@ -1459,7 +1459,7 @@ public class ConfigAuditEngine
         };
     }
 
-    private static DnsSecurityInfo? BuildDnsSecurityInfo(DnsSecurityResult? dnsSecurityResult)
+    internal static DnsSecurityInfo? BuildDnsSecurityInfo(DnsSecurityResult? dnsSecurityResult)
     {
         if (dnsSecurityResult == null)
             return null;
@@ -1493,7 +1493,7 @@ public class ConfigAuditEngine
 
         var mismatchedDnsServers = dnsSecurityResult.WanInterfaces
             .Where(w => w.HasStaticDns && !w.MatchesDoH)
-            .SelectMany(w => w.DnsServers)
+            .SelectMany(w => w.MismatchedServers.Count > 0 ? w.MismatchedServers : w.DnsServers)
             .Distinct()
             .ToList();
 
@@ -1514,21 +1514,27 @@ public class ConfigAuditEngine
             })
             .ToList();
 
+        // The rows show the weaker family: a gap over IPv6 alone is still a gap.
+        var leakIpv4 = (dnsSecurityResult.HasDns53BlockRule && dnsSecurityResult.Dns53ProvidesFullCoverage) || (dnsSecurityResult.DnatProvidesFullCoverage && dnsSecurityResult.DnatRedirectTargetIsValid && dnsSecurityResult.DnatDestinationFilterIsValid);
+        var leakIpv6Gap = dnsSecurityResult.Ipv6Dns53UncoveredNetworks.Count > 0;
+
         return new DnsSecurityInfo
         {
             DohEnabled = dnsSecurityResult.DohConfigured,
             DohState = dnsSecurityResult.DohState,
             DohProviders = providerNames,
             DohConfigNames = configNames,
-            DnsLeakProtection = (dnsSecurityResult.HasDns53BlockRule && dnsSecurityResult.Dns53ProvidesFullCoverage) || (dnsSecurityResult.DnatProvidesFullCoverage && dnsSecurityResult.DnatRedirectTargetIsValid && dnsSecurityResult.DnatDestinationFilterIsValid),
+            DnsLeakProtection = leakIpv4 && !leakIpv6Gap,
+            DnsLeakPartial = leakIpv4 && leakIpv6Gap,
             HasDns53BlockRule = dnsSecurityResult.HasDns53BlockRule,
             Dns53ProvidesFullCoverage = dnsSecurityResult.Dns53ProvidesFullCoverage,
             DotBlocked = dnsSecurityResult.HasDotBlockRule,
-            DotProvidesFullCoverage = dnsSecurityResult.DotProvidesFullCoverage,
+            DotProvidesFullCoverage = dnsSecurityResult.DotProvidesFullCoverage && dnsSecurityResult.Ipv6DotUncoveredNetworks.Count == 0,
             DoqBlocked = dnsSecurityResult.HasDoqBlockRule,
-            DoqProvidesFullCoverage = dnsSecurityResult.DoqProvidesFullCoverage,
-            DohBypassBlocked = dnsSecurityResult.HasDohBlockRule,
-            DohProvidesFullCoverage = dnsSecurityResult.DohProvidesFullCoverage,
+            DoqProvidesFullCoverage = dnsSecurityResult.DoqProvidesFullCoverage && dnsSecurityResult.Ipv6DoqUncoveredNetworks.Count == 0,
+            DohBypassBlocked = dnsSecurityResult.HasDohBlockRule || dnsSecurityResult.DohMissingProviders.Count > 0,
+            DohProvidesFullCoverage = dnsSecurityResult.DohProvidesFullCoverage && !dnsSecurityResult.Ipv6DohUnblocked && dnsSecurityResult.Ipv6DohUncoveredNetworks.Count == 0,
+            DohGap = DohGapOf(dnsSecurityResult),
             Doh3Blocked = dnsSecurityResult.HasDoh3BlockRule,
             WanDnsServers = dnsSecurityResult.WanDnsServers.ToList(),
             WanDnsPtrResults = dnsSecurityResult.WanDnsPtrResults.ToList(),
@@ -1557,6 +1563,19 @@ public class ConfigAuditEngine
             DnatUncoveredNetworks = dnsSecurityResult.DnatUncoveredNetworks.ToList(),
             GuestNetworks = dnsSecurityResult.GuestNetworks.ToList()
         };
+    }
+
+    /// <summary>What a partial DoH block leaves open, for the DNS Security table; null when no provider or family is the gap.</summary>
+    private static string? DohGapOf(DnsSecurityResult dns)
+    {
+        var gaps = new List<string>();
+        if (dns.DohMissingProviders.Count > 0)
+            gaps.Add($"missing {string.Join(", ", DnsSecurityAnalyzer.AllMissing(dns.DohMissingProviders.Values))}");
+        if (dns.Ipv6DohMissingProviders.Count > 0)
+            gaps.Add($"missing {string.Join(", ", DnsSecurityAnalyzer.AllMissing(dns.Ipv6DohMissingProviders.Values))} over IPv6");
+        if (dns.Ipv6DohUnblocked)
+            gaps.Add("not blocked over IPv6");
+        return gaps.Count > 0 ? string.Join("; ", gaps) : null;
     }
 
     private void ExecutePhase7_CalculateSecurityScore(AuditResult auditResult)

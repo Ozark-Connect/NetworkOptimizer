@@ -282,7 +282,7 @@
                                                         <img src="/images/gear.svg" alt="" style="width:16px;height:16px;" />
                                                     </a>
                                                     <span class="tooltip-content">
-                                                        @if (issue.ConfigurableSetting?.StartsWith("Configure") == true || issue.ConfigurableSetting?.Contains("Settings") == true)
+                                                        @if (issue.IsSettingsHint)
                                                         {
                                                             <strong>Settings Hint</strong><br/>
                                                             @issue.ConfigurableSetting
@@ -388,7 +388,7 @@
                                                             <img src="/images/gear.svg" alt="" style="width:16px;height:16px;" />
                                                         </a>
                                                         <span class="tooltip-content">
-                                                            @if (firstIssue.ConfigurableSetting?.StartsWith("Configure") == true || firstIssue.ConfigurableSetting?.Contains("Settings") == true)
+                                                            @if (firstIssue.IsSettingsHint)
                                                             {
                                                                 <strong>Settings Hint</strong><br/>
                                                                 @firstIssue.ConfigurableSetting
@@ -641,7 +641,7 @@
                             <tr>
                                 <td>DNS Leak Prevention (Port 53)</td>
                                 <td class="@(lastResult.DnsSecurity.DnsLeakProtection ? "status-success" : "status-warning")">
-                                    @(lastResult.DnsSecurity.DnsLeakProtection ? "Protected" : (lastResult.DnsSecurity.HasDns53BlockRule ? "Partial" : "Unprotected"))
+                                    @(lastResult.DnsSecurity.DnsLeakProtection ? "Protected" : (lastResult.DnsSecurity.HasDns53BlockRule || lastResult.DnsSecurity.DnsLeakPartial ? "Partial" : "Unprotected"))
                                 </td>
                                 <td>@GetDnsLeakProtectionDetail()</td>
                             </tr>
@@ -1428,6 +1428,8 @@
                     DoqProvidesFullCoverage = lastResult.DnsSecurity.DoqProvidesFullCoverage,
                     DohBypassBlocked = lastResult.DnsSecurity.DohBypassBlocked,
                     DohProvidesFullCoverage = lastResult.DnsSecurity.DohProvidesFullCoverage,
+                    DohGap = lastResult.DnsSecurity.DohGap,
+                    DnsLeakPartial = lastResult.DnsSecurity.DnsLeakPartial,
                     FullyProtected = lastResult.DnsSecurity.FullyProtected,
                     WanDnsServers = lastResult.DnsSecurity.WanDnsServers.ToList(),
                     WanDnsPtrResults = lastResult.DnsSecurity.WanDnsPtrResults.ToList(),
@@ -1851,7 +1853,7 @@
 
         if (!dns.DnsLeakProtection)
         {
-            if (dns.HasDns53BlockRule)
+            if (dns.HasDns53BlockRule || dns.DnsLeakPartial)
                 return "External DNS queries partially blocked";
             return "Devices can bypass network DNS";
         }
@@ -1999,10 +2001,7 @@
     {
         if (lastResult?.DnsSecurity == null) return "N/A";
         var dns = lastResult.DnsSecurity;
-        if (!dns.DohBypassBlocked) return "Devices can use external DoH";
-        if (!dns.DohProvidesFullCoverage) return "Public DoH providers partially blocked";
-        if (dns.Doh3Blocked) return "Public DoH + DoH3 providers blocked";
-        return "Public DoH providers blocked";
+        return DisplayFormatters.GetDohBypassDisplay(dns.DohBypassBlocked, dns.DohProvidesFullCoverage, dns.Doh3Blocked, dns.DohGap);
     }
 
     private string GetDeviceDnsStatusClass()

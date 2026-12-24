@@ -48,10 +48,8 @@ public class DnsResolverNetworkHintTests : IDisposable
         var result = await Analyze([Home("198.51.100.53"), DnsNet()], excludedVlans: null);
 
         var finding = result.Issues.First(i => Port53Findings.Contains(i.Type));
-        finding.Metadata!["configurable_setting"].ToString().Should()
-            .Contain("DNS (198.51.100.53) holds your DNS server")
-            .And.Contain("exclude it from the source of your port 53 DNAT or block rule")
-            .And.Contain("add VLAN 50 to Port 53 Blocking / DNAT: Excluded VLANs");
+        finding.Metadata!["configurable_setting"].Should().Be(
+            "DNS (198.51.100.53) holds your DNS server. Exclude it from the source of your port 53 rules, or tick Port 53 under DNS Exclusions if the network holds only DNS servers.");
     }
 
     [Fact]
