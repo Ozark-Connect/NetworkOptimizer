@@ -32,6 +32,17 @@ public static class ModemAccessFix
     /// <summary>The desired config and what Review Plan should say about it.</summary>
     public sealed record Result(ConfigState Desired, List<string> Notes);
 
+    /// <summary>
+    /// The monitored modems with what the audit may have raised the address for by dialing it: a device monitoring does not
+    /// know, or a port only that device opens. The block covers every port either way.
+    /// </summary>
+    public static List<ModemManagementAddress> WithAudited(IReadOnlyList<ModemManagementAddress> monitored, string? address)
+    {
+        if (address == null) return [.. monitored];
+        var found = monitored.All(m => m.Address != address);
+        return [.. monitored, .. ModemDiscovery.ExtraPorts.Select(port => new ModemManagementAddress(address, null, port, found))];
+    }
+
     /// <summary>The fix for one device address, or null when no untrusted network reaches it.</summary>
     public static Result? Build(ConfigState live, string? address, Equipment equipment)
     {

@@ -209,6 +209,19 @@ public class ModemAccessFixTests
     }
 
     [Fact]
+    public void WhatTheAuditFoundByDialing_ReachesTheFix()
+    {
+        const string unmonitored = "192.168.18.1";
+        var live = Site((JsonObject)GuestBlocked.DeepClone(), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10000));
+
+        ModemAccessFix.Build(live, Modem, Equipment() with { Modems = ModemAccessFix.WithAudited(Equipment().Modems, Modem) })
+            .Should().NotBeNull("the audit raised it for a port only this device opens");
+        ModemAccessFix.Build(live, unmonitored, Equipment() with { Modems = ModemAccessFix.WithAudited(Equipment().Modems, unmonitored) }).Should().NotBeNull();
+        ModemAccessFix.Build(live, unmonitored, Equipment()).Should().BeNull("monitoring does not know it");
+        ModemAccessFix.WithAudited(Equipment().Modems, null).Should().Equal(Equipment().Modems);
+    }
+
+    [Fact]
     public void AnEarlierFix_BelowADevicesAllow_IsMovedAndWidened_NotRepeated()
     {
         var agent = new ManagementHost("10.0.30.9", "Agent");

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NetworkOptimizer.Audit.Analyzers;
 using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Core.Helpers;
@@ -55,6 +56,28 @@ public static class ModemDiscovery
         return CommonAddresses.Concat(NextHops(site)).Distinct()
             .Where(a => NetworkUtilities.IsPrivateIpAddress(a) && !skip.Contains(a) && !elsewhere.Any(entry => NetworkUtilities.IsIpInEntry(a, entry)))
             .ToList();
+    }
+
+    /// <summary>
+    /// Whether a dial describes this site: from its On-Site Agent, or from this server on one of the default site's LANs.
+    /// From anywhere else an answer comes from another network.
+    /// </summary>
+    public static bool CanDial(bool viaAgent, bool agentOnline, bool isDefaultSite, IEnumerable<UniFiNetworkConfig> networks, IEnumerable<string> hosts) =>
+        viaAgent ? agentOnline : isDefaultSite && IsOnLan(networks, hosts);
+
+    /// <summary>
+    /// The monitored modems, then the extra ports they and the adopted UniFi modems answer on, then the devices that answer
+    /// at a common address. Without the static routes an address over a VPN would read as a modem, so none is looked for.
+    /// </summary>
+    public static async Task<List<ModemManagementAddress>> WithFoundAsync(IDeviceDialer dialer, IReadOnlyList<ModemManagementAddress> monitored,
+        IReadOnlyList<UniFiNetworkConfig> networks, IReadOnlyList<UniFiTrafficRouteResponse> trafficRoutes, JsonElement deviceData,
+        Func<Task<List<UniFiStaticRoute>?>> readStaticRoutes, CancellationToken ct = default)
+    {
+        var known = monitored.Concat(ModemAccessAnalyzer.UniFiModemsOf(deviceData)).Select(m => m.Address).ToList();
+        List<ModemManagementAddress> all = [.. monitored, .. await OpenExtraPortsAsync(dialer, known.Where(a => !IsOnLan(networks, [a])), ct)];
+        if (await readStaticRoutes() is { } staticRoutes)
+            all.AddRange(await FindAsync(dialer, Candidates(new SiteConfig(networks, staticRoutes, trafficRoutes, deviceData), known), ct));
+        return all;
     }
 
     /// <summary>Whether one of the addresses is on the site's LAN side.</summary>
