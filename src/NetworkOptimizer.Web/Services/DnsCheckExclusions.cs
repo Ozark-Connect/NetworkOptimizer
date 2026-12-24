@@ -3,7 +3,7 @@ namespace NetworkOptimizer.Web.Services;
 /// <summary>A DNS check a network can be excluded from, each with its own excluded-VLAN setting.</summary>
 public enum DnsCheck
 {
-    /// <summary>Port 53: DNAT DNS coverage and the port 53 block (DNAT DNS Coverage: Excluded VLANs).</summary>
+    /// <summary>Port 53: DNAT DNS coverage and the port 53 block (Port 53 Blocking / DNAT: Excluded VLANs).</summary>
     Dnat,
     /// <summary>Public DoH provider blocking (DoH Blocking: Excluded VLANs).</summary>
     Doh,
@@ -20,10 +20,10 @@ public sealed record DnsCheckExclusions(IReadOnlySet<int> Dnat, IReadOnlySet<int
     /// <summary>No network excluded from any check.</summary>
     public static readonly DnsCheckExclusions None = new(new HashSet<int>(), new HashSet<int>(), new HashSet<int>());
 
-    /// <summary>The check as the DNS Exclusions column labels it.</summary>
+    /// <summary>The check as the DNS Security Exclusions column labels it.</summary>
     public static string LabelOf(DnsCheck check) => check switch
     {
-        DnsCheck.Dnat => "DNAT",
+        DnsCheck.Dnat => "Port 53",
         DnsCheck.Doh => "DoH",
         _ => "DoT / DoQ",
     };

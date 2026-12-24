@@ -40,6 +40,59 @@ public class WanContextRoutingTests
         AgentProbeResultSink.IsAgentsOwnGateway("192.0.2.1", selfAddress: null, "192.0.2.1").Should().BeFalse();
     }
 
+    private const string GatewayLan = "192.0.2.1";
+
+    private static MonitoringTarget Row(string label = "gateway", string address = GatewayLan,
+        MonitoringTargetType type = MonitoringTargetType.Fabric, bool auto = true) =>
+        new() { TargetId = "t", Name = "Gateway", Address = address, TargetType = type, AutoDiscovered = auto, AutoLabel = label };
+
+    [Fact]
+    public void ConsoleDown_TheAgentOnTheGateway_SkipsItsOwnTarget() =>
+        AgentProbeResultSink.IsOwnGatewayBeforeConsole(Row(), true, ["198.51.100.7", GatewayLan], null).Should().BeTrue();
+
+    [Theory]
+    [InlineData(false)] // says it is elsewhere, even holding the address
+    [InlineData(null)]  // predates the flag
+    public void ConsoleDown_AnAgentNotKnownToBeOnTheGateway_ProbesIt(bool? reported) =>
+        AgentProbeResultSink.IsOwnGatewayBeforeConsole(Row(), reported, [GatewayLan], null).Should().BeFalse();
+
+    [Fact]
+    public void ConsoleDown_AnotherDeviceOnTheGatewaysOldAddress_IsProbed()
+    {
+        foreach (var label in new[] { "ap", "switch", "unknown" })
+            AgentProbeResultSink.IsOwnGatewayBeforeConsole(Row(label), true, [GatewayLan], null).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ConsoleDown_ATargetSomeoneAddedOrOneOutsideTheLan_IsProbed()
+    {
+        AgentProbeResultSink.IsOwnGatewayBeforeConsole(Row(auto: false), true, [GatewayLan], null).Should().BeFalse();
+        AgentProbeResultSink.IsOwnGatewayBeforeConsole(Row(type: MonitoringTargetType.AccessIsp), true, [GatewayLan], null).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ConsoleDown_AnAgentThatNamesOnlyAnotherAddress_ProbesIt()
+    {
+        AgentProbeResultSink.IsOwnGatewayBeforeConsole(Row(), true, ["198.51.100.7"], null).Should().BeFalse();
+        AgentProbeResultSink.IsOwnGatewayBeforeConsole(Row(), true, [], null).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ConsoleAnswered_ItAloneDecides() =>
+        AgentProbeResultSink.IsOwnGatewayBeforeConsole(Row(), true, [GatewayLan], "192.0.2.254").Should().BeFalse();
+
+    private static AgentTunnelConnection Sent(int id, string[] probed, string[] own) =>
+        new(id, "site", "agent") { ProbedTargetIds = probed.ToHashSet(), OwnGatewayTargetIds = own.ToHashSet() };
+
+    [Fact]
+    public void NotProbed_OnlyWhileNoConnectedAgentProbesIt()
+    {
+        AgentProbeResultSink.UnprobedOwnGatewayTargets([Sent(1, ["ap"], ["gw"])]).Should().Equal("gw");
+        AgentProbeResultSink.UnprobedOwnGatewayTargets([Sent(1, ["ap"], ["gw"]), Sent(2, ["gw"], [])]).Should().BeEmpty();
+        AgentProbeResultSink.UnprobedOwnGatewayTargets([Sent(2, ["gw", "ap"], [])]).Should().BeEmpty();
+        AgentProbeResultSink.UnprobedOwnGatewayTargets(Array.Empty<AgentTunnelConnection>()).Should().BeEmpty();
+    }
+
     // ---- Gateway RTT and Gateway Loss ---------------------------------------
 
     private const int OnGatewayId = 1;

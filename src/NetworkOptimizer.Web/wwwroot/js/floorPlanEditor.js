@@ -5481,35 +5481,37 @@ window.fpEditor = {
             return { lat: prev.lat + py + sg * w * uy, lng: prev.lng + (px + sg * w * ux) / cosLat };
         };
 
-        // End alignment: the line ends square across from a nearby wall's corner (within 6 m to the side), so it lines
-        // up with something: two opposite walls of a room come out equal, and an end stops flush with a wall beside it.
-        // Corners of this floor's walls and of the shape being drawn; on an empty floor, the floors above and below
-        // (an outline drawn over the one below). Within 0.3 m of the cursor; the nearest wins. The snapped length, or null.
+        // End alignment: the line ends square across from a wall corner, so opposite walls come out equal and an end stops
+        // flush with a wall beside it. The drawn shape's own corners count at any distance to the side (a building's
+        // opposite wall can be far off), within 10 px of the cursor (0.3 to 1 m). Other walls' corners, and on an empty floor
+        // the floors above and below's, count within 6 m to the side and 0.3 m of the cursor. The snapped length, or null.
         this._snapAlignEnd = function (prev, ux, uy, curLen) {
             if (self._drawKind === 'cabinets' || self._drawingOpening()) return null;
             var cosLat = Math.cos(prev.lat * Math.PI / 180), k = 111320;
-            var reach = 0.3 / k, side = 6.0 / k, best = null, bestD = reach;
+            var reach = 0.3 / k, side = 6.0 / k, best = null, bestD = Infinity;
+            var pxM = 40075016.686 * cosLat / (256 * Math.pow(2, m.getZoom()));
+            var ownReach = Math.min(1.0, Math.max(0.3, 10 * pxM)) / k;
             // A door's or window's edge is no corner to line up with: a wall stopping short of one (a buffer) draws free.
             var opening = function (w, si) {
                 if (!w || si < 0 || si >= w.points.length - 1) return false;
                 var k = self._wallKind(self._segMaterial(w, si));
                 return k === 'door' || k === 'window';
             };
-            var consider = function (pts, w) {
+            var consider = function (pts, w, within, maxSide) {
                 if (!pts) return;
                 for (var j = 0; j < pts.length; j++) {
                     if (opening(w, j - 1) || opening(w, j)) continue;
                     var vx = (pts[j].lng - prev.lng) * cosLat, vy = pts[j].lat - prev.lat;
                     var along = vx * ux + vy * uy, lateral = Math.abs(vx * uy - vy * ux);
-                    if (along <= 0.05 / k || lateral > side) continue;
+                    if (along <= 0.05 / k || lateral > maxSide) continue;
                     var d = Math.abs(along - curLen);
-                    if (d < bestD) { bestD = d; best = along; }
+                    if (d < within && d < bestD) { bestD = d; best = along; }
                 }
             };
-            if (self._currentWall) consider(self._currentWall.points);
-            (self._allWalls || []).forEach(function (w) { consider(w.points, w); });
+            if (self._currentWall) consider(self._currentWall.points, null, ownReach, Infinity);
+            (self._allWalls || []).forEach(function (w) { consider(w.points, w, reach, side); });
             if ((!self._allWalls || self._allWalls.length === 0) && self._sameBuildingWalls) {
-                self._sameBuildingWalls.forEach(function (w) { consider(w.points, w); });
+                self._sameBuildingWalls.forEach(function (w) { consider(w.points, w, reach, side); });
             }
             return best;
         };

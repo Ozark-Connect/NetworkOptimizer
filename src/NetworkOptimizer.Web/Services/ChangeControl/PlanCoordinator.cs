@@ -331,6 +331,7 @@ public sealed class PlanCoordinator
         if (plan.Status is ConfigPlanStatus.Applying or ConfigPlanStatus.Watching || ConfigPlanStatuses.Terminal.Contains(plan.Status))
             throw new InvalidOperationException("The plan has already applied.");
         plan.Status = ConfigPlanStatus.Cancelled;
+        plan.Message = null;
         _informTried.TryRemove(plan.Id, out _);
         plan.CompletedAt = DateTime.UtcNow;
         await _engine.Repositories.UseAsync((r, c) => r.UpdatePlanAsync(plan, c), ct);
@@ -397,6 +398,8 @@ public sealed class PlanCoordinator
                 return "The snapshot before the apply could not be taken (the UniFi Console did not return the config). Nothing was written.";
             plan.PreApplySnapshotId = pre.Id;
             plan.Status = ConfigPlanStatus.Applying;
+            // "Review it again" from an earlier try no longer holds.
+            plan.Message = null;
             plan.AppliedBy = actor.Name;
             plan.StartedAt = DateTime.UtcNow;
             await _engine.Repositories.UseAsync((r, c) => r.UpdatePlanAsync(plan, c), ct);

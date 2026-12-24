@@ -281,7 +281,7 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
             ["device placement", "allow device", "allow devices", "exclude device", "exclude devices",
              "vlan", "main network", "corporate vlan", "apple tv", "homepod",
              "roku", "fire tv", "chromecast", "smart tv", "media players", "printers",
-             "unused port grace period", "named port grace period", "dnat dns coverage",
+             "unused port grace period", "named port grace period", "dnat dns coverage", "port 53 blocking",
              "excluded vlans", "trusted dns redirect targets", "third-party dns management",
              "pdf", "top threat sources rows", "rows per filter category", "report rows",
              "pi-hole", "adguard home", "technitium"]),

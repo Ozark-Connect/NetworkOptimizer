@@ -184,6 +184,68 @@ public class ChannelMemoryHelperTests
         ChannelMemoryHelper.IsUnloggedChange(11, lastRecordedChannel: 1, events).Should().BeTrue();
     }
 
+    // --- FindNewLoudNeighbor ---
+
+    private const string LoudBssid = "02:11:22:33:44:50";
+
+    private static NeighborNetwork? FindLoud(
+        int signal = -7, int channel = 11, string bssid = LoudBssid, bool own = false,
+        params RememberedNeighborSighting[] remembered) =>
+        ChannelMemoryHelper.FindNewLoudNeighbor(
+            new[] { new NeighborNetwork { Bssid = bssid, Channel = channel, Width = 20, Signal = signal, IsOwnNetwork = own } },
+            remembered, "AA:BB:CC:DD:EE:01", RadioBand.Band2_4GHz,
+            ChannelSpanHelper.GetChannelSpan(RadioBand.Band2_4GHz, 11, 20), Now);
+
+    private static RememberedNeighborSighting Seen(
+        double hoursAfterMove, string bssid = LoudBssid, int channel = 11, string ap = "aa:bb:cc:dd:ee:01",
+        RadioBand band = RadioBand.Band2_4GHz) =>
+        new(ap, band, bssid, channel, 20, -7, 3, Now.AddHours(8), null, Now.AddHours(hoursAfterMove));
+
+    [Theory]
+    [InlineData(-7, true)]
+    [InlineData(-50, true)]
+    [InlineData(-51, false)]
+    public void FindNewLoudNeighbor_NeedsFullInterferenceWeight(int signal, bool found) =>
+        (FindLoud(signal) != null).Should().Be(found);
+
+    [Fact]
+    public void FindNewLoudNeighbor_FirstRecordedAfterTheMove_IsNew() =>
+        FindLoud(remembered: Seen(0.7)).Should().NotBeNull();
+
+    [Fact]
+    public void FindNewLoudNeighbor_RecordedBeforeTheMove_IsNotNew() =>
+        FindLoud(remembered: Seen(-3)).Should().BeNull();
+
+    [Fact]
+    public void FindNewLoudNeighbor_AnotherSsidOnAKnownRadio_IsNotNew() =>
+        FindLoud(remembered: Seen(-3, bssid: "06:11:22:33:44:51")).Should().BeNull();
+
+    [Fact]
+    public void FindNewLoudNeighbor_KnownElsewhereOnly_IsNew()
+    {
+        // Another channel, another access point, and another band say nothing about this one.
+        FindLoud(remembered: new[]
+        {
+            Seen(-3, channel: 1), Seen(-3, ap: "aa:bb:cc:dd:ee:02"), Seen(-3, band: RadioBand.Band5GHz)
+        }).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void FindNewLoudNeighbor_OffChannelOrOwnNetwork_Ignored()
+    {
+        FindLoud(channel: 1).Should().BeNull();
+        FindLoud(own: true).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(44, true)]   // inside the held 80 MHz block
+    [InlineData(149, false)] // another block
+    public void FindNewLoudNeighbor_WideChannel_CountsTheWholeBlock(int channel, bool found) =>
+        (ChannelMemoryHelper.FindNewLoudNeighbor(
+            new[] { new NeighborNetwork { Bssid = LoudBssid, Channel = channel, Width = 20, Signal = -13 } },
+            Array.Empty<RememberedNeighborSighting>(), "aa:bb:cc:dd:ee:01", RadioBand.Band5GHz,
+            ChannelSpanHelper.GetChannelSpan(RadioBand.Band5GHz, 36, 80), Now) != null).Should().Be(found);
+
     // --- BuildSoakInfo ---
 
     [Fact]

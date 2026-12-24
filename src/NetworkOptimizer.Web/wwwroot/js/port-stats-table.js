@@ -584,9 +584,10 @@ export function mount(el, mountOpts = {}) {
     paused = false;
     sanitized = false;
     window.__portStatsTable = api;
-    let handoff = null;
+    // A ?device= link names the device in the URL, so it also works from a notification.
+    let handoff = mountOpts.device || null;
     try {
-        handoff = sessionStorage.getItem(HANDOFF_KEY);
+        handoff = handoff || sessionStorage.getItem(HANDOFF_KEY);
         sessionStorage.removeItem(HANDOFF_KEY);
     } catch (e) { console.debug('[port-stats-table] session storage unavailable', e); }
     if (handoff) {

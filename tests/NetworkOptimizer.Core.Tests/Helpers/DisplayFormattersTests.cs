@@ -957,4 +957,13 @@ public class DisplayFormattersTests
     }
 
     #endregion
+
+    [Theory]
+    [InlineData(false, false, false, null, "Devices can use external DoH")]
+    [InlineData(true, true, false, null, "Public DoH providers blocked")]
+    [InlineData(true, true, true, null, "Public DoH + DoH3 providers blocked")]
+    [InlineData(true, false, true, null, "Public DoH providers partially blocked")]
+    [InlineData(true, false, true, "missing OpenDNS over IPv6", "Public DoH providers partially blocked (missing OpenDNS over IPv6)")]
+    public void GetDohBypassDisplay_SaysWhatAPartialBlockLeavesOpen(bool blocked, bool full, bool doh3, string? gap, string expected) =>
+        DisplayFormatters.GetDohBypassDisplay(blocked, full, doh3, gap).Should().Be(expected);
 }

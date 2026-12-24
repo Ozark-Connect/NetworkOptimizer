@@ -119,6 +119,23 @@ public class AuditFindingDeltaTests
     }
 
     [Fact]
+    public void GetIssueKey_GuestWifiNotEncrypted_IsPerWifiNetwork_AndSurvivesARename()
+    {
+        static string Key(string id, string name) => AuditService.GetIssueKey(new AuditIssue
+        {
+            Title = "Wi-Fi: Guest Network Not Encrypted", Description = name,
+            DismissalScope = AuditService.GetDismissalScope(new NetworkOptimizer.Audit.Models.AuditIssue
+            {
+                Type = NetworkOptimizer.Audit.IssueTypes.GuestWifiNotEncrypted, Severity = NetworkOptimizer.Audit.Models.AuditSeverity.Critical,
+                Message = name, Metadata = new() { [NetworkOptimizer.Audit.Analyzers.GuestWifiEncryptionAnalyzer.WlanIdKey] = id },
+            }),
+        });
+
+        Key("w1", "Visitors").Should().NotBe(Key("w2", "Visitors"));
+        Key("w1", "Visitors").Should().Be(Key("w1", "Lobby"));
+    }
+
+    [Fact]
     public void GetIssueKey_DismissalScope_IgnoresLiveCountsInMessage()
     {
         var before = new AuditIssue { Title = "UPnP: Ports Exposed", DeviceName = "Gateway", DismissalScope = "", Description = "UPnP has 3 active port mapping(s)" };

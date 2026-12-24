@@ -207,6 +207,41 @@ public static class ChannelMemoryHelper
     }
 
     /// <summary>
+    /// The loudest neighbor at full interference weight on a radio's current channel that the radio
+    /// had no record of before its last change. Null when there is none. Only this radio's own
+    /// hearing counts, and a second SSID on an already known neighbor radio is not new.
+    /// </summary>
+    /// <param name="neighbors">Neighbors this radio hears, live and remembered</param>
+    /// <param name="remembered">Persisted sightings for all APs and bands</param>
+    /// <param name="apMac">The radio's AP</param>
+    /// <param name="band">The radio's band</param>
+    /// <param name="currentSpan">Channel span the radio occupies now</param>
+    /// <param name="lastChangeAt">When the radio moved onto its current channel (UTC)</param>
+    public static NeighborNetwork? FindNewLoudNeighbor(
+        IEnumerable<NeighborNetwork> neighbors,
+        IEnumerable<RememberedNeighborSighting> remembered,
+        string apMac,
+        RadioBand band,
+        (int Low, int High) currentSpan,
+        DateTimeOffset lastChangeAt)
+    {
+        var known = remembered
+            .Where(r => r.Band == band && r.FirstSeenAt <= lastChangeAt
+                        && r.ApMac.Equals(apMac, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        return neighbors
+            .Where(nb => !nb.IsOwnNetwork && !string.IsNullOrEmpty(nb.Bssid)
+                && nb.Signal is { } signal && ChannelSpanHelper.SignalToInterferenceWeight(signal) >= 1.0
+                && ChannelSpanHelper.SpansOverlap(
+                    currentSpan, ChannelSpanHelper.GetChannelSpan(band, nb.Channel, nb.Width ?? 20))
+                && !known.Any(r => r.Channel == nb.Channel
+                    && (r.Bssid.Equals(nb.Bssid, StringComparison.OrdinalIgnoreCase)
+                        || NeighborRadioGrouping.AreAddressVariants(r.Bssid, nb.Bssid))))
+            .MaxBy(nb => nb.Signal);
+    }
+
+    /// <summary>
     /// Merge long-term persisted outcomes into the recent (UniFi metrics window) per-channel
     /// stress map for one AP radio. Recent data wins for channels it covers - it reflects
     /// today's RF neighborhood; the memory fills in channels the radio sat on longer ago, so

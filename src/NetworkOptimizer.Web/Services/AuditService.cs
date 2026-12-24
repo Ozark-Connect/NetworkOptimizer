@@ -338,6 +338,8 @@ public partial class AuditService : IAuditScanService
         // One per site, or one per network: the network's id, so a rename keeps the acknowledgement
         Audit.IssueTypes.IpsOff or Audit.IssueTypes.IpsNotifyOnly or Audit.IssueTypes.IpsNotRunning or Audit.IssueTypes.IpsNotBlocking => "",
         Audit.IssueTypes.IpsNetworkExcluded or Audit.IssueTypes.IpsNetworkNotInspected => GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey),
+        // One per Wi-Fi network, by its id, so a rename keeps the acknowledgement
+        Audit.IssueTypes.GuestWifiNotEncrypted => GetMetadata(issue, Audit.Analyzers.GuestWifiEncryptionAnalyzer.WlanIdKey),
         _ => null
     };
 
@@ -1169,6 +1171,8 @@ public partial class AuditService : IAuditScanService
                 DoqProvidesFullCoverage = result.DnsSecurity.DoqProvidesFullCoverage,
                 DohBypassBlocked = result.DnsSecurity.DohBypassBlocked,
                 DohProvidesFullCoverage = result.DnsSecurity.DohProvidesFullCoverage,
+                DohGap = result.DnsSecurity.DohGap,
+                DnsLeakPartial = result.DnsSecurity.DnsLeakPartial,
                 FullyProtected = result.DnsSecurity.FullyProtected,
                 WanDnsServers = result.DnsSecurity.WanDnsServers.ToList(),
                 WanDnsPtrResults = result.DnsSecurity.WanDnsPtrResults.ToList(),
@@ -1833,8 +1837,11 @@ public partial class AuditService : IAuditScanService
             {
                 _logger.LogWarning(ex, "Failed to fetch Policy-Based Routes");
             }
+            // Empty when they cannot be read; the guest Wi-Fi check is then skipped.
+            var wlans = await _connectionService.Client.GetWlanConfigurationsAsync();
             var liveWanGroups = await LiveWanGroupsAsync();
             var (modemAddresses, managementHosts) = await MonitoredEquipmentAsync();
+            modemAddresses = await WithFoundModemsAsync(modemAddresses, managementHosts, networkConfigs, trafficRoutes, deviceDataJson);
 
             // The gateway's own firewall, to check it enforces what UniFi Network says. Skipped without gateway SSH.
             Audit.Models.GatewayFirewallSnapshot? gatewayFirewall = null;
@@ -1939,6 +1946,7 @@ public partial class AuditService : IAuditScanService
                 FirewallZones = firewallZones,
                 PortAutomations = portAutomations,
                 TrafficRoutes = trafficRoutes,
+                Wlans = wlans,
                 LiveWanGroups = liveWanGroups,
                 ModemAddresses = modemAddresses,
                 ManagementHosts = managementHosts,
@@ -2029,6 +2037,37 @@ public partial class AuditService : IAuditScanService
         {
             _logger.LogWarning(ex, "Failed to read the site's modem monitoring; the modem management access check covers UniFi modems only");
             return (null, null);
+        }
+    }
+
+    /// <summary>
+    /// The monitored modems, the extra management ports they answer on, and the devices that answer at a common address
+    /// (<see cref="ModemDiscovery"/>).
+    /// </summary>
+    private async Task<List<Audit.Models.ModemManagementAddress>?> WithFoundModemsAsync(List<Audit.Models.ModemManagementAddress>? monitored,
+        List<Audit.Models.ManagementHost>? hosts, List<NetworkOptimizer.UniFi.Models.UniFiNetworkConfig>? networks,
+        List<NetworkOptimizer.UniFi.Models.UniFiTrafficRouteResponse>? trafficRoutes, string deviceDataJson)
+    {
+        if (monitored == null || networks == null || trafficRoutes == null || _tunnelRouting == null || _connectionService.Client is not { } client)
+            return monitored;
+        try
+        {
+            var slug = _siteContext.Slug;
+            if (!ModemDiscovery.CanDial(await _tunnelRouting.IsViaAgentAsync(slug), _tunnelRouting.IsAgentOnline(slug), _siteContext.IsDefault,
+                    networks, hosts?.Select(h => h.Ip) ?? []))
+                return monitored;
+            using var devices = JsonDocument.Parse(deviceDataJson);
+            var all = await ModemDiscovery.WithFoundAsync(_tunnelRouting.DialerFor(slug), monitored, networks, trafficRoutes, devices.RootElement,
+                () => client.GetStaticRoutesAsync());
+            if (all.Count > monitored.Count)
+                _logger.LogInformation("Modem management found by dialing: {Found}",
+                    string.Join(", ", all.Skip(monitored.Count).Select(m => m.Port is { } port ? $"{m.Address}:{port}" : m.Address)));
+            return all;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to look for modems at common addresses; the modem management access check covers monitored modems only");
+            return monitored;
         }
     }
 
@@ -2128,7 +2167,12 @@ public partial class AuditService : IAuditScanService
                 Description = issue.Message,
                 DismissalScope = GetDismissalScope(issue),
                 NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
-                FixTarget = issue.Type == Audit.IssueTypes.ModemManagementExposed ? GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.AddressKey) : null,
+                FixTarget = issue.Type switch
+                {
+                    Audit.IssueTypes.ModemManagementExposed => GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.AddressKey),
+                    Audit.IssueTypes.GuestWifiNotEncrypted => GetMetadata(issue, Audit.Analyzers.GuestWifiEncryptionAnalyzer.WlanIdKey),
+                    _ => null
+                },
                 Recommendation = AuditModels.PortManagementNote.Apply(
                     issue.RecommendedAction ?? GetDefaultRecommendation(issue.Type), issue, engineResult.Switches),
                 ActionHref = ActionHrefFor(issue, _siteContext.Slug),
@@ -2265,6 +2309,8 @@ public partial class AuditService : IAuditScanService
                 DoqProvidesFullCoverage = dns.DoqProvidesFullCoverage,
                 DohBypassBlocked = dns.DohBypassBlocked,
                 DohProvidesFullCoverage = dns.DohProvidesFullCoverage,
+                DohGap = dns.DohGap,
+                DnsLeakPartial = dns.DnsLeakPartial,
                 Doh3Blocked = dns.Doh3Blocked,
                 FullyProtected = dns.FullyProtected,
                 WanDnsServers = dns.WanDnsServers.ToList(),
@@ -2545,6 +2591,9 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.WanPassthroughVlan => "WAN: Passthrough VLANs Bypass the Firewall",
             Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Automation: Trusted Network by Vendor or MAC OUI",
 
+            // Wi-Fi networks
+            Audit.IssueTypes.GuestWifiNotEncrypted => ChangeControl.GuestWifiFix.Title,
+
             // Threat Intelligence
             Audit.IssueTypes.ThreatExposedPortForward => "Threat: Actively Targeted Port Forward",
 
@@ -2807,6 +2856,10 @@ public class DnsSecurityReference
     public bool DohBypassBlocked { get; set; }
     /// <summary>True by default, so an audit stored before DoH coverage was tracked reads as it did.</summary>
     public bool DohProvidesFullCoverage { get; set; } = true;
+    /// <summary>What a partial DoH block leaves open ("missing OpenDNS over IPv6"), or null.</summary>
+    public string? DohGap { get; set; }
+    /// <summary>Port 53 is blocked or redirected over IPv4 but not over IPv6.</summary>
+    public bool DnsLeakPartial { get; set; }
     public bool Doh3Blocked { get; set; }
     public bool FullyProtected { get; set; }
     public List<string> WanDnsServers { get; set; } = new();
@@ -2877,7 +2930,7 @@ public class AuditIssue
     public string? DismissalScope { get; set; }
     /// <summary>The network a per-network finding is about, by id (Fix it for me passes it on).</summary>
     public string? NetworkId { get; set; }
-    /// <summary>What Fix it for me fixes when it is not a network: a modem's address. Null for every other finding.</summary>
+    /// <summary>What Fix it for me fixes when it is not a network: a modem's address or a Wi-Fi network's id. Null for every other finding.</summary>
     public string? FixTarget { get; set; }
     public string Recommendation { get; set; } = "";
     public string? DeviceName { get; set; }
@@ -2900,6 +2953,12 @@ public class AuditIssue
     /// If set, UI shows a link to configure this setting
     /// </summary>
     public string? ConfigurableSetting { get; set; }
+
+    /// <summary>
+    /// Whether <see cref="ConfigurableSetting"/> is a hint to show, a sentence, rather than a device type's bare settings key ("smart-tvs").
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsSettingsHint => ConfigurableSetting?.Contains(' ') == true;
 
     /// <summary>A page that fixes the finding, shown as a button under the recommendation; null for none.</summary>
     public string? ActionHref { get; set; }

@@ -43,6 +43,8 @@
        the slate, with a full-strength edge under it. Buttons keep the solid brand blue. */
     --selected-bg: color-mix(in srgb, var(--primary-color) 42%, var(--bg-tertiary));
     --selected-edge: inset 0 -2px 0 var(--primary-hover);
+    /* A Mesh badge that links to LAN Health, hovered. */
+    --mesh-badge-hover-bg: rgba(59, 130, 246, 0.35);
 
     /* Purple/Violet - WiFi 6E, sponsorship */
     --purple-color: #a855f7;
@@ -793,6 +795,27 @@ h1:focus {
         z-index: 1100;
         background: var(--bg-card);
     }
+}
+
+/* The next page is loading (page-load-overlay.js): over the content area, under the mobile menu and its backdrop. */
+.page-load-overlay {
+    position: fixed;
+    z-index: 998;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--bg-primary) 75%, transparent);
+    animation: page-load-overlay-in 0.15s ease-out;
+}
+
+.page-load-overlay > .spinner {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-width: 3px;
+}
+
+@keyframes page-load-overlay-in {
+    from { opacity: 0; }
 }
 
 /* A Monitoring chart card's loading overlay, up until its module marks it data-charts-ready (chart-reveal.js).
@@ -6380,7 +6403,7 @@ input.form-control::-webkit-date-and-time-value {
     left: calc(140px + 0.5rem);
 }
 
-/* Security Audit - Network Reference: DNS Exclusions checkboxes, one row per network */
+/* Security Audit - Network Reference: DNS Security Exclusions checkboxes, one row per network */
 .dns-exclusions-cell {
     display: flex;
     align-items: center;
@@ -12604,6 +12627,18 @@ h4 > .tooltip-icon-sm {
     white-space: nowrap;
 }
 
+/* The mesh signal, rates, and label link to the mesh link's page in LAN Health. Laid out as the
+   block itself, so it reads the same with no link; .clickable gives it the hand and the tint. */
+.mesh-health-link,
+.mesh-health-link:hover {
+    display: flex;
+    flex-direction: column;
+    align-items: inherit;
+    padding: 0 4px;
+    margin: 0 -4px;
+    color: inherit;
+}
+
 .ap-mesh-info .ap-stat-label {
     text-transform: none;
     margin-top: 0.2rem;
@@ -15801,8 +15836,9 @@ h4 > .tooltip-icon-sm {
     margin-left: 0.25rem;
 }
 
-/* Mesh link badge */
-.mesh-link-badge {
+/* Mesh link badge: an <a> with no href when there is nothing to open, so :hover keeps its color */
+.mesh-link-badge,
+.mesh-link-badge:hover {
     font-size: 0.7rem;
     font-weight: 500;
     padding: 0.125rem 0.5rem;
@@ -15810,6 +15846,11 @@ h4 > .tooltip-icon-sm {
     color: #3b82f6;
     border-radius: var(--border-radius);
     margin-left: 0.5rem;
+}
+
+a.mesh-link-badge[href]:hover {
+    background: var(--mesh-badge-hover-bg);
+    color: var(--text-primary);
 }
 
 /* Channels recommendation row: pin toggle beside the AP name */
@@ -21699,7 +21740,9 @@ tr.stats-row-filtered {
 
 @media (max-width: 768px) {
     .lan-health .lan-health-cards { display: flex; }
-    .lan-health .lan-health-actions { margin-left: 0; justify-content: flex-start; }
+    /* The points end the chips' row, and the buttons take the row under it: both right. */
+    .lan-health .lan-health-pts { margin-left: auto; }
+    .lan-health .lan-health-actions { flex: 1 0 100%; }
     .lan-health .lan-health-view { min-height: 44px; }
     .lan-health .lan-health-chips { grid-column: 1 / -1; }
     .lan-health .lan-health-link-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -30410,18 +30453,49 @@ body:has(.top-bar-hidden) .btn-fit {
 .change-control .cc-state-track {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.5rem 0;
     flex-wrap: wrap;
     font-size: 0.875rem;
     color: var(--text-muted);
 }
 
-.change-control .cc-state-track .on {
+.change-control .cc-state-track + .warning-text {
+    margin-top: 0.75rem;
+}
+
+.change-control .cc-state-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+}
+
+.change-control .cc-state-step:not(:last-child)::after {
+    content: "";
+    width: 24px;
+    height: 1px;
+    margin: 0 0.75rem 0 0.25rem;
+    background: var(--border-color);
+}
+
+.change-control .cc-state-step.done {
+    color: var(--text-secondary);
+}
+
+.change-control .cc-state-step:last-child.done,
+.change-control .cc-state-step.current,
+.change-control .cc-state-step.reverted,
+.change-control .cc-state-step.discarded {
     color: var(--text-primary);
 }
 
-.change-control .cc-state-track .on .cc-dot {
-    background: var(--primary-hover);
+.change-control .cc-state-step.failed {
+    color: var(--danger-color);
+}
+
+.change-control .cc-state-track .cc-step-num.failed {
+    background: color-mix(in srgb, var(--danger-color) 20%, transparent);
+    color: var(--danger-color);
 }
 
 .change-control .cc-sticky-footer {
@@ -30657,12 +30731,14 @@ body:has(.top-bar-hidden) .btn-fit {
     color: var(--text-primary);
 }
 
-.change-control .cc-steps .cc-step-num.done {
+.change-control .cc-steps .cc-step-num.done,
+.change-control .cc-state-track .cc-step-num.done {
     background: rgba(36, 188, 112, 0.2);
     color: var(--success-color);
 }
 
-.change-control .cc-steps .cc-step-num.current {
+.change-control .cc-steps .cc-step-num.current,
+.change-control .cc-state-track .cc-step-num.current {
     background: var(--primary-color);
     color: #fff;
 }

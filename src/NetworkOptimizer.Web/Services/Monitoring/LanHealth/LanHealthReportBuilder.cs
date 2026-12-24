@@ -277,10 +277,11 @@ public static class LanHealthReportBuilder
             Speeds = speeds,
             UsualSpeedMbps = usual > 0 ? usual : null,
             Mesh = rows.Where(r => r.MeshSignalDbm != null || r.MeshTxRateKbps != null)
-                .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac, MloRateJson.Deserialize(r.MloRatesJson))).ToList(),
+                .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac, MloRateJson.Deserialize(r.MloRatesJson), r.MeshWorstSignalDbm != null)).ToList(),
             MeshBaseline = baseline.Where(r => r.MeshSignalDbm != null || r.MeshTxRateKbps != null)
-                .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac, MloRateJson.Deserialize(r.MloRatesJson))).ToList(),
+                .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac, MloRateJson.Deserialize(r.MloRatesJson), r.MeshWorstSignalDbm != null)).ToList(),
             MeshSignalSince = link.IsMesh ? AfterLastBasisChange(rows.Concat(baseline)) : null,
+            MeshRestart = link.IsMesh ? SignalRestart(rows.Concat(baseline)) : null,
             MeshSignalBasis = link.IsMesh ? rows.Concat(baseline).Where(r => r.MeshSignalBasis != null).MaxBy(r => r.HourStart)?.MeshSignalBasis : null,
             PoeDraw = rows.Where(r => r.PoeWattsMin != null).SelectMany(r => new[] { (r.HourStart, r.PoeWattsMin!.Value), (r.HourStart.AddMinutes(30), r.PoeWattsMax ?? r.PoeWattsMin!.Value) }).ToList(),
             ProbeLossPct = rows.Any(r => r.ProbeLossPct != null) ? rows.Where(r => r.ProbeLossPct != null).Average(r => r.ProbeLossPct!.Value) : null,
@@ -304,6 +305,38 @@ public static class LanHealthReportBuilder
             MeshWorstSignalAtParent = worst?.MeshWorstSignalAtParent == true,
             HistoryDays = historyDays,
         };
+    }
+
+    /// <summary>Hours with no measured signal after which a lower one is a new placement, not a drop. A reboot, an upgrade, or a short power cut stays under it.</summary>
+    public const int MeshRestartGapHours = 6;
+    /// <summary>The measured hours on each side of a gap that its levels are read from.</summary>
+    private const int MeshRestartLevelHours = 24;
+
+    /// <summary>
+    /// The latest gap of <see cref="MeshRestartGapHours"/> or more that a mesh backhaul's signal came back from at least
+    /// <see cref="LanHealthDetectors.MeshSignalDropDb"/> lower; null when none. Readings before a known basis change are left out.
+    /// </summary>
+    internal static MeshSignalRestart? SignalRestart(IEnumerable<LanHealthLinkHour> hours)
+    {
+        var all = hours.ToList();
+        var basis = AfterLastBasisChange(all);
+        // Only a measured hour counts: an hour with no telemetry stores the live signal.
+        var measured = all.Where(r => r.MeshSignalDbm != null && r.MeshWorstSignalDbm != null && (basis == null || r.HourStart >= basis))
+            .OrderBy(r => r.HourStart).ToList();
+        MeshSignalRestart? latest = null;
+        var start = 0;
+        for (var i = 1; i < measured.Count; i++)
+        {
+            var gap = (int)Math.Round((measured[i].HourStart - measured[i - 1].HourStart).TotalHours) - 1;
+            if (gap < MeshRestartGapHours) continue;
+            double Level(IEnumerable<LanHealthLinkHour> side) => LanHealthDetectors.Median(side.Select(r => (double)r.MeshSignalDbm!.Value))!.Value;
+            var before = Level(measured.Take(i).Skip(Math.Max(start, i - MeshRestartLevelHours)));
+            var after = Level(measured.Skip(i).Take(MeshRestartLevelHours));
+            if (before - after < LanHealthDetectors.MeshSignalDropDb) continue;
+            latest = new MeshSignalRestart(measured[i].HourStart, gap, before, after);
+            start = i;
+        }
+        return latest;
     }
 
     /// <summary>
@@ -517,8 +550,10 @@ public static class LanHealthReportBuilder
                 ProbeLossPct = ev.ProbeLossPct,
                 Exclusion = ExclusionFor(link, exclusions, scoreFabricOnly),
                 // Reaches back past the window to where the run of trouble began.
-                Onset = findings.Where(f => f.Points > 0).Select(f => f.Onset).OfType<DateTime>().DefaultIfEmpty().Min() is var o && o != default
-                    ? (ev.TroubleSince is DateTime ts && ts < o ? ts : o) : null,
+                // A signal drop dates the link only when nothing else does: the clean days and the upgrade suspect read from incidents.
+                Onset = findings.Where(f => f.Points > 0 && f.Class != LanHealthDetectors.MeshSignalDropClass).Select(f => f.Onset).OfType<DateTime>().DefaultIfEmpty().Min() is var o && o != default
+                    ? (ev.TroubleSince is DateTime ts && ts < o ? ts : o)
+                    : findings.FirstOrDefault(f => f.Class == LanHealthDetectors.MeshSignalDropClass)?.Onset,
                 CleanDaysBefore = ev.HistoryDays,
                 UpLinkDownCount = linkRows.LastOrDefault(r => r.UpLinkDownCount != null)?.UpLinkDownCount,
                 DownLinkDownCount = linkRows.LastOrDefault(r => r.DownLinkDownCount != null)?.DownLinkDownCount,

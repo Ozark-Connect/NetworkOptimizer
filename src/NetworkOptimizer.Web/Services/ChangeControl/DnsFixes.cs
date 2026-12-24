@@ -297,7 +297,7 @@ public static class DnsFixes
         };
         return new JsonObject
         {
-            ["name"] = name, ["description"] = "Fix it for me", ["enabled"] = true, ["action"] = "BLOCK", ["ip_version"] = "BOTH",
+            ["name"] = name, ["description"] = FixPolicyDescription.Text, ["enabled"] = true, ["action"] = "BLOCK", ["ip_version"] = "BOTH",
             ["protocol"] = protocol, ["connection_state_type"] = "ALL", ["connection_states"] = new JsonArray(), ["create_allow_respond"] = false,
             ["logging"] = false, ["match_ip_sec"] = false, ["match_opposite_protocol"] = false, ["icmp_typename"] = "ANY", ["icmp_v6_typename"] = "ANY",
             ["predefined"] = false, ["schedule"] = new JsonObject { ["mode"] = "ALWAYS" },
@@ -363,7 +363,7 @@ public static class DnsFixes
             var names = live.NamesById();
             policies.Add(new JsonObject
             {
-                ["_id"] = $"fix-dns-allow-{id}", ["name"] = $"Allow {names.GetValueOrDefault(srcZone, "zone")} to DNS ({target})", ["description"] = "Fix it for me",
+                ["_id"] = $"fix-dns-allow-{id}", ["name"] = $"Allow {names.GetValueOrDefault(srcZone, "zone")} to DNS ({target})", ["description"] = FixPolicyDescription.Text,
                 ["enabled"] = true, ["action"] = "ALLOW", ["ip_version"] = "BOTH", ["protocol"] = "tcp_udp", ["connection_state_type"] = "ALL",
                 ["connection_states"] = new JsonArray(), ["create_allow_respond"] = true, ["logging"] = false, ["match_ip_sec"] = false,
                 ["match_opposite_protocol"] = false, ["icmp_typename"] = "ANY", ["icmp_v6_typename"] = "ANY", ["predefined"] = false,

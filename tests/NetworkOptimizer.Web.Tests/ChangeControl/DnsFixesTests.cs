@@ -194,6 +194,24 @@ public class DnsFixesTests
             .Should().BeNull("Guest, the only network without a redirect, is excluded");
 
     [Fact]
+    public void Port53_NoRuleToCopy_BlocksTcpAndUdpForTheUncoveredNetwork()
+    {
+        var fix = DnsFixes.Build(PerZoneSite(), IssueTypes.DnsNo53Block)!;
+
+        var block = fix.Desired.Get("firewall_policy").Single(p => p["_id"]!.ToString().StartsWith("fix-"));
+        block["source"]!["zone_id"]!.ToString().Should().Be("z-hot", "the other networks are redirected");
+        block["protocol"]!.ToString().Should().Be("tcp_udp");
+        block["destination"]!["port"]!.ToString().Should().Be("53");
+    }
+
+    [Theory]
+    [InlineData(IssueTypes.DnsNo53Block)]
+    [InlineData(IssueTypes.Dns53PartialCoverage)]
+    public void Port53_AVlanExcludedFromDnat_LeavesNothingToFix(string issueType) =>
+        DnsFixes.Build(PerZoneSite(), issueType, exclusions: Excluding(dnat: [100]))
+            .Should().BeNull("Guest, the only network with neither a block nor a redirect, is excluded");
+
+    [Fact]
     public void ExclusionList_AddsAndRemovesOneVlan_Sorted()
     {
         DnsCheckExclusions.With("200, 30", 100, excluded: true).Should().Be("30, 100, 200");
@@ -245,6 +263,47 @@ public class DnsFixesTests
         built.Select(p => p["source"]!["zone_id"]!.ToString()).Should().BeEquivalentTo(["z-int", "z-mgmt", "z-untr", "z-hot"]);
         built.Should().OnlyContain(p => p["destination"]!["matching_target"]!.ToString() == "WEB" && p["destination"]!["port"]!.ToString() == "443");
         built.Select(p => p["name"]!.ToString()).Should().Contain("Block External DoH and QUIC (Management)");
+        built.Should().OnlyContain(p => p["description"]!.ToString() == "Created by Network Optimizer's Fix it for me feature");
+    }
+
+    private static JsonObject DomainBlock(string id, string srcZone, params string[] domains) => new()
+    {
+        ["_id"] = id, ["name"] = id, ["action"] = "BLOCK", ["enabled"] = true, ["predefined"] = false, ["index"] = 10000, ["protocol"] = "tcp_udp",
+        ["ip_version"] = "BOTH", ["connection_state_type"] = "ALL",
+        ["source"] = new JsonObject { ["zone_id"] = srcZone, ["matching_target"] = "ANY", ["port_matching_type"] = "ANY" },
+        ["destination"] = new JsonObject
+        {
+            ["zone_id"] = "z-ext", ["matching_target"] = "WEB", ["web_domains"] = new JsonArray([.. domains.Select(d => (JsonNode?)d)]),
+            ["port_matching_type"] = "SPECIFIC", ["port"] = "443", ["match_opposite_ports"] = false,
+        },
+    };
+
+    [Fact]
+    public void Doh_ABlockMissingAProvider_IsNotCopied_AndItsZoneGetsACompleteBlock()
+    {
+        var site = PerZoneSite();
+        site.Collections["firewall_policy"].Add(DomainBlock("p-partial", "z-int", "dns.google", "cloudflare-dns.com", "dns.quad9.net"));
+
+        var fix = DnsFixes.Build(site, IssueTypes.DnsNoDohBlock)!;
+
+        var added = fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-")).ToList();
+        added.Should().OnlyContain(p => p["_id"]!.ToString().StartsWith("fix-new-"));
+        added.Should().Contain(p => p["source"]!["zone_id"]!.ToString() == "z-int");
+        added.Should().OnlyContain(p => p["destination"]!["web_domains"]!.AsArray().Any(d => d!.ToString() == "doh.opendns.com"));
+        DnsFixes.Build(fix.Desired, IssueTypes.DnsNoDohBlock).Should().BeNull("the fix closes the whole gap");
+    }
+
+    [Fact]
+    public void Doh_ProvidersSplitAcrossTwoBlocks_NeedNoFixInTheirZone()
+    {
+        var site = PerZoneSite();
+        site.Collections["firewall_policy"].Add(DomainBlock("p-a", "z-int", "dns.google", "cloudflare-dns.com"));
+        site.Collections["firewall_policy"].Add(DomainBlock("p-b", "z-int", "dns.quad9.net", "doh.opendns.com"));
+
+        var fix = DnsFixes.Build(site, IssueTypes.DnsNoDohBlock)!;
+
+        fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
+            .Should().OnlyContain(p => p["source"]!["zone_id"]!.ToString() != "z-int");
     }
 
     private static JsonObject AppBlock(string id, string name, string srcZone, string extZone, int app) => new()

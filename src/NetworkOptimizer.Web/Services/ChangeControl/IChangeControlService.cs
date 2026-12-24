@@ -194,7 +194,7 @@ public interface IChangeControlService
 
     /// <summary>
     /// Fix it for me: builds the plan that fixes a Security Audit finding (DnsFixes.Types, IpsFixes.Types,
-    /// ModemAccessFix.Type). <paramref name="target"/> is the finding's network id, or the modem address it is about. Throws when there is nothing to fix or the fix is refused.
+    /// ModemAccessFix.Type, GuestWifiFix.Type). <paramref name="target"/> is the finding's network id, or the modem address or Wi-Fi network id it is about. Throws when there is nothing to fix or the fix is refused.
     /// </summary>
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.ChangeControlPlanSaved, TargetType = "config_plan")]

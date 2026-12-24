@@ -63,6 +63,7 @@ public class ConfigAuditEngine
         public List<UniFiNetworkConfig>? NetworkConfigs { get; init; }
         public List<UniFiPortAutomation>? PortAutomations { get; init; }
         public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
+        public List<UniFiWlanConfig>? Wlans { get; init; }
         public IReadOnlySet<string>? LiveWanGroups { get; init; }
         public IReadOnlyList<ModemManagementAddress>? ModemAddresses { get; init; }
         public IReadOnlyList<ManagementHost>? ManagementHosts { get; init; }
@@ -342,6 +343,7 @@ public class ConfigAuditEngine
         ExecutePhase5c2_AnalyzeNetwork11Features(ctx);
         ExecutePhase5c3_AnalyzeIntrusionPrevention(ctx);
         ExecutePhase5c4_AnalyzeVpnKillSwitch(ctx);
+        ExecutePhase5c5_AnalyzeGuestWifiEncryption(ctx);
         ExecutePhase5d_AnalyzeThreatExposure(ctx);
         ExecutePhase5e_AnalyzeConsoleAccess(ctx);
         ExecutePhase5f_AnalyzeGatewayFirewall(ctx);
@@ -469,6 +471,7 @@ public class ConfigAuditEngine
             NetworkConfigs = request.NetworkConfigs,
             PortAutomations = request.PortAutomations,
             TrafficRoutes = request.TrafficRoutes,
+            Wlans = request.Wlans,
             LiveWanGroups = request.LiveWanGroups,
             ModemAddresses = request.ModemAddresses,
             ManagementHosts = request.ManagementHosts,
@@ -708,7 +711,7 @@ public class ConfigAuditEngine
             if (detection.Category == ClientDeviceCategory.Unknown)
                 continue;
 
-            var lastNetwork = ctx.Networks.FirstOrDefault(n => n.Id == historyClient.LastConnectionNetworkId);
+            var lastNetwork = ctx.Networks.FirstOrDefault(n => n.Id == historyClient.OfflineNetworkId);
             if (lastNetwork == null)
                 continue;
 
@@ -1074,7 +1077,7 @@ public class ConfigAuditEngine
 
         var issues = RedundantPolicyAnalyzer.Analyze(ctx.FirewallRules,
             new FirewallRuleCoverage(ctx.Networks, ctx.NetworkConfigs, clients), zoneNames);
-        issues.AddRange(IncompleteBlockAnalyzer.Analyze(new IncompleteBlockAnalyzer.Inputs
+        var incomplete = IncompleteBlockAnalyzer.Analyze(new IncompleteBlockAnalyzer.Inputs
         {
             Rules = ctx.FirewallRules,
             Networks = ctx.Networks,
@@ -1082,7 +1085,8 @@ public class ConfigAuditEngine
             Clients = clients,
             ManagementHosts = hosts,
             ZoneNames = zoneNames,
-        }));
+        });
+        issues.AddRange(incomplete);
         issues.AddRange(ModemAccessAnalyzer.Analyze(new ModemAccessAnalyzer.Inputs
         {
             Rules = ctx.FirewallRules,
@@ -1090,6 +1094,8 @@ public class ConfigAuditEngine
             ExternalZoneId = ctx.ExternalZoneId,
             Modems = ctx.ModemAddresses ?? [],
             UniFiModems = ModemAccessAnalyzer.UniFiModemsOf(ctx.DeviceData),
+            Clients = clients,
+            IncompleteBlocks = incomplete,
             ManagementHosts = hosts,
             ZoneNames = zoneNames,
         }));
@@ -1184,9 +1190,9 @@ public class ConfigAuditEngine
         foreach (var c in ctx.Clients ?? [])
             if (c.Mac.Length > 0 && c.NetworkId.Length > 0)
                 clients.TryAdd(c.Mac.Replace('-', ':').ToLowerInvariant(), (c.NetworkId, string.IsNullOrEmpty(c.Ip) ? null : c.Ip));
-        foreach (var h in ctx.ClientHistory ?? [])
-            if (h.Mac.Length > 0 && (h.LastConnectionNetworkId ?? h.NetworkId) is { Length: > 0 } netId)
-                clients.TryAdd(h.Mac.Replace('-', ':').ToLowerInvariant(), (netId, h.BestIp));
+        foreach (var h in KnownClient.Index(null, ctx.ClientHistory).Values)
+            if (h.NetworkId is { } netId)
+                clients.TryAdd(h.Mac, (netId, ctx.Networks.FirstOrDefault(n => n.Id == netId) is { } network ? h.IpOn(network) : h.Ip));
 
         var issues = VpnKillSwitchAnalyzer.Analyze(new VpnKillSwitchAnalyzer.Inputs
         {
@@ -1203,6 +1209,16 @@ public class ConfigAuditEngine
         });
         ctx.AllIssues.AddRange(issues);
         if (issues.Count > 0) _logger.LogInformation("Found {IssueCount} VPN Kill Switch issues", issues.Count);
+    }
+
+    /// <summary>
+    /// Phase 5c5: Open guest Wi-Fi networks without Enhanced Open (OWE).
+    /// </summary>
+    private void ExecutePhase5c5_AnalyzeGuestWifiEncryption(AuditContext ctx)
+    {
+        var issues = GuestWifiEncryptionAnalyzer.Analyze(ctx.Wlans, ctx.Networks);
+        ctx.AllIssues.AddRange(issues);
+        if (issues.Count > 0) _logger.LogInformation("Found {IssueCount} guest Wi-Fi encryption issues", issues.Count);
     }
 
     /// <summary>
@@ -1443,7 +1459,7 @@ public class ConfigAuditEngine
         };
     }
 
-    private static DnsSecurityInfo? BuildDnsSecurityInfo(DnsSecurityResult? dnsSecurityResult)
+    internal static DnsSecurityInfo? BuildDnsSecurityInfo(DnsSecurityResult? dnsSecurityResult)
     {
         if (dnsSecurityResult == null)
             return null;
@@ -1477,7 +1493,7 @@ public class ConfigAuditEngine
 
         var mismatchedDnsServers = dnsSecurityResult.WanInterfaces
             .Where(w => w.HasStaticDns && !w.MatchesDoH)
-            .SelectMany(w => w.DnsServers)
+            .SelectMany(w => w.MismatchedServers.Count > 0 ? w.MismatchedServers : w.DnsServers)
             .Distinct()
             .ToList();
 
@@ -1498,21 +1514,27 @@ public class ConfigAuditEngine
             })
             .ToList();
 
+        // The rows show the weaker family: a gap over IPv6 alone is still a gap.
+        var leakIpv4 = (dnsSecurityResult.HasDns53BlockRule && dnsSecurityResult.Dns53ProvidesFullCoverage) || (dnsSecurityResult.DnatProvidesFullCoverage && dnsSecurityResult.DnatRedirectTargetIsValid && dnsSecurityResult.DnatDestinationFilterIsValid);
+        var leakIpv6Gap = dnsSecurityResult.Ipv6Dns53UncoveredNetworks.Count > 0;
+
         return new DnsSecurityInfo
         {
             DohEnabled = dnsSecurityResult.DohConfigured,
             DohState = dnsSecurityResult.DohState,
             DohProviders = providerNames,
             DohConfigNames = configNames,
-            DnsLeakProtection = (dnsSecurityResult.HasDns53BlockRule && dnsSecurityResult.Dns53ProvidesFullCoverage) || (dnsSecurityResult.DnatProvidesFullCoverage && dnsSecurityResult.DnatRedirectTargetIsValid && dnsSecurityResult.DnatDestinationFilterIsValid),
+            DnsLeakProtection = leakIpv4 && !leakIpv6Gap,
+            DnsLeakPartial = leakIpv4 && leakIpv6Gap,
             HasDns53BlockRule = dnsSecurityResult.HasDns53BlockRule,
             Dns53ProvidesFullCoverage = dnsSecurityResult.Dns53ProvidesFullCoverage,
             DotBlocked = dnsSecurityResult.HasDotBlockRule,
-            DotProvidesFullCoverage = dnsSecurityResult.DotProvidesFullCoverage,
+            DotProvidesFullCoverage = dnsSecurityResult.DotProvidesFullCoverage && dnsSecurityResult.Ipv6DotUncoveredNetworks.Count == 0,
             DoqBlocked = dnsSecurityResult.HasDoqBlockRule,
-            DoqProvidesFullCoverage = dnsSecurityResult.DoqProvidesFullCoverage,
-            DohBypassBlocked = dnsSecurityResult.HasDohBlockRule,
-            DohProvidesFullCoverage = dnsSecurityResult.DohProvidesFullCoverage,
+            DoqProvidesFullCoverage = dnsSecurityResult.DoqProvidesFullCoverage && dnsSecurityResult.Ipv6DoqUncoveredNetworks.Count == 0,
+            DohBypassBlocked = dnsSecurityResult.HasDohBlockRule || dnsSecurityResult.DohMissingProviders.Count > 0,
+            DohProvidesFullCoverage = dnsSecurityResult.DohProvidesFullCoverage && !dnsSecurityResult.Ipv6DohUnblocked && dnsSecurityResult.Ipv6DohUncoveredNetworks.Count == 0,
+            DohGap = DohGapOf(dnsSecurityResult),
             Doh3Blocked = dnsSecurityResult.HasDoh3BlockRule,
             WanDnsServers = dnsSecurityResult.WanDnsServers.ToList(),
             WanDnsPtrResults = dnsSecurityResult.WanDnsPtrResults.ToList(),
@@ -1541,6 +1563,19 @@ public class ConfigAuditEngine
             DnatUncoveredNetworks = dnsSecurityResult.DnatUncoveredNetworks.ToList(),
             GuestNetworks = dnsSecurityResult.GuestNetworks.ToList()
         };
+    }
+
+    /// <summary>What a partial DoH block leaves open, for the DNS Security table; null when no provider or family is the gap.</summary>
+    private static string? DohGapOf(DnsSecurityResult dns)
+    {
+        var gaps = new List<string>();
+        if (dns.DohMissingProviders.Count > 0)
+            gaps.Add($"missing {string.Join(", ", DnsSecurityAnalyzer.AllMissing(dns.DohMissingProviders.Values))}");
+        if (dns.Ipv6DohMissingProviders.Count > 0)
+            gaps.Add($"missing {string.Join(", ", DnsSecurityAnalyzer.AllMissing(dns.Ipv6DohMissingProviders.Values))} over IPv6");
+        if (dns.Ipv6DohUnblocked)
+            gaps.Add("not blocked over IPv6");
+        return gaps.Count > 0 ? string.Join("; ", gaps) : null;
     }
 
     private void ExecutePhase7_CalculateSecurityScore(AuditResult auditResult)

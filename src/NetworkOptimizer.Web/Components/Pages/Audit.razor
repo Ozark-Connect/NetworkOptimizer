@@ -282,7 +282,7 @@
                                                         <img src="/images/gear.svg" alt="" style="width:16px;height:16px;" />
                                                     </a>
                                                     <span class="tooltip-content">
-                                                        @if (issue.ConfigurableSetting?.StartsWith("Configure") == true || issue.ConfigurableSetting?.Contains("Settings") == true)
+                                                        @if (issue.IsSettingsHint)
                                                         {
                                                             <strong>Settings Hint</strong><br/>
                                                             @issue.ConfigurableSetting
@@ -388,7 +388,7 @@
                                                             <img src="/images/gear.svg" alt="" style="width:16px;height:16px;" />
                                                         </a>
                                                         <span class="tooltip-content">
-                                                            @if (firstIssue.ConfigurableSetting?.StartsWith("Configure") == true || firstIssue.ConfigurableSetting?.Contains("Settings") == true)
+                                                            @if (firstIssue.IsSettingsHint)
                                                             {
                                                                 <strong>Settings Hint</strong><br/>
                                                                 @firstIssue.ConfigurableSetting
@@ -539,7 +539,7 @@
                                 <th>VLAN</th>
                                 <th>Subnet</th>
                                 <th>Purpose</th>
-                                <th>DNS Exclusions <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Leaves a network out of each DNS check you tick and out of Fix it for me. Use it for networks that are meant to use their own DNS, like one for work laptops. DNAT also covers the port 53 checks.">?</span></th>
+                                <th>DNS Security Exclusions <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Leaves a network out of each DNS check you tick and out of Fix it for me. Use it for networks that are meant to use their own DNS, like one for work laptops. Port 53 is regular DNS, DNAT included.">?</span></th>
                             </tr>
                         </thead>
                         <tbody>
@@ -641,7 +641,7 @@
                             <tr>
                                 <td>DNS Leak Prevention (Port 53)</td>
                                 <td class="@(lastResult.DnsSecurity.DnsLeakProtection ? "status-success" : "status-warning")">
-                                    @(lastResult.DnsSecurity.DnsLeakProtection ? "Protected" : (lastResult.DnsSecurity.HasDns53BlockRule ? "Partial" : "Unprotected"))
+                                    @(lastResult.DnsSecurity.DnsLeakProtection ? "Protected" : (lastResult.DnsSecurity.HasDns53BlockRule || lastResult.DnsSecurity.DnsLeakPartial ? "Partial" : "Unprotected"))
                                 </td>
                                 <td>@GetDnsLeakProtectionDetail()</td>
                             </tr>
@@ -1034,7 +1034,7 @@
     private Dictionary<string, System.Timers.Timer> _purposeSavedTimers = new();
     private bool _purposeOverridesPending;
 
-    // DNS Exclusions: the VLANs left out of each DNS check, shared with Settings - Security & Alerts
+    // DNS Security Exclusions: the VLANs left out of each DNS check, shared with Settings - Security & Alerts
     private DnsCheckExclusions _dnsExclusions = DnsCheckExclusions.None;
     private Dictionary<string, bool> _dnsSaved = new();
     private Dictionary<string, System.Timers.Timer> _dnsSavedTimers = new();
@@ -1042,7 +1042,7 @@
     private bool _allowGuestPublicDns;
     private string? _dnsExclusionError;
     private static readonly (DnsCheck Check, string Label)[] _dnsChecks =
-        [(DnsCheck.Dnat, "DNAT"), (DnsCheck.Doh, "DoH"), (DnsCheck.DotDoq, "DoT / DoQ")];
+        [(DnsCheck.Dnat, "Port 53"), (DnsCheck.Doh, "DoH"), (DnsCheck.DotDoq, "DoT / DoQ")];
     private const string GuestPublicDnsTip = "Left out of every DNS check by Allow Guest / Hotspot Public DNS in Settings.";
     private bool _isStandalone;
 
@@ -1066,7 +1066,7 @@
     /// <summary>True when the caller may operate this site, i.e. may reassign a network's purpose.</summary>
     private bool _canOperate;
 
-    /// <summary>True when the caller is a Site Admin, who may change DNS Exclusions (as in Settings).</summary>
+    /// <summary>True when the caller is a Site Admin, who may change DNS Security Exclusions (as in Settings).</summary>
     private bool _canAdmin;
 
     protected override async Task OnInitializedAsync()
@@ -1428,6 +1428,8 @@
                     DoqProvidesFullCoverage = lastResult.DnsSecurity.DoqProvidesFullCoverage,
                     DohBypassBlocked = lastResult.DnsSecurity.DohBypassBlocked,
                     DohProvidesFullCoverage = lastResult.DnsSecurity.DohProvidesFullCoverage,
+                    DohGap = lastResult.DnsSecurity.DohGap,
+                    DnsLeakPartial = lastResult.DnsSecurity.DnsLeakPartial,
                     FullyProtected = lastResult.DnsSecurity.FullyProtected,
                     WanDnsServers = lastResult.DnsSecurity.WanDnsServers.ToList(),
                     WanDnsPtrResults = lastResult.DnsSecurity.WanDnsPtrResults.ToList(),
@@ -1851,7 +1853,7 @@
 
         if (!dns.DnsLeakProtection)
         {
-            if (dns.HasDns53BlockRule)
+            if (dns.HasDns53BlockRule || dns.DnsLeakPartial)
                 return "External DNS queries partially blocked";
             return "Devices can bypass network DNS";
         }
@@ -1999,10 +2001,7 @@
     {
         if (lastResult?.DnsSecurity == null) return "N/A";
         var dns = lastResult.DnsSecurity;
-        if (!dns.DohBypassBlocked) return "Devices can use external DoH";
-        if (!dns.DohProvidesFullCoverage) return "Public DoH providers partially blocked";
-        if (dns.Doh3Blocked) return "Public DoH + DoH3 providers blocked";
-        return "Public DoH providers blocked";
+        return DisplayFormatters.GetDohBypassDisplay(dns.DohBypassBlocked, dns.DohProvidesFullCoverage, dns.Doh3Blocked, dns.DohGap);
     }
 
     private string GetDeviceDnsStatusClass()

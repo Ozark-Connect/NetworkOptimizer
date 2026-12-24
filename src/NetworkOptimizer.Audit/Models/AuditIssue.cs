@@ -69,7 +69,7 @@ public class AuditIssue
     /// <summary>
     /// Recommended action to remediate the issue
     /// </summary>
-    public string? RecommendedAction { get; init; }
+    public string? RecommendedAction { get; set; }
 
     /// <summary>
     /// Additional metadata about the issue. Settable so an analyzer can add a settings hint once its findings are built.

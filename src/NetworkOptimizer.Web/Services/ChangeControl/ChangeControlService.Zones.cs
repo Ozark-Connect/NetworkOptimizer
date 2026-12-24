@@ -81,18 +81,39 @@ public sealed partial class ChangeControlService
     }
 
     /// <summary>
-    /// Each client's last network, which the config copy of clients leaves out (it is telemetry): a client policy's source
+    /// Each client's network, which the config copy of clients leaves out (it is telemetry): a client policy's source
     /// follows its clients' network when it moves. Empty when the read fails; the plan then notes those policies instead.
     /// </summary>
-    [NetworkOptimizer.Core.VendorSpecific("UniFi", "rest/user last_connection_network_id")]
     private async Task<Dictionary<string, string>> ClientNetworksAsync(CancellationToken ct)
     {
         var users = await Engine.Api.SendAsync(NetworkOptimizer.UniFi.UniFiApiScope.SiteV1, HttpMethod.Get, "rest/user", null, ct);
         if (!users.IsSuccess || ConfigSnapshotReader.ExtractList(users.Body) is not { } list) return [];
-        return list.Where(u => u["mac"]?.ToString() is { Length: > 0 } && u["last_connection_network_id"]?.ToString() is { Length: > 0 })
-            .GroupBy(u => u["mac"]!.ToString(), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First()["last_connection_network_id"]!.ToString(), StringComparer.OrdinalIgnoreCase);
+        var connected = await Engine.Api.SendAsync(NetworkOptimizer.UniFi.UniFiApiScope.SiteV1, HttpMethod.Get, "stat/sta", null, ct);
+        return ClientNetworks(list, connected.IsSuccess ? ConfigSnapshotReader.ExtractList(connected.Body) : null);
     }
+
+    /// <summary>
+    /// Client MAC to its network: the last one it connected on, or an offline client's virtual network override. UniFi can
+    /// keep another network as the last one for a client with an override.
+    /// </summary>
+    /// <param name="connected">The connected clients, or null when unknown, which leaves every client on its last network.</param>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "rest/user last_connection_network_id, virtual_network_override_enabled, virtual_network_override_id")]
+    internal static Dictionary<string, string> ClientNetworks(IEnumerable<JsonObject> users, IEnumerable<JsonObject>? connected)
+    {
+        var online = connected?.Select(c => c["mac"]?.ToString()).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var u in users)
+        {
+            if (u["mac"]?.ToString() is not { Length: > 0 } mac) continue;
+            var over = online != null && !online.Contains(mac) ? OverrideNetworkId(u) : null;
+            if ((over ?? u["last_connection_network_id"]?.ToString()) is { Length: > 0 } network) result.TryAdd(mac, network);
+        }
+        return result;
+    }
+
+    /// <summary>The network a client's virtual network override puts it on, or null when it has none.</summary>
+    private static string? OverrideNetworkId(JsonObject user) =>
+        Readdressing.IsTrue(user["virtual_network_override_enabled"]) && user["virtual_network_override_id"]?.ToString() is { Length: > 0 } id ? id : null;
 
     /// <summary>
     /// A re-homed update verifies its enabled flag and both sides. PlanBuilder already orders every policy write after

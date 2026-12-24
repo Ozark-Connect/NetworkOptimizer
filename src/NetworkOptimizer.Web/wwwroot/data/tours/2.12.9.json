@@ -1,0 +1,20 @@
+{
+  "id": "2.12.9",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.9",
+  "summary": "A new wireless security check",
+  "steps": [
+    {
+      "id": "guest-wifi-encryption",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/audit",
+      "selector": "[data-tour=\"audit-controls\"]",
+      "title": "Guest Wi-Fi Encryption Check",
+      "listLabel": "Security Audit flags open guest Wi-Fi that is not encrypted",
+      "body": "Security Audit now checks that your guest Wi-Fi networks are encrypted. An Open network without Enhanced Open (OWE) is a Critical finding.\n\n**Fix it for me** builds a Change Control plan that sets it to Enhanced Open with Transition: no password needed, and older devices can still connect.",
+      "placement": "bottom",
+      "optional": true
+    }
+  ]
+}

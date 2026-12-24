@@ -54,6 +54,30 @@ public class VlanAnalyzerTests
         networks.Select(n => n.Name).Should().Equal("Main");
     }
 
+    [Fact]
+    public void ExtractNetworks_NetworkListedMoreThanOnce_IsOneNetwork()
+    {
+        const string json = """
+        {
+            "data": [
+                {
+                    "type": "udm",
+                    "name": "Gateway",
+                    "network_table": [
+                        { "_id": "lan-id", "name": "Main", "vlan": 2, "purpose": "corporate", "ip_subnet": "192.0.2.1/24" },
+                        { "_id": "guest-id", "name": "Guest", "vlan": 3, "purpose": "corporate", "ip_subnet": "198.51.100.1/24" },
+                        { "_id": "guest-id", "name": "Guest", "vlan": 3, "purpose": "corporate", "ip_subnet": "198.51.100.1/24" }
+                    ]
+                }
+            ]
+        }
+        """;
+
+        var networks = _analyzer.ExtractNetworks(JsonDocument.Parse(json).RootElement);
+
+        networks.Select(n => n.Name).Should().Equal("Main", "Guest");
+    }
+
     #endregion
 
     #region AnalyzeNetworkIsolation Tests

@@ -1372,7 +1372,8 @@ public class UpstreamRediscoveryService : BackgroundService
     /// Two committed views, both keyed on the stable ASN identity (see IdentityKey):
     /// <list type="bullet">
     /// <item><b>Monitored</b> (added-suppression): every ASN already monitored or curated -
-    /// auto-discovered (DirectRouter/PathProxy/L2Neighbor) on this WAN, plus all UserProvided
+    /// auto-discovered (DirectRouter/PathProxy/L2Neighbor) or a curated access fallback
+    /// (ConfiguredFallback) on this WAN, plus all UserProvided
     /// (WAN-agnostic, since a hand-added Cogent may carry an empty/other WanInterface). Discovery
     /// finding one of these is not "added".</item>
     /// <item><b>RemovalEligible</b> (removed-eligibility): ASNs auto-discovered
@@ -1392,7 +1393,8 @@ public class UpstreamRediscoveryService : BackgroundService
             .Where(t => t.DiscoveryMethod == DiscoveryMethod.UserProvided
                 || ((t.DiscoveryMethod == DiscoveryMethod.DirectRouter
                         || t.DiscoveryMethod == DiscoveryMethod.PathProxy
-                        || t.DiscoveryMethod == DiscoveryMethod.L2Neighbor)
+                        || t.DiscoveryMethod == DiscoveryMethod.L2Neighbor
+                        || t.DiscoveryMethod == DiscoveryMethod.ConfiguredFallback)
                     && t.WanInterface == wanInterface))
             .Select(t => new { t.TargetType, t.AsnNumber, t.Address, t.Enabled, t.DiscoveryMethod, t.WanInterface })
             .ToListAsync(ct);
@@ -1404,6 +1406,8 @@ public class UpstreamRediscoveryService : BackgroundService
         {
             var key = IdentityKey(t.TargetType, t.AsnNumber, t.Address);
             monitored.Add(key);
+            // A curated fallback host is known, but it was never seen on the path: no removal evidence.
+            if (t.DiscoveryMethod == DiscoveryMethod.ConfiguredFallback) continue;
             if (t.WanInterface == wanInterface
                 && (t.DiscoveryMethod == DiscoveryMethod.DirectRouter
                     || t.DiscoveryMethod == DiscoveryMethod.PathProxy
@@ -1485,9 +1489,9 @@ public class UpstreamRediscoveryService : BackgroundService
         var wanInterface = state.WanInterface ?? "wan";
         var (monitoredAsns, removalEligibleAsns) = await BuildCommittedViewsAsync(db, wanInterface, ct);
         var candidate = BuildCandidateSignature(state);
-        // A network whose every hop this run is off the path is not new on it: Save adds nothing for
-        // it, so counting it would flag a review no Save can clear. It still counts as present.
-        var offPathOnly = OffPathOnlyKeys(state);
+        // A network whose every hop this run is unanswered or off the path is not flagged as new: Save
+        // adds nothing for it, so no Save could clear the review. It still counts as present.
+        var unsavable = UnsavableKeys(state);
 
         // A changed access ISP supersedes per-transit off-path handling: the whole upstream path
         // is replaced at once, so staging N individual transit removals alongside would be noise.
@@ -1499,7 +1503,7 @@ public class UpstreamRediscoveryService : BackgroundService
         state.IspChange = await DetectAccessIspChangeAsync(db, wanInterface, state, ct);
         if (state.IspChange != null)
         {
-            state.DiscoveryAddedAsns = candidate.Except(monitoredAsns).Where(k => !offPathOnly.Contains(k)).OrderBy(x => x).ToList();
+            state.DiscoveryAddedAsns = candidate.Except(monitoredAsns).Where(k => !unsavable.Contains(k)).OrderBy(x => x).ToList();
             state.RemovedTransitAsns = new();
             state.PendingRemovalTransitAsns = new();
             return;
@@ -1549,7 +1553,7 @@ public class UpstreamRediscoveryService : BackgroundService
             .OrderBy(p => p.AsnNumber)
             .ToList();
 
-        state.DiscoveryAddedAsns = eval.Added.Where(k => !offPathOnly.Contains(k)).ToList();
+        state.DiscoveryAddedAsns = eval.Added.Where(k => !unsavable.Contains(k)).ToList();
         state.RemovedTransitAsns = removedToPause;
         state.PendingRemovalTransitAsns = pending;
     }
@@ -1816,12 +1820,18 @@ public class UpstreamRediscoveryService : BackgroundService
         }
     }
 
-    /// <summary>The signature keys whose every transit hop this run is marked off the path.</summary>
-    internal static HashSet<string> OffPathOnlyKeys(UpstreamTracerState state) =>
-        state.TransitAsns
-            .Where(t => t.Method != DiscoveryMethod.PathProxy)
-            .GroupBy(t => IdentityKey(MonitoringTargetType.Transit, t.AsnNumber, t.HopAddress), StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.All(t => t.OffPath))
+    /// <summary>
+    /// The signature keys whose every access or transit hop this run failed verification (no ping
+    /// answer, or off the path). Save adds no row for such a hop. A path-end host is always saved.
+    /// </summary>
+    internal static HashSet<string> UnsavableKeys(UpstreamTracerState state) =>
+        state.AccessHops
+            .Select(h => (Key: IdentityKey(MonitoringTargetType.AccessIsp, h.AsnNumber, h.Address), h.Unreachable))
+            .Concat(state.TransitAsns
+                .Where(t => t.Method != DiscoveryMethod.PathProxy)
+                .Select(t => (Key: IdentityKey(MonitoringTargetType.Transit, t.AsnNumber, t.HopAddress), t.Unreachable)))
+            .GroupBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.All(x => x.Unreachable))
             .Select(g => g.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 

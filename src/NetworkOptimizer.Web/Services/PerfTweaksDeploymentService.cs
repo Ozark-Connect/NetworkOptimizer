@@ -33,12 +33,9 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // SGMII+ path, tweak dependencies unchanged on both models; 6.1.11 was live-verified on two
     // production UCG-Fibers (unifi-perf-tweaks docs/compat-6.1.12.md, compat-6.1.11.md).
     private static readonly Version MaxSupportedFirmware = new(6, 1, 12);
-    // 6.1.11 verified on the UXG-Fiber (static + live) and UXG-Max (static) images: UXG-Fiber kernel
-    // code and qca-ssdk.ko identical to the UCG-Fiber 6.1.11 image, uniphy and SFP device tree
-    // nodes unchanged; UXG-Max journald and fan dependencies byte-identical to the UXG-Fiber's.
-    // Live on a production UXG-Fiber: SGMII+ at 2500Mb/s, journald and fan tweaks in effect
-    // (unifi-perf-tweaks docs/compat-6.1.11.md).
-    private static readonly Version MaxSupportedFirmwareUxg = new(6, 1, 11);
+    // 6.1.13 verified on the UXG-Fiber and UXG-Max images (static); 6.1.11 was live-verified on a
+    // production UXG-Fiber (unifi-perf-tweaks docs/compat-6.1.13.md, compat-6.1.11.md).
+    private static readonly Version MaxSupportedFirmwareUxg = new(6, 1, 13);
 
     /// <summary>
     /// The verified firmware ceiling for a gateway, read off the same lowercased shortname the

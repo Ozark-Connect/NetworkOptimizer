@@ -155,6 +155,30 @@ public sealed class PlanCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task APlanSentBackForReview_DropsThatMessage_OnceItApplies()
+    {
+        var plan = await DraftAsync(ConfigPlanKind.Edit, "Move port 5");
+        var (_, doc, _) = (await _plans.LoadAsync(plan.Id, CancellationToken.None))!.Value;
+        await _plans.SaveAcknowledgementsAsync(plan.Id, new PlanAcknowledgements
+        {
+            Items = doc.Operations.Select(o => o.Key).ToHashSet(), TypedConfirmation = PlanReadiness.ConfirmationText(doc),
+        }, CancellationToken.None);
+        _console.State.Get("device")[0]["name"] = "Renamed";
+        var actor = new PlanActor("Alex", true);
+
+        (await _plans.ApplyAsync(plan.Id, actor, false, false, CancellationToken.None)).Should().Contain("Review it again");
+        (await PlanAsync(plan.Id))!.Message.Should().Contain("Review it again");
+        await _plans.ScheduleAsync(plan.Id, null, applyOnApproval: false, CancellationToken.None);
+        await _plans.SubmitAsync(plan.Id, "Alex", CancellationToken.None);
+        await _plans.ApproveAsync(plan.Id, "Alex", CancellationToken.None);
+        (await _plans.ApplyAsync(plan.Id, actor, true, false, CancellationToken.None)).Should().BeNull();
+
+        var applied = (await PlanAsync(plan.Id))!;
+        applied.Status.Should().Be(ConfigPlanStatus.Watching);
+        applied.Message.Should().BeNull();
+    }
+
+    [Fact]
     public async Task ProvisioningDevice_DoesNotRevert()
     {
         var id = await ApplyManagementPlanAsync();

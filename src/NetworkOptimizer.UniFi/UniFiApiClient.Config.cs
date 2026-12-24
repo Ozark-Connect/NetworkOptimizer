@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using NetworkOptimizer.Core.Helpers;
 
 namespace NetworkOptimizer.UniFi;
 
@@ -129,6 +130,16 @@ public partial class UniFiApiClient
             }
         });
         return result ?? new UniFiRawResponse(0, "The UniFi Console is not answering.");
+    }
+
+    /// <summary>GET rest/routing: the gateway's static routes, or null when they cannot be read.</summary>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "rest/routing")]
+    public async Task<List<Models.UniFiStaticRoute>?> GetStaticRoutesAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await SendRawAsync(UniFiApiScope.SiteV1, HttpMethod.Get, "rest/routing", cancellationToken: cancellationToken);
+        if (!response.IsSuccess) return null;
+        using var doc = JsonDocument.Parse(response.Body);
+        return doc.RootElement.UnwrapDataArray().Select(r => r.Deserialize<Models.UniFiStaticRoute>()).OfType<Models.UniFiStaticRoute>().ToList();
     }
 
     /// <summary>Sends one request and returns the raw bytes, for binary downloads (console backups).</summary>

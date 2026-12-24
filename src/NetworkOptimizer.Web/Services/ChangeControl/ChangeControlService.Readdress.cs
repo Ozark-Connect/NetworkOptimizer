@@ -572,15 +572,20 @@ public sealed partial class ChangeControlService
         ClientNames.Choose(null, c["name"]?.ToString(), c["unifi_device_info_from_ucore"]?["name"]?.ToString(), c["hostname"]?.ToString(),
             isUniFiDevice: c["product_line"]?.ToString() is { Length: > 0 } || c["unifi_device_info_from_ucore"] is JsonObject) ?? mac;
 
-    [NetworkOptimizer.Core.VendorSpecific("UniFi", "rest/user last_ip, last_seen, fixed_ip")]
     private async Task<List<StaticClient>> OfflineClientsAsync(List<JsonObject> connected, HashSet<string>? leased,
         Dictionary<string, JsonObject> networks, List<(Readdressing.Subnet Old, Readdressing.Subnet New)> map, CancellationToken ct)
     {
-        var online = connected.Select(c => c["mac"]?.ToString()?.ToLowerInvariant()).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var users = await Engine.Api.SendAsync(UniFiApiScope.SiteV1, HttpMethod.Get, "rest/user", null, ct);
-        if (!users.IsSuccess || ConfigSnapshotReader.ExtractList(users.Body) is not { } list) return [];
+        return users.IsSuccess && ConfigSnapshotReader.ExtractList(users.Body) is { } list ? OfflineStaticClients(list, connected, leased, networks, map) : [];
+    }
+
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "rest/user last_ip, last_seen, fixed_ip, last_connection_network_id, virtual_network_override_id")]
+    internal static List<StaticClient> OfflineStaticClients(IEnumerable<JsonObject> users, IEnumerable<JsonObject> connected, HashSet<string>? leased,
+        Dictionary<string, JsonObject> networks, List<(Readdressing.Subnet Old, Readdressing.Subnet New)> map)
+    {
+        var online = connected.Select(c => c["mac"]?.ToString()?.ToLowerInvariant()).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var result = new List<StaticClient>();
-        foreach (var u in list)
+        foreach (var u in users)
         {
             var mac = u["mac"]?.ToString()?.ToLowerInvariant() ?? "";
             // A lease (a phone asleep off stat/sta) or a reservation means DHCP: it follows. So does an address
@@ -589,11 +594,14 @@ public sealed partial class ChangeControlService
             if (Readdressing.IsTrue(u["use_fixedip"])) continue;
             var ipText = u["last_ip"]?.ToString();
             if (Readdressing.ParseIp(ipText) is not { } ip || Readdressing.MapIp(ip, map) is not { } moved) continue;
-            var lastNetwork = u["last_connection_network_id"]?.ToString() is { } lid && networks.TryGetValue(lid, out var ln) ? ln : null;
+            // The last IP can be from the override's network or from an earlier one: the subnet holding it says which range applies.
+            var lastNetwork = OverrideNetworkId(u) is { } oid && networks.TryGetValue(oid, out var on)
+                && on["ip_subnet"]?.ToString() is { Length: > 0 } subnet && NetworkOptimizer.Core.Helpers.NetworkUtilities.IsIpInEntry(ipText!, subnet) ? on
+                : u["last_connection_network_id"]?.ToString() is { } lid && networks.TryGetValue(lid, out var ln) ? ln : null;
             if (lastNetwork == null || InDhcpRange(lastNetwork, ip)) continue;
             var reserved = false;
             DateTime? seen = long.TryParse(u["last_seen"]?.ToString(), out var s) && s > 0 ? DateTimeOffset.FromUnixTimeSeconds(s).UtcDateTime : DateTime.MinValue;
-            var network = u["last_connection_network_id"]?.ToString() is { } nid && networks.TryGetValue(nid, out var n) ? n["name"]?.ToString() ?? "" : "";
+            var network = lastNetwork["name"]?.ToString() ?? "";
             var name = RawClientName(u, mac);
             result.Add(new StaticClient(name, mac, ipText!, Readdressing.Format(moved), network, reserved, seen));
         }

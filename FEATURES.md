@@ -253,7 +253,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - One incident per event, merged across every source that saw it, with **What Each Source Saw**
 - Sources: UniFi port tables, SNMP, fabric probes, the AP Agent's kernel link log ([AP Telemetry](#ap-telemetry)), the gateway's switch chip ([On-Site Agent](#on-site-agent))
 - **Findings**: Link Flapping, Link Speed Degraded, Link Errors (which end receives them), Broadcast Storm, Network Loop, Discards Under Load, Below Capability, Optics, PoE Power Cycling, Link Speed Keeps Dropping (Config Optimizer's WAN link check, on every wired fabric link)
-- Mesh backhauls and Device Bridges: signal against its own normal, parent changes, MLO links lost, and a 5 GHz / 6 GHz signal split wider than band and channel width explain
+- Mesh backhauls and Device Bridges: signal against its own normal (which starts over when an AP comes back at a lower signal after 6 or more hours with no readings, as a moved AP does), parent changes, MLO links lost, and a 5 GHz / 6 GHz signal split wider than band and channel width explain
 - An AP radio's PHY rate falling below its normal: **Mesh Rate Drop** (the backhaul against its own normal on the same channel and width), **MLO Link Rate Drop** (one MLO link low while the other holds), and **AP Rate Drop** (the AP's clients against what the same clients get at the same signal on the site's other APs, on a mesh or wired AP); one detector, so each says when it started, any upgrade, width, or channel change before it, and stays listed as Resolved for 7 days after it clears
   - The same finding shows in Wi-Fi Optimizer, linked both ways; on a wired AP it shows in Wi-Fi Optimizer only
 - Mesh backhaul quality UniFi Network does not show: transmit retries and drops in both directions (the child's side through [AP Telemetry](#ap-telemetry)), re-associations, probe loss and latency beyond the parent AP's, signal at both ends and on every MLO link graded for its band, each band's channel and width, and traffic against what the backhaul can carry
@@ -261,7 +261,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Configuration checks: STP root, versions, Edge ports, BPDU guard, blocked ports; native VLAN, trunk VLAN, Jumbo Frames, Flow Control; LACP; multicast
 - Reboots (including one with no known cause), device upgrades and provisioning, Firmware Rollout waves, Change Control changes, and sleeping clients explain a relink instead of scoring it; a third reboot in a day with no known cause scores again, so a reboot loop still shows
 - An end client that keeps restarting (same speed back, no errors) reads as restarts at a small cost and opens no alert; a mesh backhaul to a lone device or Device Bridge flaps as Info
-- Link page: **Both Ends**, **Timeline**, and **Next Steps** for every link (a port swap test, an EEE test when Energy Efficient Ethernet is on, the last port change, and the [Firmware Rollout](#firmware-rollout) upgrade the trouble or a mesh rate drop started after, with a link to roll it back in **Deploy Known Firmware**); a drop UniFi Network's own count missed names Link Debounce when it is on
+- Link page: **Findings** on the link with the points each takes off its score, **Both Ends**, **Timeline**, and **Next Steps** for every link (a port swap test, an EEE test when Energy Efficient Ethernet is on, the last port change, and the [Firmware Rollout](#firmware-rollout) upgrade the trouble or a mesh rate drop started after, with a link to roll it back in **Deploy Known Firmware**); a drop UniFi Network's own count missed names Link Debounce when it is on
   - A link no speed test crossed in the window shows the newest test that did in 30 days, judged against its normal but not scored
   - A link no speed test crossed links the test that would: [LAN Speed Test](#lan-speed-test) to the device behind it, preselected, or a [Client Speed Test](#client-speed-test) from the right side
   - **Timeline** Error bursts show the reading their errors first showed in, the link's peak **Load** each way just before (so errors only at line rate read as such), and the speed test or WAN Speed Test that ran then, linked; context only, never an explanation
@@ -313,6 +313,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Multi-WAN Monitoring - Vantages** - give each WAN an [On-Site Agent](#on-site-agent) or a policy-routed source address
   - Edit, verify, and assign targets per vantage
   - A vantage whose agent is removed, or offline for 15 minutes, moves to the gateway's agent on that WAN's interface, and returns when the agent reconnects
+  - A vantage on the gateway's agent follows its WAN to a new interface (another port, PPPoE, a VLAN) on its own
 
 ### Device Stats
 
@@ -450,7 +451,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Upgrades UniFi leaves to you, such as a newer CyberSecure (Suricata) IDS/IPS engine (shown on the Dashboard)
   - Smart Queues not shaping a WAN
   - Fast Roaming (802.11r) blocked between APs on opposite sides of the gateway's built-in switch
-- **WAN Link Speed Keeps Dropping** - a WAN port that keeps renegotiating below its usual speed
+- **WAN Link Speed Keeps Dropping** - a WAN port that keeps renegotiating below its usual speed; a short drop that a gateway or SFP reboot explains is not counted
 - **Cellular Data Savings** - streaming, cloud sync, and game downloads not rate-limited on a cellular WAN
 
 ## Performance Tweaks
@@ -574,7 +575,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Channel health scores each radio against the quietest channel it could use, so a band busy on every channel costs nothing
 - **Wi-Fi Health**, **Access Points**, **Wireless Clients**, and **Weak Signal** cards open their Overview card, Client Stats, or its weak-signal clients
 - **Client Band Distribution**, **Channel Optimization** summary, and per-AP radio cards
-- Mesh uplink details and **Re-pair Uplink**
+- Mesh uplink details and **Re-pair Uplink**; each mesh uplink and child opens its link page in [LAN Health](#lan-health), as the **Mesh** badges on Channels do
   - Brings back an MLO uplink link that dropped while the other link stayed up
 - **Speed Map** or **Signal Map** below the cards, switched in place
 - **Health Issues** with recommendations; **Acknowledge** hides an issue but keeps it in the score
@@ -610,8 +611,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Searches the whole site, then checks each AP: every move clears an improvement bar and never lands on a measurably worse channel
   - Respects mesh and MLO backhaul, DFS preference (include, avoid, prefer), regulatory limits, and **Pin Channel**
   - Width recommendations from actual client usage ([AP Telemetry](#ap-telemetry))
-  - A radio that just moved soaks on its channel unless interference is high
-- **Apply Recommended Channels** - writes the plan to UniFi Network in waves, server-side
+  - A radio that just moved soaks on its channel unless interference is high or a loud neighbor turns up there after the move
+- **Apply Recommended Channels** - writes the plan to UniFi Network in waves, server-side, and confirms each radio once it is on its new channel
 - Interference measured before and after a move ([AP Telemetry](#ap-telemetry))
 
 ### Clients and Coverage
@@ -630,6 +631,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 
 ### Speed Map and Signal Map
 
+- Both open with no UniFi Console connected; the **Signal Map** still draws buildings and floors, places planned APs, and models their signal
 - **Speed Map** - speed test results on a map, with AP placement and GPS-accuracy filter
 - **Signal Map** - RF propagation heatmap on your own floor plan
   - Buildings and floors; floor plan underlays from PNG, JPEG, HEIC, or PDF
@@ -704,8 +706,10 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Policy-Based Routes to a VPN client with Kill Switch on and no Block policy keeping their devices off every WAN (zone-based firewall; paused VPN clients included; a WAN added later is flagged until the policy names it)
   - Policies another policy already covers, by network, device, address, port, and protocol (zone-based firewall)
   - Remote subnets and modem networks you block for one network but an untrusted network, or a device with its own Allow policy, can still reach (zone-based firewall)
-  - Untrusted networks that can reach the SSH and web UI of a modem, ONT, or Starlink dish you monitor, or of a UniFi cellular modem (zone-based firewall)
-    - **Fix it for me** blocks them from the device's management ports, above any policy that lets them through, and keeps an Allow for each [On-Site Agent](#on-site-agent) or server that monitors it, as a [Change Control](#change-control) plan
+  - Untrusted networks, or a device with its own Allow policy, that can reach the SSH or web UI of a modem, ONT, or Starlink dish you monitor, or of a UniFi cellular modem (zone-based firewall)
+    - Telnet, AT command, and alternate web UI ports too, on a monitored device that answers on them
+    - Also finds modems and ONTs you do not monitor, when a web UI answers at a common modem address or a WAN's private next hop
+    - **Fix it for me** blocks all of their traffic to the device, above any policy that lets them through, and keeps an Allow for each [On-Site Agent](#on-site-agent) or server that monitors it, as a [Change Control](#change-control) plan
   - Policies and port forwards that name a device's address when it has no fixed IP; the device links to [Client Performance](#client-performance), where you can set one
 - **VLAN Security** - IoT, printers, cameras, NVRs, and security systems on the wrong VLAN
   - Uses UniFi fingerprints, MAC OUI, port names, and UniFi Protect; checks wired, wireless, and offline clients
@@ -716,18 +720,21 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Port Automations that put a device on a trusted network by its vendor or MAC OUI
   - UniFi Express 7 in AP mode, whose ports only the UniFi mobile app can change
   - UniFi Express as the gateway, whose LAN port has no VLAN settings: findings point to a managed switch instead
-- **DNS Security** - DoH setup, DNS leak prevention, DoT, DoQ, and DoH bypass, WAN DNS order, DNAT coverage
+- **DNS Security** - DoH setup, DNS leak prevention, DoT, DoQ, and DoH bypass, WAN DNS provider (any of your enabled DoH providers) and order, DNAT coverage
   - Third-party DNS detection (Pi-hole, AdGuard Home, Technitium, NextDNS, ControlD), IPv6 DNS bypass
-  - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included
-  - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it
+  - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included, over IPv4 and IPv6
+  - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it; a block missing a required provider is named with what it misses
   - **Fix it for me** extends your DNAT and DNS block rules to uncovered networks, or adds a block where none exists, as a [Change Control](#change-control) plan (zone-based firewall)
-  - Per-network exclusions for each check (DNAT / port 53, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
+  - Per-network exclusions for each check (port 53 and DNAT, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Security Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
 - **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards
 - CyberSecure **Intrusion Prevention** findings (General) - Intrusion Prevention off, Detection Mode set to Notify only, and networks left out of Selected Networks (all but Management and Security networks) (up to the gateway model's Selected Networks limit)
   - With Gateway SSH: Suricata not running, a selected network the gateway does not inspect, or Notify and Block blocking no categories (Suricata 6 and 8)
   - A turned-off finding needs a gateway that reports Suricata support (firmware 5.1.21+); UniFi Express is never flagged
   - **Fix it for me** moves Notify to Notify and Block, adds an excluded network (refused at the model's limit), or turns Intrusion Prevention on with the categories and networks UniFi Network picks itself, as a [Change Control](#change-control) plan; refused when the console does not return those defaults
   - In [Change Control](#change-control), turning Intrusion Prevention off or down to Notify counts as a regression
+- **Guest Wi-Fi encryption** (General) - an Open guest Wi-Fi network without Enhanced Open (OWE) or Enhanced Open with Transition is a Critical finding
+  - In [Change Control](#change-control), opening a guest Wi-Fi network or turning Enhanced Open off counts as a regression
+  - **Fix it for me** sets Security Mode to Enhanced Open with Transition, as a [Change Control](#change-control) plan; refused on a hidden Wi-Fi network, where UniFi Network does not offer it
 - **Console Access** - API Keys and Local Admin accounts unused for 7+ days (when the UniFi Console Connection can read them)
 - **Gateway Firewall** - checks the gateway enforces your configuration: WANs and networks in their zones, every enabled policy present, disabled ones gone (Gateway SSH)
   - Automatic Blocking on the gateway's [On-Site Agent](#on-site-agent): rules hooked in once, unchanged, and holding the blocklist
@@ -1021,7 +1028,7 @@ Requires Gateway SSH.
   - Any device through the Network Optimizer Custom JSON contract
 - **Cellular**
   - Ubiquiti - U-LTE, U5G-Max, U5G-Backup, UDR-5G-Max built-in modem (Gateway SSH)
-  - Netgear Nighthawk - modems and hotspots (MR5200, M6)
+  - Netgear Nighthawk / LM series - modems and hotspots (MR5200, M6, LM1200)
   - GL.iNet / Quectel - GL-X3000, GL-XE3000, GL-X2000, GL-E750V2, GL-E5800 (Mudi 7)
   - Inseego - FX4100
   - MikroTik - RouterOS 7 LTE/5G routers over SSH (read-only user is enough)

@@ -81,6 +81,7 @@ public static class ImpactAnalyzer
             NetworkConfigs = Typed<UniFiNetworkConfig>(state, "networkconf"),
             FirewallZones = Typed<UniFiFirewallZone>(state, "firewall_zone"),
             TrafficRoutes = Typed<UniFiTrafficRouteResponse>(state, "trafficroute"),
+            Wlans = Typed<UniFiWlanConfig>(state, "wlanconf"),
             PortForwardRules = Typed<UniFiPortForwardRule>(state, "portforward"),
             UpnpEnabled = state.Get("setting").FirstOrDefault(s => s["key"]?.ToString() == "usg")?["upnp_enabled"] is JsonValue v
                           && v.TryGetValue<bool>(out var b) ? b : null,
@@ -311,7 +312,11 @@ public static class ImpactAnalyzer
 
     /// <summary>Issue identity across two runs: title and what it is about.</summary>
     public static string IssueKey(AuditIssue issue) =>
-        $"{issue.Title}|{issue.DeviceMac ?? issue.DeviceName}|{issue.Port}|{issue.CurrentNetwork}|{issue.ClientMac}";
+        $"{issue.Title}|{issue.DeviceMac ?? issue.DeviceName}|{issue.Port}|{issue.CurrentNetwork}|{issue.ClientMac}{WifiNetwork(issue)}";
+
+    /// <summary>The Wi-Fi network a finding is about, by ID: several can share one network, so the title and network do not tell them apart.</summary>
+    private static string WifiNetwork(AuditIssue issue) =>
+        issue.Type == IssueTypes.GuestWifiNotEncrypted ? $"|{issue.DismissalScope}" : "";
 
     /// <summary>
     /// Pairs an issue across the two runs: <see cref="IssueKey"/> with the issue's own network named
@@ -324,9 +329,9 @@ public static class ImpactAnalyzer
         var device = issue.DeviceMac ?? (string.IsNullOrEmpty(issue.ClientMac) ? issue.DeviceName : null);
         var net = issue.CurrentNetwork;
         if (string.IsNullOrEmpty(net) || !idByName.TryGetValue(net, out var id))
-            return $"{issue.Title}|{device}|{issue.Port}|{net}|{issue.ClientMac}";
+            return $"{issue.Title}|{device}|{issue.Port}|{net}|{issue.ClientMac}{WifiNetwork(issue)}";
         var title = issue.Title.Replace(net, "#" + id, StringComparison.Ordinal);
-        return $"{title}|{device}|{issue.Port}|#{id}|{issue.ClientMac}";
+        return $"{title}|{device}|{issue.Port}|#{id}|{issue.ClientMac}{WifiNetwork(issue)}";
     }
 
     private static Dictionary<string, string> NetworkIds(AuditResult result) =>

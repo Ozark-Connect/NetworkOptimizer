@@ -80,6 +80,9 @@ public static class IssueTypes
     // Port Automations (Network 11.1+)
     public const string PortAutomationTrustedNetwork = "PORT_AUTOMATION_TRUSTED_NETWORK";
 
+    // Wi-Fi networks
+    public const string GuestWifiNotEncrypted = "GUEST_WIFI_NOT_ENCRYPTED";
+
     // DNS Security
     public const string DnsNoDoh = "DNS_NO_DOH";
     public const string DnsDohAuto = "DNS_DOH_AUTO";

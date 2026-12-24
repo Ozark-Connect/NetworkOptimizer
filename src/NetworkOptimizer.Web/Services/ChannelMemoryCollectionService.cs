@@ -108,6 +108,15 @@ public class ChannelMemoryCollectionService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// The channel and width the console reports. History is attributed to these, never to a
+    /// correction for a move still in flight.
+    /// </summary>
+    internal static (int Channel, int Width) ReportedConfig(RadioSnapshot radio) =>
+        radio.ReportedChannel is { } reported
+            ? (reported, radio.ReportedWidth ?? 0)
+            : (radio.Channel!.Value, radio.ChannelWidth ?? 0);
+
     private async Task CollectAsync(CancellationToken cancellationToken)
     {
         if (!_connectionService.IsConnected)
@@ -202,8 +211,7 @@ public class ChannelMemoryCollectionService : BackgroundService
                 if (radio == null) continue;
 
                 var bandCode = band.ToUniFiCode();
-                var currentChannel = radio.Channel!.Value;
-                var currentWidth = radio.ChannelWidth ?? 0;
+                var (currentChannel, currentWidth) = ReportedConfig(radio);
                 var bandEvents = events
                     .Where(e => e.Band == band)
                     .OrderBy(e => e.Timestamp)
@@ -282,6 +290,9 @@ public class ChannelMemoryCollectionService : BackgroundService
                     lastRecordedChannel = evt.NewChannel;
                     lastRecordedWidth = isCurrentConfig && currentWidth > 0 ? currentWidth : null;
                 }
+
+                // The console is behind a move already on record. Its old channel is not a move back.
+                if (radio.ReportedChannel.HasValue) continue;
 
                 if (lastRecordedChannel != currentChannel)
                 {

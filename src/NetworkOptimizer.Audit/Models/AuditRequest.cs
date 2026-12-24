@@ -184,6 +184,11 @@ public class AuditRequest
     public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
 
     /// <summary>
+    /// Optional: Wi-Fi networks from rest/wlanconf, for the guest Wi-Fi encryption check.
+    /// </summary>
+    public List<UniFiWlanConfig>? Wlans { get; init; }
+
+    /// <summary>
     /// Optional: Management addresses of the modems, ONTs, and dishes the site's monitoring is set up with.
     /// </summary>
     public IReadOnlyList<ModemManagementAddress>? ModemAddresses { get; init; }

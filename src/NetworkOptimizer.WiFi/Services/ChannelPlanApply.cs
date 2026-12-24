@@ -18,10 +18,13 @@ public sealed record ChannelApplyItem(
 /// <summary>What happened to one radio.</summary>
 public enum ChannelApplyStatus
 {
-    /// <summary>The AP reported the new channel.</summary>
+    /// <summary>The radio is on the new channel.</summary>
     Applied,
 
-    /// <summary>UniFi Network accepted the change, but the AP had not reported it by the deadline.</summary>
+    /// <summary>UniFi Network accepted the change; the radio is not on the new channel yet.</summary>
+    Moving,
+
+    /// <summary>UniFi Network accepted the change, but the radio had not reported it by the deadline.</summary>
     Unconfirmed,
 
     /// <summary>Not attempted, for the reason given.</summary>
@@ -143,10 +146,34 @@ public static class ChannelPlanApply
         if (device is not { State: 1 }) return false;
         if (!string.IsNullOrEmpty(previousCfgVersion) && !string.IsNullOrEmpty(device.CfgVersion)
             && device.CfgVersion != previousCfgVersion && device.KnownCfgVersion == device.CfgVersion) return true;
+        return HasMoved(item, device);
+    }
+
+    /// <summary>
+    /// True once the console's live stats show the radio on the target channel and width. Slower than
+    /// <see cref="HasArrived"/>: a DFS channel is listened to for a minute first, and the stats lag.
+    /// </summary>
+    [VendorSpecific("UniFi", "stat/device radio_table_stats live channel / bw")]
+    public static bool HasMoved(ChannelApplyItem item, UniFiDeviceResponse? device) =>
+        device is { State: 1 } && Live(item, device) is { } live
+        && live.Channel == item.Channel && (live.Bw == null || live.Bw == item.Width);
+
+    /// <summary>Why a radio that never confirmed is left at that: where it is now, if it moved somewhere else.</summary>
+    public static string UnconfirmedReason(ChannelApplyItem item, UniFiDeviceResponse? device, TimeSpan waited)
+    {
+        if (device != null && Live(item, device) is { Channel: int channel } live)
+        {
+            var width = live.Bw ?? item.CurrentWidth;
+            if (channel != item.CurrentChannel || width != item.CurrentWidth) return $"Now on Ch {channel} / {width} MHz";
+        }
+        return $"Saved in UniFi Network; the AP had not reported the new channel after {waited.TotalMinutes:0} minutes";
+    }
+
+    private static RadioTableStats? Live(ChannelApplyItem item, UniFiDeviceResponse device)
+    {
         var bandCode = item.Band.ToUniFiCode();
         var name = device.RadioTable?.FirstOrDefault(r => string.Equals(r.Radio, bandCode, StringComparison.OrdinalIgnoreCase))?.Name;
-        var live = LiveRadio(device, name, bandCode);
-        return live?.Channel == item.Channel && (live.Bw == null || live.Bw == item.Width);
+        return LiveRadio(device, name, bandCode);
     }
 
     private static RadioTableStats? LiveRadio(UniFiDeviceResponse device, string? name, string bandCode) =>

@@ -69,6 +69,7 @@ public static class CcFormat
     {
         ConfigPlanStatus.PendingApproval => "Pending approval",
         ConfigPlanStatus.Watching => "Watching",
+        ConfigPlanStatus.Cancelled => "Discarded",
         _ => s.ToString(),
     };
 

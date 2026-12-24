@@ -8,7 +8,9 @@
 @inject Microsoft.JSInterop.IJSRuntime JS
 @inject NetworkOptimizer.Web.Services.Monitoring.MonitoringPathView PathView
 @inject IDisplayTimeZone DisplayTime
+@inject AgentProbeResultSink ProbeSink
 
+@{ var ownGateway = ProbeSink.UnprobedOwnGatewayTargets(SiteCtx.Slug); }
 <div class="card">
     <div class="card-header card-header-collapsible" @onclick="ToggleCollapse">
         <h2 class="card-title">Latency Targets</h2>
@@ -17,7 +19,7 @@
             @ScopeFilters()
         }
         <div class="card-header-badges">
-            <span class="status-badge status-active" @onclick:stopPropagation="true">@VisibleTargets().Count(t => t.Enabled && !t.IsRetired) active</span>
+            <span class="status-badge status-active" @onclick:stopPropagation="true">@VisibleTargets().Count(t => t.Enabled && !t.IsRetired && !ownGateway.Contains(t.TargetId)) active</span>
             <span class="issue-type-chevron">@(_collapsed ? "▼" : "▲")</span>
         </div>
     </div>
@@ -188,6 +190,10 @@
                                 else if (!t.Enabled)
                                 {
                                     <span class="text-muted" data-tooltip="@PausedTooltip(t)">paused</span>
+                                }
+                                else if (ownGateway.Contains(t.TargetId))
+                                {
+                                    <span class="text-muted" data-tooltip="The On-Site Agent runs on this Gateway">not probed</span>
                                 }
                                 else if (latest != null)
                                 {

@@ -203,6 +203,32 @@ public class ImpactAnalyzerTests
     }
 
     [Fact]
+    public void WifiNetworks_ReachTheAudit_AndTriggerIt()
+    {
+        var state = State(("wlanconf", """{"_id":"w1","name":"Visitors","enabled":true,"is_guest":true,"security":"open","wpa3_support":true}"""));
+
+        var wlan = ImpactAnalyzer.BuildInputs(state, """{"meta":{"rc":"ok"},"data":[]}""").Wlans.Should().ContainSingle().Subject;
+
+        wlan.Wpa3Support.Should().BeTrue();
+        ImpactAnalyzer.Triggers(["wlanconf"]).Should().BeTrue();
+    }
+
+    [Fact]
+    public void ASecondOpenGuestWifi_OnTheSameNetwork_IsARegression()
+    {
+        static AuditIssue Open(string id) => new()
+        {
+            Type = NetworkOptimizer.Audit.IssueTypes.GuestWifiNotEncrypted, Title = "Wi-Fi: Guest Network Not Encrypted",
+            Severity = AuditSeverity.Critical, CurrentNetwork = "Guest", DismissalScope = id,
+        };
+
+        var result = ImpactAnalyzer.Compare(new AuditResult { Issues = [Open("w1")] }, new AuditResult { Issues = [Open("w1"), Open("w2")] });
+
+        result.Regressions.Should().ContainSingle();
+        result.Fixes.Should().BeEmpty();
+    }
+
+    [Fact]
     public void DynamicNetworkList_TakesLiveMembers_WhileItsUrlIsUnchanged()
     {
         const string url = "https://example.com/doh.txt";
