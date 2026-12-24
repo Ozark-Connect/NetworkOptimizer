@@ -157,4 +157,36 @@ public class ReaddressStaticClientTests
         doc.Operations[1].Tier.Should().Be(PlanTiers.Direct, "no client on it is set on the device");
         unmarked.Select(s => s.Name).Should().Equal("Stray");
     }
+
+    private static List<string> OfflineListed(string ip, string last, string? over, bool overrideOn = true, params JsonObject[] connected)
+    {
+        var networks = new Dictionary<string, JsonObject>(Networks, StringComparer.OrdinalIgnoreCase)
+        {
+            ["n2"] = JsonNode.Parse("""{"_id":"n2","name":"IoT","ip_subnet":"192.168.20.1/24","dhcpd_enabled":true,"dhcpd_start":"192.168.20.100","dhcpd_stop":"192.168.20.200"}""")!.AsObject(),
+        };
+        var map = Readdressing.Map([new SubnetMove(Lan, "Default", null, "192.168.1.0/24", "10.42.1.0/24"), new SubnetMove("n2", "IoT", 20, "192.168.20.0/24", "10.42.20.0/24")]);
+        var user = new JsonObject
+        {
+            ["mac"] = Plain, ["last_ip"] = ip, ["last_connection_network_id"] = last, ["virtual_network_override_enabled"] = overrideOn, ["virtual_network_override_id"] = over,
+        };
+        return ChangeControlService.OfflineStaticClients([user], connected, null, networks, map).Select(c => c.Network).ToList();
+    }
+
+    [Fact]
+    public void OfflineClient_WithAnOverride_IsCheckedAgainstTheRangeOfTheNetworkHoldingItsAddress()
+    {
+        OfflineListed("192.168.20.150", Lan, "n2").Should().BeEmpty("DHCP on the override's network handed it out");
+        OfflineListed("192.168.20.50", Lan, "n2").Should().Equal("IoT");
+        OfflineListed("192.168.1.150", Lan, "n2").Should().BeEmpty("the address is from before the override");
+        OfflineListed("192.168.1.50", Lan, "n2").Should().Equal("Default");
+    }
+
+    [Fact]
+    public void OfflineClient_WithNoOverride_IsCheckedAgainstItsLastNetwork()
+    {
+        OfflineListed("192.168.1.150", Lan, null).Should().BeEmpty();
+        OfflineListed("192.168.1.50", Lan, null).Should().Equal("Default");
+        OfflineListed("192.168.20.150", Lan, "n2", overrideOn: false).Should().Equal(["Default"], "an override that is off says nothing");
+        OfflineListed("192.168.1.50", Lan, null, connected: Client(Plain, "192.168.1.50")).Should().BeEmpty("it is connected");
+    }
 }

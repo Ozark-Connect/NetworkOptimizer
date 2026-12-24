@@ -1956,4 +1956,22 @@ public class ZoneSetupTests
         board.Zones.Single(z => z.Key == "iot").Name.Should().Be("IoT", "Work is an empty zone off the board");
         board.Zones.Single(z => z.Key == "cameras").Name.Should().Be("Cameras", "IoT is another column's name");
     }
+
+    [Theory]
+    [InlineData(true, false, "n-iot")]
+    [InlineData(true, true, "n-home")]
+    [InlineData(false, false, "n-home")]
+    [InlineData(true, null, "n-home")]
+    public void AnOfflineClientsNetwork_IsItsOverride(bool overrideOn, bool? online, string expected)
+    {
+        const string mac = "aa:00:00:00:06:01";
+        var user = new JsonObject
+        {
+            ["mac"] = mac, ["last_connection_network_id"] = "n-home", ["virtual_network_override_enabled"] = overrideOn, ["virtual_network_override_id"] = "n-iot",
+        };
+        List<JsonObject>? connected = online switch { null => null, true => [new JsonObject { ["mac"] = mac.ToUpperInvariant() }], _ => [] };
+
+        ChangeControlService.ClientNetworks([user, new JsonObject { ["mac"] = "aa:00:00:00:06:02" }], connected)
+            .Should().Equal(new Dictionary<string, string> { [mac] = expected });
+    }
 }
