@@ -137,6 +137,34 @@ public class ModemDiscoveryTests
         dialer.Dialed.Should().NotContain(d => d.StartsWith("192.168.18.1"));
     }
 
+    /// <summary>A monitored modem's port 23 answers only once an unmonitored address is being dialed too.</summary>
+    private sealed class TogetherDialer : IDeviceDialer
+    {
+        private readonly TaskCompletionSource _searching = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async ValueTask<Stream> DialAsync(string host, int port, CancellationToken cancellationToken)
+        {
+            if (host == "192.168.18.1") _searching.TrySetResult();
+            if (port != 23) throw new IOException("refused");
+            await _searching.Task.WaitAsync(cancellationToken);
+            return new MemoryStream();
+        }
+
+        public Task<(string Host, int Port)> ResolveAsync(string host, int port) => Task.FromResult((host, port));
+    }
+
+    [Fact]
+    public async Task ExtraPorts_AndUnmonitoredDevices_AreDialedTogether() =>
+        (await WithFound(new TogetherDialer(), [])).Should().Contain(new ModemManagementAddress("192.168.100.1", null, 23));
+
+    [Fact]
+    public async Task AModemPluggedInOrRemovedBetweenTwoRuns_IsSeenByTheNextOne()
+    {
+        (await WithFound(new Dialer(), [])).Should().NotContain(m => m.Found);
+        (await WithFound(new Dialer("192.168.18.1:80"), [])).Should().ContainSingle(m => m.Found);
+        (await WithFound(new Dialer(), [])).Should().NotContain(m => m.Found);
+    }
+
     private sealed class SilentDialer : IDeviceDialer
     {
         public async ValueTask<Stream> DialAsync(string host, int port, CancellationToken cancellationToken)

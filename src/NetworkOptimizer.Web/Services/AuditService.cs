@@ -281,14 +281,46 @@ public partial class AuditService : IAuditScanService
     /// </summary>
     public static string GetIssueKey(AuditIssue issue)
     {
-        var key = $"{issue.Title}|{issue.DeviceName}|{issue.Port}";
         if (!string.IsNullOrEmpty(issue.Port) || (!string.IsNullOrEmpty(issue.ClientMac) && issue.DismissalScope == null))
-            return key;
+            return $"{issue.Title}|{issue.DeviceName}|{issue.Port}";
 
-        var scope = issue.DismissalScope ?? issue.Description ?? "";
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(scope));
-        return $"{key}|{Convert.ToHexString(hash, 0, 8)}";
+        // One per modem: the text lists ports that come and go. Read from FixTarget, which results stored by v2.12.8 have too.
+        var address = issue.Type == Audit.IssueTypes.ModemManagementExposed && !string.IsNullOrEmpty(issue.FixTarget) ? issue.FixTarget : null;
+        return KeyWithScope(issue, issue.DismissalScope ?? address ?? issue.Description ?? "");
     }
+
+    private static string KeyWithScope(AuditIssue issue, string scope)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(scope));
+        return $"{issue.Title}|{issue.DeviceName}|{issue.Port}|{Convert.ToHexString(hash, 0, 8)}";
+    }
+
+    /// <summary>
+    /// The keys an acknowledgement stores: <see cref="GetIssueKey"/>, or one for each network or device in
+    /// <see cref="AuditIssue.Access"/>. Never fold those into one key: losing access would then raise the finding again.
+    /// </summary>
+    internal static List<string> AcknowledgementKeys(AuditIssue issue) =>
+        issue.Access is { Count: > 0 } access ? access.Select(who => AccessKey(issue, who)).ToList() : [GetIssueKey(issue)];
+
+    /// <summary>Whether the stored keys acknowledge this finding, everyone in <see cref="AuditIssue.Access"/> included.</summary>
+    internal static bool IsAcknowledged(AuditIssue issue, Func<string, bool> stored)
+    {
+        if (stored(GetIssueKey(issue)) || TextKeys(issue).Any(stored)) return true;
+        // A network's acknowledgement covers a device on it, which keeps its own access when the network loses it.
+        return issue.Access is { Count: > 0 } access
+            && access.All(who => stored(AccessKey(issue, who)) || (who.IndexOf('/') is > 0 and var slash && stored(AccessKey(issue, who[..slash]))));
+    }
+
+    /// <summary>Whether restoring this finding removes the stored key, one for access it no longer has included.</summary>
+    internal static bool IsKeyOf(AuditIssue issue, string key) =>
+        key == GetIssueKey(issue) || TextKeys(issue).Contains(key) || (issue.Access != null && key.StartsWith(GetIssueKey(issue) + "|", StringComparison.Ordinal));
+
+    private static string AccessKey(AuditIssue issue, string who) =>
+        $"{GetIssueKey(issue)}|{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(who)), 0, 8)}";
+
+    /// <summary>The keys a modem finding was stored under when its text identified it.</summary>
+    private static IEnumerable<string> TextKeys(AuditIssue issue) => issue.Type != Audit.IssueTypes.ModemManagementExposed ? []
+        : new[] { issue.Description, issue.EarlierText }.Where(text => !string.IsNullOrEmpty(text)).Select(text => KeyWithScope(issue, text!));
 
     /// <summary>
     /// Short ID for linking to a finding (/audit?finding=) and for its element on the page. A hash of
@@ -358,7 +390,12 @@ public partial class AuditService : IAuditScanService
     /// </summary>
     public async Task DismissIssueAsync(AuditIssue issue)
     {
-        var key = GetIssueKey(issue);
+        foreach (var key in AcknowledgementKeys(issue))
+            await DismissKeyAsync(key);
+    }
+
+    private async Task DismissKeyAsync(string key)
+    {
         if (DismissedIssuesCache.TryAdd(key, 0))
         {
             try
@@ -383,7 +420,7 @@ public partial class AuditService : IAuditScanService
     public bool IsIssueDismissed(AuditIssue issue)
     {
         var cache = DismissedIssuesCache;
-        if (cache.ContainsKey(GetIssueKey(issue))) return true;
+        if (IsAcknowledged(issue, cache.ContainsKey)) return true;
         return ClientName(issue) is { } name && cache.Keys.Any(k => KeyCoversClient(k, issue.Title, name));
     }
 
@@ -448,7 +485,7 @@ public partial class AuditService : IAuditScanService
     {
         // Every key that hides it: an older acknowledgement for another AP or band hides a named client too.
         var name = ClientName(issue);
-        var keys = DismissedIssuesCache.Keys.Where(k => k == GetIssueKey(issue) || (name != null && KeyCoversClient(k, issue.Title, name))).ToList();
+        var keys = DismissedIssuesCache.Keys.Where(k => IsKeyOf(issue, k) || (name != null && KeyCoversClient(k, issue.Title, name))).ToList();
         foreach (var key in keys)
             await RestoreKeyAsync(key);
     }
@@ -2132,7 +2169,7 @@ public partial class AuditService : IAuditScanService
         CompletedAt = DateTime.UtcNow
     };
 
-    private AuditResult ConvertAuditResult(AuditModels.AuditResult engineResult, AuditOptions options)
+    internal AuditResult ConvertAuditResult(AuditModels.AuditResult engineResult, AuditOptions options)
     {
         var issues = new List<AuditIssue>();
 
@@ -2166,6 +2203,8 @@ public partial class AuditService : IAuditScanService
                         + Audit.Models.IpFamilyText.Suffix(Audit.Models.IpFamilyText.IsIpv6Only(issue.Metadata)),
                 Description = issue.Message,
                 DismissalScope = GetDismissalScope(issue),
+                EarlierText = GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.EarlierTextKey) is { Length: > 0 } earlierText ? earlierText : null,
+                Access = issue.Metadata?.GetValueOrDefault(Audit.Analyzers.ModemAccessAnalyzer.AccessKey) as List<string>,
                 NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
                 FixTarget = issue.Type switch
                 {
@@ -2928,6 +2967,10 @@ public class AuditIssue
     /// Stable identity text for the dismissal key when <see cref="Description"/> carries live counts.
     /// </summary>
     public string? DismissalScope { get; set; }
+    /// <summary>The finding as an earlier version worded it, when acknowledgements saved there are keyed on that text.</summary>
+    public string? EarlierText { get; set; }
+    /// <summary>Who has the access the finding is about, when an acknowledgement covers only them (ModemAccessAnalyzer.AccessKey).</summary>
+    public List<string>? Access { get; set; }
     /// <summary>The network a per-network finding is about, by id (Fix it for me passes it on).</summary>
     public string? NetworkId { get; set; }
     /// <summary>What Fix it for me fixes when it is not a network: a modem's address or a Wi-Fi network's id. Null for every other finding.</summary>

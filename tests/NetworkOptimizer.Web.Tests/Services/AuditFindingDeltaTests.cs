@@ -135,6 +135,92 @@ public class AuditFindingDeltaTests
         Key("w1", "Visitors").Should().Be(Key("w1", "Lobby"));
     }
 
+    private const string ModemTextV2128 = "The firewall lets IoT (IoT) reach the management of Dish (192.168.100.1) on TCP 22, 80, 443.";
+
+    private static AuditIssue ModemFinding(string text, string? earlierText = ModemTextV2128, string address = "192.168.100.1", params string[] access) => new()
+    {
+        Type = NetworkOptimizer.Audit.IssueTypes.ModemManagementExposed, Title = "Firewall: Modem Management Exposed",
+        Severity = AuditSeverity.Recommended, Description = text, FixTarget = address, EarlierText = earlierText, Access = access.Length > 0 ? [.. access] : null,
+    };
+
+    private static bool Hidden(AuditIssue finding, params AuditIssue[] acknowledged) =>
+        AuditService.IsAcknowledged(finding, acknowledged.SelectMany(AuditService.AcknowledgementKeys).ToHashSet().Contains);
+
+    private static AuditIssue Reached(params string[] by) => ModemFinding(string.Join(" ", by), earlierText: null, access: by);
+
+    /// <summary>The key v2.12.8 stored: the title with a hash of the text, as every finding with no scope still gets.</summary>
+    private static string TextKey(string text) =>
+        AuditService.GetIssueKey(new AuditIssue { Title = "Firewall: Modem Management Exposed", Description = text });
+
+    [Fact]
+    public void ModemFinding_StaysAcknowledged_WhenThePortsItAnswersOnChange()
+    {
+        var quiet = ModemFinding(ModemTextV2128, access: "iot");
+        var answering = ModemFinding(ModemTextV2128.Replace("443", "443, 8080"), access: "iot");
+
+        Hidden(answering, quiet).Should().BeTrue();
+        Hidden(quiet, answering).Should().BeTrue();
+        Hidden(ModemFinding("x", earlierText: null, address: "192.168.18.1", access: "iot"), quiet).Should().BeFalse("it is another modem");
+    }
+
+    [Fact]
+    public void ModemFinding_ComesBack_OnNewAccessOnly()
+    {
+        Hidden(Reached("iot", "guest"), Reached("iot")).Should().BeFalse("Guest is new");
+        Hidden(Reached("iot", "cameras/NVR"), Reached("iot")).Should().BeFalse("so is a device on another network");
+        Hidden(Reached("cameras/NVR", "cameras/Recorder"), Reached("cameras/NVR")).Should().BeFalse();
+        Hidden(Reached("cameras"), Reached("cameras/NVR")).Should().BeFalse("the whole network is more than one device");
+
+        Hidden(Reached("iot"), Reached("iot", "guest")).Should().BeTrue("losing access is not news");
+        Hidden(Reached("cameras/NVR"), Reached("cameras")).Should().BeTrue("the network covered the device");
+        Hidden(Reached("iot", "guest"), Reached("iot"), Reached("iot", "guest")).Should().BeTrue("acknowledged again");
+    }
+
+    [Fact]
+    public void ModemFinding_Restored_ForgetsAccessItNoLongerHas()
+    {
+        var stored = AuditService.AcknowledgementKeys(Reached("iot", "guest")).Append(TextKey("other")).ToHashSet();
+
+        stored.RemoveWhere(k => AuditService.IsKeyOf(Reached("iot"), k));
+
+        stored.Should().Equal(TextKey("other"));
+    }
+
+    [Fact]
+    public void ModemFinding_AcknowledgedUnderItsText_StaysAcknowledged_AndIsRestored()
+    {
+        var answering = ModemFinding(ModemTextV2128.Replace("443", "443, 8080"), access: "iot");
+
+        foreach (var text in new[] { ModemTextV2128, answering.Description })
+        {
+            AuditService.IsAcknowledged(answering, k => k == TextKey(text)).Should().BeTrue();
+            AuditService.IsKeyOf(answering, TextKey(text)).Should().BeTrue();
+        }
+        AuditService.IsAcknowledged(answering, k => k == TextKey(ModemTextV2128.Replace("Dish", "Other"))).Should().BeFalse();
+    }
+
+    [Fact]
+    public void AnyOtherFinding_IsAcknowledgedByItsOwnKeyOnly()
+    {
+        var issue = new AuditIssue { Type = NetworkOptimizer.Audit.IssueTypes.IncompleteBlock, Title = "Firewall: Incomplete Block", Description = "x", EarlierText = "y" };
+        var key = AuditService.GetIssueKey(issue);
+
+        AuditService.AcknowledgementKeys(issue).Should().Equal(key);
+        AuditService.IsAcknowledged(issue, k => k == key).Should().BeTrue();
+        AuditService.IsAcknowledged(issue, k => k != key).Should().BeFalse();
+        AuditService.IsKeyOf(issue, key + "|0011").Should().BeFalse();
+    }
+
+    [Fact]
+    public void ModemFinding_FromAResultStoredByV2128_IsNotNewAfterTheUpgrade()
+    {
+        // Stored with its address and no earlier text
+        var stored = System.Text.Json.JsonSerializer.Deserialize<AuditIssue>(System.Text.Json.JsonSerializer.Serialize(ModemFinding(ModemTextV2128, earlierText: null)))!;
+
+        AuditFindingDelta.Compare([stored], [ModemFinding(ModemTextV2128.Replace("443", "443, 8080"))], AuditSeverity.Recommended, NoneAcknowledged)
+            .NewIssues.Should().BeEmpty();
+    }
+
     [Fact]
     public void GetIssueKey_DismissalScope_IgnoresLiveCountsInMessage()
     {

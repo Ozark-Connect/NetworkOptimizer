@@ -120,6 +120,7 @@ public partial class AuditService
         var fingerprints = await _fingerprintService.GetDatabaseAsync(_connectionService);
         var liveWanGroups = await LiveWanGroupsAsync();
         var (modemAddresses, managementHosts) = await MonitoredEquipmentAsync();
+        // Dials again on purpose, never the last audit's answer: a modem plugged in since would be missing from the impact.
         modemAddresses = await WithFoundModemsAsync(modemAddresses, managementHosts, before.NetworkConfigs, before.TrafficRoutes, before.DeviceDataJson);
 
         var allowance = new Audit.Models.DeviceAllowanceSettings
