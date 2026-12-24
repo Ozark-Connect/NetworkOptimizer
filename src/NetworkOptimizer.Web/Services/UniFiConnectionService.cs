@@ -2115,6 +2115,17 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
     }
 
     /// <summary>
+    /// The data-path interface of each WAN that is up right now, by WAN key; empty when the console
+    /// cannot be asked. See <see cref="GatewayWanHelper.LiveUplinksByWanKey"/>.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, string>> GetLiveWanUplinksAsync(CancellationToken ct = default)
+    {
+        var client = _client;
+        var gateway = IsConnected && client != null ? FindWanGateway(await client.GetDevicesAsync(ct)) : null;
+        return gateway == null ? new Dictionary<string, string>() : GatewayWanHelper.LiveUplinksByWanKey(gateway);
+    }
+
+    /// <summary>
     /// Resolves the data-path interface name (e.g. "eth6.100", "ppp0") for the
     /// primary WAN - the Linux ifname SQM deploys on. Thin accessor over
     /// <see cref="GetPrimaryWanInterfacesAsync"/>.
