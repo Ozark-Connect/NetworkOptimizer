@@ -797,6 +797,27 @@ h1:focus {
     }
 }
 
+/* The next page is loading (page-load-overlay.js): over the content area, under the mobile menu and its backdrop. */
+.page-load-overlay {
+    position: fixed;
+    z-index: 998;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--bg-primary) 75%, transparent);
+    animation: page-load-overlay-in 0.15s ease-out;
+}
+
+.page-load-overlay > .spinner {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-width: 3px;
+}
+
+@keyframes page-load-overlay-in {
+    from { opacity: 0; }
+}
+
 /* A Monitoring chart card's loading overlay, up until its module marks it data-charts-ready (chart-reveal.js).
    It covers the charts rather than hiding them: ApexCharts and the visibility observer need the layout. The
    animation is a fail-safe that lets the charts through after 12 s whatever the module reports. */

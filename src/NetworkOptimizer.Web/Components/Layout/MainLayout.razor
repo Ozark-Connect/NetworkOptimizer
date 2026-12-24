@@ -90,7 +90,7 @@
         <AgentUpdateBanner />
 
         <main class="page-content">
-            <article class="content">
+            <article class="content" data-page="@_page">
                 @if (_canGoBack)
                 {
                     @* The wide-desktop Back button, floating in the gutter; PageBackButton in each
@@ -461,6 +461,7 @@
 @code {
     private bool sidebarOpen = false;
     private bool _canGoBack;
+    private string _page = "";
     private DotNetObjectReference<MainLayout>? _dotNetRef;
 
     protected override void OnInitialized()
@@ -473,6 +474,12 @@
         Sidebar.OpenRequested += OnSidebarRequested;
         Navigation.LocationChanged += OnLocationChanged;
     }
+
+    /// <summary>
+    /// The page this render draws, for js/page-load-overlay.js. Only here: the layout's own renders (the console
+    /// connecting) can run between the address change and the new page.
+    /// </summary>
+    protected override void OnParametersSet() => _page = new Uri(Navigation.Uri).AbsolutePath;
 
     private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
     {

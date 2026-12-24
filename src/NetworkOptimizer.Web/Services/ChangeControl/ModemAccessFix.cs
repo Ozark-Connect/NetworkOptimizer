@@ -114,7 +114,7 @@ public static class ModemAccessFix
 
     /// <summary>An enabled policy this fix made for the address before, which may cover the management ports only.</summary>
     private static bool IsOwn(JsonObject policy, string action, string address) =>
-        policy["description"]?.ToString() == Description && Is(policy["action"]?.ToString(), action)
+        FixPolicyDescription.IsOwn(policy["description"]?.ToString()) && Is(policy["action"]?.ToString(), action)
         && Is(policy["enabled"]?.ToString(), "true") && !Is(policy["source"]?["match_opposite_networks"]?.ToString(), "true")
         && Is(policy["source"]?["matching_target"]?.ToString(), action == "BLOCK" ? "NETWORK" : "IP")
         && policy["destination"]?["ips"] is JsonArray { Count: 1 } ips && ips[0]?.ToString() == address;
@@ -157,8 +157,6 @@ public static class ModemAccessFix
             return r.MatchesSourceHost(networkId, host, null) is null ? null : r.MatchesDestinationHost(null, address);
         }, IpFamily.IPv4) is { Undecided: null, Rule: { } rule } && rule.ActionType.IsAllowAction();
 
-    private const string Description = "Fix it for me";
-
     private static JsonObject Policy(string id, string name, string action, string sourceZone, string external, string address, JsonObject source)
     {
         source["zone_id"] = sourceZone;
@@ -166,7 +164,7 @@ public static class ModemAccessFix
         source["match_opposite_ports"] = false;
         return new JsonObject
         {
-            ["_id"] = id, ["name"] = name, ["description"] = Description, ["enabled"] = true, ["action"] = action, ["ip_version"] = "IPV4",
+            ["_id"] = id, ["name"] = name, ["description"] = FixPolicyDescription.Text, ["enabled"] = true, ["action"] = action, ["ip_version"] = "IPV4",
             ["protocol"] = "all", ["connection_state_type"] = "ALL", ["connection_states"] = new JsonArray(), ["create_allow_respond"] = false,
             ["logging"] = false, ["match_ip_sec"] = false, ["match_opposite_protocol"] = false, ["icmp_typename"] = "ANY", ["icmp_v6_typename"] = "ANY",
             ["predefined"] = false, ["schedule"] = new JsonObject { ["mode"] = "ALWAYS" },
