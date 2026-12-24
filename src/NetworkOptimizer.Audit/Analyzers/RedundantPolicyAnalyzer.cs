@@ -94,7 +94,7 @@ public static class RedundantPolicyAnalyzer
             Severity = AuditSeverity.Informational,
             Message = message + ".",
             RecommendedAction = broad.Predefined
-                ? $"Remove \"{narrow.Name}\", or keep it as a second layer in case \"{broad.Name}\" stops covering this traffic."
+                ? $"Remove \"{narrow.Name}\"{(narrow.ActionType.IsBlockAction() ? ", or keep it as a second layer" : "")}."
                 : narrow.ActionType.IsAllowAction()
                 ? $"Remove \"{narrow.Name}\". If you meant to limit this traffic, narrow \"{broad.Name}\" instead."
                 : $"Remove \"{narrow.Name}\".",
