@@ -57,6 +57,10 @@ public sealed class AuditConfigInputs
     [AuditInputCollection("trafficroute")]
     public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
 
+    /// <summary>rest/wlanconf (Wi-Fi networks).</summary>
+    [AuditInputCollection("wlanconf")]
+    public List<UniFiWlanConfig>? Wlans { get; init; }
+
     /// <summary>Configured port forwards; live UPnP mappings are added by the comparison.</summary>
     [AuditInputCollection("portforward")]
     public List<UniFiPortForwardRule>? PortForwardRules { get; init; }
@@ -165,6 +169,7 @@ public partial class AuditService
                 NetworkConfigs = config.NetworkConfigs,
                 FirewallZones = config.FirewallZones,
                 TrafficRoutes = config.TrafficRoutes,
+                Wlans = config.Wlans,
                 LiveWanGroups = liveWanGroups,
                 ModemAddresses = modemAddresses,
                 ManagementHosts = managementHosts,

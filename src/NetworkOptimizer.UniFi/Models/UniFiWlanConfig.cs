@@ -26,6 +26,11 @@ public class UniFiWlanConfig
     [JsonPropertyName("security")]
     public string? Security { get; set; }
 
+    /// <summary>WPA3 on a password network; Enhanced Open (OWE) when <see cref="Security"/> is open.</summary>
+    [JsonPropertyName("wpa3_support")]
+    [JsonConverter(typeof(FlexibleNullableBoolConverter))]
+    public bool? Wpa3Support { get; set; }
+
     /// <summary>
     /// MLO (Multi-Link Operation) - Wi-Fi 7 feature that allows simultaneous
     /// transmission across multiple bands for improved throughput.

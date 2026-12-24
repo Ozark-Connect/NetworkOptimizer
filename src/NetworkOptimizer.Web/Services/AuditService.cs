@@ -338,6 +338,8 @@ public partial class AuditService : IAuditScanService
         // One per site, or one per network: the network's id, so a rename keeps the acknowledgement
         Audit.IssueTypes.IpsOff or Audit.IssueTypes.IpsNotifyOnly or Audit.IssueTypes.IpsNotRunning or Audit.IssueTypes.IpsNotBlocking => "",
         Audit.IssueTypes.IpsNetworkExcluded or Audit.IssueTypes.IpsNetworkNotInspected => GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey),
+        // One per Wi-Fi network, by its id, so a rename keeps the acknowledgement
+        Audit.IssueTypes.GuestWifiNotEncrypted => GetMetadata(issue, Audit.Analyzers.GuestWifiEncryptionAnalyzer.WlanIdKey),
         _ => null
     };
 
@@ -1833,6 +1835,8 @@ public partial class AuditService : IAuditScanService
             {
                 _logger.LogWarning(ex, "Failed to fetch Policy-Based Routes");
             }
+            // Empty when they cannot be read; the guest Wi-Fi check is then skipped.
+            var wlans = await _connectionService.Client.GetWlanConfigurationsAsync();
             var liveWanGroups = await LiveWanGroupsAsync();
             var (modemAddresses, managementHosts) = await MonitoredEquipmentAsync();
             modemAddresses = await WithFoundModemsAsync(modemAddresses, managementHosts, networkConfigs, trafficRoutes, deviceDataJson);
@@ -1940,6 +1944,7 @@ public partial class AuditService : IAuditScanService
                 FirewallZones = firewallZones,
                 PortAutomations = portAutomations,
                 TrafficRoutes = trafficRoutes,
+                Wlans = wlans,
                 LiveWanGroups = liveWanGroups,
                 ModemAddresses = modemAddresses,
                 ManagementHosts = managementHosts,
@@ -2160,7 +2165,12 @@ public partial class AuditService : IAuditScanService
                 Description = issue.Message,
                 DismissalScope = GetDismissalScope(issue),
                 NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
-                FixTarget = issue.Type == Audit.IssueTypes.ModemManagementExposed ? GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.AddressKey) : null,
+                FixTarget = issue.Type switch
+                {
+                    Audit.IssueTypes.ModemManagementExposed => GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.AddressKey),
+                    Audit.IssueTypes.GuestWifiNotEncrypted => GetMetadata(issue, Audit.Analyzers.GuestWifiEncryptionAnalyzer.WlanIdKey),
+                    _ => null
+                },
                 Recommendation = AuditModels.PortManagementNote.Apply(
                     issue.RecommendedAction ?? GetDefaultRecommendation(issue.Type), issue, engineResult.Switches),
                 ActionHref = ActionHrefFor(issue, _siteContext.Slug),
@@ -2577,6 +2587,9 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.WanPassthroughVlan => "WAN: Passthrough VLANs Bypass the Firewall",
             Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Automation: Trusted Network by Vendor or MAC OUI",
 
+            // Wi-Fi networks
+            Audit.IssueTypes.GuestWifiNotEncrypted => ChangeControl.GuestWifiFix.Title,
+
             // Threat Intelligence
             Audit.IssueTypes.ThreatExposedPortForward => "Threat: Actively Targeted Port Forward",
 
@@ -2909,7 +2922,7 @@ public class AuditIssue
     public string? DismissalScope { get; set; }
     /// <summary>The network a per-network finding is about, by id (Fix it for me passes it on).</summary>
     public string? NetworkId { get; set; }
-    /// <summary>What Fix it for me fixes when it is not a network: a modem's address. Null for every other finding.</summary>
+    /// <summary>What Fix it for me fixes when it is not a network: a modem's address or a Wi-Fi network's id. Null for every other finding.</summary>
     public string? FixTarget { get; set; }
     public string Recommendation { get; set; } = "";
     public string? DeviceName { get; set; }
