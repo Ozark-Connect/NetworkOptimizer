@@ -1835,6 +1835,7 @@ public partial class AuditService : IAuditScanService
             }
             var liveWanGroups = await LiveWanGroupsAsync();
             var (modemAddresses, managementHosts) = await MonitoredEquipmentAsync();
+            modemAddresses = await WithFoundModemsAsync(modemAddresses, managementHosts, networkConfigs, trafficRoutes, deviceDataJson);
 
             // The gateway's own firewall, to check it enforces what UniFi Network says. Skipped without gateway SSH.
             Audit.Models.GatewayFirewallSnapshot? gatewayFirewall = null;
@@ -2029,6 +2030,37 @@ public partial class AuditService : IAuditScanService
         {
             _logger.LogWarning(ex, "Failed to read the site's modem monitoring; the modem management access check covers UniFi modems only");
             return (null, null);
+        }
+    }
+
+    /// <summary>
+    /// The monitored modems, the extra management ports they answer on, and the devices that answer at a common address
+    /// (<see cref="ModemDiscovery"/>).
+    /// </summary>
+    private async Task<List<Audit.Models.ModemManagementAddress>?> WithFoundModemsAsync(List<Audit.Models.ModemManagementAddress>? monitored,
+        List<Audit.Models.ManagementHost>? hosts, List<NetworkOptimizer.UniFi.Models.UniFiNetworkConfig>? networks,
+        List<NetworkOptimizer.UniFi.Models.UniFiTrafficRouteResponse>? trafficRoutes, string deviceDataJson)
+    {
+        if (monitored == null || networks == null || trafficRoutes == null || _tunnelRouting == null || _connectionService.Client is not { } client)
+            return monitored;
+        try
+        {
+            var slug = _siteContext.Slug;
+            if (!ModemDiscovery.CanDial(await _tunnelRouting.IsViaAgentAsync(slug), _tunnelRouting.IsAgentOnline(slug), _siteContext.IsDefault,
+                    networks, hosts?.Select(h => h.Ip) ?? []))
+                return monitored;
+            using var devices = JsonDocument.Parse(deviceDataJson);
+            var all = await ModemDiscovery.WithFoundAsync(_tunnelRouting.DialerFor(slug), monitored, networks, trafficRoutes, devices.RootElement,
+                () => client.GetStaticRoutesAsync());
+            if (all.Count > monitored.Count)
+                _logger.LogInformation("Modem management found by dialing: {Found}",
+                    string.Join(", ", all.Skip(monitored.Count).Select(m => m.Port is { } port ? $"{m.Address}:{port}" : m.Address)));
+            return all;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to look for modems at common addresses; the modem management access check covers monitored modems only");
+            return monitored;
         }
     }
 

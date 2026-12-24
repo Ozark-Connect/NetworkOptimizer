@@ -76,7 +76,7 @@ public class ModemAccessFixTests
         .Where(p => p["source"]!["zone_id"]!.ToString() == zone).OrderBy(p => p["index"]!.GetValue<long>()).Select(p => p["name"]!.ToString()).ToList();
 
     [Fact]
-    public void BlocksOnlyTheUntrustedNetwork_OnlyOnTheManagementPorts()
+    public void BlocksOnlyTheUntrustedNetwork_OnEveryPort()
     {
         var live = Site((JsonObject)GuestBlocked.DeepClone());
         Exposed(live, Equipment()).Should().Be(1);
@@ -86,10 +86,11 @@ public class ModemAccessFixTests
         Exposed(planned, Equipment()).Should().Be(0, "the audit no longer finds it");
         var body = doc.Operations.Single(o => o.Action == PlanAction.Create).Body!;
         body["action"]!.ToString().Should().Be("BLOCK");
-        body["protocol"]!.ToString().Should().Be("tcp");
+        body["protocol"]!.ToString().Should().Be("all");
         body["source"]!["network_ids"]!.AsArray().Select(n => n!.ToString()).Should().Equal("n-iot");
         body["destination"]!["ips"]!.AsArray().Select(n => n!.ToString()).Should().Equal(Modem);
-        body["destination"]!["port"]!.ToString().Should().Be("22,80,443,9200");
+        body["destination"]!["port_matching_type"]!.ToString().Should().Be("ANY");
+        ZonePaths.Allows(planned, "n-iot", Modem, "udp", 12345).Should().BeFalse("no port is left open");
         ((JsonObject)body).ContainsKey("index").Should().BeFalse("the console sets it from the reorder");
         ZonePaths.Allows(planned, "n-home", Modem, "tcp", 443).Should().BeTrue("Home is trusted");
         ZonePaths.Allows(planned, "n-iot", "192.0.2.10", "tcp", 443).Should().BeTrue("IoT keeps the internet");
@@ -113,7 +114,7 @@ public class ModemAccessFixTests
         var (planned, doc, _) = Fix(live, Equipment());
 
         Exposed(planned, Equipment()).Should().Be(0);
-        Order(planned, "z-int").Should().Equal("early", "Block Access to Dish", "open", "int-ext");
+        Order(planned, "z-int").Should().Equal("Block Access to Dish", "early", "open", "int-ext");
         var reorder = doc.Operations.Single(o => o.Action == PlanAction.Reorder);
         reorder.Body!["before_predefined_ids"]!.AsArray().Should().HaveCount(3, "the block goes ahead of UniFi's own policies, with every custom one listed");
         doc.Operations.Single(o => o.Action == PlanAction.Create).WriteFields.Should().NotContain("index", "the reorder sets it");
@@ -157,6 +158,97 @@ public class ModemAccessFixTests
         Fix(Site((JsonObject)GuestBlocked.DeepClone(), (JsonObject)open.DeepClone(),
                 Policy("phone", "ALLOW", (JsonObject)phone.DeepClone(), Side("z-ext", [Modem]), 10000)), Equipment())
             .Notes.Should().BeEmpty();
+    }
+
+    private const string Mac = "00:11:22:33:44:55";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GoesAboveASingleDevicesOwnAllow(bool byMac)
+    {
+        var allow = Policy("nvr-out", "ALLOW", byMac ? Side("z-int", mac: Mac) : Side("z-int", ["10.0.30.5"]), Side("z-ext"), 10000);
+        var live = Site((JsonObject)GuestBlocked.DeepClone(), allow);
+        var equipment = Equipment() with { Clients = new Dictionary<string, KnownClient> { [Mac] = new() { Mac = Mac, Name = "NVR", NetworkId = "n-iot", Ip = "10.0.30.5" } } };
+
+        var (planned, _, _) = Fix(live, equipment);
+
+        Order(planned, "z-int").Should().Equal("Block Access to Dish", "nvr-out", "int-ext");
+        Exposed(planned, equipment).Should().Be(0);
+    }
+
+    /// <summary>What the fix wrote when it covered the management ports only.</summary>
+    private static JsonObject PortsOnly(string name, string action, JsonObject source, long index)
+    {
+        var destination = Side("z-ext", [Modem]);
+        destination["port_matching_type"] = "SPECIFIC";
+        destination["port"] = "22,80,443,9200";
+        var policy = Policy(name, action, source, destination, index);
+        policy["protocol"] = "tcp";
+        policy["description"] = "Fix it for me";
+        return policy;
+    }
+
+    private static JsonObject FromIot() => new() { ["zone_id"] = "z-int", ["matching_target"] = "NETWORK", ["network_ids"] = new JsonArray("n-iot"), ["port_matching_type"] = "ANY" };
+
+    [Fact]
+    public void AnEarlierFixOnThePortsOnly_StillStands() =>
+        ModemAccessFix.Build(Site((JsonObject)GuestBlocked.DeepClone(), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10000)), Modem, Equipment())
+            .Should().BeNull("the management ports are blocked");
+
+    [Fact]
+    public void AnEarlierFixOnThePortsOnly_IsWidened_ForAPortTheDeviceAnswersOn()
+    {
+        var live = Site((JsonObject)GuestBlocked.DeepClone(), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10000));
+        var equipment = Equipment() with { Modems = [new(Modem, "Dish", 9200), new(Modem, null, 5510)] };
+
+        var (planned, doc, _) = Fix(live, equipment);
+
+        doc.Operations.Should().ContainSingle(o => o.Action == PlanAction.Update).And.NotContain(o => o.Action == PlanAction.Create);
+        Exposed(planned, equipment).Should().Be(0);
+    }
+
+    [Fact]
+    public void WhatTheAuditFoundByDialing_ReachesTheFix()
+    {
+        const string unmonitored = "192.168.18.1";
+        var live = Site((JsonObject)GuestBlocked.DeepClone(), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10000));
+
+        ModemAccessFix.Build(live, Modem, Equipment() with { Modems = ModemAccessFix.WithAudited(Equipment().Modems, Modem) })
+            .Should().NotBeNull("the audit raised it for a port only this device opens");
+        ModemAccessFix.Build(live, unmonitored, Equipment() with { Modems = ModemAccessFix.WithAudited(Equipment().Modems, unmonitored) }).Should().NotBeNull();
+        ModemAccessFix.Build(live, unmonitored, Equipment()).Should().BeNull("monitoring does not know it");
+        ModemAccessFix.WithAudited(Equipment().Modems, null).Should().Equal(Equipment().Modems);
+    }
+
+    [Fact]
+    public void AnEarlierFix_BelowADevicesAllow_IsMovedAndWidened_NotRepeated()
+    {
+        var agent = new ManagementHost("10.0.30.9", "Agent");
+        var live = Site([(JsonObject)GuestBlocked.DeepClone(), Policy("nvr-out", "ALLOW", Side("z-int", ["10.0.30.5"]), Side("z-ext"), 10000),
+            PortsOnly("Allow Agent to Dish", "ALLOW", Side("z-int", ["10.0.30.9"]), 10001), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10002)]);
+        Exposed(live, Equipment(agent)).Should().Be(1, "the device gets past the block");
+
+        var (planned, doc, _) = Fix(live, Equipment(agent));
+
+        doc.Errors.Should().BeEmpty();
+        doc.Operations.Should().NotContain(o => o.Action == PlanAction.Create || o.Action == PlanAction.Delete);
+        Order(planned, "z-int").Should().Equal("Allow Agent to Dish", "Block Access to Dish", "nvr-out", "int-ext");
+        Exposed(planned, Equipment(agent)).Should().Be(0);
+        ZonePaths.Allows(planned, "n-iot", Modem, "udp", 12345).Should().BeFalse();
+        planned.Get("firewall_policy").Single(p => p["name"]!.ToString() == "Allow Agent to Dish")["protocol"]!.ToString().Should().Be("all", "the agent still pings the device");
+        ModemAccessFix.Build(planned, Modem, Equipment(agent)).Should().BeNull("a second run has nothing to do");
+    }
+
+    [Fact]
+    public void AnAllowForSomePorts_DoesNotCountAsTheHostsAccess()
+    {
+        var some = Policy("mine", "ALLOW", Side("z-int", ["10.0.30.9"]), Side("z-ext", [Modem]), 10000);
+        some["protocol"] = "tcp";
+
+        var (planned, _, _) = Fix(Site((JsonObject)GuestBlocked.DeepClone(), some), Equipment(new ManagementHost("10.0.30.9", "Agent")));
+
+        Order(planned, "z-int").Should().Equal("mine", "Allow Agent to Dish", "Block Access to Dish", "int-ext");
     }
 
     [Fact]

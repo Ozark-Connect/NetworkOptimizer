@@ -116,6 +116,7 @@ public partial class AuditService
         var fingerprints = await _fingerprintService.GetDatabaseAsync(_connectionService);
         var liveWanGroups = await LiveWanGroupsAsync();
         var (modemAddresses, managementHosts) = await MonitoredEquipmentAsync();
+        modemAddresses = await WithFoundModemsAsync(modemAddresses, managementHosts, before.NetworkConfigs, before.TrafficRoutes, before.DeviceDataJson);
 
         var allowance = new Audit.Models.DeviceAllowanceSettings
         {

@@ -306,6 +306,11 @@ public class UniFiNetworkConfig
     [JsonPropertyName("wan_provider_capabilities")]
     public WanProviderCapabilities? WanProviderCapabilities { get; set; }
 
+    /// <summary>The far side's subnets on a site-to-site VPN.</summary>
+    [JsonPropertyName("remote_vpn_subnets")]
+    [JsonConverter(typeof(FlexibleStringListConverter))]
+    public List<string>? RemoteVpnSubnets { get; set; }
+
     // VPN configuration
     [JsonPropertyName("vpn_type")]
     public string? VpnType { get; set; } // "pptp", "l2tp", "openvpn", "wireguard", "wireguard-client", "openvpn-client"

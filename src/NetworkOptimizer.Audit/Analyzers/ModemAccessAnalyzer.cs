@@ -5,15 +5,18 @@ using NetworkOptimizer.Core.Helpers;
 namespace NetworkOptimizer.Audit.Analyzers;
 
 /// <summary>
-/// Whole untrusted networks the firewall lets reach a modem's, ONT's, or dish's management services behind a WAN:
-/// the counterpart of the gateway management check. It says what the firewall allows, not that the device answers.
+/// Untrusted networks, and devices on one with their own Allow policy, that the firewall lets reach a modem's, ONT's, or
+/// dish's management services behind a WAN: the counterpart of the gateway management check. It says what the firewall allows, not that the device answers.
 /// </summary>
 public static class ModemAccessAnalyzer
 {
     /// <summary>Metadata key for the device address, which Fix it for me takes as its target.</summary>
     public const string AddressKey = "address";
 
-    /// <summary>SSH and the web UI, checked on every device beside the port it is polled on.</summary>
+    /// <summary>
+    /// SSH and the web UI, checked on every device beside the port it is polled on. Never add a port here: every site that
+    /// blocked these would get the finding again. A port only some devices open comes with the device that answered on it.
+    /// </summary>
     private static readonly int[] ManagementPorts = [22, 80, 443];
 
     /// <summary>The inputs the check reads.</summary>
@@ -31,6 +34,10 @@ public static class ModemAccessAnalyzer
         public IReadOnlyList<ModemManagementAddress> UniFiModems { get; init; } = [];
         /// <summary>This server and the site's On-Site Agents: they reach modems to monitor them.</summary>
         public IReadOnlyList<ManagementHost> ManagementHosts { get; init; } = [];
+        /// <summary>Known clients by MAC, to place a policy's devices.</summary>
+        public IReadOnlyDictionary<string, KnownClient> Clients { get; init; } = new Dictionary<string, KnownClient>();
+        /// <summary>The <see cref="IncompleteBlockAnalyzer"/> findings, so one policy opening one address is reported once.</summary>
+        public IReadOnlyList<AuditIssue> IncompleteBlocks { get; init; } = [];
         /// <summary>Zone names by id.</summary>
         public IReadOnlyDictionary<string, string>? ZoneNames { get; init; }
     }
@@ -38,11 +45,29 @@ public static class ModemAccessAnalyzer
     /// <summary>One port one network reaches, and the policy that lets it.</summary>
     public sealed record OpenPort(NetworkInfo Network, int Port, FirewallRule AllowedBy);
 
+    /// <summary>Devices on an untrusted network that reach ports through their own Allow policy.</summary>
+    public sealed record DeviceAccess(NetworkInfo Network, IReadOnlyList<string> Devices, IReadOnlyList<int> Ports, FirewallRule AllowedBy);
+
     /// <summary>One device address untrusted networks reach, with the names it is set up under.</summary>
-    public sealed record Exposure(string Address, IReadOnlyList<string> Names, IReadOnlyList<OpenPort> Open);
+    /// <param name="Address">The address.</param>
+    /// <param name="Names">The names it is set up under; empty when nothing names it.</param>
+    /// <param name="Open">What whole networks reach.</param>
+    /// <param name="DeviceOpen">What single devices reach, whether or not their whole network does too.</param>
+    /// <param name="Found">The device only answered the audit; monitoring does not know it.</param>
+    public sealed record Exposure(string Address, IReadOnlyList<string> Names, IReadOnlyList<OpenPort> Open,
+        IReadOnlyList<DeviceAccess> DeviceOpen, bool Found);
 
     /// <summary>One finding per address, however many devices share it or networks reach it.</summary>
-    public static List<AuditIssue> Analyze(Inputs input) => Exposures(input).Select(e => BuildIssue(input, e)).ToList();
+    public static List<AuditIssue> Analyze(Inputs input) =>
+        Exposures(input).Select(e => e with { DeviceOpen = e.DeviceOpen.Where(d => IsNews(input, e, d)).ToList() })
+            .Where(e => e.Open.Count + e.DeviceOpen.Count > 0).Select(e => BuildIssue(input, e)).ToList();
+
+    /// <summary>Whether device access adds to the finding: not when its whole network reaches the same, or an Incomplete Block names it.</summary>
+    private static bool IsNews(Inputs input, Exposure exposure, DeviceAccess access) =>
+        access.Ports.Any(port => !exposure.Open.Any(o => o.Network == access.Network && o.Port == port))
+        && !input.IncompleteBlocks.Any(i => i.Metadata?.GetValueOrDefault(IncompleteBlockAnalyzer.RuleIdKey) as string == access.AllowedBy.Id
+            && i.Metadata.GetValueOrDefault(IncompleteBlockAnalyzer.DestinationsKey) is IEnumerable<string> open
+            && open.Any(entry => NetworkUtilities.IsIpInEntry(exposure.Address, entry)));
 
     /// <summary>The site's adopted UniFi cellular modems, from stat/device.</summary>
     public static List<ModemManagementAddress> UniFiModemsOf(JsonElement deviceData) => deviceData.UnwrapDataArray()
@@ -64,17 +89,28 @@ public static class ModemAccessAnalyzer
         foreach (var modem in Targets(input).GroupBy(m => m.Address))
         {
             var open = new List<OpenPort>();
+            var ports = ManagementPorts.Concat(modem.Select(m => m.Port).OfType<int>()).Distinct().ToList();
             var behindCellular = input.UniFiModems.Any(m => m.Address == modem.Key);
             foreach (var network in networks)
-                foreach (var port in ManagementPorts.Concat(modem.Select(m => m.Port).OfType<int>()).Distinct())
+                foreach (var port in ports)
                 {
                     var decision = FirewallRuleEvaluator.DecideFlow(
-                        rules.Where(r => Is(r.SourceZoneId, network.FirewallZoneId)), r => Matches(r, network, modem.Key, port, behindCellular), IpFamily.IPv4);
+                        rules.Where(r => Is(r.SourceZoneId, network.FirewallZoneId)), r => Matches(r, NetworkMatch(r, network), modem.Key, port, behindCellular), IpFamily.IPv4);
                     // With Internet Access off, UniFi's own block stops this traffic even when the policy list lacks it.
                     if (decision.Rule is { } rule && rule.ActionType.IsAllowAction() && !(rule.Predefined && !network.InternetAccessEnabled))
                         open.Add(new OpenPort(network, port, rule));
                 }
-            if (open.Count > 0) exposures.Add(new Exposure(modem.Key, modem.Select(m => m.Name).OfType<string>().Distinct().ToList(), open));
+            var deviceOpen = new List<DeviceAccess>();
+            foreach (var allow in rules.Where(IncompleteBlockAnalyzer.IsDeviceAllow))
+                foreach (var devices in IncompleteBlockAnalyzer.Place(allow, networks, input.Clients, input.ManagementHosts))
+                {
+                    var reached = ports.Where(port => FirewallRuleEvaluator.DecideFlow(rules.Where(r => Is(r.SourceZoneId, devices.Network.FirewallZoneId)),
+                        r => Matches(r, IncompleteBlockAnalyzer.DeviceMatch(r, devices, IpFamily.IPv4, input.Clients), modem.Key, port, behindCellular),
+                        IpFamily.IPv4).Rule == allow).ToList();
+                    if (reached.Count > 0) deviceOpen.Add(new DeviceAccess(devices.Network, devices.Names, reached, allow));
+                }
+            if (open.Count + deviceOpen.Count > 0)
+                exposures.Add(new Exposure(modem.Key, modem.Select(m => m.Name).OfType<string>().Distinct().ToList(), open, deviceOpen, modem.All(m => m.Found)));
         }
         return exposures;
     }
@@ -94,11 +130,18 @@ public static class ModemAccessAnalyzer
     }
 
     /// <summary>
-    /// Whether the policy decides a new TCP connection from the whole network to the device. A policy for some of the
-    /// network's devices does not. Null when a group did not resolve, or a block names a WAN or VPN network that may
-    /// lead to the device.
+    /// Whether the policy's source is the whole network, null when an address group did not resolve. A policy for some of
+    /// the network's devices is not.
     /// </summary>
-    private static bool? Matches(FirewallRule rule, NetworkInfo network, string address, int port, bool behindCellular)
+    private static bool? NetworkMatch(FirewallRule rule, NetworkInfo network) =>
+        rule.AppliesToSourceNetwork(network, IpFamily.IPv4) ? true
+        : Is(rule.SourceMatchingTarget, "IP") && rule.SourceIps is not { Count: > 0 } ? null : false;
+
+    /// <summary>
+    /// Whether the policy decides a new TCP connection from the source to the device. Null when a group did not resolve,
+    /// or a block names a WAN or VPN network that may lead to the device.
+    /// </summary>
+    private static bool? Matches(FirewallRule rule, bool? source, string address, int port, bool behindCellular)
     {
         // It stops a modem that is that WAN itself, and says nothing about one behind another WAN.
         if (rule.IsSingleWanBlock && !behindCellular) return false;
@@ -108,30 +151,39 @@ public static class ModemAccessAnalyzer
         var isBlock = rule.ActionType.IsBlockAction();
         bool? unknown = isBlock ? null : false;
 
-        if (!rule.AppliesToSourceNetwork(network, IpFamily.IPv4))
-            return Is(rule.SourceMatchingTarget, "IP") && rule.SourceIps is not { Count: > 0 } ? unknown : false;
+        if (source == false) return false;
         if (Is(rule.DestinationMatchingTarget, "IP") && rule.DestinationIps is not { Count: > 0 }) return unknown;
         if (Is(rule.DestinationMatchingTarget, "NETWORK")) return unknown;
         if (rule.MatchesDestinationHost(null, address) != true) return false;
         if (rule.IpSecMatch != null) return unknown;
         if (rule.HasUnresolvedDestinationPortGroup || rule.HasUnresolvedSourcePortGroup) return unknown;
-        return FirewallGroupHelper.RuleMatchesPortAndProtocol(rule, port.ToString(), "tcp");
+        if (!FirewallGroupHelper.RuleMatchesPortAndProtocol(rule, port.ToString(), "tcp")) return false;
+        return source ?? unknown;
     }
 
     private static AuditIssue BuildIssue(Inputs input, Exposure exposure)
     {
-        var (address, names, open) = exposure;
-        var networks = open.Select(o => o.Network).Distinct().ToList();
-        var ports = string.Join(", ", open.Select(o => o.Port).Distinct().Order());
-        var device = names.Count == 0 ? $"the modem or ONT at {address}" : $"{FirewallPolicyText.Names(names)} ({address})";
-        var who = FirewallPolicyText.Names(networks.Select(n => $"{n.Name} ({n.Purpose.ToDisplayString()})").ToList());
+        var (address, names, open, deviceOpen, found) = exposure;
+        var whole = open.Select(o => o.Network).Distinct().ToList();
+        var networks = whole.Concat(deviceOpen.Select(d => d.Network)).Distinct().ToList();
+        var ports = string.Join(", ", open.Select(o => o.Port).Concat(deviceOpen.SelectMany(d => d.Ports)).Distinct().Order());
+        var device = names.Count > 0 ? $"{FirewallPolicyText.Names(names)} ({address})"
+            : found ? $"a device that answers at {address}" : $"the modem or ONT at {address}";
+        var sentences = new List<string>();
+        if (whole.Count > 0)
+            sentences.Add($"The firewall lets {FirewallPolicyText.Names(whole.Select(Named).ToList())} reach the management of {device} " +
+                          $"on TCP {string.Join(", ", open.Select(o => o.Port).Distinct().Order())}.");
+        foreach (var allow in deviceOpen.GroupBy(d => d.AllowedBy))
+            sentences.Add($"{FirewallPolicyText.Policy(allow.Key)} lets {FirewallPolicyText.Names(allow.SelectMany(d => d.Devices).Distinct().ToList())} " +
+                          $"on {string.Join(", ", allow.Select(d => Named(d.Network)).Distinct())} reach " +
+                          (sentences.Count > 0 ? "it too." : $"the management of {device} on TCP {string.Join(", ", allow.SelectMany(d => d.Ports).Distinct().Order())}."));
         var zones = networks.Select(n => FirewallPolicyText.Zone(input.ZoneNames, n.FirewallZoneId)).Distinct().ToList();
         return new AuditIssue
         {
             Type = IssueTypes.ModemManagementExposed,
             Severity = AuditSeverity.Recommended,
-            Message = $"The firewall lets {who} reach the management of {device} on TCP {ports}.",
-            RecommendedAction = $"Block TCP {ports} to {address} in Destination Zone {FirewallPolicyText.Zone(input.ZoneNames, input.ExternalZoneId)} " +
+            Message = string.Join(" ", sentences),
+            RecommendedAction = $"Block all traffic to {address} in Destination Zone {FirewallPolicyText.Zone(input.ZoneNames, input.ExternalZoneId)} " +
                                 $"from {string.Join(", ", networks.Select(n => n.Name))} (Source Zone {string.Join(", ", zones)}), " +
                                 $"above any Allow policy for the same traffic.{FirewallPolicyText.KeepMonitoring(networks, input.ManagementHosts)}",
             Metadata = new Dictionary<string, object>
@@ -145,6 +197,8 @@ public static class ModemAccessAnalyzer
             ScoreImpact = 3,
         };
     }
+
+    private static string Named(NetworkInfo network) => $"{network.Name} ({network.Purpose.ToDisplayString()})";
 
     private static bool Is(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 }

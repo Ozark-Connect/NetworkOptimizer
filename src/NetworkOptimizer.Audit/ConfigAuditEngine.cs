@@ -1074,7 +1074,7 @@ public class ConfigAuditEngine
 
         var issues = RedundantPolicyAnalyzer.Analyze(ctx.FirewallRules,
             new FirewallRuleCoverage(ctx.Networks, ctx.NetworkConfigs, clients), zoneNames);
-        issues.AddRange(IncompleteBlockAnalyzer.Analyze(new IncompleteBlockAnalyzer.Inputs
+        var incomplete = IncompleteBlockAnalyzer.Analyze(new IncompleteBlockAnalyzer.Inputs
         {
             Rules = ctx.FirewallRules,
             Networks = ctx.Networks,
@@ -1082,7 +1082,8 @@ public class ConfigAuditEngine
             Clients = clients,
             ManagementHosts = hosts,
             ZoneNames = zoneNames,
-        }));
+        });
+        issues.AddRange(incomplete);
         issues.AddRange(ModemAccessAnalyzer.Analyze(new ModemAccessAnalyzer.Inputs
         {
             Rules = ctx.FirewallRules,
@@ -1090,6 +1091,8 @@ public class ConfigAuditEngine
             ExternalZoneId = ctx.ExternalZoneId,
             Modems = ctx.ModemAddresses ?? [],
             UniFiModems = ModemAccessAnalyzer.UniFiModemsOf(ctx.DeviceData),
+            Clients = clients,
+            IncompleteBlocks = incomplete,
             ManagementHosts = hosts,
             ZoneNames = zoneNames,
         }));

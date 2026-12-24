@@ -13,6 +13,12 @@ namespace NetworkOptimizer.Audit.Analyzers;
 /// </summary>
 public static class IncompleteBlockAnalyzer
 {
+    /// <summary>Metadata key for the id of the policy that opens the subnets.</summary>
+    public const string RuleIdKey = "rule_id";
+
+    /// <summary>Metadata key for the open address entries.</summary>
+    public const string DestinationsKey = "destinations";
+
     private static readonly IpRangeSet PrivateSpace =
         IpRangeSet.TryParse(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"])!;
 
@@ -45,7 +51,7 @@ public static class IncompleteBlockAnalyzer
     private sealed record Reach(IpRangeSet Exposed, FirewallRule? AllowedBy, IpRangeSet Blocked);
 
     /// <summary>A policy's devices on one network. <paramref name="Range"/> is null when their address is unknown.</summary>
-    private sealed record Devices(NetworkInfo Network, List<string> Names, List<string> Macs, IpRangeSet? Range);
+    internal sealed record Devices(NetworkInfo Network, List<string> Names, List<string> Macs, IpRangeSet? Range);
 
     /// <summary>One finding per untrusted network, and one per allow that opens the subnets to specific devices.</summary>
     public static List<AuditIssue> Analyze(Inputs input)
@@ -77,7 +83,7 @@ public static class IncompleteBlockAnalyzer
         {
             var open = IpRangeSet.Empty;
             var affected = new List<Devices>();
-            foreach (var devices in Place(allow, networks, input))
+            foreach (var devices in Place(allow, networks, input.Clients, input.ManagementHosts))
             {
                 var reach = Walk(rules, devices.Network, r => DeviceMatch(r.Rule, devices, r.Family, input.Clients), candidates);
                 if (reach.AllowedBy != allow) continue;
@@ -118,7 +124,7 @@ public static class IncompleteBlockAnalyzer
     /// A custom allow from named devices to anything in the External zone. One that names a destination or a port is
     /// a deliberate exception.
     /// </summary>
-    private static bool IsDeviceAllow(FirewallRule rule) =>
+    internal static bool IsDeviceAllow(FirewallRule rule) =>
         !rule.Predefined && !ManagedFirewallPolicies.IsManaged(rule.Name) && rule.ActionType.IsAllowAction() && rule.AllowsNewConnections()
         && rule.IsAnyDestination() && rule.IpSecMatch == null && MatchesAllTraffic(rule)
         && (Is(rule.SourceMatchingTarget, "CLIENT") || (Is(rule.SourceMatchingTarget, "IP") && !rule.SourceMatchOppositeIps));
@@ -207,7 +213,7 @@ public static class IncompleteBlockAnalyzer
     }
 
     /// <summary>Whether the policy's source is all of these devices; null when it could be some of them.</summary>
-    private static bool? DeviceMatch(FirewallRule rule, Devices devices, IpFamily family, IReadOnlyDictionary<string, KnownClient> clients)
+    internal static bool? DeviceMatch(FirewallRule rule, Devices devices, IpFamily family, IReadOnlyDictionary<string, KnownClient> clients)
     {
         if (rule.AppliesToSourceNetwork(devices.Network, family)) return true;
         if (Is(rule.SourceMatchingTarget, "NETWORK")) return false;
@@ -229,13 +235,14 @@ public static class IncompleteBlockAnalyzer
     /// The allow's devices on untrusted networks in its source zone, by network. Hosts that monitor the site are left
     /// out, as is an address entry covering a whole network, which that network's own check judges.
     /// </summary>
-    private static IEnumerable<Devices> Place(FirewallRule allow, List<NetworkInfo> networks, Inputs input)
+    internal static IEnumerable<Devices> Place(FirewallRule allow, IReadOnlyList<NetworkInfo> networks,
+        IReadOnlyDictionary<string, KnownClient> known, IReadOnlyList<ManagementHost> managementHosts)
     {
         var untrusted = networks.Where(n => Is(n.FirewallZoneId, allow.SourceZoneId) && FirewallPolicyText.IsUntrusted(n.Purpose)).ToList();
-        var hosts = IpRangeSet.TryParse(input.ManagementHosts.Select(h => h.Ip)) ?? IpRangeSet.Empty;
+        var hosts = IpRangeSet.TryParse(managementHosts.Select(h => h.Ip)) ?? IpRangeSet.Empty;
         if (Is(allow.SourceMatchingTarget, "CLIENT"))
         {
-            var clients = (allow.SourceClientMacs ?? []).Select(m => input.Clients.GetValueOrDefault(MacAddressUtilities.Normalize(m))).OfType<KnownClient>()
+            var clients = (allow.SourceClientMacs ?? []).Select(m => known.GetValueOrDefault(MacAddressUtilities.Normalize(m))).OfType<KnownClient>()
                 .Where(c => c.NetworkId != null);
             // Each device alone: a block for one of them says nothing about the others.
             foreach (var client in clients)
@@ -256,7 +263,7 @@ public static class IncompleteBlockAnalyzer
                 if (IpRangeSet.TryParse([entry]) is not { } listed || listed.Contains(subnet)) continue;
                 var range = listed.Intersect(subnet).Except(hosts);
                 if (range.IsEmpty) continue;
-                var name = input.Clients.Values.FirstOrDefault(c => c.Ip == entry.Trim())?.Name;
+                var name = known.Values.FirstOrDefault(c => c.Ip == entry.Trim())?.Name;
                 yield return new Devices(network, [name == null ? entry.Trim() : $"{name} ({entry.Trim()})"], [], range);
             }
         }
@@ -313,7 +320,8 @@ public static class IncompleteBlockAnalyzer
     private static Dictionary<string, object> Metadata(FirewallRule allow, List<string> open, IEnumerable<string> networks) => new()
     {
         ["rule_name"] = allow.Name ?? allow.Id,
-        ["destinations"] = open,
+        [RuleIdKey] = allow.Id,
+        [DestinationsKey] = open,
         ["networks"] = networks.ToList(),
     };
 
