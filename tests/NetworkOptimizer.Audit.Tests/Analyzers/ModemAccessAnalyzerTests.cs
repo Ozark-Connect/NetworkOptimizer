@@ -57,6 +57,9 @@ public class ModemAccessAnalyzerTests
             .Should().ContainSingle().Which.Message.Should().EndWith("on TCP 22.");
         Run([new(Modem, "Dish", 9200)], Out("Block Management", "BLOCK", 100, Any, Ips(Modem).With(Ports("22,80,443,9200")), """{"protocol":"tcp"}"""))
             .Should().BeEmpty("a block on the management ports is enough");
+        Run([new(Modem, "Dish", 9200), new(Modem, null, 5510)],
+                Out("Block Management", "BLOCK", 100, Any, Ips(Modem).With(Ports("22,80,443,9200")), """{"protocol":"tcp"}"""))
+            .Should().ContainSingle().Which.Message.Should().Contain("Dish (192.168.100.1)").And.EndWith("on TCP 5510.", "this device answers on it");
         Run([new(Modem, "Dish")], Out("Device Allow", "ALLOW", 50, Ips("192.168.20.9"), Any), Out("Block Modem", "BLOCK", 100, Any, Ips(Modem)))
             .Should().BeEmpty("one device is not the network");
     }

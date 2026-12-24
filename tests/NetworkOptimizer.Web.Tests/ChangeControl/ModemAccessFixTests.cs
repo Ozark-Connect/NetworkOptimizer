@@ -197,6 +197,18 @@ public class ModemAccessFixTests
             .Should().BeNull("the management ports are blocked");
 
     [Fact]
+    public void AnEarlierFixOnThePortsOnly_IsWidened_ForAPortTheDeviceAnswersOn()
+    {
+        var live = Site((JsonObject)GuestBlocked.DeepClone(), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10000));
+        var equipment = Equipment() with { Modems = [new(Modem, "Dish", 9200), new(Modem, null, 5510)] };
+
+        var (planned, doc, _) = Fix(live, equipment);
+
+        doc.Operations.Should().ContainSingle(o => o.Action == PlanAction.Update).And.NotContain(o => o.Action == PlanAction.Create);
+        Exposed(planned, equipment).Should().Be(0);
+    }
+
+    [Fact]
     public void AnEarlierFix_BelowADevicesAllow_IsMovedAndWidened_NotRepeated()
     {
         var agent = new ManagementHost("10.0.30.9", "Agent");

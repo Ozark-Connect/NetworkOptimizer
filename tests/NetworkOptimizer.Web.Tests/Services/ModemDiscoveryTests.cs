@@ -87,6 +87,15 @@ public class ModemDiscoveryTests
     }
 
     [Fact]
+    public async Task ExtraPorts_CountOnlyForTheDeviceThatAnswersOnThem()
+    {
+        var dialer = new Dialer("192.168.5.1:5510", "192.168.100.1:80", "192.168.8.1:23", "192.168.8.1:5510", "192.168.8.1:8080", "192.168.8.1:8443");
+
+        (await ModemDiscovery.OpenExtraPortsAsync(dialer, ["192.168.5.1", "192.168.5.1", "192.168.100.1", "192.168.8.1"]))
+            .Should().Equal([new("192.168.5.1", null, 5510)], "one opens none of them, and one answers on all, as a proxy does");
+    }
+
+    [Fact]
     public async Task EveryAddressAnswering_IsAProxy_NotModems()
     {
         string[] all = ["192.168.18.1", "192.168.5.1", "192.168.8.1"];

@@ -2034,7 +2034,8 @@ public partial class AuditService : IAuditScanService
     }
 
     /// <summary>
-    /// The monitored modems and those that answer at a common address (<see cref="ModemDiscovery"/>). Dials only from a
+    /// The monitored modems, the extra management ports they answer on, and the devices that answer at a common address
+    /// (<see cref="ModemDiscovery"/>). Dials only from a
     /// vantage on the site's own network, its On-Site Agent or this server on one of its LANs: from anywhere else an
     /// answer describes another network.
     /// </summary>
@@ -2050,12 +2051,14 @@ public partial class AuditService : IAuditScanService
             if (!(await _tunnelRouting.IsViaAgentAsync(slug) ? _tunnelRouting.IsAgentOnline(slug)
                     : _siteContext.IsDefault && ModemDiscovery.IsOnLan(networks, hosts?.Select(h => h.Ip) ?? [])))
                 return monitored;
+            var dialer = _tunnelRouting.DialerFor(slug);
+            using var devices = JsonDocument.Parse(deviceDataJson);
+            var known = monitored.Concat(Audit.Analyzers.ModemAccessAnalyzer.UniFiModemsOf(devices.RootElement)).Select(m => m.Address).ToList();
+            monitored = [.. monitored, .. await ModemDiscovery.OpenExtraPortsAsync(dialer, known.Where(a => !ModemDiscovery.IsOnLan(networks, [a])))];
             // Without the routes an address over a VPN would read as a modem.
             if (await client.GetStaticRoutesAsync() is not { } staticRoutes) return monitored;
-            using var devices = JsonDocument.Parse(deviceDataJson);
-            var known = monitored.Concat(Audit.Analyzers.ModemAccessAnalyzer.UniFiModemsOf(devices.RootElement)).Select(m => m.Address);
             var candidates = ModemDiscovery.Candidates(new ModemDiscovery.SiteConfig(networks, staticRoutes, trafficRoutes, devices.RootElement), known);
-            var found = await ModemDiscovery.FindAsync(_tunnelRouting.DialerFor(slug), candidates);
+            var found = await ModemDiscovery.FindAsync(dialer, candidates);
             if (found.Count > 0)
                 _logger.LogInformation("{Count} of {Candidates} common modem addresses answered: {Addresses}",
                     found.Count, candidates.Count, string.Join(", ", found.Select(m => m.Address)));

@@ -75,6 +75,9 @@ public sealed partial class ChangeControlService
             // The audit found this one by its answer, not from monitoring.
             if (address != null && modems.All(m => m.Address != address))
                 modems.Add(new Audit.Models.ModemManagementAddress(address, null, Found: true));
+            // The audit may have raised it for a port only this device opens. The block covers every port either way.
+            if (address != null)
+                modems.AddRange(ModemDiscovery.ExtraPorts.Select(port => new Audit.Models.ModemManagementAddress(address, null, port, modems.All(m => m.Address != address || m.Found))).ToList());
             equipment = new ModemAccessFix.Equipment(modems, ModemAccessAnalyzer.UniFiModemsOf(doc.RootElement),
                 await reader.GetManagementHostsAsync(),
                 string.IsNullOrEmpty(overrides) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(overrides),
