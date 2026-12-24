@@ -80,8 +80,13 @@ public class RedundantPolicyAnalyzerTests
         issue.Severity.Should().Be(AuditSeverity.Informational);
         issue.ScoreImpact.Should().Be(0);
         issue.Message.Should().Contain("\"Block NAS\" (Internal to Internal) is redundant: UniFi's built-in Block policy \"Isolated Networks\"");
-        issue.RecommendedAction.Should().Be("Remove \"Block NAS\", or keep it as a second layer in case \"Isolated Networks\" stops covering this traffic.");
+        issue.RecommendedAction.Should().Be("Remove \"Block NAS\", or keep it as a second layer.");
     }
+
+    [Fact]
+    public void AnAllowABuiltInOneCovers_IsOnlyToBeRemoved() =>
+        Run(Narrow(1), Policy("Allow All Traffic", "ALLOW", 2, more: Predefined)).Should().ContainSingle()
+            .Which.RecommendedAction.Should().Be("Remove \"Narrow\".");
 
     [Fact]
     public void ABuiltInPolicy_IsNeverTheRedundantOne_EvenWhenBothMatchTheSame()
