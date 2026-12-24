@@ -21699,6 +21699,9 @@ tr.stats-row-filtered {
 
 @media (max-width: 768px) {
     .lan-health .lan-health-cards { display: flex; }
+    /* The points end the chips' row, and the buttons take the row under it: both right. */
+    .lan-health .lan-health-pts { margin-left: auto; }
+    .lan-health .lan-health-actions { flex: 1 0 100%; }
     .lan-health .lan-health-view { min-height: 44px; }
     .lan-health .lan-health-chips { grid-column: 1 / -1; }
     .lan-health .lan-health-link-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
