@@ -212,10 +212,13 @@
                             <span class="metric-label">RSRQ:</span>
                             <span class="metric-value">@modemStats.Nr5g.Rsrq?.ToString("F1") dB</span>
                         </div>
-                        <div class="metric-row">
-                            <span class="metric-label">SNR:</span>
-                            <span class="metric-value @GetSnrClass(modemStats.Nr5g.Snr)">@modemStats.Nr5g.Snr?.ToString("F1") dB</span>
-                        </div>
+                        @if (modemStats.Nr5g.Snr.HasValue)
+                        {
+                            <div class="metric-row">
+                                <span class="metric-label">SNR:</span>
+                                <span class="metric-value @GetSnrClass(modemStats.Nr5g.Snr)">@modemStats.Nr5g.Snr.Value.ToString("F1") dB</span>
+                            </div>
+                        }
                     </div>
                 </div>
             }
@@ -242,10 +245,13 @@
                             <span class="metric-label">RSRQ:</span>
                             <span class="metric-value">@modemStats.Lte.Rsrq?.ToString("F1") dB</span>
                         </div>
-                        <div class="metric-row">
-                            <span class="metric-label">SNR:</span>
-                            <span class="metric-value @GetSnrClass(modemStats.Lte.Snr)">@modemStats.Lte.Snr?.ToString("F1") dB</span>
-                        </div>
+                        @if (modemStats.Lte.Snr.HasValue)
+                        {
+                            <div class="metric-row">
+                                <span class="metric-label">SNR:</span>
+                                <span class="metric-value @GetSnrClass(modemStats.Lte.Snr)">@modemStats.Lte.Snr.Value.ToString("F1") dB</span>
+                            </div>
+                        }
                     </div>
                 </div>
             }
@@ -272,10 +278,13 @@
                 }
                 @if (modemStats.ServingCell != null)
                 {
-                    <div class="info-item">
-                        <span class="info-label">Cell:</span>
-                        <span class="info-value">PCI @modemStats.ServingCell.PhysicalCellId, EARFCN @modemStats.ServingCell.Earfcn</span>
-                    </div>
+                    @if (modemStats.ServingCell.PhysicalCellId.HasValue || modemStats.ServingCell.Earfcn.HasValue)
+                    {
+                        <div class="info-item">
+                            <span class="info-label">Cell:</span>
+                            <span class="info-value">@(modemStats.ServingCell.PhysicalCellId.HasValue && modemStats.ServingCell.Earfcn.HasValue ? $"PCI {modemStats.ServingCell.PhysicalCellId}, EARFCN {modemStats.ServingCell.Earfcn}" : modemStats.ServingCell.PhysicalCellId.HasValue ? $"PCI {modemStats.ServingCell.PhysicalCellId}" : $"EARFCN {modemStats.ServingCell.Earfcn}")</span>
+                        </div>
+                    }
                     @if (!string.IsNullOrEmpty(modemStats.ServingCell.BandDescription))
                     {
                         <div class="info-item">
