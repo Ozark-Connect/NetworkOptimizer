@@ -237,6 +237,15 @@ public class ChannelMemoryHelperTests
         FindLoud(own: true).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(44, true)]   // inside the held 80 MHz block
+    [InlineData(149, false)] // another block
+    public void FindNewLoudNeighbor_WideChannel_CountsTheWholeBlock(int channel, bool found) =>
+        (ChannelMemoryHelper.FindNewLoudNeighbor(
+            new[] { new NeighborNetwork { Bssid = LoudBssid, Channel = channel, Width = 20, Signal = -13 } },
+            Array.Empty<RememberedNeighborSighting>(), "aa:bb:cc:dd:ee:01", RadioBand.Band5GHz,
+            ChannelSpanHelper.GetChannelSpan(RadioBand.Band5GHz, 36, 80), Now) != null).Should().Be(found);
+
     // --- BuildSoakInfo ---
 
     [Fact]
