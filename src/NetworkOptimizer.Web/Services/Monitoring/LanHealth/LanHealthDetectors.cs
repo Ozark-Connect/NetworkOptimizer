@@ -93,6 +93,7 @@ public static class LanHealthDetectors
         Add(LossWithoutEvidence(ev, incidents, text));
         Add(Storm(ev, text));
         foreach (var f in Mesh(ev, incidents)) Add(f);
+        Add(MeshRestarted(ev, text));
         foreach (var f in RadioRate(ev, text)) Add(f);
         Add(BackhaulChannelMoves(ev, incidents, text));
         Add(AccessDegraded(ev));
@@ -541,8 +542,8 @@ public static class LanHealthDetectors
         if (!ev.Link.IsMesh) yield break;
         var nowSignal = Median(ev.Mesh.Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         foreach (var f in MeshQuality(ev, nowSignal)) yield return f;
-        // Never compare signal across a known basis change: the reading steps with no change in radiated power.
-        bool SameBasis(MeshReading m) => ev.MeshSignalSince is not DateTime s || m.At >= s;
+        // Never compare signal across a known basis change (the reading steps with no change in radiated power) or a restart.
+        bool SameBasis(MeshReading m) => (ev.MeshSignalSince is not DateTime s || m.At >= s) && (ev.MeshRestart is not { } r || m.At >= r.Since);
         var baseSignal = Median(ev.MeshBaseline.Where(SameBasis).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         var nowBasis = Median(ev.Mesh.Where(SameBasis).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         if (baseSignal is double b && nowBasis is double n && b - n >= MeshSignalDropDb)
@@ -577,6 +578,13 @@ public static class LanHealthDetectors
         if (ev.Link.UplinkDepth is > 1)
             yield return MeshFinding(ev, "Mesh Depth", $"This AP is {ev.Link.UplinkDepth} mesh hops from the wired network. Each hop shares airtime, so throughput drops with every hop.", 0, Detectors.MeshDepth);
     }
+
+    /// <summary>The note that a mesh backhaul's signal baseline started over after a long gap, so the lower level is explained rather than hidden.</summary>
+    internal static LinkFinding? MeshRestarted(LinkEvidence ev, FindingText text) =>
+        ev.Link.IsMesh && ev.MeshRestart is { } r
+            ? MeshFinding(ev, "New Mesh Signal Baseline", $"Backhaul signal reads {r.DropDb:0} dB lower since {text.Time(r.Since)}, after {r.GapHours} hours with no readings. "
+                + "A moved AP reads this way, so its normal starts over from then.", 0, onset: r.Since)
+            : null;
 
     /// <summary>
     /// The first measured hour of the latest run at least <see cref="MeshSignalDropDb"/> below <paramref name="normal"/>;

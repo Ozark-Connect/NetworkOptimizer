@@ -804,10 +804,11 @@ public class LanHealthTests
     {
         var link = MloMesh();
         var t0 = new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc);
-        // Two days at -42, ten hours with no telemetry that hold the live -62, then measured hours at -62.
+        // Two days at -42, five hours with no telemetry that hold the live -62, then measured hours at -62.
+        // Five dark hours: under the gap that starts the baseline over.
         var hours = MeshHours(link, t0, Enumerable.Repeat(-42, 48).Concat(Enumerable.Repeat(-62, 24)).ToArray(), -1);
         for (var i = 0; i < hours.Count; i++)
-            if (i is < 48 or >= 58) (hours[i].MeshWorstSignalDbm, hours[i].MeshWorstSignalRadio) = (hours[i].MeshSignalDbm, "na");
+            if (i is < 48 or >= 53) (hours[i].MeshWorstSignalDbm, hours[i].MeshWorstSignalRadio) = (hours[i].MeshSignalDbm, "na");
         LinkHealth Build(int windowFrom) => LanHealthReportBuilder.Build([link],
             new Dictionary<string, List<NetworkOptimizer.Storage.Models.LanHealthLinkHour>> { [link.Id] = hours.Skip(windowFrom).ToList() },
             new Dictionary<string, List<NetworkOptimizer.Storage.Models.LanHealthLinkHour>> { [link.Id] = hours.Take(windowFrom).ToList() },
@@ -818,10 +819,54 @@ public class LanHealthTests
         finding.Class.Should().Be("Mesh Signal Drop");
         health.Score.Should().Be(85);
         health.Status.Should().Be(LinkStatus.Degraded);
-        health.Onset.Should().Be(t0.AddHours(58));
+        health.Onset.Should().Be(t0.AddHours(53));
         LanHealthScorer.LinkImpact(health, finding).Should().BeApproximately(15, 0.001);
         // The run began before the window: the onset reaches back into the baseline.
-        Build(62).Onset.Should().Be(t0.AddHours(58));
+        Build(57).Onset.Should().Be(t0.AddHours(53));
+    }
+
+    /// <summary>Hourly rows where null is an hour with no telemetry, which stores the live signal and no worst end.</summary>
+    private static List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> MeasuredHours(LinkRecord link, DateTime start, params int?[] signals)
+    {
+        var hours = MeshHours(link, start, signals.Select(s => s ?? signals[^1]!.Value).ToArray(), -1);
+        for (var i = 0; i < hours.Count; i++)
+            if (signals[i] is int dbm) (hours[i].MeshWorstSignalDbm, hours[i].MeshWorstSignalRadio) = (dbm, "na");
+        return hours;
+    }
+
+    private static int?[] Signals(params (int? Dbm, int Hours)[] runs) => runs.SelectMany(r => Enumerable.Repeat(r.Dbm, r.Hours)).ToArray();
+
+    [Theory]
+    [InlineData(6, -62, true)]
+    [InlineData(5, -62, false)]   // a reboot or a short power cut
+    [InlineData(6, -49, false)]   // 7 dB lower: the usual normal still holds
+    [InlineData(10, -30, false)]  // stronger: nothing to restart for
+    public void SignalRestart_NeedsALongGapAndALowerSignal(int dark, int after, bool restarts)
+    {
+        var hours = MeasuredHours(MloMesh(), new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc), Signals((-42, 14), (null, dark), (after, 5)));
+        LanHealthReportBuilder.SignalRestart(hours).Should().Be(restarts ? new MeshSignalRestart(hours[14 + dark].HourStart, dark, -42 - after) : null);
+        // Hours missing altogether are the same gap.
+        LanHealthReportBuilder.SignalRestart(hours.Where(h => h.MeshWorstSignalDbm != null)).Should().Be(LanHealthReportBuilder.SignalRestart(hours));
+    }
+
+    [Fact]
+    public void SignalRestart_ClearsTheDrop_LeavesANote_AndALaterDropStillScores()
+    {
+        var link = MloMesh();
+        var t0 = new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc);
+        List<LinkFinding> Run(List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> hours, int windowFrom) =>
+            LanHealthDetectors.Run(LanHealthReportBuilder.EvidenceFromRows(link, hours.Skip(windowFrom).ToList(), hours.Take(windowFrom).ToList(),
+                hours[windowFrom].HourStart, hours[^1].HourStart.AddHours(1), null), [], FindingText.Utc);
+
+        var moved = Run(MeasuredHours(link, t0, Signals((-42, 48), (null, 10), (-62, 14))), 48);
+        moved.Should().NotContain(f => f.Points > 0);
+        var note = moved.Should().ContainSingle(f => f.Class == "New Mesh Signal Baseline").Subject;
+        note.Severity.Should().Be(FindingSeverity.Info);
+        note.Body.Should().Be("Backhaul signal reads 20 dB lower since Jan 6 10:00 UTC, after 10 hours with no readings. A moved AP reads this way, so its normal starts over from then.");
+
+        // The pre-move hours outnumber the new ones in the baseline and still never stand as the normal.
+        var later = Run(MeasuredHours(link, t0, Signals((-42, 48), (null, 10), (-62, 12), (-72, 24))), 70);
+        later.Should().ContainSingle(f => f.Class == "Mesh Signal Drop").Which.Body.Should().Contain("10 dB weaker than its normal -62 dBm");
     }
 
     [Fact]
