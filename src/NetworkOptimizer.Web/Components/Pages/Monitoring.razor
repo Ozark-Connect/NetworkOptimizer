@@ -2286,6 +2286,17 @@
         !_upstreamNeedsReview
         && UpstreamTracer.State.Step == NetworkOptimizer.Web.Services.Monitoring.TracerStep.ReviewingResults;
 
+    /// <summary>Asks before leaving discovery results nobody has saved. True when it is fine to leave.</summary>
+    private async Task<bool> ConfirmLeaveUpstreamDiscoveryAsync()
+    {
+        if (!_upstreamDiscoveryPendingSave) return true;
+        // The flag is read every 15 s, so a run that was flagged since then would still ask.
+        await RefreshUpstreamReviewAsync();
+        if (!_upstreamDiscoveryPendingSave) return true;
+        return await JS.InvokeAsync<bool>("confirm",
+            "Upstream Path Discovery results haven't been saved. They'll still be here when you come back, until the next discovery runs or Network Optimizer restarts.\n\nLeave without saving?");
+    }
+
     private SnmpDetectionState _snmpState = SnmpDetectionState.NotChecked;
     private bool _detecting;
     private bool _showV3Recommendation = true;
@@ -3394,12 +3405,7 @@
     private async void SetActiveTab(string tab)
     {
         if (tab != "setup" && !_monitoringReady) return;
-        if (_upstreamDiscoveryPendingSave && _activeTab == "performance" && tab != "performance")
-        {
-            var confirmed = await JS.InvokeAsync<bool>("confirm",
-                "Upstream Discovery results haven't been saved. If you leave now, you'll need to re-run discovery.\n\nLeave without saving?");
-            if (!confirmed) return;
-        }
+        if (_activeTab == "performance" && tab != "performance" && !await ConfirmLeaveUpstreamDiscoveryAsync()) return;
         var enteringPerformance = tab == "performance" && _activeTab != "performance";
         // Leaving Live View ends a link's claim on the WAN tiles: coming back re-reads the
         // stored selection, matching the Network Performance filter's leave-and-return behavior.
@@ -5128,14 +5134,9 @@
     {
         // Only guard navigating away from the Monitoring page entirely.
         // Tab switches within the page are handled by SetActiveTab.
-        if (_upstreamDiscoveryPendingSave
-            && !context.TargetLocation.Contains("/monitoring", StringComparison.OrdinalIgnoreCase))
-        {
-            var confirmed = await JS.InvokeAsync<bool>("confirm",
-                "Upstream Discovery results haven't been saved. If you leave now, you'll need to re-run discovery.\n\nLeave without saving?");
-            if (!confirmed)
-                context.PreventNavigation();
-        }
+        if (!context.TargetLocation.Contains("/monitoring", StringComparison.OrdinalIgnoreCase)
+            && !await ConfirmLeaveUpstreamDiscoveryAsync())
+            context.PreventNavigation();
     }
 
     [JSInvokable]

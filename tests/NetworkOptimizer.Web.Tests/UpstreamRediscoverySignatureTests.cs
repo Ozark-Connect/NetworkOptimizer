@@ -135,6 +135,22 @@ public class UpstreamRediscoverySignatureTests : IDisposable
     }
 
     [Fact]
+    public async Task A_curated_fallback_host_is_known_but_never_removal_evidence()
+    {
+        // The paused discovered hop alone is not eligible; the enabled fallback host must not change that.
+        _db.MonitoringTargets.AddRange(
+            Target("198.51.100.1", MonitoringTargetType.AccessIsp, TransitAsnA, "wan", DiscoveryMethod.DirectRouter, enabled: false),
+            Target("198.51.100.77", MonitoringTargetType.AccessIsp, TransitAsnA, "wan", DiscoveryMethod.ConfiguredFallback),
+            Target("198.51.100.78", MonitoringTargetType.AccessIsp, TransitAsnB, "wan2", DiscoveryMethod.ConfiguredFallback));
+        await _db.SaveChangesAsync();
+
+        var (monitored, removalEligible) = await UpstreamRediscoveryService.BuildCommittedViewsAsync(_db, "wan", CancellationToken.None);
+
+        monitored.Should().BeEquivalentTo(new[] { $"access:as{TransitAsnA}" });
+        removalEligible.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task RemovalEligible_requires_auto_evidence_and_an_enabled_row()
     {
         _db.MonitoringTargets.AddRange(
