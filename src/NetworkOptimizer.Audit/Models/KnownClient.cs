@@ -24,6 +24,13 @@ public sealed record KnownClient
     /// <summary>Its current or last address.</summary>
     public string? Ip { get; init; }
 
+    /// <summary>Whether <see cref="Ip"/> can be from another network than <see cref="NetworkId"/>.</summary>
+    public bool IpMayBeFromAnotherNetwork { get; init; }
+
+    /// <summary>Its address, or null when that is left over from another network than the one given.</summary>
+    public string? IpOn(NetworkInfo network) =>
+        Ip != null && IpMayBeFromAnotherNetwork && !network.SubnetsFor(IpFamily.IPv4).Any(s => NetworkUtilities.IsIpInEntry(Ip, s)) ? null : Ip;
+
     /// <summary>Its fixed IP, or null when it has none.</summary>
     public string? FixedIp { get; init; }
 
@@ -70,8 +77,9 @@ public sealed record KnownClient
             {
                 Mac = mac,
                 Name = FirstText(h.Name, h.DisplayName, h.Hostname) ?? mac,
-                NetworkId = FirstText(h.LastConnectionNetworkId, h.NetworkId),
+                NetworkId = FirstText(h.OfflineNetworkId),
                 Ip = h.BestIp,
+                IpMayBeFromAnotherNetwork = h.OverrideDiffersFromLast,
                 FixedIp = h.UseFixedIp ? FirstText(h.FixedIp) : null,
                 FirstSeen = h.FirstSeen,
                 LastSeen = h.LastSeen,

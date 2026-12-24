@@ -624,6 +624,25 @@ public class ConfigAuditEngineTests
         issue.CurrentNetwork.Should().Be("Corporate");
     }
 
+    [Theory]
+    [InlineData("net-corp", true, "net-iot", false)]
+    [InlineData("net-corp", false, "net-iot", true)]
+    [InlineData("net-iot", true, "net-corp", true)]
+    [InlineData("net-corp", true, null, true)]
+    public async Task RunAudit_OfflineClient_IsJudgedOnItsOverride(string last, bool overrideOn, string? overrideId, bool expected)
+    {
+        var history = System.Text.Json.JsonSerializer.Deserialize<UniFiClientDetailResponse>($$"""
+            {"id":"client-1","mac":"D8:31:34:11:22:33","is_wired":false,"display_name":"Living Room Roku","last_connection_network_id":"{{last}}",
+             "last_seen":{{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}},"virtual_network_override_enabled":{{(overrideOn ? "true" : "false")}},
+             "virtual_network_override_id":{{(overrideId == null ? "null" : $"\"{overrideId}\"")}} }
+            """)!;
+
+        var result = await _engine.RunAuditAsync(CreateDeviceJsonWithNetworks(), clients: null, clientHistory: [history], fingerprintDb: null,
+            settingsData: null, firewallRules: null, allowanceSettings: null, protectCameras: null);
+
+        result.Issues.Any(i => i.Type == "OFFLINE-IOT-VLAN").Should().Be(expected);
+    }
+
     [Fact]
     public async Task RunAudit_OfflineIoTOnIoTVlan_NoIssue()
     {
