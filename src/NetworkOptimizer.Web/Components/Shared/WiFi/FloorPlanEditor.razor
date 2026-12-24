@@ -3761,7 +3761,7 @@
         var mac = _selectedApForPlacement.Mac;
         _selectedApForPlacement = null;
 
-        await ApMapSvc.SaveApLocationAsync(mac, lat, lng);
+        await ApMapSvc.SaveApLocationAsync(mac, lat, lng, _globalActiveFloor);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await InvokeAsync(async () =>
