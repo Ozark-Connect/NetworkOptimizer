@@ -485,6 +485,17 @@ public static class DisplayFormatters
     }
 
     /// <summary>
+    /// The DoH Bypass Prevention detail, with what a partial block leaves open when that is known.
+    /// </summary>
+    /// <param name="gap">The gap, such as "missing OpenDNS over IPv6".</param>
+    public static string GetDohBypassDisplay(bool blocked, bool fullCoverage, bool doh3Blocked, string? gap)
+    {
+        if (!blocked) return "Devices can use external DoH";
+        if (!fullCoverage) return "Public DoH providers partially blocked" + (string.IsNullOrEmpty(gap) ? "" : $" ({gap})");
+        return doh3Blocked ? "Public DoH + DoH3 providers blocked" : "Public DoH providers blocked";
+    }
+
+    /// <summary>
     /// Get correct DNS order by sorting dns1 before dns2.
     /// </summary>
     public static string GetCorrectDnsOrder(List<string> servers, List<string?> ptrResults)
