@@ -14,10 +14,10 @@ public static class ModemAccessAnalyzer
     public const string AddressKey = "address";
 
     /// <summary>
-    /// SSH, Telnet, the web UI and its usual alternates, and AT commands over TCP on cellular modems (5510), checked on
-    /// every device beside the port it is polled on.
+    /// SSH and the web UI, checked on every device beside the port it is polled on. Never add a port here: every site that
+    /// blocked these would get the finding again. Fix it for me blocks all traffic, so it needs no longer list.
     /// </summary>
-    private static readonly int[] ManagementPorts = [22, 23, 80, 443, 5510, 8080, 8443];
+    private static readonly int[] ManagementPorts = [22, 80, 443];
 
     /// <summary>The inputs the check reads.</summary>
     public sealed record Inputs
