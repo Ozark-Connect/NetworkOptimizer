@@ -51,7 +51,7 @@ public class DnsResolverNetworkHintTests : IDisposable
         finding.Metadata!["configurable_setting"].ToString().Should()
             .Contain("DNS (198.51.100.53) holds your DNS server")
             .And.Contain("exclude it from the source of your port 53 DNAT or block rule")
-            .And.Contain("add VLAN 50 to DNAT DNS Coverage: Excluded VLANs");
+            .And.Contain("add VLAN 50 to Port 53 Blocking / DNAT: Excluded VLANs");
     }
 
     [Fact]

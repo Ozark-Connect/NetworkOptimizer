@@ -539,7 +539,7 @@
                                 <th>VLAN</th>
                                 <th>Subnet</th>
                                 <th>Purpose</th>
-                                <th>DNS Exclusions <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Leaves a network out of each DNS check you tick and out of Fix it for me. Use it for networks that are meant to use their own DNS, like one for work laptops. DNAT also covers the port 53 checks.">?</span></th>
+                                <th>DNS Exclusions <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Leaves a network out of each DNS check you tick and out of Fix it for me. Use it for networks that are meant to use their own DNS, like one for work laptops. Port 53 is regular DNS, DNAT included.">?</span></th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1042,7 +1042,7 @@
     private bool _allowGuestPublicDns;
     private string? _dnsExclusionError;
     private static readonly (DnsCheck Check, string Label)[] _dnsChecks =
-        [(DnsCheck.Dnat, "DNAT"), (DnsCheck.Doh, "DoH"), (DnsCheck.DotDoq, "DoT / DoQ")];
+        [(DnsCheck.Dnat, "Port 53"), (DnsCheck.Doh, "DoH"), (DnsCheck.DotDoq, "DoT / DoQ")];
     private const string GuestPublicDnsTip = "Left out of every DNS check by Allow Guest / Hotspot Public DNS in Settings.";
     private bool _isStandalone;
 

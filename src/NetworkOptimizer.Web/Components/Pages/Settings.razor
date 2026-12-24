@@ -2861,9 +2861,9 @@
             </div>
 
             <div class="form-group" style="margin-top: 1.5rem;">
-                <label class="form-label">DNAT DNS Coverage: Excluded VLANs (optional)</label>
+                <label class="form-label">Port 53 Blocking / DNAT: Excluded VLANs (optional)</label>
                 <input type="text" class="form-control" @bind="dnatExcludedVlans" @bind:event="oninput" @bind:after="() => auditFieldErrors.Remove(AuditSettingsValidation.DnatExcludedVlansKey)" placeholder="e.g., 100, 200" style="width: 240px;" />
-                <small class="form-help">Comma-separated VLAN IDs to exclude from DNAT and port 53 DNS coverage checks and from Fix it for me. Use this for networks that intentionally bypass DNS redirection (e.g., management VLANs).</small>
+                <small class="form-help">Comma-separated VLAN IDs to exclude from port 53 blocking and DNAT checks and from Fix it for me. Use this for networks that are meant to use a different DNS server than the rest of your site (e.g., one for work laptops).</small>
                 @if (auditFieldErrors.TryGetValue(AuditSettingsValidation.DnatExcludedVlansKey, out var dnatExcludedVlansError))
                 {
                     <div class="form-error">@dnatExcludedVlansError</div>

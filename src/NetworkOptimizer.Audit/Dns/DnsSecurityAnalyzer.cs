@@ -1140,7 +1140,7 @@ public class DnsSecurityAnalyzer
         "To leave Guest and Hotspot networks out, turn on Allow Guest / Hotspot Public DNS in Settings → Audit Settings, or tick DNS Exclusions for one network in Network Reference.";
 
     /// <summary>The way out of a port 53 or DNAT coverage finding, for a network that is uncovered on purpose.</summary>
-    internal const string ExcludeNetworkStep = "To leave one out, tick DNAT under DNS Exclusions in Network Reference.";
+    internal const string ExcludeNetworkStep = "To leave one out, tick Port 53 under DNS Exclusions in Network Reference.";
 
     /// <summary>
     /// Points a DNS coverage finding that names a guest network at the setting that leaves guests out (the Settings icon
@@ -1200,7 +1200,7 @@ public class DnsSecurityAnalyzer
             var hint = $"{where} {(one ? "holds your DNS server" : "hold your DNS servers")}. To leave a server's own lookups alone, " +
                        "exclude it from the source of your port 53 DNAT or block rule. " +
                        $"If {(one ? "that network holds" : "those networks hold")} only DNS servers, you can instead add {(one ? "VLAN" : "VLANs")} {vlans} " +
-                       "to DNAT DNS Coverage: Excluded VLANs in Settings → Audit Settings.";
+                       "to Port 53 Blocking / DNAT: Excluded VLANs in Settings → Audit Settings.";
             AppendSettingHint(issue, hint);
         }
     }
@@ -1710,7 +1710,7 @@ public class DnsSecurityAnalyzer
                 int scoreImpact;
                 string message;
                 string action;
-                string? settingHint = "Exclude VLANs from coverage checks in Settings → Audit Settings → DNAT DNS Coverage: Excluded VLANs";
+                string? settingHint = "Exclude VLANs from coverage checks in Settings → Audit Settings → Port 53 Blocking / DNAT: Excluded VLANs";
 
                 if (!exposedNetworks.Any())
                 {
