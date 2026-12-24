@@ -198,4 +198,87 @@ public class GatewayLinkSpeedTests
             .DegradedEpisodes.Should().Be(0);
         WanLinkSpeedHistoryReader.Summarize(GatewayMac, "eth3", Series(), W, TimeSpan.FromDays(30)).Should().BeNull();
     }
+
+    // --- WanLinkSpeedHistoryReader.Measure ---
+
+    private static DateTime At(int seconds) => T0 + TimeSpan.FromSeconds(seconds);
+
+    [Fact]
+    public void Measure_ShortDropAfterABoot_IsExplained_AndTimedFromTheSamples()
+    {
+        var samples = new[] { (At(0), 2500), (At(200), 1000), (At(260), 1000), (At(290), 2500), (At(350), 2500) };
+
+        var m = WanLinkSpeedHistoryReader.Measure(samples, 2500, new[] { At(110) });
+
+        m.Time.Should().Be(TimeSpan.FromSeconds(90));
+        m.ExplainedByReboot.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(-120, true)]
+    [InlineData(-121, false)]
+    [InlineData(300, true)]
+    [InlineData(301, false)]
+    public void Measure_ADropMustBeginAroundTheBoot(int dropAfterBootSeconds, bool explained)
+    {
+        var samples = new[] { (At(1000), 1000), (At(1060), 2500) };
+
+        WanLinkSpeedHistoryReader.Measure(samples, 2500, new[] { At(1000 - dropAfterBootSeconds) })
+            .ExplainedByReboot.Should().Be(explained);
+    }
+
+    [Fact]
+    public void Measure_DropThatHoldsAfterABoot_StillCounts()
+    {
+        var samples = new[] { (At(0), 1000), (At(300), 2500) };
+
+        WanLinkSpeedHistoryReader.Measure(samples, 2500, new[] { At(-30) })
+            .Should().Be(new WanLinkSpeedHistoryReader.DropMeasure(TimeSpan.FromMinutes(5), false));
+    }
+
+    [Fact]
+    public void Measure_NotRecovered_OrNoBoot_OrASecondFlapAwayFromTheBoot_StillCounts()
+    {
+        var boot = new[] { At(-30) };
+        WanLinkSpeedHistoryReader.Measure(new[] { (At(0), 1000), (At(60), 1000) }, 2500, boot)
+            .Should().Be(new WanLinkSpeedHistoryReader.DropMeasure(null, false), "it never came back");
+        WanLinkSpeedHistoryReader.Measure(new[] { (At(0), 1000), (At(60), 2500) }, 2500, Array.Empty<DateTime>())
+            .ExplainedByReboot.Should().BeFalse("no boot is on record");
+        WanLinkSpeedHistoryReader.Measure(
+                new[] { (At(0), 1000), (At(60), 2500), (At(400), 1000), (At(460), 2500) }, 2500, boot)
+            .ExplainedByReboot.Should().BeFalse("the second flap has no boot");
+        WanLinkSpeedHistoryReader.Measure(Array.Empty<(DateTime, int)>(), 2500, boot)
+            .Should().Be(new WanLinkSpeedHistoryReader.DropMeasure(null, false), "nothing was read");
+    }
+
+    [Fact]
+    public void Summarize_LeavesOutOnlyTheExplainedDrop_AndUsesMeasuredTime()
+    {
+        // Three two-window drops: one explained and the slowest, one measured, one unread. Windows are
+        // stamped with their end, so a drop starts one window before its first stamp.
+        var windows = Series(1000, 10, 10, 1000, 100, 100, 1000, 100, 100, 1000);
+        var measures = new Dictionary<DateTime, WanLinkSpeedHistoryReader.DropMeasure>
+        {
+            [T0] = new(TimeSpan.FromSeconds(90), true),
+            [T0 + W * 3] = new(TimeSpan.FromSeconds(150), false),
+        };
+
+        var h = WanLinkSpeedHistoryReader.Summarize(GatewayMac, "eth3", windows, W, TimeSpan.FromDays(30), measures: measures)!;
+
+        h.DegradedEpisodes.Should().Be(2);
+        h.LowestMbps.Should().Be(100);
+        h.DegradedTime.Should().Be(TimeSpan.FromSeconds(150) + W * 2);
+    }
+
+    [Fact]
+    public void Summarize_MeasuredTime_NeverExceedsTheWindows()
+    {
+        var measures = new Dictionary<DateTime, WanLinkSpeedHistoryReader.DropMeasure>
+        {
+            [T0] = new(TimeSpan.FromHours(3), false),
+        };
+
+        WanLinkSpeedHistoryReader.Summarize(GatewayMac, "eth3", Series(1000, 100, 100, 1000), W, TimeSpan.FromDays(30), measures: measures)!
+            .DegradedTime.Should().Be(W * 2);
+    }
 }

@@ -60,6 +60,19 @@ public class WanLinkSpeedHistoryCheckTests
         issues.Should().ContainSingle().Which.Recommendation.Should().Contain("cable").And.NotContain("full duplex");
     }
 
+    [Theory]
+    [InlineData(40, "about 1 minute in total")]
+    [InlineData(150, "about 2 minutes in total")]
+    [InlineData(3600, "about 1 hour in total")]
+    [InlineData(18000, "about 5 hours in total")]
+    public void TimeBelowUsualSpeed_ReadsInSingularAndPlural(int seconds, string expected)
+    {
+        var history = History(2) with { DegradedTime = TimeSpan.FromSeconds(seconds) };
+
+        _analyzer.CheckWanLinkSpeedHistory(new List<UniFiDeviceResponse> { Gateway(autoneg: true) }, new[] { history })
+            .Should().ContainSingle().Which.Description.Should().Contain(expected);
+    }
+
     [Fact]
     public void SingleDrop_IsLeftToTheAlert()
     {
