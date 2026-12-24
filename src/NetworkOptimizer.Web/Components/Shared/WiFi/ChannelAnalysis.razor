@@ -886,11 +886,12 @@
             if (_applying) return;
             if (wasRunning)
             {
+                // Before the reads: one that fails must not end the follow with a radio still moving.
+                FollowRadios();
                 // The radios moved, so the plan and the current channels both need a fresh read.
                 await RefreshData();
                 await OnPlanApplied.InvokeAsync();
-                if (RadiosSettling) FollowRadios();
-                else StopApplyPolling();
+                if (!RadiosSettling) StopApplyPolling();
                 return;
             }
             if (RadiosSettling && DateTime.UtcNow < _followUntil)
