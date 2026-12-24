@@ -6672,8 +6672,10 @@
             _portStatsMounted = true;
             try
             {
+                // Serialized, never interpolated raw: ?device= comes from the URL and this runs as script.
+                var linkedDevice = System.Text.Json.JsonSerializer.Serialize(DeviceParam);
                 await JS.InvokeVoidAsync("eval",
-                    $"(async () => {{ const m = await import('{VersionedJs("/js/port-stats-table.js")}'); window.__portStatsTableModule = m; m.mount(document.getElementById('port-stats-card')); }})();");
+                    $"(async () => {{ const m = await import('{VersionedJs("/js/port-stats-table.js")}'); window.__portStatsTableModule = m; m.mount(document.getElementById('port-stats-card'), {{ device: {linkedDevice} }}); }})();");
             }
             catch (Exception ex) { _portStatsMounted = false; Logger.LogDebug(ex, "Port stats table mount failed; will retry on next render"); }
         }

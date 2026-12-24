@@ -72,7 +72,10 @@ public class WanLinkSpeedAlertEvaluator
     /// <param name="eventBus">Site-stamped alert bus.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="siteSlug">Site this instance evaluates for (one per site, owned by the registry).</param>
-    /// <param name="scopeFactory">Reads ports still degraded before a restart, so their recovery is published.</param>
+    /// <param name="scopeFactory">
+    /// Reads ports still degraded before a restart, those resolved by hand included, so their recovery is
+    /// published and the same drop is not alerted on again.
+    /// </param>
     public WanLinkSpeedAlertEvaluator(
         IAlertEventBus eventBus,
         ILogger<WanLinkSpeedAlertEvaluator> logger,
@@ -81,7 +84,7 @@ public class WanLinkSpeedAlertEvaluator
     {
         _openAtStart = new OpenAlertSeed(scopeFactory,
             string.IsNullOrEmpty(siteSlug) ? SiteManagementService.DefaultSiteSlug : siteSlug,
-            [DegradedEventType], a => a.DeviceId?.ToLowerInvariant(), logger);
+            [DegradedEventType], a => a.DeviceId?.ToLowerInvariant(), logger, includeHandResolved: true);
         _eventBus = eventBus;
         _logger = logger;
         _siteSuffix = string.IsNullOrEmpty(siteSlug) || siteSlug == SiteManagementService.DefaultSiteSlug
@@ -189,7 +192,7 @@ public class WanLinkSpeedAlertEvaluator
             DeviceName = o.Label,
             MetricValue = speed,
             ThresholdValue = expected,
-            SourceUrl = MonitoringLinks.DeviceStats(o.DeviceMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.PortStatistics(o.DeviceMac),
             Context = Context(o, new Dictionary<string, string>
             {
                 ["link_speed_mbps"] = speed.ToString(CultureInfo.InvariantCulture),
@@ -216,7 +219,7 @@ public class WanLinkSpeedAlertEvaluator
             DeviceId = PortKey(o.DeviceMac, o.IfName),
             DeviceName = o.Label,
             MetricValue = speed,
-            SourceUrl = MonitoringLinks.DeviceStats(o.DeviceMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.PortStatistics(o.DeviceMac),
             Context = Context(o, new Dictionary<string, string>
             {
                 ["link_speed_mbps"] = speed.ToString(CultureInfo.InvariantCulture),
