@@ -6376,6 +6376,7 @@
     {
         if (firstRender)
         {
+            _loadTimer.Drawn();
             RedeemStepUpReturn();
             _kioskMode = await JS.InvokeAsync<bool>("getKioskMode");
             StateHasChanged();
@@ -6442,8 +6443,11 @@
         await JS.InvokeVoidAsync("setKioskMode", _kioskMode);
     }
 
+    private PageLoadTimer _loadTimer = null!;
+
     protected override async Task OnInitializedAsync()
     {
+        _loadTimer = new PageLoadTimer(Logger, "Settings");
         _activeTab = ResolveTab(TabParam);
         _lastTabParam = TabParam;
         _pendingAuditLoad = _activeTab == "auditlog";
@@ -6461,8 +6465,10 @@
         _canEditInstanceSettings = authState is not null
             && (await Authz.AuthorizeAsync(authState.User, Policies.RequireAdmin)).Succeeded;
 
+        _loadTimer.Mark("sign-in check");
         // Before the loads below: one of them calls the console live, and multi-site is a database read.
         await LoadMultiSiteSettings();
+        _loadTimer.Mark(nameof(LoadMultiSiteSettings));
 
         // Pre-release update notifications default ON (global/instance-wide); only an explicit "false" opts out.
         var prereleaseSetting = await SystemSettings.GetGlobalAsync("updates.include_prereleases");
@@ -6490,24 +6496,13 @@
         _currentSiteSshViaAgent = await TunnelRouting.IsViaAgentAsync(SiteContext.Slug);
 
         UpdateControllerStatus();
-        await LoadSshKey();
-        await LoadGatewaySettings();
-        await LoadSshSettings();
-        await LoadModemConfigs();
-        await LoadCmSettings();
-        await LoadOntSettings();
-        await LoadStarlinkSettings();
+        _loadTimer.Mark("console and tunnel state");
+        await _loadTimer.RunAsync(LoadSshKey, LoadGatewaySettings, LoadSshSettings, LoadModemConfigs, LoadCmSettings, LoadOntSettings, LoadStarlinkSettings);
         await LoadDiscoveredModems();
-        await LoadIperf3Settings();
-        await LoadExtServers();
-        await LoadAdminPasswordSettings();
-        await LoadAuditSettings();
-        await LoadAlertChannels();
-        await LoadThreatSettings();
-        await LoadLiveTrafficSettings();
-        await LoadMonitoringSettings();
-        await LoadMapboxToken();
-        await LoadScheduledBackup();
+        _loadTimer.Mark(nameof(LoadDiscoveredModems));
+        await _loadTimer.RunAsync(LoadIperf3Settings, LoadExtServers, LoadAdminPasswordSettings, LoadAuditSettings, LoadAlertChannels, LoadThreatSettings,
+            LoadLiveTrafficSettings, LoadMonitoringSettings, LoadMapboxToken, LoadScheduledBackup);
+        _loadTimer.Done();
         // Disposed while the load awaited: a handler added now would never be removed.
         if (_disposed) return;
         SiteChangeNotifier.SitesChanged += OnSiteRegistryChanged;

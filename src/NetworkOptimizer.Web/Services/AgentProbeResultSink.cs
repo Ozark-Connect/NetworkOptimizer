@@ -406,6 +406,7 @@ public class AgentProbeResultSink
                 if (!connection.CommitProbePush(seq)) return;
                 connection.CollectorProbesSince = null;
                 connection.HoldsSiteTargets = false;
+                connection.ProbedTargetIds = connection.OwnGatewayTargetIds = new HashSet<string>();
                 connection.TrySend(new ServerMessage { ProbeConfig = new ProbeConfig() });
                 _logger.LogDebug("Monitoring disabled for site {Slug}; pushed empty probe config to agent {Id}",
                     connection.SiteSlug, connection.AgentId);
@@ -499,16 +500,14 @@ public class AgentProbeResultSink
             // The MATCHED address, not the agent's own reported one: the site's target for the
             // gateway carries the address the console knows it by, which is not necessarily the
             // address the agent named itself with.
-            // TODO(#1106): this one needs the matched ADDRESS, not a yes/no, so the durable
-            // per-agent overload does not drop in - it would have to persist the address too.
-            // Same exposure as the others: no console, no match, and the gateway's own target is
-            // handed back to the agent that sits on it.
-            var selfAddress = await _onGatewayDetector.MatchGatewayAddressAsync(
+            // An agent that says it is off the gateway is believed: another host can hold an address the
+            // gateway also holds, and that match would leave the gateway unmeasured.
+            var selfAddress = connection.OnGateway == false ? null : await _onGatewayDetector.MatchGatewayAddressAsync(
                 connection.SiteSlug, connection.HostAddresses, ct);
             // The match can be the gateway's WAN address, while its target is created with the default
             // LAN's gateway IP, so that one is skipped too. Same lookup that addresses the target.
-            var gatewayLanIp = selfAddress != null ? _onGatewayDetector.GetGatewayLanIp(connection.SiteSlug) : null;
-            var skippedSelf = 0;
+            var gatewayLanIp = _onGatewayDetector.GetGatewayLanIp(connection.SiteSlug);
+            var ownGateway = new HashSet<string>(StringComparer.Ordinal);
 
             var siteConnections = _tunnelRegistry.GetForSite(connection.SiteSlug);
             var pingsGateway = agentCoversPrimary && agentIsSteeredToWan && selfAddress == null
@@ -518,11 +517,6 @@ public class AgentProbeResultSink
             var config = new ProbeConfig();
             foreach (var target in targets)
             {
-                if (IsAgentsOwnGateway(target.Address, selfAddress, gatewayLanIp))
-                {
-                    skippedSelf++;
-                    continue;
-                }
                 // Context targets are that context's alone: its assigned agent, or no agent when
                 // the context is server-probed (the server's own prober binds the source IP).
                 // Only UNASSIGNED targets fan out to every ordinary agent as extra vantage
@@ -536,6 +530,13 @@ public class AgentProbeResultSink
                     && !(pingsGateway && IsFabricTarget(target.TargetType)
                         && await _onGatewayDetector.IsIpOnGatewayAsync(connection.SiteSlug, target.Address, ct)))
                     continue;
+                // After ownership, so the record holds only targets that would be this agent's to probe.
+                if (IsAgentsOwnGateway(target.Address, selfAddress, gatewayLanIp)
+                    || IsOwnGatewayBeforeConsole(target, connection.OnGateway, connection.HostAddresses, gatewayLanIp))
+                {
+                    ownGateway.Add(target.TargetId);
+                    continue;
+                }
                 config.Targets.Add(new ProbeTargetSpec
                 {
                     TargetId = target.TargetId,
@@ -558,12 +559,14 @@ public class AgentProbeResultSink
                 if (connection.TrySend(new ServerMessage { ProbeConfig = config }))
                 {
                     connection.HoldsSiteTargets = effectiveOwnerId == connection.AgentId;
+                    connection.ProbedTargetIds = config.Targets.Select(t => t.TargetId).ToHashSet(StringComparer.Ordinal);
+                    connection.OwnGatewayTargetIds = ownGateway;
                     if (unassignedOwnerId == connection.AgentId) connection.CollectorProbesSince ??= DateTime.UtcNow;
                     else connection.CollectorProbesSince = null;
                 }
                 _logger.LogDebug("Pushed {Count} probe target(s) to agent {Id} (site {Slug}){Skipped}",
                     config.Targets.Count, connection.AgentId, connection.SiteSlug,
-                    skippedSelf > 0 ? $" - {skippedSelf} skipped: the agent runs on that target" : "");
+                    ownGateway.Count > 0 ? $" - {ownGateway.Count} skipped: the agent runs on that target" : "");
             }
             else
             {
@@ -1080,6 +1083,31 @@ public class AgentProbeResultSink
         !string.IsNullOrEmpty(selfAddress)
         && (string.Equals(targetAddress, selfAddress, StringComparison.OrdinalIgnoreCase)
             || string.Equals(targetAddress, gatewayLanIp, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The same question while the console has not named the gateway's LAN address yet, as after a restart.
+    /// Needs all three: the agent reports it runs on the gateway, the row is the gateway's own, and the
+    /// host holds its address. Never the address alone: the agent reads its addresses once at start, so
+    /// after a readdress it can name one that belongs to another device by now.
+    /// </summary>
+    internal static bool IsOwnGatewayBeforeConsole(
+        MonitoringTarget target, bool? reportedOnGateway, IReadOnlyList<string> hostAddresses, string? gatewayLanIp) =>
+        string.IsNullOrEmpty(gatewayLanIp)
+        && reportedOnGateway == true
+        && target is { TargetType: MonitoringTargetType.Fabric, AutoDiscovered: true, AutoLabel: "gateway" }
+        && hostAddresses.Contains(target.Address, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The site's targets nothing probes because the only agent that would runs on that gateway. Read from
+    /// what the connected agents were last sent, so Latency Targets never says it of a target one of them probes.
+    /// </summary>
+    public IReadOnlySet<string> UnprobedOwnGatewayTargets(string siteSlug) =>
+        UnprobedOwnGatewayTargets(_tunnelRegistry.GetForSite(siteSlug));
+
+    internal static IReadOnlySet<string> UnprobedOwnGatewayTargets(IReadOnlyCollection<AgentTunnelConnection> connections) =>
+        connections.SelectMany(c => c.OwnGatewayTargetIds)
+            .Where(id => !connections.Any(c => c.ProbedTargetIds.Contains(id)))
+            .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
     /// Whether a target sits inside the LAN, where no WAN is involved and a WAN context would mean

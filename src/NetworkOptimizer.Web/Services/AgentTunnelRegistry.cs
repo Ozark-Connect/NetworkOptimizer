@@ -320,6 +320,12 @@ public sealed class AgentTunnelConnection
     /// <summary>The last probe config this agent was sent carried the site's primary-WAN and fabric targets.</summary>
     public bool HoldsSiteTargets { get; internal set; }
 
+    /// <summary>The targets in the last probe config this agent was sent.</summary>
+    public IReadOnlySet<string> ProbedTargetIds { get; internal set; } = new HashSet<string>();
+
+    /// <summary>The targets left out of that config because the agent runs on the gateway they name.</summary>
+    public IReadOnlySet<string> OwnGatewayTargetIds { get; internal set; } = new HashSet<string>();
+
     private long _probeIssued, _probeSent, _snmpIssued, _snmpSent;
 
     /// <summary>Numbers a probe push at its start, before it reads the registry.</summary>
