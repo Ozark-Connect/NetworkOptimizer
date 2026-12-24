@@ -14,6 +14,17 @@ public static class ModemAccessAnalyzer
     public const string AddressKey = "address";
 
     /// <summary>
+    /// Metadata key for the finding as v2.12.8 worded it, which acknowledgements saved there are keyed on. Never reword it.
+    /// </summary>
+    public const string EarlierTextKey = "earlier_text";
+
+    /// <summary>
+    /// Metadata key for who reaches the device: a network's id, or "id/device" for a device whose whole network does not.
+    /// An acknowledgement covers these, so new access raises the finding again and a change of ports does not.
+    /// </summary>
+    public const string AccessKey = "access";
+
+    /// <summary>
     /// SSH and the web UI, checked on every device beside the port it is polled on. Never add a port here: every site that
     /// blocked these would get the finding again. A port only some devices open comes with the device that answered on it.
     /// </summary>
@@ -43,7 +54,11 @@ public static class ModemAccessAnalyzer
     }
 
     /// <summary>One port one network reaches, and the policy that lets it.</summary>
-    public sealed record OpenPort(NetworkInfo Network, int Port, FirewallRule AllowedBy);
+    /// <param name="Network">The network.</param>
+    /// <param name="Port">The TCP port.</param>
+    /// <param name="AllowedBy">The policy.</param>
+    /// <param name="OnlyAnswered">The port is checked only because the device answered on it, which can change between audits.</param>
+    public sealed record OpenPort(NetworkInfo Network, int Port, FirewallRule AllowedBy, bool OnlyAnswered = false);
 
     /// <summary>Devices on an untrusted network that reach ports through their own Allow policy.</summary>
     public sealed record DeviceAccess(NetworkInfo Network, IReadOnlyList<string> Devices, IReadOnlyList<int> Ports, FirewallRule AllowedBy);
@@ -90,6 +105,8 @@ public static class ModemAccessAnalyzer
         {
             var open = new List<OpenPort>();
             var ports = ManagementPorts.Concat(modem.Select(m => m.Port).OfType<int>()).Distinct().ToList();
+            // A monitoring setup always has a name; a port with none is one the device answered on.
+            var steady = ManagementPorts.Concat(modem.Where(m => m.Name != null).Select(m => m.Port).OfType<int>()).ToHashSet();
             var behindCellular = input.UniFiModems.Any(m => m.Address == modem.Key);
             foreach (var network in networks)
                 foreach (var port in ports)
@@ -98,7 +115,7 @@ public static class ModemAccessAnalyzer
                         rules.Where(r => Is(r.SourceZoneId, network.FirewallZoneId)), r => Matches(r, NetworkMatch(r, network), modem.Key, port, behindCellular), IpFamily.IPv4);
                     // With Internet Access off, UniFi's own block stops this traffic even when the policy list lacks it.
                     if (decision.Rule is { } rule && rule.ActionType.IsAllowAction() && !(rule.Predefined && !network.InternetAccessEnabled))
-                        open.Add(new OpenPort(network, port, rule));
+                        open.Add(new OpenPort(network, port, rule, !steady.Contains(port)));
                 }
             var deviceOpen = new List<DeviceAccess>();
             foreach (var allow in rules.Where(IncompleteBlockAnalyzer.IsDeviceAllow))
@@ -178,6 +195,13 @@ public static class ModemAccessAnalyzer
                           $"on {string.Join(", ", allow.Select(d => Named(d.Network)).Distinct())} reach " +
                           (sentences.Count > 0 ? "it too." : $"the management of {device} on TCP {string.Join(", ", allow.SelectMany(d => d.Ports).Distinct().Order())}."));
         var zones = networks.Select(n => FirewallPolicyText.Zone(input.ZoneNames, n.FirewallZoneId)).Distinct().ToList();
+        var access = whole.Select(n => n.Id)
+            .Concat(deviceOpen.Where(d => !whole.Contains(d.Network)).SelectMany(d => d.Devices.Select(name => $"{d.Network.Id}/{name}"))).Distinct().ToList();
+        var steady = open.Where(o => !o.OnlyAnswered).ToList();
+        // Empty when v2.12.8 did not name everyone who has access, so an acknowledgement saved there never hides the rest.
+        var earlierText = found || steady.Count == 0 || steady.Select(o => o.Network).Distinct().Count() < access.Count ? ""
+            : $"The firewall lets {FirewallPolicyText.Names(steady.Select(o => o.Network).Distinct().Select(Named).ToList())} reach the management of {device} " +
+              $"on TCP {string.Join(", ", steady.Select(o => o.Port).Distinct().Order())}.";
         return new AuditIssue
         {
             Type = IssueTypes.ModemManagementExposed,
@@ -189,6 +213,8 @@ public static class ModemAccessAnalyzer
             Metadata = new Dictionary<string, object>
             {
                 [AddressKey] = address,
+                [EarlierTextKey] = earlierText,
+                [AccessKey] = access,
                 ["devices"] = names,
                 ["networks"] = networks.Select(n => n.Name).ToList(),
                 ["ports"] = ports,

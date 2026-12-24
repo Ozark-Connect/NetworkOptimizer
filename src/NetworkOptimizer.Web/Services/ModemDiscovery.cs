@@ -30,8 +30,11 @@ public static class ModemDiscovery
     /// </summary>
     internal static readonly int[] ExtraPorts = [23, 5510, 8080, 8443];
 
-    /// <summary>Past this a device is not answering. The caller giving up on a tunneled dial does not count against the tunnel.</summary>
-    private static readonly TimeSpan DialTimeout = TimeSpan.FromSeconds(3);
+    /// <summary>
+    /// Past this a device is not answering: one that is there answers in milliseconds, and the rest is for a slow tunnel to
+    /// the site's On-Site Agent. The caller giving up on a tunneled dial does not count against the tunnel.
+    /// </summary>
+    private static readonly TimeSpan DialTimeout = TimeSpan.FromSeconds(1);
 
     /// <summary>The site config that says where an address leads.</summary>
     /// <param name="Networks">Every network config, WANs and VPNs included.</param>
@@ -70,16 +73,21 @@ public static class ModemDiscovery
     /// <summary>
     /// The monitored modems, then the extra ports they and the adopted UniFi modems answer on, then the devices that answer
     /// at a common address. Without the static routes an address over a VPN would read as a modem, so none is looked for.
+    /// Deliberately not cached, not even for a few minutes: nothing announces a modem plugged in or removed, so only a fresh
+    /// dial is right, and a repeat audit is often run to check that very change. The cost is one <see cref="DialTimeout"/>.
     /// </summary>
     public static async Task<List<ModemManagementAddress>> WithFoundAsync(IDeviceDialer dialer, IReadOnlyList<ModemManagementAddress> monitored,
         IReadOnlyList<UniFiNetworkConfig> networks, IReadOnlyList<UniFiTrafficRouteResponse> trafficRoutes, JsonElement deviceData,
         Func<Task<List<UniFiStaticRoute>?>> readStaticRoutes, CancellationToken ct = default)
     {
         var known = monitored.Concat(ModemAccessAnalyzer.UniFiModemsOf(deviceData)).Select(m => m.Address).ToList();
-        List<ModemManagementAddress> all = [.. monitored, .. await OpenExtraPortsAsync(dialer, known.Where(a => !IsOnLan(networks, [a])), ct)];
-        if (await readStaticRoutes() is { } staticRoutes)
-            all.AddRange(await FindAsync(dialer, Candidates(new SiteConfig(networks, staticRoutes, trafficRoutes, deviceData), known), ct));
-        return all;
+        // Together, so the addresses that never answer cost one timeout, not two.
+        var results = await Task.WhenAll(OpenExtraPortsAsync(dialer, known.Where(a => !IsOnLan(networks, [a])), ct), FindUnmonitoredAsync());
+        return [.. monitored, .. results.SelectMany(found => found)];
+
+        async Task<List<ModemManagementAddress>> FindUnmonitoredAsync() => await readStaticRoutes() is { } staticRoutes
+            ? await FindAsync(dialer, Candidates(new SiteConfig(networks, staticRoutes, trafficRoutes, deviceData), known), ct)
+            : [];
     }
 
     /// <summary>Whether one of the addresses is on the site's LAN side.</summary>

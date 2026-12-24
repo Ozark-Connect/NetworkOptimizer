@@ -48,6 +48,51 @@ public class ModemAccessAnalyzerTests
         issue.RecommendedAction.Should().Contain("Keep an Allow policy for Site Agent");
     }
 
+    private static string EarlierText(AuditIssue issue) => (string)issue.Metadata![ModemAccessAnalyzer.EarlierTextKey];
+
+    [Fact]
+    public void TheEarlierText_IsWhatV2128Said_WhateverPortsAnswer()
+    {
+        const string v2128 = "The firewall lets IoT (IoT) and Guest (Guest) reach the management of Dish (192.168.100.1) on TCP 22, 80, 443, 9200.";
+        var quiet = Run([new(Modem, "Dish", 9200)]).Single();
+        var answering = Run([new(Modem, "Dish", 9200), new(Modem, null, 23), new(Modem, null, 8080)]).Single();
+
+        quiet.Message.Should().Be(v2128);
+        EarlierText(quiet).Should().Be(v2128);
+        answering.Message.Should().Contain("8080");
+        EarlierText(answering).Should().Be(v2128);
+    }
+
+    private static List<string> Access(AuditIssue issue) => (List<string>)issue.Metadata![ModemAccessAnalyzer.AccessKey];
+
+    [Fact]
+    public void Access_NamesNetworksById_AndADeviceOnlyWhenItsNetworkIsNotThere()
+    {
+        Access(Run([new(Modem, "Dish")]).Single()).Should().Equal("n-iot", "n-guest");
+        Access(Run([new(Modem, "Dish")], Out("Block Guest", "BLOCK", 100, Nets("n-guest"), Ips(Modem))).Single()).Should().Equal("n-iot");
+        Access(ModemAccessAnalyzer.Analyze(Security(Out("NVR Out", "ALLOW", 50, Macs(HardwareMac), Any))).Single())
+            .Should().ContainSingle().Which.Should().StartWith("n-sec/NVR");
+    }
+
+    [Fact]
+    public void TheEarlierText_IsEmpty_WhenANetworkReachesOnlyAPortTheModemAnsweredOn()
+    {
+        var issue = Run([new(Modem, "Dish"), new(Modem, null, 5510)],
+            Out("Block Guest", "BLOCK", 100, Nets("n-guest"), Ips(Modem).With(Ports("22,80,443")), """{"protocol":"tcp"}""")).Single();
+
+        Access(issue).Should().Equal("n-iot", "n-guest");
+        EarlierText(issue).Should().BeEmpty("v2.12.8 named IoT alone, and Guest's access is new");
+    }
+
+    [Fact]
+    public void AFindingV2128DidNotHave_HasNoEarlierText()
+    {
+        EarlierText(Run([new(Modem, null, Found: true)]).Single()).Should().BeEmpty();
+        EarlierText(Run([new(Modem, "Dish"), new(Modem, null, 5510)],
+            Out("Block Management", "BLOCK", 100, Any, Ips(Modem).With(Ports("22,80,443")), """{"protocol":"tcp"}""")).Single()).Should().BeEmpty();
+        EarlierText(ModemAccessAnalyzer.Analyze(Security(Out("NVR Out", "ALLOW", 50, Macs(HardwareMac), Any))).Single()).Should().BeEmpty();
+    }
+
     [Fact]
     public void BlockedPorts_AreLeftOut()
     {
