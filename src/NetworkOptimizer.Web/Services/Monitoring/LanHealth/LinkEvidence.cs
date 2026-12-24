@@ -36,8 +36,11 @@ public sealed record LinkHourSample(
 /// <summary>A speed or duplex reading at a time (console or kernel).</summary>
 public sealed record SpeedReading(DateTime At, int SpeedMbps, bool? FullDuplex, LinkSource Source);
 
-/// <summary>A mesh backhaul reading at a time; <paramref name="MloRates"/> holds each MLO link's hour.</summary>
-public sealed record MeshReading(DateTime At, int? SignalDbm, long? TxRateKbps, int? MloMembers, string? ParentMac, IReadOnlyList<MloRate>? MloRates = null);
+/// <summary>
+/// A mesh backhaul reading at a time; <paramref name="MloRates"/> holds each MLO link's hour. An hour with no telemetry
+/// stores the live signal, so <paramref name="Measured"/> is false for it.
+/// </summary>
+public sealed record MeshReading(DateTime At, int? SignalDbm, long? TxRateKbps, int? MloMembers, string? ParentMac, IReadOnlyList<MloRate>? MloRates = null, bool Measured = true);
 
 /// <summary>One MLO link's hour: its band, channel, width, peak PHY rate (Kbps, the higher direction), and mean signal.</summary>
 public sealed record MloRate(string Radio, int? Channel, int? WidthMhz, long PeakKbps, int? SignalDbm = null);

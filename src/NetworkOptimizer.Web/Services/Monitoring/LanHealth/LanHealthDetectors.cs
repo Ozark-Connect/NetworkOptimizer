@@ -44,6 +44,7 @@ public static class LanHealthDetectors
     public const int UtilizationSustainHours = 1;
     /// <summary>A mesh backhaul's signal this far below its own baseline is soft.</summary>
     public const double MeshSignalDropDb = 8;
+    public const string MeshSignalDropClass = "Mesh Signal Drop";
     // Mesh backhaul quality, calibrated on 90 days of an MLO backhaul and two Device Bridge links: a healthy backhaul
     // probes at 0 loss and about 1.9 ms over its wired parent, and its parent retries 5 to 8% of transmissions.
     /// <summary>Probe loss through the backhaul, over the parent's own, that is not normal.</summary>
@@ -545,7 +546,8 @@ public static class LanHealthDetectors
         var baseSignal = Median(ev.MeshBaseline.Where(SameBasis).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         var nowBasis = Median(ev.Mesh.Where(SameBasis).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         if (baseSignal is double b && nowBasis is double n && b - n >= MeshSignalDropDb)
-            yield return MeshFinding(ev, "Mesh Signal Drop", $"Backhaul signal is {n:0} dBm, {b - n:0} dB weaker than its normal {b:0} dBm.", 15);
+            yield return MeshFinding(ev, MeshSignalDropClass, $"Backhaul signal is {n:0} dBm, {b - n:0} dB weaker than its normal {b:0} dBm.", 15,
+                onset: SignalDropOnset(ev.MeshBaseline.Concat(ev.Mesh).Where(SameBasis), b));
         // The step across the upgrade shows as a note, so the reading change is explained rather than hidden.
         if (ev.MeshSignalSince is DateTime since)
         {
@@ -574,6 +576,18 @@ public static class LanHealthDetectors
             yield return MeshFinding(ev, "MLO Signal Mismatch", mismatch, 0);
         if (ev.Link.UplinkDepth is > 1)
             yield return MeshFinding(ev, "Mesh Depth", $"This AP is {ev.Link.UplinkDepth} mesh hops from the wired network. Each hop shares airtime, so throughput drops with every hop.", 0, Detectors.MeshDepth);
+    }
+
+    /// <summary>
+    /// The first measured hour of the latest run at least <see cref="MeshSignalDropDb"/> below <paramref name="normal"/>;
+    /// null when no measured hour is that low.
+    /// </summary>
+    internal static DateTime? SignalDropOnset(IEnumerable<MeshReading> readings, double normal)
+    {
+        bool Low(MeshReading m) => normal - m.SignalDbm!.Value >= MeshSignalDropDb;
+        var run = readings.Where(m => m.Measured && m.SignalDbm != null).OrderByDescending(m => m.At)
+            .SkipWhile(m => !Low(m)).TakeWhile(Low).ToList();
+        return run.Count > 0 ? run[^1].At : null;
     }
 
     /// <summary>
