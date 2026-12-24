@@ -111,6 +111,24 @@ public class RedundantPolicyAnalyzerTests
         Run(FileShares(), builtIn).Should().HaveCount(covers ? 1 : 0);
     }
 
+    /// <summary>Isolation drops what the isolated network opens, in the zone pairs it is written for. Nothing else.</summary>
+    [Fact]
+    public void IsolatedNetworks_CoversOnlyTrafficFromTheIsolatedNetwork_InItsZonePair()
+    {
+        const string iot = "z-iot";
+        var isolatedToIot = Policy("Isolated Networks", "BLOCK", 30002, Ips("192.0.2.0/24"), to: iot,
+            more: """{"predefined":true,"origin_type":"network_config"}""");
+        string Block(string source, string destination, string to = Internal) => Policy("Own", "BLOCK", 10000, source, destination, to: to);
+
+        Run(Block(Ips("192.0.2.0/24"), Ips("198.51.100.0/24")), Isolated).Should().ContainSingle("it is isolated from its own zone");
+        Run(Block(Ips("192.0.2.0/24"), Any, iot), isolatedToIot).Should().ContainSingle("and from another");
+
+        Run(Block(Ips("198.51.100.0/24"), Ips("192.0.2.0/24")), Isolated).Should().BeEmpty("other networks can still reach it");
+        Run(Block(Any, Any), Isolated).Should().BeEmpty("the block is for every network");
+        Run(Block(Ips("192.0.2.0/24", "198.51.100.0/24"), Any), Isolated).Should().BeEmpty("one of the two is not isolated");
+        Run(Block(Ips("192.0.2.0/24"), Any, External), Isolated, isolatedToIot).Should().BeEmpty("isolation leaves the internet open");
+    }
+
     [Fact]
     public void AnAllowBeforeTheBuiltInPolicy_KeepsTheBlockAboveIt()
     {
