@@ -891,14 +891,15 @@
                 // The radios moved, so the plan and the current channels both need a fresh read.
                 await RefreshData();
                 await OnPlanApplied.InvokeAsync();
-                if (!RadiosSettling) StopApplyPolling();
+                // Another band can start while these reads run, and its run needs the timer.
+                if (!RadiosSettling && !_applying) StopApplyPolling();
                 return;
             }
             if (RadiosSettling && DateTime.UtcNow < _followUntil)
             {
                 if (DateTime.UtcNow < _nextRadioRead) return;
                 _nextRadioRead = DateTime.UtcNow + RadioReadEvery;
-                _accessPoints = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
+                await ReadRadiosAsync();
                 AnalyzeChannels();
                 StateHasChanged();
                 return;
@@ -1108,10 +1109,17 @@
         }
     }
 
+    /// <summary>A dropped console connection reads as no APs, so an empty answer keeps the last list.</summary>
+    private async Task ReadRadiosAsync()
+    {
+        var aps = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
+        if (aps.Count > 0) _accessPoints = aps;
+    }
+
     /// <summary>Reads everything the tab shows, without the loading state.</summary>
     private async Task ReadDataAsync()
     {
-        _accessPoints = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
+        await ReadRadiosAsync();
         _regulatoryData = await WiFiService.GetRegulatoryChannelsAsync();
         _healthScore = await WiFiService.GetSiteHealthScoreAsync(forceRefresh: true);
         AnalyzeChannels();

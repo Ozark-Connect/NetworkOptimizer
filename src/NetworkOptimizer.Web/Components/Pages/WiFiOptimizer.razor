@@ -1198,7 +1198,9 @@
     /// <summary>An apply moved radios: the page's own AP list and channel summary follow the Channels tab.</summary>
     private async Task OnChannelsAppliedAsync()
     {
-        _accessPoints = await WiFiService.GetAccessPointsAsync();
+        // A gateway changing its own channel can drop the console, which reads as no APs.
+        var aps = await WiFiService.GetAccessPointsAsync();
+        if (aps.Count > 0) _accessPoints = aps;
         await LoadChannelRecommendationsAsync();
     }
 
