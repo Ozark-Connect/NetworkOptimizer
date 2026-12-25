@@ -37,6 +37,9 @@ public static class ClientBodyClass
     private static readonly ClientBody MediumPanel = new(0.45, ClientBodyDepth.Thin);
     private static readonly ClientBody MediumBox = new(0.45, ClientBodyDepth.Mid);
     private static readonly ClientBody Tower = new(0.5, ClientBodyDepth.Deep);
+    // The size is known, so both draw at twice real size, as network devices do: 19.7 cm across, and 12.7 for the 2024 Mac mini.
+    private static readonly ClientBody SmallMac = new(0.4, ClientBodyDepth.Deep);
+    private static readonly ClientBody MacMini2024 = new(0.25, ClientBodyDepth.Deep);
     // Half again as wide as the speakers it would otherwise be filed with, and along the wall like the TV above it.
     private static readonly ClientBody SoundBar = new(0.7, ClientBodyDepth.Thin, WallFlat: true);
     // A washer, dryer, range, or fridge stands against a wall: turned parallel to it like the TV.
@@ -78,6 +81,8 @@ public static class ClientBodyClass
         // UniFi types a Nest Thermostat as a generic Smart Device (51), so the audit files it as IoT: its product name, or
         // the client's own name, still says thermostat.
         _ when NamesAThermostat(productName) || NamesAThermostat(name) => Thermostat,
+        // Ahead of Desktop and Server: as a tower, a Mac mini drew larger than the switch it plugs into.
+        _ when NamesASmallMac(productName) => productName!.Contains("2024", StringComparison.Ordinal) ? MacMini2024 : SmallMac,
         ClientDeviceCategory.SmartTV when NamesAStreamingPlayer(productName) => SmallBox,
         ClientDeviceCategory.SmartTV =>
             devTypeId is { } type && NotATelevision.Contains(type) ? MediumPanel : Television,
@@ -98,6 +103,11 @@ public static class ClientBodyClass
 
     private static bool NamesAThermostat(string? name) =>
         !string.IsNullOrEmpty(name) && name.Contains("thermostat", StringComparison.OrdinalIgnoreCase);
+
+    // The product name only: a client's own name ("Mac mini rack") can be on anything.
+    private static bool NamesASmallMac(string? productName) =>
+        !string.IsNullOrEmpty(productName)
+        && (productName.Contains("Mac Mini", StringComparison.OrdinalIgnoreCase) || productName.Contains("Mac Studio", StringComparison.OrdinalIgnoreCase));
 
     private static bool NamesASoundBar(string? name) =>
         !string.IsNullOrEmpty(name)
