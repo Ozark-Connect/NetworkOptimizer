@@ -219,7 +219,11 @@ public class FirewallRuleAnalyzer
                         var allowDestTarget = laterRule.DestinationMatchingTarget?.ToUpperInvariant() ?? "ANY";
                         var denyHasSpecificDomains = earlierRule.WebDomains?.Count > 0 && allowDestTarget == "ANY";
                         var denyHasSpecificNetworks = earlierRule.DestinationNetworkIds?.Count > 0 && allowDestTarget == "ANY";
-                        var denyHasSpecificIps = earlierRule.DestinationIps?.Count > 0 && allowDestTarget == "ANY";
+                        // An IP deny without addresses points at an empty Network List: it blocks nothing, not everything.
+                        // Automatic Blocking's lists are empty most of the time.
+                        var denyHasEmptyIpList = earlierRule.DestinationIps is not { Count: > 0 } && !earlierRule.DestinationMatchOppositeIps
+                            && string.Equals(earlierRule.DestinationMatchingTarget, "IP", StringComparison.OrdinalIgnoreCase);
+                        var denyHasSpecificIps = (earlierRule.DestinationIps?.Count > 0 || denyHasEmptyIpList) && allowDestTarget == "ANY";
                         var denyHasSpecificApps = earlierRule.AppIds?.Count > 0 && (laterRule.AppIds == null || laterRule.AppIds.Count == 0);
                         var denyHasSpecificAppCategories = earlierRule.AppCategoryIds?.Count > 0 && (laterRule.AppCategoryIds == null || laterRule.AppCategoryIds.Count == 0);
                         var denyHasSpecificDestination = denyHasSpecificDomains || denyHasSpecificNetworks || denyHasSpecificIps || denyHasSpecificApps || denyHasSpecificAppCategories;
