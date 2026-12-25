@@ -17,7 +17,7 @@ public class PropagationMountPatternTests
     private static float[] Cut(int length, int at, float gain) =>
         Enumerable.Range(0, length).Select(i => Math.Min(Math.Abs(i - at), length - Math.Abs(i - at)) <= 40 ? gain : 0f).ToArray();
 
-    private static float Signal(string model, string mount, AntennaPattern pattern, int apFloor, int pointFloor, double northM = 0.2)
+    private static float Signal(string model, string mount, AntennaPattern pattern, int apFloor, int pointFloor, double northM = 0.2, double eastM = 0)
     {
         var loader = new AntennaPatternLoader(NullLogger<AntennaPatternLoader>.Instance,
             new() { [model] = new() { ["5"] = pattern } });
@@ -27,7 +27,7 @@ public class PropagationMountPatternTests
             Mac = "aa:bb:cc:dd:ee:01", Model = model, Latitude = Lat0, Longitude = Lng0, Floor = apFloor,
             TxPowerDbm = 20, MountType = mount, OrientationDeg = 0, HeightM = 1.5,
         };
-        return svc.ComputeSignalAtPoint(ap, Lat0 + northM / 111320, Lng0, pointFloor, "5", 5500, new(), null);
+        return svc.ComputeSignalAtPoint(ap, Lat0 + northM / 111320, Lng0 + eastM / (111320 * Math.Cos(Lat0 * Math.PI / 180)), pointFloor, "5", 5500, new(), null);
     }
 
     private static AntennaPattern Pattern(float[]? azimuth = null, float[]? elevation = null) =>
@@ -95,6 +95,36 @@ public class PropagationMountPatternTests
     {
         Change("U7-Mesh", "wall", Pattern(elevation: Cut(359, 180, -20)), 2, 1).Should().BeApproximately(-20, 0.2f);
         Change("U7-Mesh", "wall", Pattern(elevation: Cut(359, 180, -20)), 1, 2).Should().BeApproximately(0, 0.2f);
+    }
+
+    [Fact]
+    public void AMeshApOnACeiling_HangsUpsideDown_ItsTopToTheFloorBelow()
+    {
+        var top = Pattern(elevation: Cut(359, 0, -20));
+        Change("U7-Mesh", "ceiling", top, 2, 1).Should().BeApproximately(-20, 0.2f);
+        Change("U7-Mesh", "ceiling", top, 1, 2).Should().BeApproximately(0, 0.2f);
+        Change("U7-Mesh", "ceiling", Pattern(elevation: Cut(359, 180, -20)), 2, 1).Should().BeApproximately(0, 0.2f);
+    }
+
+    [Theory]
+    [InlineData(8, -10)] // the U-tips side still points along Facing
+    [InlineData(-8, 0)]
+    public void AMeshApOnACeiling_SpreadsItsAzimuthCutLevel(double northM, float expected)
+    {
+        var weakTips = Pattern(Cut(360, 270, -10), Cut(359, 90, -10));
+        var change = Signal("U7-Mesh", "ceiling", weakTips, 1, 1, northM) - Signal("U7-Mesh", "ceiling", Pattern(), 1, 1, northM);
+        change.Should().BeApproximately(expected, 0.05f);
+    }
+
+    [Theory]
+    [InlineData("wall", 180)]
+    [InlineData("ceiling", 0)] // upside down, its left and right swap
+    public void AMeshApsEastSide_ReadsTheAzimuthCutFromAbove(string mount, int east)
+    {
+        float East(int weakAt) => Signal("U7-Mesh", mount, Pattern(Cut(360, weakAt, -10)), 1, 1, 0, 8)
+            - Signal("U7-Mesh", mount, Pattern(), 1, 1, 0, 8);
+        East(east).Should().BeApproximately(-10, 0.05f);
+        East(180 - east).Should().BeApproximately(0, 0.05f);
     }
 
     [Theory]

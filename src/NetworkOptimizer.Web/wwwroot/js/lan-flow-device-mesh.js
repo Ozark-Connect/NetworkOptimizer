@@ -161,8 +161,8 @@ export function makeBodyMesh(entry, emissiveIntensity) {
  *   ceiling: face down, icon-up along the heading.
  *   wall, or a stand-mount model on a desk: upright, face along the heading.
  *   desktop: face up, icon-up along the heading.
- * A round body stands upright on every mount. A desktop box stands upright too, face along the heading, except on a wall:
- * its base is against the wall, its face up.
+ * A round body stands upright, except on a ceiling: it hangs upside down, its base against the ceiling.
+ * A desktop box stands upright too, face along the heading, except on a wall: its base is against the wall, its face up.
  */
 export function poseQuaternion(mount, headingDeg, { round = false, box = false, stand = false } = {}) {
     const t = headingDeg * Math.PI / 180;
@@ -171,6 +171,7 @@ export function poseQuaternion(mount, headingDeg, { round = false, box = false, 
     const up = new THREE.Vector3(0, 1, 0);
     let normal, iconUp;
     if (box && mount === 'wall') { normal = up; iconUp = h; }
+    else if (round && mount === 'ceiling') { normal = h; iconUp = up.clone().negate(); }
     else if (round || box || mount === 'wall' || (mount === 'desktop' && stand)) { normal = h; iconUp = up; }
     else if (mount === 'desktop') { normal = up; iconUp = h; }
     else { normal = up.clone().negate(); iconUp = h; }
