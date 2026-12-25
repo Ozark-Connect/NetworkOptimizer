@@ -2,7 +2,7 @@ module github.com/Ozark-Connect/NetworkOptimizer/src/uwnspeedtest
 
 go 1.22
 
-toolchain go1.27.3
+toolchain go1.27.5
 
 require github.com/Ozark-Connect/NetworkOptimizer/src/cfspeedtest v0.0.0
 
