@@ -228,18 +228,28 @@ public class FirewallRuleAnalyzer
                         var denyHasSpecificAppCategories = earlierRule.AppCategoryIds?.Count > 0 && (laterRule.AppCategoryIds == null || laterRule.AppCategoryIds.Count == 0);
                         var denyHasSpecificDestination = denyHasSpecificDomains || denyHasSpecificNetworks || denyHasSpecificIps || denyHasSpecificApps || denyHasSpecificAppCategories;
 
+                        // A deny for listed sources, such as a blocklist, leaves the allow working for every other source.
+                        // An inverted list is everyone but a few, so it still counts as broad.
+                        var denyHasSpecificSource = laterRule.IsAnySource() && earlierRule.SourceMatchingTarget?.ToUpperInvariant() switch
+                        {
+                            "IP" => !earlierRule.SourceMatchOppositeIps,
+                            "NETWORK" => !earlierRule.SourceMatchOppositeNetworks,
+                            "CLIENT" => true,
+                            _ => false
+                        };
+
                         // A deny on INVALID only cannot shadow an allow for NEW traffic.
                         var denyHasSpecificStates = !laterRule.MatchedConnectionStates().IsSubsetOf(earlierRule.MatchedConnectionStates());
 
-                        if (isDenyNarrower || denyHasSpecificPort || denyHasSpecificProtocol || denyHasSpecificDestination || denyHasSpecificStates)
+                        if (isDenyNarrower || denyHasSpecificPort || denyHasSpecificProtocol || denyHasSpecificDestination || denyHasSpecificSource || denyHasSpecificStates)
                         {
                             // Deny is more specific in some dimension = partial restriction
                             // Example: Block specific domains before Allow all to External - only those domains are blocked
                             // This is usually intentional and not worth flagging
                             _logger.LogDebug(
                                 "Skipping partial restriction: deny '{Deny}' is more specific than allow '{Allow}' " +
-                                "(narrower={Narrower}, specificPort={Port}, specificProtocol={Protocol}, specificDest={Dest}, specificStates={States})",
-                                earlierRule.Name, laterRule.Name, isDenyNarrower, denyHasSpecificPort, denyHasSpecificProtocol, denyHasSpecificDestination, denyHasSpecificStates);
+                                "(narrower={Narrower}, specificPort={Port}, specificProtocol={Protocol}, specificDest={Dest}, specificSource={Source}, specificStates={States})",
+                                earlierRule.Name, laterRule.Name, isDenyNarrower, denyHasSpecificPort, denyHasSpecificProtocol, denyHasSpecificDestination, denyHasSpecificSource, denyHasSpecificStates);
                         }
                         else
                         {
