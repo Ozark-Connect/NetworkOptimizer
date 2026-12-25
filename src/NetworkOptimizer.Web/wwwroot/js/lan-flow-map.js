@@ -193,7 +193,7 @@ class MapAOPass extends GTAOPass {
     }
 }
 import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=195';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=12';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, squareBoxHeight, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=13';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -2224,6 +2224,8 @@ export class LanFlowMap {
         const url = deviceIconUrl(node.model);
         if (!url) return null;
         if (isRoundBody(node.model)) return { url, shape: { round: true } };
+        const box = squareBoxHeight(node.model);
+        if (box) return { url, shape: { box } };
         const depth = isPanelModel(node.model) ? DEPTH.panel
             : isSlimModel(node.model) ? DEPTH.wallPlate
             : node.kind !== NODE_KIND.AccessPoint ? DEPTH.chassis
@@ -2288,7 +2290,7 @@ export class LanFlowMap {
         if (posed) {
             const heading = node.mountType === 'wall' ? this._wallSquareHeading(group.position, node.orientationDeg) : node.orientationDeg;
             holder.quaternion.copy(poseQuaternion(node.mountType, heading,
-                { round: !!spec.shape.round, stand: isStandMountModel(node.model) }));
+                { round: !!spec.shape.round, box: !!spec.shape.box, stand: isStandMountModel(node.model) }));
         }
         // A big flat panel (a TV) hangs on or stands against a wall: turn it parallel to the nearest one. A
         // network device close to a wall (a rack, a desk switch, a wall AP) locks to it too, its back to
