@@ -193,7 +193,7 @@ class MapAOPass extends GTAOPass {
     }
 }
 import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=195';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, squareBoxHeight, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=13';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, desktopBox, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=14';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -2224,7 +2224,7 @@ export class LanFlowMap {
         const url = deviceIconUrl(node.model);
         if (!url) return null;
         if (isRoundBody(node.model)) return { url, shape: { round: true } };
-        const box = squareBoxHeight(node.model);
+        const box = desktopBox(node.model);
         if (box) return { url, shape: { box } };
         const depth = isPanelModel(node.model) ? DEPTH.panel
             : isSlimModel(node.model) ? DEPTH.wallPlate

@@ -1,7 +1,7 @@
 // 3D device bodies for the LAN Flow Map, built from the same icons the 2D map draws.
 // An icon is a product face shot with an alpha channel. Its outline is extruded into a slab
 // (the icon on the face, the body colour on the sides and back), for a round body revolved around
-// the vertical axis, or for a square one carried around a rounded square.
+// the vertical axis, or for a desktop box carried around a rounded rectangle.
 //
 // Local frame of every geometry: the icon plane is XY, icon-up is +Y, the face looks along +Z,
 // and the longest side of the device is 1.
@@ -29,12 +29,21 @@ export function isRoundBody(model) {
     return /mesh(?!-pro)|^udr|^udm$|flexhd/.test(m);
 }
 
+// Published width, depth and height (mm) of the desktop boxes that share one shell: rounded corners, a tapered base.
+const BOX_MM = {
+    'ux': [98, 98, 30], 'ux7': [117, 117, 42.5], 'uxg-lite': [98, 98, 30],
+    'ucg-ultra': [141.8, 127.6, 30], 'ucg-max': [141.8, 127.6, 30], 'uxg-max': [141.8, 127.6, 30],
+    'ucg-fiber': [212.8, 127.6, 30], 'uxg-fiber': [212.8, 127.6, 30],
+};
+const BOX_CORNER_MM = 17;
+
 /**
- * The height of a square desktop box (UX, UX7) as a share of its width, from its published dimensions, or null for any
- * other model. Its icon is the front face with a strip of the top above it: the face is this much of the icon, from the bottom.
+ * A desktop box's height, depth and corner radius as shares of its width, or null for any other model. Its icon is the
+ * front face with a strip of the top above it: the face is `height` of the icon's width, from the bottom.
  */
-export function squareBoxHeight(model) {
-    return { ux: 30 / 98, ux7: 42.5 / 117 }[(model || '').toLowerCase()] ?? null;
+export function desktopBox(model) {
+    const mm = BOX_MM[(model || '').toLowerCase().replace(/ /g, '-')];
+    return mm ? { height: mm[2] / mm[0], depth: mm[1] / mm[0], corner: BOX_CORNER_MM / mm[0] } : null;
 }
 
 /** Whether a model is a flat panel whose icon is its broad face (the U-LTE and U5G cellular modems), not a chassis front. */
@@ -86,7 +95,7 @@ export function isStandMountModel(model) {
 /**
  * The cached body for an icon, or null while it loads or when it cannot be built.
  * @param {string} url icon URL (same-origin: the outline is read from its pixels)
- * @param {{round?: boolean, box?: number, depth?: number}} shape
+ * @param {{round?: boolean, box?: {height: number, depth: number, corner: number}, depth?: number}} shape
  */
 export function getBody(url, shape) {
     const c = _cache.get(_key(url, shape));
@@ -135,7 +144,7 @@ export function makeBodyMesh(entry, emissiveIntensity) {
  *   ceiling: face down, icon-up along the heading.
  *   wall, or a stand-mount model on a desk: upright, face along the heading.
  *   desktop: face up, icon-up along the heading.
- * A round body stands upright on every mount. A square box stands upright too, face along the heading, except on a wall:
+ * A round body stands upright on every mount. A desktop box stands upright too, face along the heading, except on a wall:
  * its base is against the wall, its face up.
  */
 export function poseQuaternion(mount, headingDeg, { round = false, box = false, stand = false } = {}) {
@@ -153,7 +162,7 @@ export function poseQuaternion(mount, headingDeg, { round = false, box = false, 
 }
 
 function _key(url, shape) {
-    return `${url}|${shape?.round ? 'round' : shape?.box ? `box${shape.box}` : (shape?.depth ?? DEPTH.client)}${shape?.greyBack ? '|grey' : ''}${shape?.screen ? '|screen' : ''}`;
+    return `${url}|${shape?.round ? 'round' : shape?.box ? `box${Object.values(shape.box)}` : (shape?.depth ?? DEPTH.client)}${shape?.greyBack ? '|grey' : ''}${shape?.screen ? '|screen' : ''}`;
 }
 
 function _loadImage(url) {
@@ -225,12 +234,12 @@ function _build(img, shape) {
 
     if (shape?.box) {
         // Only the face: the strip of the top above it would draw as a band across the front.
-        y0 = Math.max(y0, Math.round(y1 - (x1 - x0) * shape.box));
+        y0 = Math.max(y0, Math.round(y1 - (x1 - x0) * shape.box.height));
         rows = rows.filter(r => r.y >= y0);
     }
 
     const s = { rows: rows.filter((_, i) => i % 2 === 0 || i === rows.length - 1), w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) };
-    const geometry = shape?.round ? _lathe(s) : shape?.box ? _box(s) : _slab(s, shape?.depth ?? DEPTH.client, !!shape?.greyBack);
+    const geometry = shape?.round ? _lathe(s) : shape?.box ? _box(s, shape.box) : _slab(s, shape?.depth ?? DEPTH.client, !!shape?.greyBack);
 
     geometry.computeBoundingBox();
     return { geometry, texture, bounds: geometry.boundingBox.clone() };
@@ -314,18 +323,19 @@ function _lathe(s) {
     return geo;
 }
 
-// A square box with rounded corners: each row of the face sets the width of a rounded square at that height.
-function _box(s) {
-    const HALF = 0.5, CORNER = 0.17, ARC = 8, EDGE = 0.012;
-    // One turn of the footprint from the middle of the back, as [x, z, nx, nz].
-    const ring = [[0, -HALF, 0, -1]];
+// A box with rounded corners: each row of the face sets how far in from the full footprint the walls are at that height.
+function _box(s, { depth, corner }) {
+    const HALF = 0.5, CX = HALF - corner, CZ = depth / 2 - corner, ARC = 8, EDGE = 0.012;
+    // One turn of the footprint from the middle of the back, as [corner center x, z, outward nx, nz].
+    const ring = [[0, -CZ, 0, -1]];
     for (const [cx, cz, from] of [[1, -1, -90], [1, 1, 0], [-1, 1, 90], [-1, -1, 180]]) {
         for (let i = 0; i <= ARC; i++) {
             const a = (from + 90 * i / ARC) * Math.PI / 180, nx = Math.cos(a), nz = Math.sin(a);
-            ring.push([cx * (HALF - CORNER) + nx * CORNER, cz * (HALF - CORNER) + nz * CORNER, nx, nz]);
+            ring.push([cx * CX, cz * CZ, nx, nz]);
         }
     }
-    ring.push([0, -HALF, 0, -1]);
+    ring.push([0, -CZ, 0, -1]);
+    const at = ([x, z, nx, nz], w) => { const r = Math.max(0, corner - (HALF - w)); return [x + nx * r, z + nz * r]; };
 
     // The outline, top to bottom, as [half width, y]. The top edge is eased so it catches the light.
     const Y = y => (s.cy - y) / s.size;
@@ -337,13 +347,18 @@ function _box(s) {
     const pos = [], uv = [], index = [], n = ring.length;
     // The front carries the icon. The sides and back carry its plain shell at the same height, away from the screen.
     const PLAIN = 0.3;
-    const iconX = ([x, z]) => z > 0 ? x * 0.96
-        : Math.sign(x) * (PLAIN + (0.48 - PLAIN) * Math.max(0, 1 + z / (HALF - CORNER)));
+    const iconX = (p) => {
+        const [x, z] = at(p, HALF);
+        return z > 0 ? x * 0.96 : Math.sign(x) * (PLAIN + (0.48 - PLAIN) * Math.max(0, 1 + z / CZ));
+    };
     const put = (x, y, z, ix, iy) => {
         pos.push(x, y, z);
         uv.push((ix * s.size + s.cx) / (s.w + STRIP * 2), 1 - (s.cy - iy * s.size) / s.h);
     };
-    for (const [w, y] of outline) for (const p of ring) put(p[0] * w / HALF, y, p[1] * w / HALF, iconX(p), Math.min(y, top - EDGE * 2));
+    for (const [w, y] of outline) for (const p of ring) {
+        const [x, z] = at(p, w);
+        put(x, y, z, iconX(p), Math.min(y, top - EDGE * 2));
+    }
     for (let j = 0; j < outline.length - 1; j++) {
         for (let i = 0; i < n - 1; i++) {
             const a = j * n + i, b = a + n;
@@ -355,7 +370,10 @@ function _box(s) {
     for (const [[w, y], up] of [[outline[0], true], [outline[outline.length - 1], false]]) {
         const c = pos.length / 3, iy = up ? 0 : bottom + EDGE;
         put(0, y, 0, PLAIN, iy);
-        for (const p of ring) put(p[0] * w / HALF, y, p[1] * w / HALF, PLAIN, iy);
+        for (const p of ring) {
+            const [x, z] = at(p, w);
+            put(x, y, z, PLAIN, iy);
+        }
         for (let i = 1; i < n; i++) index.push(c, up ? c + i + 1 : c + i, up ? c + i : c + i + 1);
     }
 
