@@ -1,7 +1,7 @@
 {
-  "id": "2.12.7",
+  "id": "2.12.10",
   "kind": "whats-new",
-  "title": "What's new in v2.12.7",
+  "title": "What's new in v2.12.10",
   "summary": "Cross-site blocking for the outbound threats CyberSecure catches",
   "steps": [
     {
