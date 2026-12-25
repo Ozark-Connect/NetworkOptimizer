@@ -609,6 +609,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Propagation from floor plan, walls, and antenna patterns, each AP's real transmit power, and contention at the CCA threshold
   - How loud each AP is at its neighbors, as their scans heard it (remembered for a week), wherever that is louder than the floor-plan model
   - Measured airtime, noise floor (the site's own APs told apart from outside interference), triangulated neighbors, and months of per-channel outcome history beyond the console's retention
+  - Notices when the site itself has moved (gear staged in one place and installed in another) and leaves out the neighbors and channel history from before
   - Searches the whole site, then checks each AP: every move clears an improvement bar and never lands on a measurably worse channel
   - Respects mesh and MLO backhaul, DFS preference (include, avoid, prefer), regulatory limits, and **Pin Channel**
   - Width recommendations from actual client usage ([AP Telemetry](#ap-telemetry))

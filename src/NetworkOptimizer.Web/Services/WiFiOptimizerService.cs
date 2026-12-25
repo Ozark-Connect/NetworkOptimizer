@@ -1314,17 +1314,34 @@ public class WiFiOptimizerService : IWiFiScanService
     }
 
     /// <summary>
+    /// The client rate history without days before the site moved. Filtered on use, never in the
+    /// query: the history is cached, and a move can be found while a cached copy is still good.
+    /// </summary>
+    private static Dictionary<string, IReadOnlyList<ClientRateSample>>? SinceSiteMove(
+        Dictionary<string, IReadOnlyList<ClientRateSample>>? rates, DateTimeOffset? siteMovedAt) =>
+        rates == null || siteMovedAt == null
+            ? rates
+            : rates.ToDictionary(
+                ap => ap.Key,
+                ap => (IReadOnlyList<ClientRateSample>)ap.Value
+                    .Where(s => !ChannelMemoryHelper.IsDayBeforeSiteMove(s.Day, siteMovedAt)).ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The remembered AP-to-AP signal per band: each (observer, source) pair's strongest sighting
     /// over the recent window, and how many days it was heard on. Null on any failure, which
-    /// leaves the engine on the live scans alone.
+    /// leaves the engine on the live scans alone. Days before a site move are left out: the APs
+    /// stood somewhere else.
     /// </summary>
-    private async Task<Dictionary<RadioBand, Dictionary<(string ObserverMac, string SourceMac), RememberedSiblingSignal>>?> GetRememberedSiblingSignalsAsync()
+    private async Task<Dictionary<RadioBand, Dictionary<(string ObserverMac, string SourceMac), RememberedSiblingSignal>>?>
+        GetRememberedSiblingSignalsAsync(DateTimeOffset? siteMovedAt)
     {
         try
         {
             var rows = await _channelMemoryRepository.GetSiblingSignalsSinceAsync(
                 DateTime.UtcNow - ChannelMemoryHelper.SiblingSignalMemoryWindow);
             return rows
+                .Where(r => !ChannelMemoryHelper.IsDayBeforeSiteMove(r.BucketDate, siteMovedAt))
                 .GroupBy(r => RadioBandExtensions.FromUniFiCode(r.Band))
                 .Where(g => g.Key != RadioBand.Unknown)
                 .ToDictionary(
@@ -1341,41 +1358,79 @@ public class WiFiOptimizerService : IWiFiScanService
     }
 
     /// <summary>
-    /// The persisted long-term neighbor memory, without this site's own BSSIDs. Null on any failure.
+    /// The site move in force (see <see cref="ChannelMemoryHelper.ResolveSiteMove"/>), and the one on
+    /// record. The memory collector calls this to keep the record current.
     /// </summary>
-    private async Task<List<RememberedNeighborSighting>?> LoadRememberedNeighborsAsync()
+    internal async Task<(DateTimeOffset? InForce, DateTimeOffset? Recorded)> GetSiteMoveAsync()
+    {
+        var recorded = await LoadRecordedSiteMoveAsync();
+        var inForce = ChannelMemoryHelper.ResolveSiteMove(
+            await LoadKeptNeighborSightingsAsync(), recorded, DateTimeOffset.UtcNow);
+        return (inForce, recorded);
+    }
+
+    private async Task<DateTimeOffset?> LoadRecordedSiteMoveAsync() =>
+        await _channelMemoryRepository.GetSiteMovedAtAsync() is { } at
+            ? new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc))
+            : null;
+
+    /// <summary>
+    /// The persisted long-term neighbor memory, without this site's own BSSIDs or anything heard
+    /// before the site moved, and when that move was. Neighbors are null on any failure.
+    /// </summary>
+    private async Task<(List<RememberedNeighborSighting>? Neighbors, DateTimeOffset? SiteMovedAt)> LoadRememberedNeighborsAsync()
     {
         try
         {
-            var rows = await _channelMemoryRepository.GetNeighborSightingsSinceAsync(
-                DateTime.UtcNow - ChannelMemoryHelper.NeighborMemoryWindow);
-            if (rows.Count == 0) return new List<RememberedNeighborSighting>();
-
-            var remembered = rows
-                .Select(r => new RememberedNeighborSighting(
-                    r.ApMac,
-                    RadioBandExtensions.FromUniFiCode(r.Band),
-                    r.Bssid,
-                    r.Channel,
-                    r.WidthMhz,
-                    r.SignalDbm,
-                    r.SightingCount,
-                    new DateTimeOffset(DateTime.SpecifyKind(r.LastSeenUtc, DateTimeKind.Utc)),
-                    r.Ssid,
-                    new DateTimeOffset(DateTime.SpecifyKind(r.FirstSeenUtc, DateTimeKind.Utc))))
-                .Where(s => s.Band != RadioBand.Unknown)
-                .ToList();
-
-            // Rows persisted before the MAC-derived rule can be our own mesh VAPs; they are never interference.
-            var siteBssids = await BuildSiteBssidsAsync();
-            remembered.RemoveAll(s => siteBssids.TryResolve(s.Bssid, s.Ssid, out _));
-            return remembered;
+            var now = DateTimeOffset.UtcNow;
+            var remembered = await LoadKeptNeighborSightingsAsync();
+            var movedAt = ChannelMemoryHelper.ResolveSiteMove(remembered, await LoadRecordedSiteMoveAsync(), now);
+            remembered.RemoveAll(s => s.LastSeenAt < now - ChannelMemoryHelper.NeighborMemoryWindow);
+            if (movedAt is { } at)
+            {
+                var dropped = remembered.RemoveAll(s => s.LastSeenAt < at);
+                _logger.LogDebug(
+                    "[ChannelRec] site moved {MovedAt:MM/dd HH:mm} UTC: ignoring {Count} neighbor sighting(s) and all channel history from before it",
+                    at.UtcDateTime, dropped);
+            }
+            return (remembered, movedAt);
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Failed to load remembered neighbor sightings");
-            return null;
+            return (null, null);
         }
+    }
+
+    /// <summary>
+    /// Every neighbor sighting still stored, without this site's own BSSIDs. Reaches past the window
+    /// the engine merges: a site move is proven by neighbors last heard before it.
+    /// </summary>
+    private async Task<List<RememberedNeighborSighting>> LoadKeptNeighborSightingsAsync()
+    {
+        var rows = await _channelMemoryRepository.GetNeighborSightingsSinceAsync(
+            DateTime.UtcNow.AddDays(-ChannelMemoryHelper.NeighborRetentionDays));
+        if (rows.Count == 0) return new List<RememberedNeighborSighting>();
+
+        var remembered = rows
+            .Select(r => new RememberedNeighborSighting(
+                r.ApMac,
+                RadioBandExtensions.FromUniFiCode(r.Band),
+                r.Bssid,
+                r.Channel,
+                r.WidthMhz,
+                r.SignalDbm,
+                r.SightingCount,
+                new DateTimeOffset(DateTime.SpecifyKind(r.LastSeenUtc, DateTimeKind.Utc)),
+                r.Ssid,
+                new DateTimeOffset(DateTime.SpecifyKind(r.FirstSeenUtc, DateTimeKind.Utc))))
+            .Where(s => s.Band != RadioBand.Unknown)
+            .ToList();
+
+        // Rows persisted before the MAC-derived rule can be our own mesh VAPs; they are never interference.
+        var siteBssids = await BuildSiteBssidsAsync();
+        remembered.RemoveAll(s => siteBssids.TryResolve(s.Bssid, s.Ssid, out _));
+        return remembered;
     }
 
     /// <summary>
@@ -1911,7 +1966,7 @@ public class WiFiOptimizerService : IWiFiScanService
             // can't flip marginal channel moves (the live RF Environment view still uses raw scans),
             // then fold in the persisted neighbor memory so a serving radio keeps age-decayed
             // neighbor evidence for channels it isn't currently on.
-            var remembered = await LoadRememberedNeighborsAsync();
+            var (remembered, siteMovedAt) = await LoadRememberedNeighborsAsync();
             var scanResults = MergeRememberedNeighbors(PoolNeighborSightings(scanTask.Result), remembered);
 
             if (aps.Count == 0)
@@ -1969,8 +2024,8 @@ public class WiFiOptimizerService : IWiFiScanService
 
             // Fetch historical radio stats paired with channel change events (UniFi metrics
             // window + persisted long-term outcome memory) and soak-period state
-            var historicalContext = await GetHistoricalContextAsync(aps);
-            var siblingSignals = await GetRememberedSiblingSignalsAsync();
+            var historicalContext = await GetHistoricalContextAsync(aps, siteMovedAt);
+            var siblingSignals = await GetRememberedSiblingSignalsAsync(siteMovedAt);
 
             // What clients actually achieved per channel. Entirely optional - any failure leaves
             // this null and the recommender scores exactly as it did before it existed.
@@ -1997,7 +2052,7 @@ public class WiFiOptimizerService : IWiFiScanService
                     var bandOptions = WithKeptRadios(options, kept, band);
                     var graph = _channelRecommendationService.BuildInterferenceGraph(
                         aps, band, propCtx, scanResults, regulatoryData, bandOptions, bandStress, bandSoak,
-                        clientRates?.GetValueOrDefault(band),
+                        SinceSiteMove(clientRates?.GetValueOrDefault(band), siteMovedAt),
                         historicalContext?.Credibility.GetValueOrDefault(band),
                         historicalContext?.NoiseFloor.GetValueOrDefault(band),
                         BuildWidthEvidence(aps, clients, band),
@@ -2076,9 +2131,10 @@ public class WiFiOptimizerService : IWiFiScanService
     /// 1-day 5-min UniFi metrics attributed to the channel actually live via change events,
     /// extended with the persisted long-term outcome memory for channels the UniFi window no
     /// longer covers) and soak-period state from recent channel changes (UniFi system log
-    /// plus the persisted change log).
+    /// plus the persisted change log). Stress measured before a site move is left out.
     /// </summary>
-    private async Task<HistoricalChannelContext?> GetHistoricalContextAsync(List<AccessPointSnapshot> aps)
+    private async Task<HistoricalChannelContext?> GetHistoricalContextAsync(
+        List<AccessPointSnapshot> aps, DateTimeOffset? siteMovedAt)
     {
         if (!_connectionService.IsConnected || _connectionService.Client == null)
             return null;
@@ -2089,6 +2145,10 @@ public class WiFiOptimizerService : IWiFiScanService
 
         var context = new HistoricalChannelContext();
         var bands = new[] { RadioBand.Band2_4GHz, RadioBand.Band5GHz, RadioBand.Band6GHz };
+
+        List<SiteWiFiMetrics> SinceMove(List<SiteWiFiMetrics> metrics) => siteMovedAt is { } movedAt
+            ? metrics.Where(m => m.Timestamp >= movedAt).ToList()
+            : metrics;
 
         // Fetch 7-day hourly + 1-day 5-min metrics and channel change events concurrently.
         // A failure here must not sink the whole context - the outcome memory and persisted
@@ -2108,7 +2168,8 @@ public class WiFiOptimizerService : IWiFiScanService
 
                 await Task.WhenAll(metricsTask, recentMetricsTask, eventsTask);
 
-                return (ap.Mac, Metrics: metricsTask.Result, RecentMetrics: recentMetricsTask.Result, Events: eventsTask.Result);
+                return (ap.Mac, Metrics: SinceMove(metricsTask.Result), RecentMetrics: SinceMove(recentMetricsTask.Result),
+                    Events: eventsTask.Result);
             });
 
             allResults = await Task.WhenAll(tasks);
@@ -2243,6 +2304,7 @@ public class WiFiOptimizerService : IWiFiScanService
         {
             var outcomes = await _channelMemoryRepository.GetOutcomesSinceAsync(
                 now.UtcDateTime - ChannelMemoryHelper.LongTermOutcomeWindow);
+            outcomes.RemoveAll(o => ChannelMemoryHelper.IsDayBeforeSiteMove(o.BucketDate, siteMovedAt));
             if (outcomes.Count > 0)
             {
                 var outcomeLookup = outcomes.ToLookup(o => (o.ApMac, o.Band));
@@ -2255,7 +2317,7 @@ public class WiFiOptimizerService : IWiFiScanService
                 {
                     var sightings = await _channelMemoryRepository.GetNeighborSightingsSinceAsync(
                         now.UtcDateTime - ChannelMemoryHelper.NeighborMemoryWindow);
-                    foreach (var sighting in sightings)
+                    foreach (var sighting in sightings.Where(s => siteMovedAt == null || s.LastSeenUtc >= siteMovedAt.Value.UtcDateTime))
                     {
                         var key = (sighting.ApMac.ToLowerInvariant(), sighting.Band);
                         neighborLoad[key] = neighborLoad.GetValueOrDefault(key)

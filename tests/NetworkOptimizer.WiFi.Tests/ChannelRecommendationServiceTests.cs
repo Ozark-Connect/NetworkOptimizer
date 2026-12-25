@@ -1021,6 +1021,74 @@ public class ChannelRecommendationServiceTests
             "the victim is below the move threshold and is decluttered by the mover leaving, not by moving itself");
     }
 
+    /// <summary>
+    /// A mesh parent and child on ch36, each with its own outside load there and a clean ch161, plus
+    /// an optional AP that hears the parent on ch36.
+    /// </summary>
+    private ChannelPlan MeshPairPlan(double parentLoad, double childLoad, bool withVictim = false)
+    {
+        var reg = StdUsRegulatory();
+        var options = new RecommendationOptions { DfsPreference = DfsPreference.IncludeWithPenalty };
+        var aps = new List<AccessPointSnapshot>
+        {
+            CreateAp("aa:bb:cc:dd:ee:01", "Parent", RadioBand.Band5GHz, 36, width: 20),
+            CreateAp("aa:bb:cc:dd:ee:02", "Child", RadioBand.Band5GHz, 36, width: 20, isMeshChild: true,
+                meshParentMac: "aa:bb:cc:dd:ee:01", meshUplinkBand: RadioBand.Band5GHz, meshUplinkChannel: 36)
+        };
+        if (withVictim) aps.Add(CreateAp("aa:bb:cc:dd:ee:03", "Victim", RadioBand.Band5GHz, 36, width: 20));
+
+        var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band5GHz, null, null, reg, options);
+        graph.MeshConstraints.Should().ContainSingle();
+        graph.ExternalLoad[0] = new() { { 36, parentLoad } };
+        graph.ExternalLoad[1] = new() { { 36, childLoad } };
+        graph.DirectlyObservedChannels[0] = new() { 36, 161 };
+        graph.DirectlyObservedChannels[1] = new() { 36, 161 };
+        if (withVictim)
+        {
+            // Only the parent couples with the victim: 1.5 of co-channel cost, under the move threshold.
+            graph.InternalWeights[0, 2] = graph.InternalWeights[2, 0] = 0.5;
+            graph.InternalWeights[1, 2] = graph.InternalWeights[2, 1] = 0;
+            graph.DirectionalWeights[0, 2] = 0.5;
+            graph.DirectionalWeights[2, 0] = 0.1;
+            graph.DirectionalWeights[1, 2] = graph.DirectionalWeights[2, 1] = 0;
+            graph.ExternalLoad[2] = new();
+            graph.DirectlyObservedChannels[2] = new() { 36 };
+        }
+        return _service.Optimize(graph, RadioBand.Band5GHz, reg, options);
+    }
+
+    [Fact]
+    public void Optimize_AltruisticRelocation_HealthyMeshChildIsNotANeighborToHelp()
+    {
+        // Both radios are under the move threshold, so neither may move for itself. The child's gain
+        // must not stand in for a neighbor's and carry the pair across anyway.
+        var plan = MeshPairPlan(parentLoad: 1.2, childLoad: 1.6);
+
+        plan.Recommendations.Should().OnlyContain(r => r.CurrentScore > 0.6 && r.CurrentScore < 2.0);
+        plan.Recommendations.Should().OnlyContain(r => r.RecommendedChannel == 36);
+    }
+
+    [Fact]
+    public void Optimize_AltruisticRelocation_StillRescuesASufferingMeshChild()
+    {
+        // The child is past the move threshold but follows its parent's channel, and the parent is
+        // healthy: only this pass can move the pair.
+        var plan = MeshPairPlan(parentLoad: 0.2, childLoad: 12);
+
+        plan.Recommendations.Single(r => r.ApName == "Child").CurrentScore.Should().BeGreaterThanOrEqualTo(2.0);
+        plan.Recommendations.Single(r => r.ApName == "Parent").CurrentScore.Should().BeLessThan(2.0);
+        plan.Recommendations.Should().OnlyContain(r => r.RecommendedChannel != 36);
+    }
+
+    [Fact]
+    public void Optimize_AltruisticRelocation_MeshPairStillMovesForARealNeighbor()
+    {
+        var plan = MeshPairPlan(parentLoad: 0.2, childLoad: 0.2, withVictim: true);
+
+        plan.Recommendations.Where(r => r.ApName != "Victim").Should().OnlyContain(r => r.RecommendedChannel != 36);
+        plan.Recommendations.Single(r => r.ApName == "Victim").RecommendedChannel.Should().Be(36);
+    }
+
     [Fact]
     public void ScoreAssignment_BlindApUnobservedChannel_FlooredAgainstTriangulatedLoad()
     {

@@ -129,6 +129,96 @@ public static class ChannelMemoryHelper
     public const int SiblingSignalMinDaysToLower = 3;
 
     /// <summary>
+    /// Neighbor radios that must each be heard repeatedly on both sides of a break before it counts
+    /// as a site move. Fewer can be a quiet area where a neighbor or two came and went. Tunable.
+    /// </summary>
+    public const int SiteMoveMinRadios = 3;
+
+    /// <summary>
+    /// How long apart a radio's first and last sightings must be for it to count toward
+    /// <see cref="SiteMoveMinRadios"/>, so passing hotspots never look like a neighborhood. Tunable.
+    /// </summary>
+    public static readonly TimeSpan SiteMoveMinRadioPresence = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// How long the new neighborhood must have been heard before a move is called: a full day, so a
+    /// neighbor that is only on at some hours gets its chance to disprove it. Tunable.
+    /// </summary>
+    public static readonly TimeSpan SiteMoveSettleTime = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// When the site last moved to a new location (gear staged in one place, installed in another),
+    /// or null. A move is a break in time that no neighbor radio was heard on both sides of. One
+    /// radio heard on both sides, on any band or channel, means the site did not move.
+    /// </summary>
+    /// <param name="sightings">Remembered sightings for all APs and bands, without the site's own BSSIDs</param>
+    /// <param name="now">Current time (UTC)</param>
+    /// <returns>The first sighting at the new location</returns>
+    public static DateTimeOffset? DetectSiteMove(
+        IReadOnlyCollection<RememberedNeighborSighting> sightings, DateTimeOffset now) =>
+        LatestBreak(RadioPresence(sightings), now);
+
+    /// <summary>
+    /// The site move in force: the newer of a detected one and the one on record. The recorded one
+    /// outlives the sightings that proved it, because channel history is kept longer than they are.
+    /// It is dropped when a radio turns out to have been heard on both sides of it.
+    /// </summary>
+    /// <param name="sightings">Remembered sightings for all APs and bands, without the site's own BSSIDs</param>
+    /// <param name="recorded">The move on record, or null</param>
+    /// <param name="now">Current time (UTC)</param>
+    public static DateTimeOffset? ResolveSiteMove(
+        IReadOnlyCollection<RememberedNeighborSighting> sightings, DateTimeOffset? recorded, DateTimeOffset now)
+    {
+        var presence = RadioPresence(sightings);
+        var detected = LatestBreak(presence, now);
+        if (recorded is not { } at || presence.Any(p => p.First < at && p.Last > at)) return detected;
+        return detected > at ? detected : at;
+    }
+
+    /// <summary>
+    /// Whether a UTC day's record holds anything from before the site moved. The day of the move
+    /// counts as before: its samples are one sum and cannot be told apart.
+    /// </summary>
+    public static bool IsDayBeforeSiteMove(DateTime dayUtc, DateTimeOffset? movedAt) =>
+        movedAt is { } at && dayUtc.Date < at.UtcDateTime;
+
+    private static DateTimeOffset? LatestBreak(
+        List<(DateTimeOffset First, DateTimeOffset Last)> presence, DateTimeOffset now)
+    {
+        static bool Repeated((DateTimeOffset First, DateTimeOffset Last) p) =>
+            p.Last - p.First >= SiteMoveMinRadioPresence;
+
+        var ordered = presence.OrderBy(p => p.First).ToList();
+        var after = ordered.Count(Repeated);
+        var before = 0;
+        var heardUntil = DateTimeOffset.MinValue;
+        DateTimeOffset? latest = null;
+        foreach (var radio in ordered)
+        {
+            if (radio.First > heardUntil && before >= SiteMoveMinRadios && after >= SiteMoveMinRadios
+                && now - radio.First >= SiteMoveSettleTime)
+                latest = radio.First;
+            if (radio.Last > heardUntil) heardUntil = radio.Last;
+            if (!Repeated(radio)) continue;
+            before++;
+            after--;
+        }
+        return latest;
+    }
+
+    /// <summary>First and last time each neighbor device was heard, by any AP on any band or channel.</summary>
+    private static List<(DateTimeOffset First, DateTimeOffset Last)> RadioPresence(
+        IReadOnlyCollection<RememberedNeighborSighting> sightings)
+    {
+        var byBssid = sightings.ToLookup(s => s.Bssid, StringComparer.OrdinalIgnoreCase);
+        return NeighborRadioGrouping.GroupByAddress(byBssid.Select(g => g.Key))
+            .Select(radio => radio.SelectMany(bssid => byBssid[bssid]).ToList())
+            // An unknown first sighting may predate any break, so it can only disprove a move.
+            .Select(rows => (rows.Min(r => r.FirstSeenAt ?? DateTimeOffset.MinValue), rows.Max(r => r.LastSeenAt)))
+            .ToList();
+    }
+
+    /// <summary>
     /// Determine which channel an AP was on at a given timestamp by walking the
     /// channel change event timeline backwards.
     /// </summary>

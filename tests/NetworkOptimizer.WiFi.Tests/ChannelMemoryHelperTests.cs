@@ -464,6 +464,126 @@ public class ChannelMemoryHelperTests
             .Should().BeNull();
     }
 
+    // --- DetectSiteMove / ResolveSiteMove ---
+
+    private static readonly DateTimeOffset MovedAt = Now.AddDays(-3);
+
+    private static RememberedNeighborSighting Heard(
+        string bssid, DateTimeOffset first, DateTimeOffset last, RadioBand band = RadioBand.Band5GHz,
+        int channel = 36, string apMac = "aa:bb:cc:dd:ee:01") =>
+        new(apMac, band, bssid, channel, 20, -60, 5, last, "Net", first);
+
+    /// <summary>Three neighbors heard for a day at the old place, three from the move on at the new one.</summary>
+    private static List<RememberedNeighborSighting> StagedThenInstalled() => new()
+    {
+        Heard("00:11:22:33:01:00", MovedAt.AddDays(-1), MovedAt.AddHours(-9)),
+        Heard("00:11:22:33:02:00", MovedAt.AddDays(-1), MovedAt.AddHours(-10)),
+        Heard("00:11:22:33:03:00", MovedAt.AddDays(-1), MovedAt.AddHours(-11)),
+        Heard("00:11:22:44:01:00", MovedAt, Now),
+        Heard("00:11:22:44:02:00", MovedAt.AddMinutes(5), Now),
+        Heard("00:11:22:44:03:00", MovedAt.AddHours(2), Now)
+    };
+
+    [Fact]
+    public void DetectSiteMove_EveryNeighborReplaced_ReturnsFirstSightingAtTheNewPlace() =>
+        ChannelMemoryHelper.DetectSiteMove(StagedThenInstalled(), Now).Should().Be(MovedAt);
+
+    [Fact]
+    public void DetectSiteMove_NothingRemembered_IsNull() =>
+        ChannelMemoryHelper.DetectSiteMove(new List<RememberedNeighborSighting>(), Now).Should().BeNull();
+
+    [Fact]
+    public void DetectSiteMove_OneNeighborHeardOnBothSides_IsNotAMove()
+    {
+        var sightings = StagedThenInstalled();
+        sightings.Add(Heard("00:11:22:55:01:00", MovedAt.AddDays(-1), Now));
+        ChannelMemoryHelper.DetectSiteMove(sightings, Now).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("00:11:22:55:01:00", RadioBand.Band2_4GHz)] // the same BSSID on another channel and band
+    [InlineData("02:11:22:55:01:04", RadioBand.Band5GHz)]   // another SSID of the same device
+    public void DetectSiteMove_SameDeviceUnderAnotherRow_IsNotAMove(string laterBssid, RadioBand laterBand)
+    {
+        var sightings = StagedThenInstalled();
+        sightings.Add(Heard("00:11:22:55:01:00", MovedAt.AddDays(-1), MovedAt.AddHours(-12)));
+        sightings.Add(Heard(laterBssid, MovedAt.AddHours(3), Now, laterBand, 11, "aa:bb:cc:dd:ee:02"));
+        ChannelMemoryHelper.DetectSiteMove(sightings, Now).Should().BeNull();
+    }
+
+    [Fact]
+    public void DetectSiteMove_UnknownFirstSighting_CannotProveAMove()
+    {
+        var sightings = StagedThenInstalled();
+        sightings.Add(Heard("00:11:22:55:01:00", Now, Now) with { FirstSeenAt = null });
+        ChannelMemoryHelper.DetectSiteMove(sightings, Now).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void DetectSiteMove_TooFewNeighborsOnEitherSide_IsNotAMove(int removed)
+    {
+        // A quiet area where a neighbor left and another arrived.
+        var sightings = StagedThenInstalled();
+        sightings.RemoveAt(removed);
+        ChannelMemoryHelper.DetectSiteMove(sightings, Now).Should().BeNull();
+    }
+
+    [Fact]
+    public void DetectSiteMove_PassingHotspots_AreNotANeighborhood()
+    {
+        var sightings = Enumerable.Range(1, 12)
+            .Select(i => Heard($"00:11:22:{i:x2}:01:00", Now.AddDays(-i), Now.AddDays(-i).AddMinutes(20)))
+            .ToList();
+        ChannelMemoryHelper.DetectSiteMove(sightings, Now).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(23, false)]
+    [InlineData(24, true)]
+    public void DetectSiteMove_WaitsAFullDay(int hoursAfter, bool moved) =>
+        ChannelMemoryHelper.DetectSiteMove(
+            StagedThenInstalled().Select(s => s.LastSeenAt > MovedAt ? s with { LastSeenAt = MovedAt.AddHours(20) } : s).ToList(),
+            MovedAt.AddHours(hoursAfter)).HasValue.Should().Be(moved);
+
+    [Fact]
+    public void DetectSiteMove_MovedTwice_ReturnsTheLatest()
+    {
+        var sightings = StagedThenInstalled();
+        foreach (var i in Enumerable.Range(1, 3))
+            sightings.Add(Heard($"00:11:22:66:0{i}:00", MovedAt.AddDays(-9), MovedAt.AddDays(-8)));
+        ChannelMemoryHelper.DetectSiteMove(sightings, Now).Should().Be(MovedAt);
+    }
+
+    [Fact]
+    public void ResolveSiteMove_RecordOutlivesTheSightingsThatProvedIt()
+    {
+        var onlyNew = StagedThenInstalled().Where(s => s.FirstSeenAt >= MovedAt).ToList();
+        ChannelMemoryHelper.ResolveSiteMove(onlyNew, null, Now).Should().BeNull();
+        ChannelMemoryHelper.ResolveSiteMove(onlyNew, MovedAt, Now).Should().Be(MovedAt);
+    }
+
+    [Fact]
+    public void ResolveSiteMove_NeighborHeardAgain_ClearsTheRecord()
+    {
+        var sightings = StagedThenInstalled();
+        sightings[0] = sightings[0] with { LastSeenAt = Now };
+        ChannelMemoryHelper.ResolveSiteMove(sightings, MovedAt, Now).Should().BeNull();
+    }
+
+    [Fact]
+    public void ResolveSiteMove_ANewerMoveReplacesTheRecord() =>
+        ChannelMemoryHelper.ResolveSiteMove(StagedThenInstalled(), MovedAt.AddDays(-30), Now).Should().Be(MovedAt);
+
+    [Fact]
+    public void IsDayBeforeSiteMove_TheMoveDayCountsAsBefore()
+    {
+        ChannelMemoryHelper.IsDayBeforeSiteMove(MovedAt.UtcDateTime.Date, MovedAt).Should().BeTrue();
+        ChannelMemoryHelper.IsDayBeforeSiteMove(MovedAt.UtcDateTime.Date.AddDays(1), MovedAt).Should().BeFalse();
+        ChannelMemoryHelper.IsDayBeforeSiteMove(DateTime.MinValue, null).Should().BeFalse("no move, nothing is left out");
+    }
+
     // --- MergeRememberedNeighbors ---
 
     private static ChannelScanResult Scan(

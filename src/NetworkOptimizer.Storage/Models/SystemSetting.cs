@@ -178,6 +178,10 @@ public static class SystemSettingKeys
     // Channel outcome memory: end of the window the collector last aggregated (UTC, round-trip format)
     public const string ChannelMemoryCollectionWatermark = "wifi.channel_memory_watermark";
 
+    // When the site's APs were first heard at their current location, after a move (UTC, round-trip
+    // format); absent when the site never moved. Channel memory from before it is ignored.
+    public const string ChannelMemorySiteMovedAt = "wifi.site_moved_at";
+
     // Per-site: UCI MACs (comma-joined, lowercase) whose automatically created cable modem
     // config the user deleted. Automatic creation never recreates these.
     public const string UciAutoCreateDismissed = "cable_modem.uci_dismissed";
