@@ -123,12 +123,16 @@ if ($Go) {
     $WafZip = Join-Path $WafWork "src.zip"
     Write-Host "Building netopt-waf from NetworkOptimizer-Proxy $WafRef..."
     $PrevCgo = $env:CGO_ENABLED
+    $PrevToolchain = $env:GOTOOLCHAIN
     try {
         Invoke-WebRequest -Uri "https://codeload.github.com/Ozark-Connect/NetworkOptimizer-Proxy/zip/$WafRef" -OutFile $WafZip
         Expand-Archive -Path $WafZip -DestinationPath $WafWork -Force
         $WafSrc = Get-ChildItem -Path $WafWork -Directory -Recurse -Filter "waf" | Where-Object { Test-Path (Join-Path $_.FullName "go.mod") } | Select-Object -First 1
         if (-not $WafSrc) { throw "no waf/go.mod in NetworkOptimizer-Proxy@$WafRef" }
         $env:CGO_ENABLED = "0"
+        # Its go.mod names no toolchain, so an older Go on this machine would build it with unpatched libraries.
+        # Keep in step with the toolchain line in src/*/go.mod.
+        $env:GOTOOLCHAIN = "go1.27.5+auto"
         $Built = Join-Path $WafWork "netopt-waf.exe"
         Push-Location $WafSrc.FullName
         try { & go build -trimpath -ldflags "-s -w" -o $Built . } finally { Pop-Location }
@@ -141,6 +145,7 @@ if ($Go) {
     }
     finally {
         $env:CGO_ENABLED = $PrevCgo
+        $env:GOTOOLCHAIN = $PrevToolchain
         Remove-Item -Recurse -Force $WafWork -ErrorAction SilentlyContinue
     }
 }
