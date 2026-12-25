@@ -2168,6 +2168,26 @@ public class FirewallRuleAnalyzerTests
         issues.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("[]", false, false)]
+    [InlineData(@"[""198.51.100.7""]", false, false)]
+    [InlineData("[]", true, true)] // "every address but none" is every address
+    public void DetectShadowedRules_AnOutboundBlockList_ShadowsNoAllow_EvenWhenEmpty(string ips, bool opposite, bool shadows)
+    {
+        var rules = new List<FirewallRule>
+        {
+            ParseIpVersionPolicy(ManagedFirewallPolicies.BlocklistOutbound, "BLOCK", 1, "IPV4", AnyLanSource,
+                $@"{{ ""matching_target"": ""IP"", ""ips"": {ips}, ""match_opposite_ips"": {(opposite ? "true" : "false")}, ""zone_id"": ""external-zone"" }}"),
+            ParseIpVersionPolicy("ntp", "ALLOW", 2, "IPV4",
+                @"{ ""matching_target"": ""IP"", ""ips"": [""192.0.2.10""], ""zone_id"": ""lan-zone"" }",
+                @"{ ""matching_target"": ""ANY"", ""port"": ""123"", ""zone_id"": ""external-zone"" }", protocol: "udp")
+        };
+
+        var issues = _analyzer.DetectShadowedRules(rules, networkConfigs: null, externalZoneId: "external-zone");
+
+        issues.Any(i => i.Type == IssueTypes.DenyShadowsAllow).Should().Be(shadows);
+    }
+
     [Fact]
     public void DetectShadowedRules_UserDenyBeforeAnException_IsStillReported()
     {
