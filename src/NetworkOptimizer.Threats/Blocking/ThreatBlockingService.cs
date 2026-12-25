@@ -669,7 +669,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         foreach (var old in _ipsSeen.Where(kv => now - kv.Value.At > IpsSeenFor).Select(kv => kv.Key).ToList())
             _ipsSeen.TryRemove(old, out _);
         var key = Key(site) + "|" + alert.DedupKey;
-        // A block that already ran its course does not cover a later alert on the same address.
+        // A block that already ran its course does not cover a later alert on the same address. A released one does, on
+        // purpose: the device's next attempt would otherwise bring a released false positive straight back.
         if (_ipsSeen.TryGetValue(key, out var seen) && !(alert.Timestamp >= seen.BlockedUntil))
         {
             if (!alert.FromAgent && !seen.Corroborated) _ipsSeen[key] = seen with { Corroborated = true };
