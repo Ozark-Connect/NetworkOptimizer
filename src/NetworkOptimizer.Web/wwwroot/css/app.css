@@ -9296,13 +9296,16 @@ a.path-hop.hop-clickable:hover {
     font-weight: 600;
 }
 
-/* Its primary button, floated while the row is scrolled out of view (settings-section-save.js) */
+/* Its primary button, floated while the row is scrolled out of view (settings-section-save.js), and a card
+   header's button floated the same way (floating-card-button.js) */
+.floating-card-button,
 .settings-floating-save {
     position: fixed;
     z-index: 900;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 
+.floating-card-button[hidden],
 .settings-floating-save[hidden] {
     display: none;
 }

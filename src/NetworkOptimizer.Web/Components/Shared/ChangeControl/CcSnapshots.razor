@@ -1,7 +1,7 @@
 @using NetworkOptimizer.Web.Services.ChangeControl
 @using NetworkOptimizer.Storage.Models
 @using System.Text
-@implements IDisposable
+@implements IAsyncDisposable
 @inject IChangeControlService Site
 @inject ChangeControlRegistry Registry
 @inject IChangeControlFleetService Fleet
@@ -9,6 +9,7 @@
 @inject SiteSwitchService SiteSwitch
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
 @inject ILogger<CcSnapshots> Logger
 @inject IDisplayTimeZone DisplayTime
 
@@ -41,12 +42,12 @@
     </div>
 }
 
-<div class="card" data-tour="cc-snapshots">
+<div class="card" id="cc-snapshots" data-tour="cc-snapshots">
     <div class="card-header">
         <h3 class="card-title">Snapshots<span class="card-title-suffix">@_siteName, @_list?.Count kept, @CcFormat.Bytes(_list?.StoredBytes ?? 0)</span></h3>
         <div class="cc-row-actions hide-mobile">
             <span class="cc-toolbar-label">@_selected.Count selected</span>
-            <button class="btn btn-primary btn-sm" disabled="@(_selected.Count != 2)" @onclick="CompareSelectedAsync">Compare</button>
+            <button class="btn btn-primary btn-sm" @ref="_compareButton" data-float="@(_selected.Count == 2)" disabled="@(_compareLoading || _selected.Count != 2)" @onclick="CompareSelectedAsync">Compare</button>
             <SiteOperatorOnly><button class="btn btn-contrast btn-sm" disabled="@(_busy || !ConsoleConnected)" @onclick="TakeSnapshotAsync">Take Snapshot</button></SiteOperatorOnly>
         </div>
         <span class="status-badge badge-muted cc-phone-inline">@_selected.Count selected</span>
@@ -87,7 +88,7 @@
                 </label>
             }
             <div class="cc-card-footer">
-                <button class="btn btn-primary" disabled="@(_selected.Count != 2)" @onclick="CompareSelectedAsync">Compare</button>
+                <button class="btn btn-primary" disabled="@(_compareLoading || _selected.Count != 2)" @onclick="CompareSelectedAsync">Compare</button>
                 <SiteOperatorOnly><button class="btn btn-contrast" disabled="@(_busy || !ConsoleConnected)" @onclick="TakeSnapshotAsync">Take Snapshot</button></SiteOperatorOnly>
             </div>
             @ErrorAlert(HeaderKey)
@@ -345,7 +346,55 @@ else if (_compare != null)
 
     private CcLiveRefresh? _live;
 
-    public void Dispose() => _live?.Dispose();
+    private ElementReference _compareButton;
+    private IJSObjectReference? _floatJs;
+    private IJSObjectReference? _compareFloat;
+    private bool _disposed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _floatJs = await JS.InvokeAsync<IJSObjectReference>("import", FileVersionProvider.AddFileVersionToPath("", "/js/floating-card-button.js"));
+            if (!_disposed) _compareFloat = await _floatJs.InvokeAsync<IJSObjectReference?>("mount", _compareButton);
+            // The page can close while either call is out; the floating button lives on the body and would outlast it.
+            if (_disposed) await RemoveFloatAsync();
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException)
+        {
+            Logger.LogDebug(ex, "Floating Compare did not load");
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        _live?.Dispose();
+        await RemoveFloatAsync();
+    }
+
+    private async Task RemoveFloatAsync()
+    {
+        try
+        {
+            if (_compareFloat is { } copy)
+            {
+                _compareFloat = null;
+                await copy.InvokeVoidAsync("dispose");
+                await copy.DisposeAsync();
+            }
+            if (_floatJs is { } module)
+            {
+                _floatJs = null;
+                await module.DisposeAsync();
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException)
+        {
+            Logger.LogDebug(ex, "Floating Compare was already gone");
+        }
+    }
 
     private async Task LoadAsync()
     {
@@ -418,13 +467,18 @@ else if (_compare != null)
         catch (Exception ex)
         {
             Fail(ex, HeaderKey);
-            return;
         }
         finally
         {
             _compareLoading = false;
         }
         StateHasChanged();
+        if (_compare == null)
+        {
+            // The error shows in the card's header, off screen when the floating Compare started this.
+            await JS.InvokeVoidAsync("eval", "setTimeout(() => [...document.querySelectorAll('#cc-snapshots .alert-danger')].find(e => e.offsetParent)?.scrollIntoView({behavior:'smooth', block:'nearest'}), 100)");
+            return;
+        }
         await JS.InvokeVoidAsync("eval", "setTimeout(() => document.getElementById('cc-compare')?.scrollIntoView({behavior:'smooth', block:'start'}), 100)");
     }
 
