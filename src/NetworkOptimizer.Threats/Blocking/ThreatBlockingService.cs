@@ -20,7 +20,7 @@ public sealed record BlockTargetStatus(BlockTargetKind Kind, DateTime At, bool O
 /// enforcing them, so there only manual blocks are sent. A
 /// target that stops being wanted is emptied once, so nothing Network Optimizer added is left behind.
 /// </summary>
-public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
+public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup, IIpsOutboundSink
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Resync = TimeSpan.FromHours(1);
@@ -119,8 +119,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
 
     /// <summary>
     /// Runs a cycle now and writes every site's UniFi Console in it, including sites whose gateway
-    /// agent holds the set and would otherwise wait for the daily write: after a release or a
-    /// settings change, the console must stop blocking what the agent stopped blocking.
+    /// agent holds the set and would otherwise wait for the daily write: after a settings change, the
+    /// console must stop blocking what the agent stopped blocking. A release uses <see cref="Released"/>.
     /// </summary>
     public void TriggerConsoleSync()
     {
@@ -130,8 +130,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
 
     /// <summary>
     /// As <see cref="TriggerConsoleSync"/>, for one site (null = default site): for a change that can only
-    /// alter that site's own set, such as its Trusted Sources. A release or a blocking settings change
-    /// reaches the sites sharing the site's blocks, so those use <see cref="TriggerConsoleSync"/>.
+    /// alter that site's own set, such as its Trusted Sources. A mode or sharing change reaches the sites
+    /// sharing the site's blocks, so those use <see cref="TriggerConsoleSync"/>.
     /// </summary>
     public void TriggerConsoleSyncFor(string? site)
     {
@@ -139,9 +139,122 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         Trigger();
     }
 
+    /// <summary>
+    /// Runs a cycle now after a block was released. Of the sites whose gateway agent enforces, only those whose
+    /// Network Lists may hold the address have their console written: each write reprovisions the gateway.
+    /// </summary>
+    public void Released(string address)
+    {
+        _released.Enqueue(address);
+        Trigger();
+    }
+
+    private readonly ConcurrentQueue<string> _released = new();
+
+    // What each site's detected-attacker and outbound Network Lists hold since this process first wrote them, with each
+    // block's expiry. No entry means not written yet. Cycle thread only.
+    private readonly Dictionary<(string Site, BlockDirection List), Dictionary<string, DateTime>> _onConsole = new();
+
+    // How long a block that ran out may stay in UniFi Network, so its end shares a reprovision with a later write.
+    private static readonly TimeSpan EndedBlocksWait = TimeSpan.FromHours(2);
+
+    private async Task MarkReleasedConsolesAsync(IReadOnlyList<string?> sites, DateTime now, CancellationToken ct)
+    {
+        // A paused site is not in this cycle, but its console may still hold the address when it comes back.
+        var keys = sites.Select(Key).Concat(_onConsole.Keys.Select(k => k.Site)).Distinct().ToList();
+        while (_released.TryDequeue(out var address))
+        {
+            bool? blockedBefore = null;
+            foreach (var key in keys)
+            {
+                // The detected-attacker list holds the outbound blocks' addresses too. Before this process has written
+                // it, only an address never blocked before the start is known to be absent.
+                var mayHold = _onConsole.TryGetValue((key, BlockDirection.Inbound), out var held)
+                    ? held.ContainsKey(address)
+                      || (_onConsole.TryGetValue((key, BlockDirection.Outbound), out var outbound) && outbound.ContainsKey(address))
+                    : blockedBefore ??= await BlockedBeforeStartAsync(sites, address, now, ct);
+                // The cycle's own time, so the write this asks for also answers it.
+                if (mayHold) _consoleUrgentSiteAt.AddOrUpdate(key, now, (_, at) => at > now ? at : now);
+            }
+        }
+    }
+
+    // Asks every site: a sharing site's block is on this site's console as well. A site that cannot be read counts as yes.
+    private async Task<bool> BlockedBeforeStartAsync(IReadOnlyList<string?> sites, string address, DateTime now, CancellationToken ct)
+    {
+        foreach (var site in sites)
+        {
+            try
+            {
+                using var scope = ScopeFor(site);
+                var blocks = await scope.ServiceProvider.GetRequiredService<IThreatRepository>().GetBlocksAsync(now, now - Retention, ct);
+                if (blocks.Any(b => b.CreatedAt <= _startedAt && string.Equals(b.SourceIp, address, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Automatic Blocking: earlier blocks not read on {Site}", site ?? SiteSlugs.Default);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Dictionary<string, DateTime> Expiries(IEnumerable<ThreatBlock> blocks) =>
+        blocks.GroupBy(b => b.SourceIp, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Max(b => b.ExpiresAt), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether all a site's Network List needs is the removal of blocks that ran out, which waits for its next write, up
+    /// to <see cref="EndedBlocksWait"/>. A new block, a release, and a newly exempt address are written at once. A site
+    /// whose gateway agent enforces is written in its daily window, so nothing waits there.
+    /// </summary>
+    private bool OnlyEndedBlocks(string? site, BlockDirection list, Dictionary<string, DateTime> wanted, DateTime lastWrite, DateTime now)
+    {
+        if (!_onConsole.TryGetValue((Key(site), list), out var held)) return false;
+        if (AgentHolds(site, now) || ConsoleUrgentAt(site) > lastWrite) return false;
+        if (wanted.Keys.Any(ip => !held.ContainsKey(ip))) return false;
+        var gone = held.Where(kv => !wanted.ContainsKey(kv.Key)).Select(kv => kv.Value).ToList();
+        return gone.Count > 0 && gone.Max() <= now && now - gone.Min() < EndedBlocksWait;
+    }
+
+    // A repeat offense renews a block without changing the list, so the expiries follow every cycle.
+    private void RefreshExpiries(string? site, List<ThreatBlock> desired)
+    {
+        foreach (var list in new[] { BlockDirection.Inbound, BlockDirection.Outbound })
+        {
+            if (!_onConsole.TryGetValue((Key(site), list), out var held)) continue;
+            foreach (var (ip, expires) in Expiries(desired.Where(b => list == BlockDirection.Inbound || b.Direction == list)))
+                if (held.ContainsKey(ip)) held[ip] = expires;
+        }
+    }
+
+    // A failed write may have saved some of it, so what the list held before counts too. A failed first write leaves the
+    // list unknown.
+    private void RecordOnConsole(string? site, BlockDirection list, Dictionary<string, DateTime> written, bool ok)
+    {
+        var key = (Key(site), list);
+        if (!ok)
+        {
+            if (!_onConsole.TryGetValue(key, out var before)) return;
+            foreach (var (ip, expires) in before) written.TryAdd(ip, expires);
+        }
+        _onConsole[key] = written;
+    }
+
+    private DateTime ConsoleUrgentAt(string? site) =>
+        _consoleUrgentSiteAt.TryGetValue(Key(site), out var at) && at > _consoleUrgentAt ? at : _consoleUrgentAt;
+
+    private bool AgentHolds(string? site, DateTime now) =>
+        _agentEnforcingAt.TryGetValue(Key(site), out var at) && now - at <= AgentGrace;
+
     /// <summary>The last sync to each of a site's targets since this process started (null = default site).</summary>
     public IReadOnlyList<BlockTargetStatus> TargetStatus(string? site) =>
-        _status.Where(kv => kv.Key.Site == Key(site)).Select(kv => kv.Value).OrderBy(s => s.Kind).ToList();
+        _status.Where(kv => kv.Key.Site == Key(site)).Select(kv => kv.Value)
+            // The gateway target covers both directions, so an outbound write that failed shows on it.
+            .Select(s => s is { Kind: BlockTargetKind.Gateway, Ok: true } && _outboundError.TryGetValue(Key(site), out var error)
+                ? s with { Ok = false, Error = error } : s)
+            .OrderBy(s => s.Kind).ToList();
 
     /// <summary>The last Trusted Sources sync to a site's console (Gateway) or WAF, or null (null site = default site).</summary>
     public BlockTargetStatus? TrustedSourcesStatus(string? site, BlockTargetKind kind) =>
@@ -216,7 +329,9 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
     internal async Task RunCycleAsync(DateTime now, CancellationToken ct)
     {
         if (_startedAt == DateTime.MinValue) _startedAt = now;
+        CheckIpsCorroboration(now);
         var sites = await SitesAsync(ct);
+        await MarkReleasedConsolesAsync(sites, now, ct);
         var settingsBySite = new Dictionary<string, BlockingSettings>();
         // Filter on ct, not on OperationCanceledException: a Console's HttpClient timeout is one, and
         // it must fail only its own site.
@@ -315,7 +430,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             var patterns = settings.UsePatterns ? await repository.GetPatternsSeenAsync(windowStart, now, ct) : [];
             var current = await repository.GetBlocksAsync(now, now, ct);
             // In Blocking mode a Detection Only record is not a block: a source still attacking gets a real one.
-            var active = current.Where(b => b.IsActive(now) && (b.Enforced || settings.Mode != BlockingMode.Enforce))
+            var active = current.Where(b => b.IsActive(now) && b.Direction == BlockDirection.Inbound
+                    && (b.Enforced || settings.Mode != BlockingMode.Enforce))
                 .Select(b => b.SourceIp).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var strikes = await repository.GetBlockCountsBySourceAsync(now - BlockDecisionEngine.StrikeWindow, ct);
 
@@ -352,13 +468,53 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         return settings;
     }
 
+    /// <summary>
+    /// The active blocks a site enforces: its sharing group's, minus what its own allowlist exempts. Dry Run
+    /// enforces only manual blocks. Empty when the site is Off.
+    /// </summary>
+    private async Task<(List<ThreatBlock> Desired, BlockAllowlist? Allowlist)> DesiredBlocksAsync(string? site, BlockingSettings settings,
+        IServiceProvider services, IThreatSettingsAccessor accessor, DateTime now, CancellationToken ct)
+    {
+        if (settings.Mode == BlockingMode.Off) return ([], null);
+        var sharing = services.GetService<IBlockSharingScope>();
+        var peers = sharing == null ? [site] : await sharing.GetPeerSitesAsync(site, ct);
+        var union = new List<ThreatBlock>();
+        foreach (var peer in peers)
+        {
+            // A peer switched Off neither contributes nor enforces; its old blocks stay with it.
+            if (peer != site && (await BlockingSettings.LoadAsync(k => accessor.GetSettingAsync(k, ct), peer)).Mode == BlockingMode.Off)
+                continue;
+            using var peerScope = peer == site ? null : ScopeFor(peer);
+            var repo = (peerScope?.ServiceProvider ?? services).GetRequiredService<IThreatRepository>();
+            var blocks = await repo.GetBlocksAsync(now, now, ct);
+            // A peer's manual reason names its user, and the reason reaches this site's Cloudflare list.
+            union.AddRange(peer == site ? blocks : blocks.Select(b => b.ForOtherSites()));
+        }
+        // This site's own allowlist governs what it enforces, whoever raised the block.
+        var allowlist = await BuildAllowlistAsync(services, site, settings, now, ct, peers);
+        var desired = BlockDecisionEngine.DesiredSet(union.Where(b => allowlist.Exempts(b.SourceIp) == null
+            && (settings.Mode == BlockingMode.Enforce || b.Trigger == BlockTrigger.Manual)), now, settings.MaxEntries);
+        return (desired, allowlist);
+    }
+
+    // What each site's last cycle sent its gateway agent besides its blocks, so an IPS alert can re-push
+    // the blocks at once without re-reading the public lists.
+    private readonly ConcurrentDictionary<string, (IReadOnlyList<string> Feeds, IReadOnlyList<string> FeedsOut,
+        IReadOnlyList<BlockingException> Exceptions)> _agentInputs = new();
+
+    // Bumped by every IPS outbound block; a cycle that read its blocks before one does not push over it.
+    private int _ipsVersion;
+
+    // The cycle and the fast push after an IPS block both send to the gateway agents, whose changes build on the last set sent.
+    private readonly object _pushGate = new();
+
     // Pass 2: send this site's targets the active Enforce blocks of its sharing group.
     private async Task ReconcileAsync(string? site, BlockingSettings settings, DateTime now, CancellationToken ct)
     {
         using var scope = ScopeFor(site);
         var services = scope.ServiceProvider;
         var accessor = services.GetRequiredService<IThreatSettingsAccessor>();
-        List<ThreatBlock> desired = [];
+        var version = Volatile.Read(ref _ipsVersion);
         IReadOnlyList<string> feeds = [];
         IReadOnlyList<string> feedsOut = [];
         IReadOnlyList<string> consoleFeeds = [];
@@ -367,32 +523,17 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
 
         // Off sends nothing. Dry Run sends only manual blocks and no public lists: automatic blocks
         // enforced before the switch to Dry Run stay Enforced in the table, so Enforced alone is not enough.
-        if (settings.Mode != BlockingMode.Off)
+        var (desired, allowlist) = await DesiredBlocksAsync(site, settings, services, accessor, now, ct);
+        RefreshExpiries(site, desired);
+        if (allowlist != null)
         {
-            var sharing = services.GetService<IBlockSharingScope>();
-            var peers = sharing == null ? [site] : await sharing.GetPeerSitesAsync(site, ct);
-            var union = new List<ThreatBlock>();
-            foreach (var peer in peers)
-            {
-                // A peer switched Off neither contributes nor enforces; its old blocks stay with it.
-                if (peer != site && (await BlockingSettings.LoadAsync(k => accessor.GetSettingAsync(k, ct), peer)).Mode == BlockingMode.Off)
-                    continue;
-                using var peerScope = peer == site ? null : ScopeFor(peer);
-                var repo = (peerScope?.ServiceProvider ?? services).GetRequiredService<IThreatRepository>();
-                var blocks = await repo.GetBlocksAsync(now, now, ct);
-                // A peer's manual reason names its user, and the reason reaches this site's Cloudflare list.
-                union.AddRange(peer == site ? blocks : blocks.Select(b => b.ForOtherSites()));
-            }
-            // This site's own allowlist governs what it enforces, whoever raised the block.
-            var allowlist = await BuildAllowlistAsync(services, site, settings, now, ct, peers);
-            desired = BlockDecisionEngine.DesiredSet(union.Where(b => allowlist.Exempts(b.SourceIp) == null
-                && (settings.Mode == BlockingMode.Enforce || b.Trigger == BlockTrigger.Manual)), now, settings.MaxEntries);
             // Dry Run downloads the chosen lists without sending them, so Settings shows their counts,
             // devices reaching them are flagged, and the first Enforce has them at once.
             // The site's own blocks come first in what UniFi Network's Network Lists hold.
             var pool = services.GetService<IBlockListPool>() is { } pools ? await pools.GetPoolAsync(site, ct) : "";
             var probed = services.GetService<IProbedAddressProvider>() is { } targets ? await targets.GetAsync(ct) : [];
-            var set = await FeedEntriesAsync(site, pool, accessor, settings, allowlist, probed, MaxConsoleEntries - desired.Count, now, ct);
+            var set = await FeedEntriesAsync(site, pool, accessor, settings, allowlist, probed,
+                MaxConsoleEntries - OwnOnConsole(site, desired.Count, now), now, ct);
             _listMatchers[Key(site)] = set.Matcher;
             feedsOwn = set.Own;
             if (settings.Mode == BlockingMode.Enforce)
@@ -412,35 +553,56 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         var exceptions = settings.Mode == BlockingMode.Enforce
             ? BlockingExceptions.Active(await BlockingExceptions.LoadAsync(accessor, site, ct), now)
             : [];
-        PushToGatewayAgent(site, settings, desired, feeds, feedsOut, exceptions, now);
+        _agentInputs[Key(site)] = (feeds, feedsOut, exceptions);
+        // An IPS block since this cycle read its blocks already went out with a newer set; the cycle it triggered follows.
+        lock (_pushGate)
+        {
+            if (version == Volatile.Read(ref _ipsVersion))
+                PushToGatewayAgent(site, settings, desired, feeds, feedsOut, exceptions, now);
+        }
         if (_gatewayResyncRequested.TryRemove(Key(site), out _))
             ForgetGatewayWrites(site);
         await ReconcileTargetsAsync(site, services, accessor, settings, desired, feeds, now, ct);
+        await ReconcileGatewayOutboundAsync(site, services, settings, Expiries(desired.Where(b => b.Direction == BlockDirection.Outbound)), now, ct);
         await EnsureZonePoliciesAsync(site, services, settings, now, ct);
-        await ReconcileGatewayFeedsAsync(site, services, settings, consoleFeeds, consoleFeedsOut, desired.Count, feedsOwn, now, ct);
+        await ReconcileGatewayFeedsAsync(site, services, settings, consoleFeeds, consoleFeedsOut,
+            OwnOnConsole(site, desired.Count, now), feedsOwn, now, ct);
         await ReconcileGatewayExceptionsAsync(site, services, settings, exceptions, now, ct);
         await EnsureSourcePoliciesNewOnlyAsync(site, services, settings, now, ct);
     }
+
+    // Ended blocks waiting for the next write still take up room in the Network Lists.
+    private int OwnOnConsole(string? site, int desired, DateTime now) =>
+        !AgentHolds(site, now) && _onConsole.TryGetValue((Key(site), BlockDirection.Inbound), out var held) ? Math.Max(desired, held.Count) : desired;
 
     // The gateway target's fast path: the site's gateway agent holds the same blocks and public list
     // entries the console groups do, applied in seconds and without a reprovision.
     private void PushToGatewayAgent(string? site, BlockingSettings settings, List<ThreatBlock> desired,
         IReadOnlyList<string> feeds, IReadOnlyList<string> feedsOut, IReadOnlyList<BlockingException> exceptions, DateTime now)
     {
+        _ownOutbound[Key(site)] = OwnOutbound(desired).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (_agents == null) return;
         var enabled = settings.Mode != BlockingMode.Off && settings.TargetGateway;
         var entries = new List<GatewayAgentEntry>();
         var feedEntries = new List<GatewayAgentEntry>();
+        var outbound = new List<GatewayAgentEntry>();
         if (enabled)
         {
-            entries.AddRange(desired.Select(b => new GatewayAgentEntry(b.SourceIp, b.ExpiresAt)));
+            // An address blocked both ways is one source entry, with the later expiry.
+            entries.AddRange(desired.GroupBy(b => b.SourceIp, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new GatewayAgentEntry(g.First().SourceIp, g.Max(b => b.ExpiresAt))));
             var own = desired.Select(b => b.SourceIp).ToHashSet(StringComparer.OrdinalIgnoreCase);
             feedEntries.AddRange(feeds.Where(f => !own.Contains(f)).Select(f => new GatewayAgentEntry(f, now + AgentFeedTtl)));
+            // The site's own outbound blocks always; the outbound public lists only where the site blocks them outbound.
+            // They carry the lists' time to live, never their own expiry: the agent gives every outbound entry one timeout
+            // and counts them exactly. An ended block leaves with the next cycle's change.
+            outbound.AddRange(OwnOutbound(desired).Select(ip => new GatewayAgentEntry(ip, now + AgentFeedTtl)));
+            if (settings.FeedsOutbound)
+            {
+                var ownOut = outbound.Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                outbound.AddRange(feedsOut.Where(f => !ownOut.Contains(f)).Select(f => new GatewayAgentEntry(f, now + AgentFeedTtl)));
+            }
         }
-        // Outbound only for the outbound public lists, and only where the site blocks them outbound.
-        var outbound = enabled && settings.FeedsOutbound
-            ? feedsOut.Select(f => new GatewayAgentEntry(f, now + AgentFeedTtl)).ToList()
-            : [];
         var sentExceptions = enabled ? exceptions : [];
         var fingerprint = AgentFingerprint(enabled, desired, feeds, outbound.Count > 0, outbound.Select(o => o.Address), sentExceptions);
         var connected = _agents.Push(site, enabled, entries, outbound, fingerprint, feedEntries, sentExceptions);
@@ -469,6 +631,220 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             _status[key] = new BlockTargetStatus(BlockTargetKind.GatewayAgent, now, true, held, null);
     }
 
+    private static List<string> OwnOutbound(IEnumerable<ThreatBlock> desired) =>
+        desired.Where(b => b.Direction == BlockDirection.Outbound).Select(b => b.SourceIp)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    // The addresses each site's last push blocked outbound for an IPS alert.
+    private readonly ConcurrentDictionary<string, HashSet<string>> _ownOutbound = new();
+
+    /// <inheritdoc />
+    public bool IsBlockedOutbound(string? site, string address) =>
+        _ownOutbound.TryGetValue(Key(site), out var own) && BlockAllowlist.Normalize(address) is { } ip && own.Contains(ip);
+
+    // Each IPS alert seen per site, so the same alert from the gateway agent and the console acts once.
+    private readonly ConcurrentDictionary<string, IpsSeen> _ipsSeen = new();
+    private sealed record IpsSeen(DateTime At, string? Site, IpsOutboundAlert Alert, bool Corroborated, bool Warned, bool Threat = false,
+        DateTime? BlockedUntil = null);
+    private static readonly TimeSpan IpsSeenFor = TimeSpan.FromHours(1);
+    // The console's threat log is read once per Background Collection Interval; an agent alert it never shows is logged.
+    private static readonly TimeSpan IpsCorroborateWithin = IpsOutboundDecision.MaxAlertAge;
+    // One alert decides at a time, so two alerts on one address cannot both record a block.
+    private readonly SemaphoreSlim _ipsGate = new(1, 1);
+    // A site's gateway agent may raise at most this many blocks an hour: they reach every sharing site, so a
+    // tampered agent or a flood of junk lines stops here. Past it, the console's threat log still decides.
+    internal const int MaxAgentIpsBlocksPerHour = 30;
+    private readonly Dictionary<string, Queue<DateTime>> _agentIpsBlocks = new();
+
+    /// <summary>
+    /// Acts on an outbound CyberSecure (IPS) alert from a site (null = default site): when it names a threat,
+    /// records an outbound block of its remote end and sends it at once to the gateway agents of every site
+    /// that enforces the site's blocks. Null when the alert was already handled.
+    /// </summary>
+    public async Task<IpsOutboundOutcome?> OnIpsOutboundAlertAsync(string? site, IpsOutboundAlert alert, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        // The collector's backfill hands over history too; nothing that old is read further.
+        if (now - alert.Timestamp > IpsOutboundDecision.MaxAlertAge) return null;
+        foreach (var old in _ipsSeen.Where(kv => now - kv.Value.At > IpsSeenFor).Select(kv => kv.Key).ToList())
+            _ipsSeen.TryRemove(old, out _);
+        var key = Key(site) + "|" + alert.DedupKey;
+        // A block that already ran its course does not cover a later alert on the same address. A released one does, on
+        // purpose: the device's next attempt would otherwise bring a released false positive straight back.
+        if (_ipsSeen.TryGetValue(key, out var seen) && !(alert.Timestamp >= seen.BlockedUntil))
+        {
+            if (!alert.FromAgent && !seen.Corroborated) _ipsSeen[key] = seen with { Corroborated = true };
+            return null;
+        }
+        _ipsSeen[key] = new IpsSeen(now, site, alert, !alert.FromAgent, false);
+        var cls = IpsOutboundDecision.Classify(alert);
+        if (cls is IpsAlertClass.Noise or IpsAlertClass.DeviceAttacking) return new IpsOutboundOutcome(cls, null, null);
+        _ipsSeen[key] = _ipsSeen[key] with { Threat = true };
+
+        IpsOutboundOutcome outcome;
+        try
+        {
+            outcome = await DecideIpsAlertAsync(site, alert, key, now, null, ct);
+            // Measured outside the gate: it takes seconds, and another site's alert must not wait on it.
+            if (outcome.NeedsDistance && await MeasureDistanceAsync(site, alert, ct) is { } extraRttMs)
+                outcome = await DecideIpsAlertAsync(site, alert, key, DateTime.UtcNow, extraRttMs, ct);
+        }
+        catch
+        {
+            // Never decided, so the alert's next copy (the console's, or a repeat) must not read as a duplicate.
+            _ipsSeen.TryRemove(key, out _);
+            throw;
+        }
+
+        if (outcome.Block != null)
+            _logger.LogInformation("Automatic Blocking on {Site}: {Ip} {Result} after {Client} hit \"{Signature}\" ({Source})",
+                site ?? SiteSlugs.Default, outcome.Block.SourceIp, outcome.Block.Enforced ? "blocked outbound" : "would be blocked outbound",
+                alert.ClientIp, alert.Signature, alert.FromAgent ? "gateway agent" : "console");
+        else if (outcome.Skipped != null)
+            _logger.LogInformation("Automatic Blocking on {Site}: {Ip} not blocked after {Client} hit \"{Signature}\": {Why}",
+                site ?? SiteSlugs.Default, alert.RemoteIp, alert.ClientIp, alert.Signature, outcome.Skipped);
+
+        // The full cycle then reaches the consoles of sites without a gateway agent.
+        if (outcome.Block is { Enforced: true }) Trigger();
+        return outcome;
+    }
+
+    private async Task<double?> MeasureDistanceAsync(string? site, IpsOutboundAlert alert, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = ScopeFor(site);
+            return scope.ServiceProvider.GetService<IRemoteDistanceProbe>() is { } probe
+                ? await probe.ExtraRttMsAsync(site, alert.RemoteIp, alert.RemotePort, alert.Protocol, ct)
+                : null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Automatic Blocking: could not measure the distance to {Ip}", alert.RemoteIp);
+            return null;
+        }
+    }
+
+    // Decides on one alert, records its block, and sends the block to the gateway agents.
+    private async Task<IpsOutboundOutcome> DecideIpsAlertAsync(string? site, IpsOutboundAlert alert, string key, DateTime now,
+        double? extraRttMs, CancellationToken ct)
+    {
+        await _ipsGate.WaitAsync(ct);
+        try
+        {
+            using var scope = ScopeFor(site);
+            var services = scope.ServiceProvider;
+            var repository = services.GetRequiredService<IThreatRepository>();
+            var accessor = services.GetRequiredService<IThreatSettingsAccessor>();
+            var settings = await BlockingSettings.LoadAsync(k => accessor.GetSettingAsync(k, ct), site);
+            var allowlist = await BuildAllowlistAsync(services, site, settings, now, ct);
+            var recent = await repository.GetBlocksAsync(now, now - IpsOutboundDecision.MaxAlertAge, ct);
+            // A block made after the alert answered it, even one released since: a restart re-reads recent alerts.
+            var activeOutbound = recent.Where(b => b.Direction == BlockDirection.Outbound
+                    && (b.IsActive(now) || b.CreatedAt >= alert.Timestamp)
+                    && (b.Enforced || settings.Mode != BlockingMode.Enforce))
+                .Select(b => b.SourceIp).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var strikes = await repository.GetBlockCountsBySourceAsync(now - BlockDecisionEngine.StrikeWindow, ct);
+            var geo = services.GetService<Enrichment.GeoEnrichmentService>();
+
+            var outcome = IpsOutboundDecision.Decide(alert, site, settings, now, activeOutbound, strikes, allowlist,
+                geo?.Enrich(alert.RemoteIp).Asn, extraRttMs, geo?.IsAsnAvailable == true);
+            if ((outcome.Block != null || outcome.NeedsDistance) && await NotWorthBlockingAsync(site, settings, alert, services, accessor, ct) is { } why)
+                return new IpsOutboundOutcome(outcome.Class, null, why);
+            if (outcome.Block != null && alert.FromAgent && !AdmitAgentBlock(site, now))
+            {
+                _logger.LogWarning("Automatic Blocking on {Site}: over {Max} gateway agent IPS blocks this hour; {Ip} is left to UniFi Network's threat log",
+                    site ?? SiteSlugs.Default, MaxAgentIpsBlocksPerHour, alert.RemoteIp);
+                // Forgotten, so the console's copy of the alert decides instead of being taken as a duplicate.
+                _ipsSeen.TryRemove(key, out _);
+                return outcome with { Block = null, Skipped = "Gateway agent over its hourly limit" };
+            }
+            if (outcome.Block is not { } block) return outcome;
+
+            await repository.AddBlocksAsync([block], ct);
+            if (_ipsSeen.TryGetValue(key, out var seen)) _ipsSeen[key] = seen with { BlockedUntil = block.ExpiresAt };
+            if (!block.Enforced) return outcome;
+            Interlocked.Increment(ref _ipsVersion);
+            _audit?.DestinationBlocked(site, block.SourceIp, block.Reason, block.ExpiresAt, alert.ClientIp, alert.SignatureId);
+            try
+            {
+                // Under the gate, so a push never carries blocks read before another alert's.
+                await PushOutboundNowAsync(site, now, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Automatic Blocking: the fast push after an IPS block on {Site} failed; the next cycle sends it", site ?? SiteSlugs.Default);
+            }
+            return outcome;
+        }
+        finally
+        {
+            _ipsGate.Release();
+        }
+    }
+
+    // Why a block of the alert's address would be wrong or do nothing, or null: it is one of the site's latency targets,
+    // or no site enforcing this one's blocks sends them to its gateway, the only target an outbound block has.
+    private async Task<string?> NotWorthBlockingAsync(string? site, BlockingSettings settings, IpsOutboundAlert alert,
+        IServiceProvider services, IThreatSettingsAccessor accessor, CancellationToken ct)
+    {
+        if (services.GetService<IProbedAddressProvider>() is { } targets
+            && (await targets.GetAsync(ct)).Any(a => a.ToString() == BlockAllowlist.Normalize(alert.RemoteIp)))
+            return "It is one of the site's latency targets";
+        if (settings.Mode != BlockingMode.Enforce || settings.TargetGateway) return null;
+        var peers = services.GetService<IBlockSharingScope>() is { } sharing ? await sharing.GetPeerSitesAsync(site, ct) : [];
+        foreach (var peer in peers.Where(p => p != site))
+        {
+            var theirs = await BlockingSettings.LoadAsync(k => accessor.GetSettingAsync(k, ct), peer);
+            if (theirs.Mode == BlockingMode.Enforce && theirs.TargetGateway) return null;
+        }
+        return "No site enforcing it blocks at the gateway";
+    }
+
+    // Called under _ipsGate.
+    private bool AdmitAgentBlock(string? site, DateTime now)
+    {
+        if (!_agentIpsBlocks.TryGetValue(Key(site), out var recent))
+            _agentIpsBlocks[Key(site)] = recent = new Queue<DateTime>();
+        while (recent.Count > 0 && now - recent.Peek() > TimeSpan.FromHours(1)) recent.Dequeue();
+        if (recent.Count >= MaxAgentIpsBlocksPerHour) return false;
+        recent.Enqueue(now);
+        return true;
+    }
+
+    // Re-sends the blocks, and nothing else, to the gateway agent of the origin and of every site sharing its
+    // blocks: the public lists and exceptions are the ones each site's last cycle sent.
+    private async Task PushOutboundNowAsync(string? origin, DateTime now, CancellationToken ct)
+    {
+        using var scope = ScopeFor(origin);
+        var sharing = scope.ServiceProvider.GetService<IBlockSharingScope>();
+        var sites = sharing == null ? [origin] : await sharing.GetPeerSitesAsync(origin, ct);
+        foreach (var site in sites.Append(origin).Distinct())
+        {
+            if (!_agentInputs.TryGetValue(Key(site), out var inputs)) continue;
+            using var siteScope = ScopeFor(site);
+            var accessor = siteScope.ServiceProvider.GetRequiredService<IThreatSettingsAccessor>();
+            var settings = await BlockingSettings.LoadAsync(k => accessor.GetSettingAsync(k, ct), site);
+            if (settings.Mode != BlockingMode.Enforce || !settings.TargetGateway) continue;
+            var (desired, _) = await DesiredBlocksAsync(site, settings, siteScope.ServiceProvider, accessor, now, ct);
+            lock (_pushGate)
+                PushToGatewayAgent(site, settings, desired, inputs.Feeds, inputs.FeedsOut, inputs.Exceptions, now);
+        }
+    }
+
+    // An agent alert the console's threat log never showed is logged once: a gateway agent relays only what
+    // the gateway logged, so a gap means the console is not collecting, or the log was written by something else.
+    private void CheckIpsCorroboration(DateTime now)
+    {
+        foreach (var (key, seen) in _ipsSeen)
+        {
+            if (!seen.Threat || seen.Corroborated || seen.Warned || now - seen.At < IpsCorroborateWithin) continue;
+            _ipsSeen[key] = seen with { Warned = true };
+            _logger.LogWarning("Automatic Blocking on {Site}: the gateway agent's IPS alert {Client} -> {Remote} \"{Signature}\" never appeared in UniFi Network's threat log",
+                seen.Site ?? SiteSlugs.Default, seen.Alert.ClientIp, seen.Alert.RemoteIp, seen.Alert.Signature);
+        }
+    }
+
     /// <summary>Whether the site has a connected gateway On-Site Agent that can hold its blocklist (null site = default site).</summary>
     public bool GatewayAgentPresent(string? site) => _agents?.HasGatewayAgent(site) == true;
 
@@ -485,8 +861,9 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         IEnumerable<string>? outboundEntries = null, IEnumerable<BlockingException>? exceptions = null)
     {
         var text = new System.Text.StringBuilder(enabled ? "on|" : "off|").Append(outbound ? "out|" : "in|");
-        foreach (var b in blocks.OrderBy(b => b.SourceIp, StringComparer.OrdinalIgnoreCase))
-            text.Append(b.SourceIp.ToLowerInvariant()).Append('@').Append(b.ExpiresAt.ToString("yyyyMMddHHmm")).Append(',');
+        foreach (var b in blocks.OrderBy(b => b.SourceIp, StringComparer.OrdinalIgnoreCase).ThenBy(b => b.Direction))
+            text.Append(b.Direction == BlockDirection.Outbound ? ">" : "").Append(b.SourceIp.ToLowerInvariant())
+                .Append('@').Append(b.ExpiresAt.ToString("yyyyMMddHHmm")).Append(',');
         text.Append('|');
         foreach (var f in feeds.Order(StringComparer.OrdinalIgnoreCase))
             text.Append(f.ToLowerInvariant()).Append(',');
@@ -506,11 +883,10 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
     /// </summary>
     private bool ConsoleHeld(string? site, BlockingSettings settings, DateTime? lastWrite, bool lastOk, DateTime now)
     {
-        if (!_agentEnforcingAt.TryGetValue(Key(site), out var at) || now - at > AgentGrace) return false;
+        if (!AgentHolds(site, now)) return false;
         if (!lastOk) return false;
         var written = lastWrite ?? _startedAt;
-        if (_consoleUrgentAt > written) return false;
-        if (_consoleUrgentSiteAt.TryGetValue(Key(site), out var siteUrgent) && siteUrgent > written) return false;
+        if (ConsoleUrgentAt(site) > written) return false;
         // The quiet hour is the site's, so it is read on the site's clock.
         return written >= LastConsoleWindow(settings.ConsoleSyncHour, now, _siteZones?.ZoneFor(site));
     }
@@ -767,7 +1143,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         if (known && last.Ok && last.Fingerprint == fingerprint) return;
         if (!known && wanted.Count == 0) { _feedsSent[Key(site)] = new FeedWrite(fingerprint, local, now, true, 0); _feedEntries[Key(site)] = 0; return; }
         if (wanted.Count > 0 && ConsoleHeld(site, settings, known ? last.At : null, !known || last.Ok, now)) return;
-        var urgentAt = _consoleUrgentSiteAt.TryGetValue(Key(site), out var siteUrgent) && siteUrgent > _consoleUrgentAt ? siteUrgent : _consoleUrgentAt;
+        var urgentAt = ConsoleUrgentAt(site);
         var blocksWrittenNow = _blocksWrittenAt.TryGetValue(Key(site), out var blocksAt) && blocksAt == now;
         if (known && last.Ok && FeedWriteWaits(last, local, urgentAt, blocksWrittenNow, desiredCount,
                 TimeSpan.FromMinutes(settings.FeedConsoleMinutes), now)) return;
@@ -784,6 +1160,41 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             _logger.LogInformation("Automatic Blocking: {Count} public list entries on the gateway of {Site}", result.Count, site ?? SiteSlugs.Default);
     }
 
+    private readonly Dictionary<string, (string Fingerprint, DateTime At, bool Ok)> _outboundSent = new();
+    private readonly ConcurrentDictionary<string, string> _outboundError = new();
+    private static readonly TimeSpan OutboundRetry = TimeSpan.FromMinutes(5);
+
+    // The site's own outbound blocks go to their own Network Lists and policies, with its detected attackers' timing.
+    private async Task ReconcileGatewayOutboundAsync(string? site, IServiceProvider services, BlockingSettings settings,
+        Dictionary<string, DateTime> ownOutbound, DateTime now, CancellationToken ct)
+    {
+        var key = Key(site);
+        var enabled = settings.Mode == BlockingMode.Enforce && settings.TargetGateway;
+        var written = enabled ? ownOutbound : [];
+        var wanted = written.Keys.ToList();
+        // A site with the setting off can still hold a sharing site's block; the policies go once the last one ends.
+        var keep = enabled && settings.IpsOutbound;
+        var fingerprint = string.Join(",", wanted.Order(StringComparer.OrdinalIgnoreCase)) + (keep ? "|keep" : "|");
+        var known = _outboundSent.TryGetValue(key, out var last);
+        if (known && last.Fingerprint == fingerprint && now - last.At < (last.Ok ? Resync : OutboundRetry)) return;
+        if (enabled && ConsoleHeld(site, settings, known ? last.At : null, !known || last.Ok, now)) return;
+        // Ended blocks leave with a detected-attacker write in this cycle: one provision for both.
+        var blocksWrittenNow = _blocksWrittenAt.TryGetValue(key, out var blocksAt) && blocksAt == now;
+        if (enabled && known && last.Ok && OnlyEndedBlocks(site, BlockDirection.Outbound, written, last.At, now) && !blocksWrittenNow) return;
+        if (services.GetService<IGatewayBlocklistWriter>() is not { } writer) return;
+
+        var result = await writer.SyncOutboundAsync(site, wanted, keep, ct);
+        _outboundSent[key] = (fingerprint, now, result.Ok);
+        RecordOnConsole(site, BlockDirection.Outbound, written, result.Ok);
+        if (result.Ok)
+        {
+            _outboundError.TryRemove(key, out _);
+            return;
+        }
+        _outboundError[key] = result.Error ?? "";
+        _logger.LogWarning("Automatic Blocking: outbound blocks not written to the gateway on {Site}: {Error}", site ?? SiteSlugs.Default, result.Error);
+    }
+
     private readonly ConcurrentDictionary<string, DateTime> _zonesCheckedAt = new();
     // The console sync request each site's last zone check answered, so one request makes one check.
     private readonly ConcurrentDictionary<string, DateTime> _zonesRequestSeen = new();
@@ -797,7 +1208,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         if (!settings.TargetGateway) return;
         var key = Key(site);
         var last = _zonesCheckedAt.GetValueOrDefault(key, DateTime.MinValue);
-        var request = _consoleUrgentSiteAt.TryGetValue(key, out var siteUrgent) && siteUrgent > _consoleUrgentAt ? siteUrgent : _consoleUrgentAt;
+        var request = ConsoleUrgentAt(site);
         var requested = request > _zonesRequestSeen.GetValueOrDefault(key, DateTime.MinValue);
         if (!requested && now - last < ZoneCheckEvery) return;
         if (services.GetService<IGatewayBlocklistWriter>() is not { } writer) return;
@@ -847,6 +1258,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         var key = Key(site);
         _sent.Remove((key, BlockTargetKind.Gateway));
         _feedsSent.Remove(key);
+        _outboundSent.Remove(key);
         _exceptionsWritten.TryRemove(key, out _);
     }
 
@@ -1000,11 +1412,17 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         BlockingSettings settings, List<ThreatBlock> desired, IReadOnlyList<string> feeds, DateTime now, CancellationToken ct)
     {
         var enabled = settings.Mode != BlockingMode.Off ? EnabledTargets(settings, site) : [];
-        var fingerprint = string.Join(",", desired.Select(b => b.SourceIp).Order(StringComparer.OrdinalIgnoreCase));
+        // The gateway blocks an outbound block's address as a source too; the WAF and Cloudflare guard inbound
+        // web traffic only, so they never take one.
+        var inbound = desired.Where(b => b.Direction == BlockDirection.Inbound).ToList();
 
         foreach (var kind in Enum.GetValues<BlockTargetKind>())
         {
             if (kind == BlockTargetKind.GatewayAgent) continue;
+            var forKind = kind == BlockTargetKind.Gateway
+                ? desired.DistinctBy(b => b.SourceIp, StringComparer.OrdinalIgnoreCase).ToList()
+                : inbound;
+            var fingerprint = string.Join(",", forKind.Select(b => b.SourceIp).Order(StringComparer.OrdinalIgnoreCase));
             var key = (Key(site), kind);
             var known = _sent.TryGetValue(key, out var last);
             var target = await CreateTargetAsync(kind, site, services, settingsAccessor, ct);
@@ -1021,6 +1439,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
                     continue;
                 }
                 var cleared = await target.SyncAsync([], ct);
+                if (kind == BlockTargetKind.Gateway) RecordOnConsole(site, BlockDirection.Inbound, [], cleared.Ok);
                 _sent[key] = ("", now, cleared.Ok, !cleared.Ok && known && last.NonEmpty);
                 if (known && last.NonEmpty)
                     _status[key] = new BlockTargetStatus(kind, now, cleared.Ok, 0, cleared.Error);
@@ -1037,20 +1456,23 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             // lists change, when it restarts (its start time is in the fingerprint), and every WafResync,
             // well inside the list entries' lifetime there.
             var isWaf = kind == BlockTargetKind.Waf;
-            var targetFingerprint = isWaf ? WafFingerprint(desired, feeds, WafStarted(services, site)) : fingerprint;
+            var targetFingerprint = isWaf ? WafFingerprint(forKind, feeds, WafStarted(services, site)) : fingerprint;
             var due = target.SyncEveryCycle || !known || !last.Ok || last.Fingerprint != targetFingerprint
                       || now - last.At > (isWaf ? WafResync : Resync);
             if (!due) continue;
             if (kind == BlockTargetKind.Gateway && ConsoleHeld(site, settings, known ? last.At : null, !known || last.Ok, now)) continue;
+            if (kind == BlockTargetKind.Gateway && known && last.Ok
+                && OnlyEndedBlocks(site, BlockDirection.Inbound, Expiries(desired), last.At, now)) continue;
 
             var feedTarget = target as IFeedBlockTarget;
             if (feedTarget != null) feedTarget.Feeds = feeds;
-            var result = await target.SyncAsync(desired, ct);
+            var result = await target.SyncAsync(forKind, ct);
             // A changed set reprovisions the gateway, as does one a failed write left unsent; an unchanged one
             // (the hourly resync) writes nothing.
+            if (kind == BlockTargetKind.Gateway) RecordOnConsole(site, BlockDirection.Inbound, Expiries(desired), result.Ok);
             if (kind == BlockTargetKind.Gateway && result.Ok && (!known || !last.Ok || last.Fingerprint != targetFingerprint))
                 _blocksWrittenAt[Key(site)] = now;
-            _sent[key] = (targetFingerprint, now, result.Ok, !result.Ok || desired.Count > 0 || (feedTarget != null && feeds.Count > 0));
+            _sent[key] = (targetFingerprint, now, result.Ok, !result.Ok || forKind.Count > 0 || (feedTarget != null && feeds.Count > 0));
             _status[key] = new BlockTargetStatus(kind, now, result.Ok, result.Count, result.Error);
             if (!result.Ok)
                 _logger.LogWarning("Automatic Blocking: {Target} sync failed on {Site}: {Error}", kind, site ?? SiteSlugs.Default, result.Error);

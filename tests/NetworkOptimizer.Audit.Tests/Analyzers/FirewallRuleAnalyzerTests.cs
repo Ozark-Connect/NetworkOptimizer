@@ -1869,7 +1869,7 @@ public class FirewallRuleAnalyzerTests
         issues.Should().NotContain(issue => issue.Type == IssueTypes.MgmtMissingFirmwareDownload);
     }
 
-#endregion
+    #endregion
 
     #region DetectShadowedRules Tests
 
@@ -2159,12 +2159,33 @@ public class FirewallRuleAnalyzerTests
         {
             ParseIpVersionPolicy(ManagedFirewallPolicies.Blocklist, "BLOCK", 1, "IPV4", AnyLanSource, AnyExternalDest),
             ParseIpVersionPolicy(ManagedFirewallPolicies.Exception, "ALLOW", 2, "IPV4", AnyLanSource, AnyExternalDest),
-            ParseIpVersionPolicy(ManagedFirewallPolicies.PublicListsOutbound, "BLOCK", 3, "IPV4", AnyLanSource, AnyExternalDest)
+            ParseIpVersionPolicy(ManagedFirewallPolicies.PublicListsOutbound, "BLOCK", 3, "IPV4", AnyLanSource, AnyExternalDest),
+            ParseIpVersionPolicy(ManagedFirewallPolicies.BlocklistOutbound, "BLOCK", 4, "IPV4", AnyLanSource, AnyExternalDest)
         };
 
         var issues = _analyzer.DetectShadowedRules(rules, networkConfigs: null, externalZoneId: "external-zone");
 
         issues.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("[]", false, false)]
+    [InlineData(@"[""198.51.100.7""]", false, false)]
+    [InlineData("[]", true, true)] // "every address but none" is every address
+    public void DetectShadowedRules_AnOutboundBlockList_ShadowsNoAllow_EvenWhenEmpty(string ips, bool opposite, bool shadows)
+    {
+        var rules = new List<FirewallRule>
+        {
+            ParseIpVersionPolicy(ManagedFirewallPolicies.BlocklistOutbound, "BLOCK", 1, "IPV4", AnyLanSource,
+                $@"{{ ""matching_target"": ""IP"", ""ips"": {ips}, ""match_opposite_ips"": {(opposite ? "true" : "false")}, ""zone_id"": ""external-zone"" }}"),
+            ParseIpVersionPolicy("ntp", "ALLOW", 2, "IPV4",
+                @"{ ""matching_target"": ""IP"", ""ips"": [""192.0.2.10""], ""zone_id"": ""lan-zone"" }",
+                @"{ ""matching_target"": ""ANY"", ""port"": ""123"", ""zone_id"": ""external-zone"" }", protocol: "udp")
+        };
+
+        var issues = _analyzer.DetectShadowedRules(rules, networkConfigs: null, externalZoneId: "external-zone");
+
+        issues.Any(i => i.Type == IssueTypes.DenyShadowsAllow).Should().Be(shadows);
     }
 
     [Theory]
@@ -2190,6 +2211,37 @@ public class FirewallRuleAnalyzerTests
         var issues = _analyzer.DetectShadowedRules(rules, networkConfigs: null, externalZoneId: "external-zone");
 
         issues.Any(i => i.Type == IssueTypes.DenyShadowsAllow).Should().Be(shadows);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DetectShadowedRules_BlockThroughANetworkList_ShadowsNoAllow_FilledOrEmpty(bool filled)
+    {
+        // Automatic Blocking's policies as UniFi Network returns them: the addresses are in a Network List, not the policy.
+        _analyzer.SetFirewallGroups([new UniFiFirewallGroup
+        {
+            Id = "blocklist", Name = "Blocklist", GroupType = "address-group", GroupMembers = filled ? ["198.51.100.7"] : []
+        }]);
+        const string list = @"""matching_target"": ""IP"", ""matching_target_type"": ""OBJECT"", ""ip_group_id"": ""blocklist""";
+        var rules = new List<FirewallRule>
+        {
+            ParseIpVersionPolicy(ManagedFirewallPolicies.BlocklistOutbound, "BLOCK", 1, "IPV4", AnyLanSource,
+                $@"{{ {list}, ""zone_id"": ""external-zone"" }}"),
+            ParseIpVersionPolicy("ntp", "ALLOW", 2, "IPV4",
+                @"{ ""matching_target"": ""IP"", ""ips"": [""192.0.2.10""], ""zone_id"": ""lan-zone"" }",
+                @"{ ""matching_target"": ""ANY"", ""port"": ""123"", ""zone_id"": ""external-zone"" }", protocol: "udp"),
+            ParseIpVersionPolicy(ManagedFirewallPolicies.Blocklist, "BLOCK", 3, "IPV4",
+                $@"{{ {list}, ""zone_id"": ""external-zone"" }}", @"{ ""matching_target"": ""ANY"", ""zone_id"": ""dmz-zone"" }"),
+            ParseIpVersionPolicy("web-server", "ALLOW", 4, "IPV4", @"{ ""matching_target"": ""ANY"", ""zone_id"": ""external-zone"" }",
+                @"{ ""matching_target"": ""IP"", ""ips"": [""192.0.2.10""], ""port"": ""443"", ""zone_id"": ""dmz-zone"" }", protocol: "tcp")
+        };
+        (rules[0].DestinationIps?.Count ?? 0).Should().Be(filled ? 1 : 0);
+        (rules[2].SourceIps?.Count ?? 0).Should().Be(filled ? 1 : 0);
+
+        var issues = _analyzer.DetectShadowedRules(rules, networkConfigs: null, externalZoneId: "external-zone");
+
+        issues.Should().NotContain(i => i.Type == IssueTypes.DenyShadowsAllow);
     }
 
     [Fact]
@@ -2477,18 +2529,33 @@ public class FirewallRuleAnalyzerTests
         // specific addresses: destination scoring calls the allow broader, but it takes only port 53.
         var allow = new FirewallRule
         {
-            Id = "allow-dns", Name = "[TEMP] DNS Bypass", Enabled = true, Index = 10000, Action = "ALLOW",
-            Protocol = "tcp_udp", DestinationPort = "53",
-            SourceMatchingTarget = "CLIENT", SourceClientMacs = ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"],
-            DestinationMatchingTarget = "ANY", SourceZoneId = "internal-zone", DestinationZoneId = "external-zone"
+            Id = "allow-dns",
+            Name = "[TEMP] DNS Bypass",
+            Enabled = true,
+            Index = 10000,
+            Action = "ALLOW",
+            Protocol = "tcp_udp",
+            DestinationPort = "53",
+            SourceMatchingTarget = "CLIENT",
+            SourceClientMacs = ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"],
+            DestinationMatchingTarget = "ANY",
+            SourceZoneId = "internal-zone",
+            DestinationZoneId = "external-zone"
         };
         var deny = new FirewallRule
         {
-            Id = "block-trackers", Name = "Block Torrent Trackers", Enabled = true, Index = 10001, Action = "BLOCK",
+            Id = "block-trackers",
+            Name = "Block Torrent Trackers",
+            Enabled = true,
+            Index = 10001,
+            Action = "BLOCK",
             Protocol = "all",
-            SourceMatchingTarget = "CLIENT", SourceClientMacs = ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"],
-            DestinationMatchingTarget = "IP", DestinationIps = ["203.0.113.10", "203.0.113.11"],
-            SourceZoneId = "internal-zone", DestinationZoneId = "external-zone"
+            SourceMatchingTarget = "CLIENT",
+            SourceClientMacs = ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"],
+            DestinationMatchingTarget = "IP",
+            DestinationIps = ["203.0.113.10", "203.0.113.11"],
+            SourceZoneId = "internal-zone",
+            DestinationZoneId = "external-zone"
         };
 
         var issue = _analyzer.DetectShadowedRules([allow, deny]).Should().ContainSingle(i => i.Type == IssueTypes.AllowSubvertsDeny).Subject;
@@ -2510,15 +2577,32 @@ public class FirewallRuleAnalyzerTests
         var clients = new List<string> { "aa:bb:cc:dd:ee:01" };
         FirewallRule Allow(string? protocol, string? port) => new()
         {
-            Id = "allow", Name = "allow", Enabled = true, Index = 10000, Action = "ALLOW", Protocol = protocol, DestinationPort = port,
-            SourceMatchingTarget = "CLIENT", SourceClientMacs = clients, SourceZoneId = "internal-zone", DestinationZoneId = "external-zone"
+            Id = "allow",
+            Name = "allow",
+            Enabled = true,
+            Index = 10000,
+            Action = "ALLOW",
+            Protocol = protocol,
+            DestinationPort = port,
+            SourceMatchingTarget = "CLIENT",
+            SourceClientMacs = clients,
+            SourceZoneId = "internal-zone",
+            DestinationZoneId = "external-zone"
         };
         var deny = new FirewallRule
         {
-            Id = "deny", Name = "deny", Enabled = true, Index = 10001, Action = "BLOCK", Protocol = "all",
-            SourceMatchingTarget = "CLIENT", SourceClientMacs = ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"],
-            DestinationMatchingTarget = "IP", DestinationIps = ["203.0.113.10"],
-            SourceZoneId = "internal-zone", DestinationZoneId = "external-zone"
+            Id = "deny",
+            Name = "deny",
+            Enabled = true,
+            Index = 10001,
+            Action = "BLOCK",
+            Protocol = "all",
+            SourceMatchingTarget = "CLIENT",
+            SourceClientMacs = ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"],
+            DestinationMatchingTarget = "IP",
+            DestinationIps = ["203.0.113.10"],
+            SourceZoneId = "internal-zone",
+            DestinationZoneId = "external-zone"
         };
 
         foreach (var (protocol, port) in new (string?, string?)[] { ("all", null), ("tcp", "1-1024") })
@@ -4472,8 +4556,16 @@ public class FirewallRuleAnalyzerTests
 
     private static FirewallRule AnyAnyAllow(string src, string dst) => new()
     {
-        Id = $"{src}-{dst}", Name = $"Allow {src} to {dst}", Action = "ALLOW", Enabled = true, Index = 10000, Protocol = "all",
-        SourceMatchingTarget = "ANY", SourceZoneId = src, DestinationMatchingTarget = "ANY", DestinationZoneId = dst,
+        Id = $"{src}-{dst}",
+        Name = $"Allow {src} to {dst}",
+        Action = "ALLOW",
+        Enabled = true,
+        Index = 10000,
+        Protocol = "all",
+        SourceMatchingTarget = "ANY",
+        SourceZoneId = src,
+        DestinationMatchingTarget = "ANY",
+        DestinationZoneId = dst,
     };
 
     [Theory]
@@ -6530,7 +6622,12 @@ public class FirewallRuleAnalyzerTests
         var configs = new List<UniFiNetworkConfig> { new() { Id = "corp-net-123" }, new() { Id = "wan-1" } };
         FirewallRule Policy(bool predefined, params string[] ids) => new()
         {
-            Id = "p1", Name = "Policy", Enabled = true, Predefined = predefined, DestinationMatchingTarget = "NETWORK", DestinationNetworkIds = [.. ids],
+            Id = "p1",
+            Name = "Policy",
+            Enabled = true,
+            Predefined = predefined,
+            DestinationMatchingTarget = "NETWORK",
+            DestinationNetworkIds = [.. ids],
         };
 
         _analyzer.DetectOrphanedRules([Policy(false, "wan-1", "deleted-net-456")], networks, configs)
@@ -10704,15 +10801,28 @@ public class FirewallRuleAnalyzerTests
 
     private static NetworkInfo InternetNet(bool internetAccess = true) => new()
     {
-        Id = "net-mgmt", Name = "Management", VlanId = 99, Subnet = "203.0.113.0/24", Gateway = "203.0.113.1",
-        FirewallZoneId = "zone-mgmt", InternetAccessEnabled = internetAccess
+        Id = "net-mgmt",
+        Name = "Management",
+        VlanId = 99,
+        Subnet = "203.0.113.0/24",
+        Gateway = "203.0.113.1",
+        FirewallZoneId = "zone-mgmt",
+        InternetAccessEnabled = internetAccess
     };
 
     private static FirewallRule ToExternal(string id, string action, int index, string protocol = "all", string? port = null) => new()
     {
-        Id = id, Name = id, Enabled = true, Action = action, Protocol = protocol, Index = index,
-        SourceZoneId = "zone-mgmt", SourceMatchingTarget = "ANY",
-        DestinationZoneId = InternetExternalZone, DestinationMatchingTarget = "ANY", DestinationPort = port
+        Id = id,
+        Name = id,
+        Enabled = true,
+        Action = action,
+        Protocol = protocol,
+        Index = index,
+        SourceZoneId = "zone-mgmt",
+        SourceMatchingTarget = "ANY",
+        DestinationZoneId = InternetExternalZone,
+        DestinationMatchingTarget = "ANY",
+        DestinationPort = port
     };
 
     [Fact]
@@ -10765,9 +10875,17 @@ public class FirewallRuleAnalyzerTests
     {
         var allow = new FirewallRule
         {
-            Id = "allow-group", Name = "allow-group", Enabled = true, Action = "accept", Protocol = "udp", Index = 1,
-            SourceZoneId = "zone-mgmt", SourceMatchingTarget = "ANY", DestinationZoneId = InternetExternalZone,
-            DestinationMatchingTarget = "ANY", HasUnresolvedDestinationPortGroup = true,
+            Id = "allow-group",
+            Name = "allow-group",
+            Enabled = true,
+            Action = "accept",
+            Protocol = "udp",
+            Index = 1,
+            SourceZoneId = "zone-mgmt",
+            SourceMatchingTarget = "ANY",
+            DestinationZoneId = InternetExternalZone,
+            DestinationMatchingTarget = "ANY",
+            HasUnresolvedDestinationPortGroup = true,
         };
         var rules = new List<FirewallRule> { allow, ToExternal("block", "drop", 2) };
 
@@ -10780,9 +10898,17 @@ public class FirewallRuleAnalyzerTests
     {
         var block = new FirewallRule
         {
-            Id = "block-group", Name = "block-group", Enabled = true, Action = "drop", Protocol = "udp", Index = 1,
-            SourceZoneId = "zone-mgmt", SourceMatchingTarget = "ANY", DestinationZoneId = InternetExternalZone,
-            DestinationMatchingTarget = "ANY", HasUnresolvedDestinationPortGroup = true,
+            Id = "block-group",
+            Name = "block-group",
+            Enabled = true,
+            Action = "drop",
+            Protocol = "udp",
+            Index = 1,
+            SourceZoneId = "zone-mgmt",
+            SourceMatchingTarget = "ANY",
+            DestinationZoneId = InternetExternalZone,
+            DestinationMatchingTarget = "ANY",
+            HasUnresolvedDestinationPortGroup = true,
         };
 
         FirewallRuleAnalyzer.IsInternetTrafficBlocked(InternetNet(), [block], InternetExternalZone, "53", "udp").Should().BeFalse();

@@ -115,6 +115,14 @@ public interface IGatewayBlocklistWriter
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Makes the site's own outbound block <paramref name="ips"/>, whether or not it blocks the public lists outbound: a
+    /// Network List and a Block policy from every internal zone to External, created with the first address. With no
+    /// addresses they stay, empty, while <paramref name="keep"/>, and are removed otherwise.
+    /// </summary>
+    Task<BlockTargetResult> SyncOutboundAsync(string? site, IReadOnlyList<string> ips, bool keep, CancellationToken cancellationToken) =>
+        Task.FromResult(BlockTargetResult.Success(0));
+
+    /// <summary>
     /// Narrows the site's blocklist policies to new connections where they still match every state.
     /// Returns how many it changed; 0 when gateway blocking is not set up.
     /// </summary>

@@ -235,6 +235,8 @@ GatewayBlocklistHitReporter? blocklistHits = null;
 Task? blocklistHitsTask = null;
 KernelLogFollower? kernelLog = null;
 Task? kernelLogTask = null;
+IpsAlertFollower? ipsAlerts = null;
+Task? ipsAlertsTask = null;
 WanFloodGuard? floodGuard = null;
 Task? floodGuardTask = null;
 WanFloodDetector? floodDetector = null;
@@ -265,12 +267,15 @@ var liveDnsCapable = conntrackCapable && DnsCapture.Available();
 var flowLatencySupported = conntrackCapable && ConntrackEventSocket.Supported();
 // LAN Health: a gateway's built-in switch ports are only visible on the switch chip.
 var switchPortsCapable = config.OnGateway == true && SwitchPortFollower.Available();
+// Outbound IPS alerts are relayed only from the gateway, which writes them.
+var ipsAlertsCapable = config.OnGateway == true && IpsAlertFollower.Available();
 var capabilityList = new List<string>();
 if (conntrackCapable) capabilityList.AddRange(["conntrack-accounting", ConntrackRunner.LiveTrafficCapability, ConntrackEventSocket.Capability]);
 if (liveDnsCapable) capabilityList.Add(DnsCapture.Capability);
 if (uciCaptureCapable) capabilityList.Add(UciInformCapture.Capability);
 if (blocklistCapable) capabilityList.AddRange([GatewayBlocklistEnforcer.Capability, GatewayBlocklistEnforcer.ExceptionsCapability, GatewayBlocklistEnforcer.DeltaCapability]);
 if (switchPortsCapable) capabilityList.Add(SwitchPortFollower.Capability);
+if (ipsAlertsCapable) capabilityList.Add(IpsAlertLine.Capability);
 if (floodCapable) capabilityList.Add(WanFloodRules.Capability);
 else if (config.OnGateway == true) capabilityList.Add(WanFloodRules.UnavailableCapability);
 // Change Control's revert needs only HTTPS to the console, which every agent host reaches.
@@ -402,6 +407,11 @@ if (!string.IsNullOrEmpty(config.TunnelUrl))
         switchPorts = new SwitchPortFollower(resultBuffer.Enqueue);
         switchPortsTask = switchPorts.RunAsync(cts.Token);
     }
+    if (ipsAlertsCapable)
+    {
+        ipsAlerts = new IpsAlertFollower();
+        ipsAlertsTask = ipsAlerts.RunAsync(cts.Token);
+    }
     // One kernel log reader for every subscriber, started once they have all subscribed.
     kernelLogTask = kernelLog?.RunAsync(cts.Token);
 }
@@ -452,6 +462,7 @@ while (!cts.IsCancellationRequested)
             blocklist.LiveSend = tunnel.TrySend;
         }
         if (blocklistHits != null) blocklistHits.LiveSend = tunnel.TrySend;
+        if (ipsAlerts != null) ipsAlerts.LiveSend = tunnel.TrySend;
         if (floodGuard != null)
         {
             tunnel.OnWanFloodConfig = floodGuard.Update;
@@ -520,6 +531,7 @@ while (!cts.IsCancellationRequested)
             if (uciCapture != null) uciCapture.LiveSend = null;
             if (blocklist != null) blocklist.LiveSend = null;
             if (blocklistHits != null) blocklistHits.LiveSend = null;
+            if (ipsAlerts != null) ipsAlerts.LiveSend = null;
             if (floodGuard != null) floodGuard.LiveSend = null;
             configRevert.LiveSend = null;
             configRevert.TunnelUp = () => false;
@@ -613,7 +625,7 @@ if (blocklistHitsTask != null)
 {
     try { await blocklistHitsTask; } catch (OperationCanceledException) { }
 }
-foreach (var task in new[] { floodGuardTask, floodDetectorTask, kernelLogTask, configRevertTask })
+foreach (var task in new[] { floodGuardTask, floodDetectorTask, kernelLogTask, ipsAlertsTask, configRevertTask })
 {
     if (task == null) continue;
     try { await task; } catch (OperationCanceledException) { }

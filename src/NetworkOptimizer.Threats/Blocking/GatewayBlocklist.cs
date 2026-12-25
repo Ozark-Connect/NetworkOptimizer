@@ -31,6 +31,15 @@ public sealed class GatewayBlocklistState
     /// <summary>The optional outbound policies: each internal zone to the outbound public lists in External.</summary>
     public List<GatewayBlockPolicyRef> OutboundPolicies { get; set; } = [];
 
+    /// <summary>The site's own outbound blocks' groups and policies, there only once it has had such a block.</summary>
+    public string? OwnOutV4Id { get; set; }
+    public string? OwnOutV6Id { get; set; }
+    public List<GatewayBlockPolicyRef> OwnOutboundPolicies { get; set; } = [];
+
+    /// <summary>Every Block policy recorded, inbound and outbound.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IEnumerable<GatewayBlockPolicyRef> AllPolicies => Policies.Concat(OutboundPolicies).Concat(OwnOutboundPolicies);
+
     /// <summary>The Allow policies of the site's exceptions, by <see cref="ExceptionPolicySpec.Key"/>.</summary>
     public List<GatewayExceptionPolicyRef> ExceptionPolicies { get; set; } = [];
 }
@@ -68,6 +77,11 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
     public const string FeedsOutNameV6 = "Net. Opt. Public Lists Outbound (IPv6)";
     public const string FeedsOutDescription = "Managed by Network Optimizer: the public block lists' command servers and criminal networks, blocked outbound. Changes here are overwritten.";
 
+    public const string OwnOutboundPolicyName = ManagedFirewallPolicies.BlocklistOutbound;
+    public const string OwnOutNameV4 = "Net. Opt. Blocklist Outbound (IPv4)";
+    public const string OwnOutNameV6 = "Net. Opt. Blocklist Outbound (IPv6)";
+    public const string OwnOutDescription = "Managed by Network Optimizer: stops devices reaching the hosts it has blocked. Changes here are overwritten.";
+
     private readonly IUniFiClientAccessor _clients;
     private readonly IThreatSettingsAccessor _settings;
     private readonly ILogger _logger;
@@ -96,9 +110,19 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
         }
     }
 
-    private Task SaveStateAsync(string? site, GatewayBlocklistState? state, CancellationToken ct) =>
-        _settings.SaveSettingAsync(BlockingSettingKeys.ForSite(BlockingSettingKeys.GatewayState, site),
+    // The blocking cycle creates the own outbound policies on its own, so a user's Set Up or save can overlap it. Each
+    // side writes only its half over what is stored: a lost record would leave a policy blocking with nothing to clear it.
+    private async Task SaveStateAsync(string? site, GatewayBlocklistState? state, CancellationToken ct, bool ownOutbound = false)
+    {
+        if (state != null && await LoadStateAsync(site, ct) is { } stored)
+        {
+            var (own, target) = ownOutbound ? (state, stored) : (stored, state);
+            (target.OwnOutV4Id, target.OwnOutV6Id, target.OwnOutboundPolicies) = (own.OwnOutV4Id, own.OwnOutV6Id, own.OwnOutboundPolicies);
+            state = target;
+        }
+        await _settings.SaveSettingAsync(BlockingSettingKeys.ForSite(BlockingSettingKeys.GatewayState, site),
             state == null ? "" : JsonSerializer.Serialize(state), ct);
+    }
 
     private UniFiApiClient Client(string? site) =>
         _clients.GetClient(site) ?? throw new InvalidOperationException("Connect the UniFi Console in Settings - Connection first.");
@@ -108,7 +132,17 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
     /// External to every other zone for each group. Safe to run again: anything already there is reused, a
     /// retyped group gets its type back, and a policy on a missing group is replaced.
     /// </summary>
-    public Task<GatewaySetUpResult> SetUpAsync(string? site, CancellationToken ct) => SetUpCoreAsync(site, automatic: false, ct);
+    public async Task<GatewaySetUpResult> SetUpAsync(string? site, CancellationToken ct)
+    {
+        var result = await SetUpCoreAsync(site, automatic: false, ct);
+        // Only where they were set up before: the first outbound block creates them, not Set Up.
+        if ((await LoadStateAsync(site, ct))?.OwnOutboundPolicies.Count > 0)
+        {
+            var own = await WriteOwnOutboundAsync(site, automatic: false, ct);
+            result = result with { PoliciesCreated = result.PoliciesCreated + own.Created, Repaired = result.Repaired + own.Repaired };
+        }
+        return result;
+    }
 
     // automatic: Network Optimizer runs it on its own, so its repairs get a system audit entry. The user's Set Up is
     // audited by its gate.
@@ -296,30 +330,34 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
         var client = Client(site);
         var groups = GroupsById(await client.GetFirewallGroupsOrThrowAsync(ct));
         var outboundOn = state.OutboundPolicies.Count > 0;
+        var ownOutOn = state.OwnOutboundPolicies.Count > 0;
         static bool Retyped(IReadOnlyDictionary<string, UniFiFirewallGroup> groups, params (string? Id, string Type)[] stored) =>
             stored.Any(s => s.Id != null && groups.TryGetValue(s.Id, out var g) && g.GroupType != s.Type);
         var inbound = Retyped(groups, (state.GroupV4Id, "address-group"), (state.GroupV6Id, "ipv6-address-group"),
             (state.FeedsV4Id, "address-group"), (state.FeedsV6Id, "ipv6-address-group"));
         var outbound = outboundOn && Retyped(groups, (state.FeedsOutV4Id, "address-group"), (state.FeedsOutV6Id, "ipv6-address-group"));
+        var ownOut = ownOutOn && Retyped(groups, (state.OwnOutV4Id, "address-group"), (state.OwnOutV6Id, "ipv6-address-group"));
         var broken = OwnBrokenPolicies(await client.GetFirewallPoliciesAsync(ct), state, groups);
         if (broken.Count > 0 && (await client.GetFirewallZonesAsync(ct)).FirstOrDefault(z => z.ZoneKey == FirewallZoneKeys.External) is { } external)
         {
             inbound |= broken.Any(p => p.Source.ZoneId == external.Id);
-            outbound |= outboundOn && broken.Any(p => p.Destination.ZoneId == external.Id);
+            outbound |= outboundOn && broken.Any(p => p.Destination.ZoneId == external.Id && !IsOwnOutbound(p, state));
+            ownOut |= ownOutOn && broken.Any(p => IsOwnOutbound(p, state));
         }
-        if (!inbound && !outbound) return false;
-        _logger.LogInformation("Gateway blocking on {Site}: repairing policies on a missing or retyped Network List ({Inbound}{Outbound})",
-            site ?? SiteSlugs.Default, inbound ? "inbound" : "", outbound ? (inbound ? ", outbound" : "outbound") : "");
+        if (!inbound && !outbound && !ownOut) return false;
+        _logger.LogInformation("Gateway blocking on {Site}: repairing policies on a missing or retyped Network List ({Which})",
+            site ?? SiteSlugs.Default, string.Join(", ", new[] { inbound ? "inbound" : "", outbound ? "public lists outbound" : "", ownOut ? "outbound" : "" }.Where(w => w.Length > 0)));
         if (inbound) await SetUpCoreAsync(site, automatic: true, ct);
         if (outbound) await WriteFeedsOutboundAsync(site, true, automatic: true, ct);
+        if (ownOut) await WriteOwnOutboundAsync(site, automatic: true, ct);
         return true;
     }
 
     private static readonly HashSet<string> ManagedPolicyNames =
-        [PolicyName, FeedsPolicyName, FeedsOutboundPolicyName, GatewayExceptionPolicies.PolicyName];
+        [PolicyName, FeedsPolicyName, FeedsOutboundPolicyName, OwnOutboundPolicyName, GatewayExceptionPolicies.PolicyName];
 
     private static readonly HashSet<string> ManagedGroupNames =
-        [GroupNameV4, GroupNameV6, FeedsNameV4, FeedsNameV6, FeedsOutNameV4, FeedsOutNameV6];
+        [GroupNameV4, GroupNameV6, FeedsNameV4, FeedsNameV6, FeedsOutNameV4, FeedsOutNameV6, OwnOutNameV4, OwnOutNameV6];
 
     /// <summary>
     /// Network Optimizer's policies (recorded, or by a reserved name) that name a Network List UniFi Network lacks for
@@ -328,11 +366,14 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
     internal static List<UniFiFirewallPolicy> OwnBrokenPolicies(IEnumerable<UniFiFirewallPolicy> policies, GatewayBlocklistState state,
         IReadOnlyDictionary<string, UniFiFirewallGroup> groups)
     {
-        var ids = state.Policies.Concat(state.OutboundPolicies).Select(r => r.Id).Concat(state.ExceptionPolicies.Select(r => r.Id))
+        var ids = state.AllPolicies.Select(r => r.Id).Concat(state.ExceptionPolicies.Select(r => r.Id))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return policies.Where(p => !p.Predefined && (ids.Contains(p.Id) || ManagedPolicyNames.Contains(p.Name)) && HasBrokenGroup(p, groups))
             .ToList();
     }
+
+    private static bool IsOwnOutbound(UniFiFirewallPolicy policy, GatewayBlocklistState state) =>
+        policy.Name == OwnOutboundPolicyName || state.OwnOutboundPolicies.Any(r => string.Equals(r.Id, policy.Id, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Whether a policy names a Network List that is gone, or of the other family: UniFi Network answers any write to
@@ -457,41 +498,165 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
         foreach (var stale in stalePolicies)
             await client.DeleteFirewallPolicyAsync(stale.Id, ct);
         var (remaining, replaced) = await DeleteBrokenAsync(client, site, state, policies.Except(stalePolicies).ToList(),
-            p => p.Destination.ZoneId == external.Id, ct);
+            p => p.Destination.ZoneId == external.Id && !IsOwnOutbound(p, state), ct);
         policies = remaining;
 
+        var (refs, created) = await EnsureOutboundPoliciesAsync(client, policies, zones, external.Id,
+            FeedsOutboundPolicyName, FeedsOutboundDescription, out4.Id, out6.Id, ct);
+        state.OutboundPolicies = refs;
+        await SaveStateAsync(site, state, ct);
+        await OrderOutboundAsync(client, state, external.Id, refs, ct);
+        _logger.LogInformation("Public lists outbound blocking set up: {Count} policies ({Created} created)", refs.Count, created);
+        var retypedOut = (out4.Retyped ? 1 : 0) + (out6.Retyped ? 1 : 0);
+        if (automatic) AuditRepair(site, replaced, retypedOut);
+        return (refs.Count, created, replaced + retypedOut);
+    }
+
+    // One Block policy per internal zone (never the gateway itself) and IP version, to a group in External.
+    private static async Task<(List<GatewayBlockPolicyRef> Refs, int Created)> EnsureOutboundPoliciesAsync(UniFiApiClient client,
+        IReadOnlyList<UniFiFirewallPolicy> policies, IReadOnlyList<UniFiFirewallZone> zones, string externalId, string name, string description,
+        string v4Id, string v6Id, CancellationToken ct)
+    {
         var refs = new List<GatewayBlockPolicyRef>();
         var created = 0;
-        foreach (var zone in zones.Where(z => z.Id != external.Id && z.ZoneKey != FirewallZoneKeys.Gateway))
+        foreach (var zone in zones.Where(z => z.Id != externalId && z.ZoneKey != FirewallZoneKeys.Gateway))
         {
-            foreach (var (version, groupId) in new[] { ("IPV4", state.FeedsOutV4Id), ("IPV6", state.FeedsOutV6Id) })
+            foreach (var (version, groupId) in new[] { ("IPV4", v4Id), ("IPV6", v6Id) })
             {
-                var existing = ExistingBlock(policies, zone.Id, external.Id, groupId, groupIsSource: false);
-                var id = existing?.Id;
+                var id = ExistingBlock(policies, zone.Id, externalId, groupId, groupIsSource: false)?.Id;
                 if (id == null)
                 {
                     id = (await client.CreateFirewallPolicyAsync(UniFiGroupBlockPolicyWrite.CreateToGroup(
-                        FeedsOutboundPolicyName, FeedsOutboundDescription, version, zone.Id, external.Id, groupId), ct)).Id;
+                        name, description, version, zone.Id, externalId, groupId), ct)).Id;
                     created++;
                 }
                 refs.Add(new GatewayBlockPolicyRef(id, zone.Id, version));
             }
         }
-        state.OutboundPolicies = refs;
-        await SaveStateAsync(site, state, ct);
+        return (refs, created);
+    }
 
-        // Ahead of any custom ALLOW to External in each zone pair, as with the inbound ones.
+    // Ahead of any custom ALLOW to External in each zone pair, as with the inbound ones: the site's own blocks, the
+    // exceptions, then the public lists.
+    private static async Task OrderOutboundAsync(UniFiApiClient client, GatewayBlocklistState state, string externalId,
+        IEnumerable<GatewayBlockPolicyRef> refs, CancellationToken ct)
+    {
         var current = await client.GetFirewallPoliciesAsync(ct);
-        var exceptionIds = ExceptionIds(state, current);
-        foreach (var pair in refs.GroupBy(r => r.ZoneId))
+        var own = state.OwnOutboundPolicies.Select(r => r.Id).ToHashSet();
+        var lists = state.OutboundPolicies.Select(r => r.Id).ToHashSet();
+        var exceptions = ExceptionIds(state, current);
+        foreach (var zoneId in refs.Select(r => r.ZoneId).Distinct())
         {
-            if (GatewayExceptionPolicies.Order(current, pair.Key, external.Id, exceptionIds, pair.Select(r => r.Id).ToHashSet()) is { } order)
-                await client.ReorderFirewallPoliciesAsync(pair.Key, external.Id, order.Before, order.After, ct);
+            if (GatewayExceptionPolicies.Order(current, zoneId, externalId, own, exceptions, lists) is { } order)
+                await client.ReorderFirewallPoliciesAsync(zoneId, externalId, order.Before, order.After, ct);
         }
-        _logger.LogInformation("Public lists outbound blocking set up: {Count} policies ({Created} created)", refs.Count, created);
-        var retypedOut = (out4.Retyped ? 1 : 0) + (out6.Retyped ? 1 : 0);
-        if (automatic) AuditRepair(site, replaced, retypedOut);
-        return (refs.Count, created, replaced + retypedOut);
+    }
+
+    /// <summary>
+    /// Creates (or adopts) the site's own outbound groups and policies, apart from the public lists' so neither depends on
+    /// the other. A <paramref name="members"/> list is written before the policies, so the gateway provisions once.
+    /// </summary>
+    private async Task<(int Created, int Repaired)> WriteOwnOutboundAsync(string? site, bool automatic, CancellationToken ct,
+        IReadOnlyList<string>? members = null)
+    {
+        var state = await LoadStateAsync(site, ct) ?? throw new InvalidOperationException("Set up gateway blocking first.");
+        var client = Client(site);
+        var zones = await client.GetFirewallZonesAsync(ct);
+        var external = zones.FirstOrDefault(z => z.ZoneKey == FirewallZoneKeys.External)
+            ?? throw new InvalidOperationException("Could not read the firewall zones from the UniFi Console.");
+        var groups = await client.GetFirewallGroupsOrThrowAsync(ct);
+        var out4 = await EnsureGroupAsync(client, groups, state.OwnOutV4Id, OwnOutNameV4, "address-group", OwnOutDescription, ct);
+        var out6 = await EnsureGroupAsync(client, groups, state.OwnOutV6Id, OwnOutNameV6, "ipv6-address-group", OwnOutDescription, ct);
+        (state.OwnOutV4Id, state.OwnOutV6Id) = (out4.Id, out6.Id);
+        // Recorded before the policies: a create that fails partway leaves some blocking, and the next sync must know of them.
+        await SaveStateAsync(site, state, ct, ownOutbound: true);
+        if (members != null) await SaveOwnOutboundAsync(client, state, members, ct);
+
+        var (policies, replaced) = await DeleteBrokenAsync(client, site, state, await client.GetFirewallPoliciesAsync(ct),
+            p => IsOwnOutbound(p, state), ct);
+        var first = state.OwnOutboundPolicies.Count == 0;
+        var (refs, created) = await EnsureOutboundPoliciesAsync(client, policies, zones, external.Id,
+            OwnOutboundPolicyName, OwnOutDescription, out4.Id, out6.Id, ct);
+        state.OwnOutboundPolicies = refs;
+        await SaveStateAsync(site, state, ct, ownOutbound: true);
+        await OrderOutboundAsync(client, state, external.Id, refs, ct);
+        _logger.LogInformation("Outbound blocking on {Site}: {Count} policies ({Created} created)", site ?? SiteSlugs.Default, refs.Count, created);
+        var retyped = (out4.Retyped ? 1 : 0) + (out6.Retyped ? 1 : 0);
+        if (automatic)
+        {
+            if (first && created > 0) _audit?.GatewayOutboundPoliciesChanged(site, created: true, created);
+            AuditRepair(site, replaced, retyped);
+        }
+        return (created, replaced + retyped);
+    }
+
+    private static async Task<int> SaveOwnOutboundAsync(UniFiApiClient client, GatewayBlocklistState state, IReadOnlyList<string> ips, CancellationToken ct)
+    {
+        var (v4, v6) = SplitFamilies(ips);
+        var groups = await client.GetFirewallGroupsOrThrowAsync(ct);
+        await SaveIfChangedAsync(client, groups, new UniFiFirewallGroupWrite(state.OwnOutV4Id, OwnOutNameV4, "address-group", v4, OwnOutDescription), ct);
+        await SaveIfChangedAsync(client, groups, new UniFiFirewallGroupWrite(state.OwnOutV6Id, OwnOutNameV6, "ipv6-address-group", v6, OwnOutDescription), ct);
+        return v4.Count + v6.Count;
+    }
+
+    /// <inheritdoc />
+    public async Task<BlockTargetResult> SyncOutboundAsync(string? site, IReadOnlyList<string> ips, bool keep, CancellationToken ct)
+    {
+        var state = await LoadStateAsync(site, ct);
+        var setUp = state?.OwnOutboundPolicies.Count > 0;
+        // Groups with no policies recorded: a create or a removal that stopped partway. Finished by either one below.
+        var partial = !setUp && (state?.OwnOutV4Id ?? state?.OwnOutV6Id) != null;
+        if (ips.Count == 0 && !setUp && !partial) return BlockTargetResult.Success(0);
+        if (state?.GroupV4Id == null) return BlockTargetResult.Failure("Set up gateway blocking first.");
+        try
+        {
+            if (ips.Count == 0 && (!keep || partial))
+            {
+                await RemoveOwnOutboundAsync(site, state, ct);
+                return BlockTargetResult.Success(0);
+            }
+            if (!setUp)
+            {
+                await WriteOwnOutboundAsync(site, automatic: true, ct, ips);
+                return BlockTargetResult.Success(ips.Count);
+            }
+            return BlockTargetResult.Success(await SaveOwnOutboundAsync(Client(site), state, ips, ct));
+        }
+        catch (UniFiApiErrorException ex) when (ex.Code == "api.err.IdInvalid")
+        {
+            return BlockTargetResult.Failure("Network Optimizer's outbound Network List was removed in UniFi Network. Run Set Up again.");
+        }
+        catch (UniFiPermissionException ex)
+        {
+            return BlockTargetResult.Failure(ex.Message);
+        }
+        catch (Exception ex) when (ex is UniFiApiErrorException or InvalidOperationException or HttpRequestException)
+        {
+            return BlockTargetResult.Failure(ex.Message);
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Never let a Console timeout out: it would skip the rest of the site's sync.
+            return BlockTargetResult.Failure("The UniFi Console did not answer in time.");
+        }
+    }
+
+    // Policies first: Network 11 refuses to delete a referenced group.
+    private async Task RemoveOwnOutboundAsync(string? site, GatewayBlocklistState state, CancellationToken ct)
+    {
+        var client = Client(site);
+        var policies = (await client.GetFirewallPoliciesAsync(ct)).Where(p => !p.Predefined && IsOwnOutbound(p, state)).Select(p => p.Id).Distinct().ToList();
+        // Forgotten before the first delete, so a removal that stops partway never reads as a full set.
+        state.OwnOutboundPolicies = [];
+        await SaveStateAsync(site, state, ct, ownOutbound: true);
+        foreach (var id in policies)
+            await client.DeleteFirewallPolicyAsync(id, ct);
+        foreach (var group in (await client.GetFirewallGroupsOrThrowAsync(ct)).Where(g => g.Name is OwnOutNameV4 or OwnOutNameV6))
+            await client.DeleteFirewallGroupAsync(group.Id, ct);
+        (state.OwnOutV4Id, state.OwnOutV6Id, state.OwnOutboundPolicies) = (null, null, []);
+        await SaveStateAsync(site, state, ct, ownOutbound: true);
+        _logger.LogInformation("Outbound blocking on {Site}: {Count} policies removed", site ?? SiteSlugs.Default, policies.Count);
+        if (policies.Count > 0) _audit?.GatewayOutboundPoliciesChanged(site, created: false, policies.Count);
     }
 
     /// <summary>
@@ -525,10 +690,10 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
         var client = Client(site);
         var policies = await client.GetFirewallPoliciesAsync(ct);
         // The stored ids can predate a Network app upgrade that re-keyed everything, so ours by name count too.
-        var groupIds = new[] { state.GroupV4Id, state.GroupV6Id, state.FeedsV4Id, state.FeedsV6Id, state.FeedsOutV4Id, state.FeedsOutV6Id }
+        var groupIds = new[] { state.GroupV4Id, state.GroupV6Id, state.FeedsV4Id, state.FeedsV6Id, state.FeedsOutV4Id, state.FeedsOutV6Id, state.OwnOutV4Id, state.OwnOutV6Id }
             .Concat((await client.GetFirewallGroupsOrThrowAsync(ct)).Where(g => ManagedGroupNames.Contains(g.Name)).Select(g => g.Id))
             .Where(id => !string.IsNullOrEmpty(id)).ToHashSet();
-        var policyIds = state.Policies.Concat(state.OutboundPolicies).Select(p => p.Id)
+        var policyIds = state.AllPolicies.Select(p => p.Id)
             .Concat(state.ExceptionPolicies.Select(p => p.Id))
             .Concat(policies.Where(p => !p.Predefined && (ManagedPolicyNames.Contains(p.Name)
                 || groupIds.Contains(p.Source.IpGroupId ?? "") || groupIds.Contains(p.Destination.IpGroupId ?? ""))).Select(p => p.Id))
@@ -616,13 +781,16 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
         if (zones.Count == 0 || external == null) return false;
 
         var (inbound, outbound) = Uncovered(state, zones, external.Id);
-        if (!inbound && !outbound) return false;
+        var ownOut = OwnOutboundUncovered(state, zones, external.Id);
+        if (!inbound && !outbound && !ownOut) return false;
         var (added, gone) = ZoneChanges(state, zones, external.Id);
         var (created, repaired) = (0, 0);
         if (inbound && await SetUpCoreAsync(site, automatic: true, ct) is var setUp)
             (created, repaired) = (created + setUp.PoliciesCreated, repaired + setUp.Repaired);
         if (outbound && await WriteFeedsOutboundAsync(site, true, automatic: true, ct) is var written)
             (created, repaired) = (created + written.Created, repaired + written.Repaired);
+        if (ownOut && await WriteOwnOutboundAsync(site, automatic: true, ct) is var own)
+            (created, repaired) = (created + own.Created, repaired + own.Repaired);
         var where = site ?? "default";
         // A zone deleted leaves only gone ones. Nothing created with a zone "added" is the record drifting (a zone re-keyed,
         // its policies already there), not a change on the site.
@@ -664,7 +832,7 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
     /// </summary>
     internal static (List<string> Added, List<string> Gone) ZoneChanges(GatewayBlocklistState state, IReadOnlyList<UniFiFirewallZone> zones, string externalId)
     {
-        var recorded = state.Policies.Concat(state.OutboundPolicies).Select(r => r.ZoneId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var recorded = state.AllPolicies.Select(r => r.ZoneId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var current = zones.Where(z => z.Id != externalId).ToList();
         var added = current.Where(z => !recorded.Contains(z.Id)).Select(z => z.Name).ToList();
         var ids = current.Select(z => z.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -678,13 +846,19 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
     /// </summary>
     internal static (bool Inbound, bool Outbound) Uncovered(GatewayBlocklistState state, IReadOnlyList<UniFiFirewallZone> zones, string externalId)
     {
-        static bool Covers(IEnumerable<GatewayBlockPolicyRef> refs, IEnumerable<string> zoneIds) =>
-            refs.Select(r => r.ZoneId).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(zoneIds);
         var inbound = !Covers(state.Policies, zones.Where(z => z.Id != externalId).Select(z => z.Id));
-        var outbound = state.OutboundPolicies.Count > 0
-            && !Covers(state.OutboundPolicies, zones.Where(z => z.Id != externalId && z.ZoneKey != FirewallZoneKeys.Gateway).Select(z => z.Id));
-        return (inbound, outbound);
+        return (inbound, OutboundUncovered(state.OutboundPolicies, zones, externalId));
     }
+
+    /// <summary>As <see cref="Uncovered"/>, for the site's own outbound policies.</summary>
+    internal static bool OwnOutboundUncovered(GatewayBlocklistState state, IReadOnlyList<UniFiFirewallZone> zones, string externalId) =>
+        OutboundUncovered(state.OwnOutboundPolicies, zones, externalId);
+
+    private static bool OutboundUncovered(IReadOnlyCollection<GatewayBlockPolicyRef> refs, IReadOnlyList<UniFiFirewallZone> zones, string externalId) =>
+        refs.Count > 0 && !Covers(refs, zones.Where(z => z.Id != externalId && z.ZoneKey != FirewallZoneKeys.Gateway).Select(z => z.Id));
+
+    private static bool Covers(IEnumerable<GatewayBlockPolicyRef> refs, IEnumerable<string> zoneIds) =>
+        refs.Select(r => r.ZoneId).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(zoneIds);
 
     /// <inheritdoc />
     public async Task<BlockTargetResult> SyncFeedsAsync(string? site, IReadOnlyList<string> entries, IReadOnlyList<string> outbound,
@@ -831,7 +1005,7 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
                 var current = await client.GetFirewallPoliciesAsync(ct);
                 var ours = refs.Select(r => r.Id).ToHashSet();
                 var own = current.Where(p => p.Source.IpGroupId is { } g && (g == state.GroupV4Id || g == state.GroupV6Id))
-                    .Select(p => p.Id).ToHashSet();
+                    .Select(p => p.Id).Concat(state.OwnOutboundPolicies.Select(r => r.Id)).ToHashSet();
                 var lists = state.Policies.Concat(state.OutboundPolicies).Select(p => p.Id).Where(id => !own.Contains(id)).ToHashSet();
                 foreach (var pair in specs.Select(s => (s.SourceZoneId, s.DestinationZoneId)).Distinct())
                 {
@@ -904,7 +1078,7 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
         var byId = new Dictionary<string, UniFiFirewallPolicy>();
         foreach (var p in policies)
             byId.TryAdd(p.Id, p);
-        var all = state.Policies.Concat(state.OutboundPolicies).ToList();
+        var all = state.AllPolicies.ToList();
         var missing = all.Count(r => !byId.ContainsKey(r.Id));
         var disabled = all.Count(r => byId.TryGetValue(r.Id, out var p) && !p.Enabled);
         if (missing > 0) return $"{missing} of Network Optimizer's Block policies were removed in UniFi Network. Run Set Up again.";

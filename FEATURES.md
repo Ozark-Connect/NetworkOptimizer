@@ -82,6 +82,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - Per-client WAN usage at the gateway for Live Traffic, plus per-flow and DNS detail while Live Traffic, or a client's Live Traffic in Client Performance, is open (and up to a minute after)
 - UniFi Cable Internet DOCSIS capture (agent on the gateway)
 - [Automatic Blocking](#automatic-blocking) enforcement on the gateway in seconds, inbound and outbound, with Exceptions (agent on the gateway)
+- Relays CyberSecure's outbound threat alerts the moment the gateway logs them (agent on the gateway)
 - LAN speed test server (OpenSpeedTest and iperf3) and site-local WAN speed tests
 - LAN speed test hosted on the UniFi gateway itself (agent on the gateway, `--lan-speed-test`)
 - Buffers up to 12 hours of results to disk through outages; watchdog restarts a stuck agent
@@ -785,6 +786,12 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 Set up in **Settings - Security & Alerts**, per site.
 
 - Blocks the sources the WAF and attack pattern detection flag, with longer bans for repeat offenders
+- **CyberSecure outbound threats** - when CyberSecure flags a device talking to a malicious host, that host is blocked both ways for every device
+  - UniFi Network's CyberSecure blocks that one device, port, and host for 5 minutes; Automatic Blocking blocks the host for every device and every site sharing blocks
+  - At every site sharing blocks within seconds ([On-Site Agent](#on-site-agent) on the gateway); without one, through its own Block policies in UniFi Network
+  - Command servers held a day to start; never an attack's victim or shared hosting such as Cloudflare
+  - Cloud servers (AWS, Azure, Google Cloud, Oracle, Alibaba) blocked only when their latency puts them far from the site
+  - Marked **Outbound** in **Blocking**, with the device and the CyberSecure signature
 - **Where Blocks Are Enforced** - the gateway, the [Web Application Firewall](#web-application-firewall), and **Cloudflare Edge Blocking**
   - With an [On-Site Agent](#on-site-agent) on the gateway, blocks apply in seconds with no gateway reprovisioning, and a change sends and writes only the entries that changed
   - Gateway policies follow the site's zones, including zones added later in UniFi Network
@@ -797,7 +804,7 @@ Set up in **Settings - Security & Alerts**, per site.
   - Up to 100,000 entries per site, least useful lists cut first
   - Optional outbound block keeps an infected device from reaching its botnet command server (attacker lists stay inbound only)
   - A device reaching a listed address raises an alert, Detection Only included
-  - Without an On-Site Agent on the gateway, list changes reach UniFi Network every 2 hours by default (**Update UniFi Network every**, 30 minutes to 24 hours), so the gateway reprovisions less; your own changes and detected attackers still apply at once
+  - Without an On-Site Agent on the gateway, list changes reach UniFi Network every 2 hours by default (**Update UniFi Network every**, 30 minutes to 24 hours), so the gateway reprovisions less; your own changes and new blocks still apply at once, and a block that runs out leaves with the next new one, or within 2 hours
 - **Exceptions** - let traffic through the public lists, Outbound or Inbound, by device, address, protocol, and port
   - Optional expiry and note; sources Automatic Blocking blocks itself stay blocked
   - Add one from **Public Block List Drops**, an address's details, or a device's drill-down
