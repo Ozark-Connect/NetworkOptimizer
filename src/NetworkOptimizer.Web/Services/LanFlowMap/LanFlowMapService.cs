@@ -296,9 +296,8 @@ public class LanFlowMapService
         {
             if (node.Mac == null) continue;
             mountTypes.TryGetValue(node.Mac, out var mt);
-            if (!DrawsSavedMount(node.Kind, node.Model, mt)) continue;
-            if (mt != null)
-                node.MountType = mt;
+            node.MountType = DrawnMount(node.Kind, mt);
+            if (node.MountType == null && node.Kind != LanNodeKind.AccessPoint) continue;
             if (orientations.TryGetValue(node.Mac, out var deg))
                 node.OrientationDeg = deg;
         }
@@ -3381,13 +3380,15 @@ public class LanFlowMapService
     }
 
     /// <summary>
-    /// Whether the 3D map draws a node by its saved mount and facing: every AP, and a desktop gateway (UX, UX7) put on
-    /// a wall. Any other gateway is left out on purpose: its mount is a model default, and its facing often never set.
+    /// The mount the 3D map draws a node with: an AP's own, and a Wi-Fi gateway's as wall or desktop. Null for every other
+    /// node. A gateway never hangs from a ceiling: that is only the default of a model with no mount of its own.
     /// </summary>
-    internal static bool DrawsSavedMount(LanNodeKind kind, string? model, string? mountType) =>
-        kind == LanNodeKind.AccessPoint
-        || (kind == LanNodeKind.Gateway && mountType == "wall"
-            && NetworkOptimizer.WiFi.Data.MountTypeHelper.GetDefaultMountType(model ?? "") == "desktop");
+    internal static string? DrawnMount(LanNodeKind kind, string? mountType) => kind switch
+    {
+        LanNodeKind.AccessPoint => mountType,
+        LanNodeKind.Gateway when !string.IsNullOrEmpty(mountType) => mountType == "wall" ? "wall" : "desktop",
+        _ => null,
+    };
 
     private static string NormalizeMac(string? mac) =>
         string.IsNullOrEmpty(mac) ? string.Empty : mac.ToLowerInvariant().Replace("-", ":");
