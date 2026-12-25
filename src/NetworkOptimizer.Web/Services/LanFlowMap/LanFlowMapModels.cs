@@ -119,12 +119,12 @@ public class LanNode
     /// <summary>Access cloud only: the key its position saves and resets under (<see cref="LanFlowMapService.WanGlobeKey"/>).</summary>
     public string? PlacementKey { get; set; }
 
-    /// <summary>AP mount type ("ceiling", "wall", "desktop") for vertical positioning within a floor.</summary>
+    /// <summary>Mount type ("ceiling", "wall", "desktop") of an AP, or of a desktop gateway on a wall: its height and pose.</summary>
     public string? MountType { get; set; }
 
     /// <summary>
     /// Compass bearing (0 = north, clockwise) a placed AP's orientation arrow points to, away from
-    /// the face of the AP. Null for an AP not placed on the map and for every other node.
+    /// the face of the AP. A desktop gateway on a wall has one too. Null for an AP not placed on the map and for every other node.
     /// </summary>
     public int? OrientationDeg { get; set; }
 
