@@ -203,4 +203,14 @@ public class ClientBodyClassTests
         Assert.Same(ClientBodyClass.Small, map.BodyFor("00:11:22:33:44:66"));
         Assert.Same(ClientBodyClass.Small, map.BodyFor(null));
     }
+
+    [Theory]
+    [InlineData("Apple Mac Mini - 2024", 0.25)]
+    [InlineData("Apple Mac Mini - 2023", 0.4)]
+    [InlineData("Apple Mac Mini", 0.4)]
+    [InlineData("Apple Mac Studio M3", 0.4)]
+    [InlineData("Apple Mac Pro 2019", 0.5)]
+    [InlineData(null, 0.5)]
+    public void For_SmallMac_IsSizedByItsProductName(string? product, double sizeM) =>
+        Assert.Equal(sizeM, ClientBodyClass.For(ClientDeviceCategory.Desktop, 46, "Mac mini", product).SizeM);
 }

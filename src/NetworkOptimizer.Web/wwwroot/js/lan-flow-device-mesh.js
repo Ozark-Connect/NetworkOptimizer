@@ -43,7 +43,24 @@ const BOX_CORNER_MM = 17;
  */
 export function desktopBox(model) {
     const mm = BOX_MM[(model || '').toLowerCase().replace(/ /g, '-')];
-    return mm ? { height: mm[2] / mm[0], depth: mm[1] / mm[0], corner: BOX_CORNER_MM / mm[0] } : null;
+    return mm ? { height: mm[2] / mm[0], depth: mm[1] / mm[0], corner: BOX_CORNER_MM / mm[0], plain: 0.3 } : null;
+}
+
+// Published side and height (mm) of the square desktop Macs, by the UniFi fingerprint icon that shows each one.
+const MAC_ICON_MM = {
+    2140: [197, 36], 2141: [197, 36], 4513: [197, 36], 4967: [197, 35.8], 4968: [197, 35.8],   // Mac mini, to 2023
+    5419: [127, 50],                                                                           // Mac mini, 2024
+    4731: [197, 95], 5050: [197, 95], 5051: [197, 95], 5590: [197, 95],                        // Mac Studio
+};
+
+/**
+ * The box of a client whose icon is a Mac mini or Mac Studio, as desktopBox gives it, or null. By icon, never by product
+ * name: a custom icon on the same Mac is another picture, and its outline is no box face.
+ */
+export function clientBox(iconUrl) {
+    const mm = MAC_ICON_MM[/\/fp-(\d+)(?=[?.]|$)/.exec(iconUrl || '')?.[1]];
+    // `plain` clears the ports and the power light, which sit further out than a gateway's screen.
+    return mm ? { height: mm[1] / mm[0], depth: 1, corner: 0.165, plain: 0.42 } : null;
 }
 
 /** Whether a model is a flat panel whose icon is its broad face (the U-LTE and U5G cellular modems), not a chassis front. */
@@ -95,7 +112,7 @@ export function isStandMountModel(model) {
 /**
  * The cached body for an icon, or null while it loads or when it cannot be built.
  * @param {string} url icon URL (same-origin: the outline is read from its pixels)
- * @param {{round?: boolean, box?: {height: number, depth: number, corner: number}, depth?: number}} shape
+ * @param {{round?: boolean, box?: {height: number, depth: number, corner: number, plain: number}, depth?: number}} shape
  */
 export function getBody(url, shape) {
     const c = _cache.get(_key(url, shape));
@@ -324,7 +341,7 @@ function _lathe(s) {
 }
 
 // A box with rounded corners: each row of the face sets how far in from the full footprint the walls are at that height.
-function _box(s, { depth, corner }) {
+function _box(s, { depth, corner, plain }) {
     const HALF = 0.5, CX = HALF - corner, CZ = depth / 2 - corner, ARC = 8, EDGE = 0.012;
     // One turn of the footprint from the middle of the back, as [corner center x, z, outward nx, nz].
     const ring = [[0, -CZ, 0, -1]];
@@ -340,16 +357,17 @@ function _box(s, { depth, corner }) {
     // The outline, top to bottom, as [half width, y]. The top edge is eased so it catches the light.
     const Y = y => (s.cy - y) / s.size;
     const top = Y(s.rows[0].y), bottom = Y(s.rows[s.rows.length - 1].y + 1);
-    const half = r => (r.r - r.l) / 2 / s.size;
+    // A wall within 2% of full width is straight: a one-pixel wobble in a small icon's outline shaded as a ridge.
+    const half = r => { const w = (r.r - r.l) / 2 / s.size; return w > HALF - 0.02 ? HALF : w; };
     const outline = [[half(s.rows[0]) - EDGE, top], ...s.rows.map(r => [half(r), Y(r.y + 0.5)]).filter(p => p[1] < top - EDGE)];
     outline.push([outline[outline.length - 1][0], bottom]);
 
     const pos = [], uv = [], index = [], n = ring.length;
-    // The front carries the icon. The sides and back carry its plain shell at the same height, away from the screen.
-    const PLAIN = 0.3;
+    // The front carries the icon. The sides and back carry its shell at the same height, `plain` from the middle, where
+    // the face has no screen or ports.
     const iconX = (p) => {
         const [x, z] = at(p, HALF);
-        return z > 0 ? x * 0.96 : Math.sign(x) * (PLAIN + (0.48 - PLAIN) * Math.max(0, 1 + z / CZ));
+        return z > 0 ? x * 0.96 : Math.sign(x) * (plain + (0.48 - plain) * Math.max(0, 1 + z / CZ));
     };
     const put = (x, y, z, ix, iy) => {
         pos.push(x, y, z);
@@ -369,10 +387,10 @@ function _box(s, { depth, corner }) {
     // The caps have their own vertices, so their edges stay crisp.
     for (const [[w, y], up] of [[outline[0], true], [outline[outline.length - 1], false]]) {
         const c = pos.length / 3, iy = up ? 0 : bottom + EDGE;
-        put(0, y, 0, PLAIN, iy);
+        put(0, y, 0, plain, iy);
         for (const p of ring) {
             const [x, z] = at(p, w);
-            put(x, y, z, PLAIN, iy);
+            put(x, y, z, plain, iy);
         }
         for (let i = 1; i < n; i++) index.push(c, up ? c + i + 1 : c + i, up ? c + i : c + i + 1);
     }
