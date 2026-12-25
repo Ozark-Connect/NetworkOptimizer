@@ -247,6 +247,18 @@ public class IpsOutboundBlockingTests
     }
 
     [Fact]
+    public async Task ReleasedBlock_IsNotBroughtBackByTheDevicesNextAttempt()
+    {
+        var h = new Harness();
+        await h.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None);
+        h.Blocks.Single().ReleasedAt = DateTime.UtcNow;
+
+        (await h.Service.OnIpsOutboundAlertAsync(null, C2() with { Timestamp = DateTime.UtcNow.AddSeconds(1) }, CancellationToken.None))
+            .Should().BeNull();
+        h.Blocks.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task IsBlockedOutbound_NamesOnlyIpsBlocks()
     {
         var h = new Harness();
