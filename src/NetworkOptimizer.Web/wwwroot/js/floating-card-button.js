@@ -1,10 +1,12 @@
-// A floating copy of a card's header button, for a card longer than the screen. On desktop, while the
-// button has data-float and is scrolled off the top, the copy sits in the lower right of the card's
-// visible area and clicks the real button. Settings has its own version (settings-section-save.js),
-// tied to save rows and unsaved edits.
+// A floating copy of a card's header button. On desktop, while the button has data-float, the copy sits
+// in the lower right of the card's visible area and clicks the real button. Both on screen at once is
+// deliberate; only a copy right beside the real one is hidden. Settings has its own version
+// (settings-section-save.js), tied to save rows and unsaved edits.
 
 const DESKTOP = '(min-width: 769px)';
 const MIN_VISIBLE = 160;   // px of the card on screen before the copy is worth showing
+const MIN_GAP = 160;       // px between the real button and the copy when both are on screen
+const MIN_CARD = 240;      // px, the shortest card that gets a copy
 const HEIGHT = 36;         // px, a .btn's own height, for the room kept before the copy first shows
 const INSET = 16;          // px between the copy and the bottom of the card's visible area
 
@@ -31,18 +33,20 @@ export function mount(button) {
         const top = Math.max(area.top, 0);
         const bottom = Math.min(area.bottom, window.innerHeight);
 
-        // Room under the last row, whose own actions the copy would otherwise cover for good. A card that
-        // fits on screen needs none (its real button shows with every row), nor does one ending in Show more.
+        // Room under the last row, whose own actions the copy would otherwise cover for good. A card ending
+        // in Show more has that room already.
         const room = copy.offsetHeight || HEIGHT;
         const height = card.offsetHeight - (parseFloat(card.style.paddingBottom) || 0);
-        const reserve = wanted && height > bottom - top && !card.querySelector('.pagination');
+        const tall = height >= MIN_CARD;
+        const reserve = wanted && tall && !card.querySelector('.pagination');
         card.style.paddingBottom = reserve ? `${room + 2 * INSET}px` : '';
 
         const rect = card.getBoundingClientRect();
         const visibleBottom = Math.min(rect.bottom, bottom);
-        const show = wanted
-            && button.getBoundingClientRect().bottom <= top
-            && visibleBottom - Math.max(rect.top, top) >= MIN_VISIBLE;
+        const realBottom = button.getBoundingClientRect().bottom;
+        const show = wanted && tall
+            && visibleBottom - Math.max(rect.top, top) >= MIN_VISIBLE
+            && (realBottom <= top || visibleBottom - INSET - room - realBottom >= MIN_GAP);
         copy.hidden = !show;
         if (!show) return;
         copy.textContent = button.textContent.trim();

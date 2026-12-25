@@ -489,7 +489,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Snapshots** - the full UniFi Network config, stored encrypted outside the console
   - Taken on every change, daily, before every apply, Firmware Rollout, and Network app upgrade
   - **Compare** any two snapshots or one against live; **Download YAML**; **Pin**; **Roll Back** to a snapshot
-  - Floating Compare on desktop while two are selected and the card's own Compare is scrolled out of view
+  - Floating Compare on desktop while two are selected
   - Baseline and **Drift from Baseline**, with **Return to Baseline** and **Accept as Baseline**
   - **Templates** - save collections from one site, apply them to others, or use one as the Baseline
     - Pare a template down to the fields to set; networks, zones, and groups it references match at each site by name, VLAN ID, or key
