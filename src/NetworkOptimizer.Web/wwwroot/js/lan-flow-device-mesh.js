@@ -344,14 +344,16 @@ function _lathe(s) {
 function _box(s, { depth, corner, plain }) {
     const HALF = 0.5, CX = HALF - corner, CZ = depth / 2 - corner, ARC = 8, EDGE = 0.012;
     // One turn of the footprint from the middle of the back, as [corner center x, z, outward nx, nz].
-    const ring = [[0, -CZ, 0, -1]];
+    // The fifth value is the half of the face the shell comes from: the right for the whole back, so no seam runs down it.
+    // The turn to the left half is one doubled point at the back's left corner, never a span: that would cross the screen.
+    const ring = [[0, -CZ, 0, -1, 1]];
     for (const [cx, cz, from] of [[1, -1, -90], [1, 1, 0], [-1, 1, 90], [-1, -1, 180]]) {
         for (let i = 0; i <= ARC; i++) {
             const a = (from + 90 * i / ARC) * Math.PI / 180, nx = Math.cos(a), nz = Math.sin(a);
-            ring.push([cx * CX, cz * CZ, nx, nz]);
+            ring.push([cx * CX, cz * CZ, nx, nz, cx]);
         }
     }
-    ring.push([0, -CZ, 0, -1]);
+    ring.push([-CX, -CZ, 0, -1, 1], [0, -CZ, 0, -1, 1]);
     const at = ([x, z, nx, nz], w) => { const r = Math.max(0, corner - (HALF - w)); return [x + nx * r, z + nz * r]; };
 
     // The outline, top to bottom, as [half width, y]. The top edge is eased so it catches the light.
@@ -367,7 +369,7 @@ function _box(s, { depth, corner, plain }) {
     // the face has no screen or ports.
     const iconX = (p) => {
         const [x, z] = at(p, HALF);
-        return z > 0 ? x * 0.96 : Math.sign(x) * (plain + (0.48 - plain) * Math.max(0, 1 + z / CZ));
+        return z > 0 ? x * 0.96 : p[4] * (plain + (0.48 - plain) * Math.max(0, 1 + z / CZ));
     };
     const put = (x, y, z, ix, iy) => {
         pos.push(x, y, z);
