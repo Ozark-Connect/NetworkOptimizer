@@ -1317,7 +1317,7 @@ public class WiFiOptimizerService : IWiFiScanService
     /// The client rate history without days before the site moved. Filtered on use, never in the
     /// query: the history is cached, and a move can be found while a cached copy is still good.
     /// </summary>
-    private static Dictionary<string, IReadOnlyList<ClientRateSample>>? SinceSiteMove(
+    internal static Dictionary<string, IReadOnlyList<ClientRateSample>>? SinceSiteMove(
         Dictionary<string, IReadOnlyList<ClientRateSample>>? rates, DateTimeOffset? siteMovedAt) =>
         rates == null || siteMovedAt == null
             ? rates
@@ -1327,13 +1327,17 @@ public class WiFiOptimizerService : IWiFiScanService
                     .Where(s => !ChannelMemoryHelper.IsDayBeforeSiteMove(s.Day, siteMovedAt)).ToList(),
                 StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The console's radio metrics without samples from before the site moved.</summary>
+    internal static List<SiteWiFiMetrics> SinceSiteMove(List<SiteWiFiMetrics> metrics, DateTimeOffset? siteMovedAt) =>
+        siteMovedAt is { } movedAt ? metrics.Where(m => m.Timestamp >= movedAt).ToList() : metrics;
+
     /// <summary>
     /// The remembered AP-to-AP signal per band: each (observer, source) pair's strongest sighting
     /// over the recent window, and how many days it was heard on. Null on any failure, which
     /// leaves the engine on the live scans alone. Days before a site move are left out: the APs
     /// stood somewhere else.
     /// </summary>
-    private async Task<Dictionary<RadioBand, Dictionary<(string ObserverMac, string SourceMac), RememberedSiblingSignal>>?>
+    internal async Task<Dictionary<RadioBand, Dictionary<(string ObserverMac, string SourceMac), RememberedSiblingSignal>>?>
         GetRememberedSiblingSignalsAsync(DateTimeOffset? siteMovedAt)
     {
         try
@@ -1378,7 +1382,7 @@ public class WiFiOptimizerService : IWiFiScanService
     /// The persisted long-term neighbor memory, without this site's own BSSIDs or anything heard
     /// before the site moved, and when that move was. Neighbors are null on any failure.
     /// </summary>
-    private async Task<(List<RememberedNeighborSighting>? Neighbors, DateTimeOffset? SiteMovedAt)> LoadRememberedNeighborsAsync()
+    internal async Task<(List<RememberedNeighborSighting>? Neighbors, DateTimeOffset? SiteMovedAt)> LoadRememberedNeighborsAsync()
     {
         try
         {
@@ -2109,7 +2113,7 @@ public class WiFiOptimizerService : IWiFiScanService
     /// <summary>
     /// Historical inputs for the channel recommendation engine, built per run.
     /// </summary>
-    private sealed class HistoricalChannelContext
+    internal sealed class HistoricalChannelContext
     {
         /// <summary>Per-channel measured stress keyed by band → AP MAC (lower) → channel.
         /// Recent UniFi metrics merged with the persisted long-term outcome memory.</summary>
@@ -2133,7 +2137,7 @@ public class WiFiOptimizerService : IWiFiScanService
     /// longer covers) and soak-period state from recent channel changes (UniFi system log
     /// plus the persisted change log). Stress measured before a site move is left out.
     /// </summary>
-    private async Task<HistoricalChannelContext?> GetHistoricalContextAsync(
+    internal async Task<HistoricalChannelContext?> GetHistoricalContextAsync(
         List<AccessPointSnapshot> aps, DateTimeOffset? siteMovedAt)
     {
         if (!_connectionService.IsConnected || _connectionService.Client == null)
@@ -2145,10 +2149,6 @@ public class WiFiOptimizerService : IWiFiScanService
 
         var context = new HistoricalChannelContext();
         var bands = new[] { RadioBand.Band2_4GHz, RadioBand.Band5GHz, RadioBand.Band6GHz };
-
-        List<SiteWiFiMetrics> SinceMove(List<SiteWiFiMetrics> metrics) => siteMovedAt is { } movedAt
-            ? metrics.Where(m => m.Timestamp >= movedAt).ToList()
-            : metrics;
 
         // Fetch 7-day hourly + 1-day 5-min metrics and channel change events concurrently.
         // A failure here must not sink the whole context - the outcome memory and persisted
@@ -2168,7 +2168,8 @@ public class WiFiOptimizerService : IWiFiScanService
 
                 await Task.WhenAll(metricsTask, recentMetricsTask, eventsTask);
 
-                return (ap.Mac, Metrics: SinceMove(metricsTask.Result), RecentMetrics: SinceMove(recentMetricsTask.Result),
+                return (ap.Mac, Metrics: SinceSiteMove(metricsTask.Result, siteMovedAt),
+                    RecentMetrics: SinceSiteMove(recentMetricsTask.Result, siteMovedAt),
                     Events: eventsTask.Result);
             });
 
