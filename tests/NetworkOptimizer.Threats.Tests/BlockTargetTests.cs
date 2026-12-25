@@ -552,7 +552,10 @@ public class ThreatBlockingServiceTests
         await h.Service.RunCycleAsync(Now, CancellationToken.None);
         h.WafCounts.Clear();
         await h.Service.RunCycleAsync(Now.AddMinutes(6), CancellationToken.None);
+        h.Audit.Verify(a => a.BlockExpired(null, "203.0.113.7"), Times.Once);
 
+        // The gateway drops it with its next write, or two hours after the block ended.
+        await h.Service.RunCycleAsync(Now.AddMinutes(126), CancellationToken.None);
         h.Gateway.Syncs.Last().Should().BeEmpty();
         h.Audit.Verify(a => a.BlockExpired(null, "203.0.113.7"), Times.Once);
     }

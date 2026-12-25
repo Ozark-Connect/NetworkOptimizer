@@ -72,6 +72,7 @@ public class GatewayAgentBlockingTests
     {
         public bool Connected { get; set; } = true;
         public bool Enforcing { get; set; } = true;
+        public HashSet<string?> Offline { get; } = [];
         public List<(bool Enabled, IReadOnlyList<GatewayAgentEntry> Entries)> Pushes { get; } = [];
         public IReadOnlyList<GatewayAgentEntry> LastOutbound { get; private set; } = [];
         public IReadOnlyList<GatewayAgentEntry> LastOwn { get; private set; } = [];
@@ -87,10 +88,10 @@ public class GatewayAgentBlockingTests
             LastOutbound = outbound;
             LastExceptions = exceptions ?? [];
             Fingerprints.Add(fingerprint);
-            return Connected;
+            return Connected && !Offline.Contains(site);
         }
 
-        public bool IsEnforcing(string? site, string fingerprint) => Connected && Enforcing;
+        public bool IsEnforcing(string? site, string fingerprint) => Connected && Enforcing && !Offline.Contains(site);
         public string? Problem(string? site, string fingerprint) => Connected && !Enforcing ? "Rules not in place" : null;
         public bool HasGatewayAgent(string? site) => Connected;
         public bool EnforcesExceptions(string? site) => true;
@@ -141,7 +142,7 @@ public class GatewayAgentBlockingTests
                 .ReturnsAsync(new Dictionary<string, int>());
             repo.Setup(r => r.GetPatternsSeenAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
             repo.Setup(r => r.GetBlocksAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((DateTime now, DateTime since, CancellationToken _) => Blocks.Where(b => b.IsActive(now)).ToList());
+                .ReturnsAsync((DateTime now, DateTime since, CancellationToken _) => Blocks.Where(b => b.IsActive(now) || b.CreatedAt >= since).ToList());
             repo.Setup(r => r.GetBlockCountsBySourceAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new Dictionary<string, int>());
             return repo.Object;
@@ -180,7 +181,7 @@ public class GatewayAgentBlockingTests
 
         h.Blocks.Remove(h.Blocks.Last());
         await h.Cycle(T0.AddMinutes(3));
-        h.Console.OutboundSyncs.Last().Ips.Should().BeEmpty("an ended block leaves at once");
+        h.Console.OutboundSyncs.Last().Ips.Should().BeEmpty("a block gone before its time leaves at once");
     }
 
     [Theory]
@@ -525,6 +526,171 @@ public class GatewayAgentBlockingTests
         await h.Cycle(T0.AddMinutes(1));
 
         h.Console.Syncs.Should().ContainSingle().Which.Should().Equal("203.0.113.7");
+    }
+
+    private static ThreatBlock Outbound(string ip, DateTime created, DateTime expires) => new()
+    {
+        SourceIp = ip, Trigger = BlockTrigger.IpsOutbound, Direction = BlockDirection.Outbound, Reason = "test", Enforced = true,
+        CreatedAt = created, ExpiresAt = expires,
+    };
+
+    [Fact]
+    public async Task NoAgent_AnEndedBlock_LeavesWithTheNextNewOne_InOneWrite()
+    {
+        var h = new Harness();
+        h.Agents.Connected = false;
+        h.Blocks.Add(Outbound("203.0.113.7", T0, T0.AddMinutes(60)));
+        await h.Cycle(T0);
+
+        await h.Cycle(T0.AddMinutes(61));
+        await h.Cycle(T0.AddMinutes(90));
+        h.Console.Syncs.Should().ContainSingle("the end of a block alone does not reprovision the gateway");
+        h.Console.OutboundSyncs.Should().ContainSingle();
+
+        // An inbound block writes only the attacker list, and the outbound list rides with it.
+        h.Block("203.0.113.8");
+        await h.Cycle(T0.AddMinutes(91));
+        h.Console.Syncs.Should().HaveCount(2);
+        h.Console.Syncs.Last().Should().Equal("203.0.113.8");
+        h.Console.OutboundSyncs.Should().HaveCount(2);
+        h.Console.OutboundSyncs.Last().Ips.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task NoAgent_AnEndedBlock_LeavesWithinTwoHours()
+    {
+        var h = new Harness();
+        h.Agents.Connected = false;
+        h.Blocks.Add(Outbound("203.0.113.7", T0, T0.AddMinutes(60)));
+        await h.Cycle(T0);
+        await h.Cycle(T0.AddMinutes(179));
+        h.Console.Syncs.Should().ContainSingle();
+
+        await h.Cycle(T0.AddMinutes(180));
+        h.Console.Syncs.Last().Should().BeEmpty();
+        h.Console.OutboundSyncs.Last().Ips.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task NoAgent_ABlockRenewedWhileWaiting_WritesNothing_AndCountsFromItsNewEnd()
+    {
+        var h = new Harness();
+        h.Agents.Connected = false;
+        h.Blocks.Add(Outbound("203.0.113.7", T0, T0.AddMinutes(10)));
+        await h.Cycle(T0);
+        await h.Cycle(T0.AddMinutes(11));
+        h.Blocks.Add(Outbound("203.0.113.7", T0.AddMinutes(20), T0.AddMinutes(50)));
+        await h.Cycle(T0.AddMinutes(21));
+
+        // Two hours after the first block's end, but not after the second's.
+        await h.Cycle(T0.AddMinutes(131));
+        h.Console.Syncs.Should().ContainSingle();
+        h.Console.OutboundSyncs.Should().ContainSingle();
+
+        await h.Cycle(T0.AddMinutes(170));
+        h.Console.Syncs.Last().Should().BeEmpty();
+        h.Console.OutboundSyncs.Last().Ips.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task NoAgent_AReleasedBlock_LeavesAtOnce_AlongWithAnEndedOne()
+    {
+        var h = new Harness();
+        h.Agents.Connected = false;
+        h.Blocks.Add(Outbound("203.0.113.7", T0, T0.AddMinutes(60)));
+        h.Blocks.Add(Outbound("203.0.113.8", T0, T0.AddDays(1)));
+        await h.Cycle(T0);
+        await h.Cycle(T0.AddMinutes(61));
+        h.Console.Syncs.Should().ContainSingle();
+
+        h.Blocks.Last().ReleasedAt = T0.AddMinutes(62);
+        await h.Cycle(T0.AddMinutes(62));
+        h.Console.Syncs.Last().Should().BeEmpty();
+        h.Console.OutboundSyncs.Last().Ips.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AgentEnforcing_TheDailyWrite_NeverWaitsForAnEndedBlock()
+    {
+        var h = new Harness();
+        var window = T0.AddHours(22);
+        h.Blocks.Add(Outbound("203.0.113.7", T0, window.AddMinutes(-5)));
+        h.Agents.Connected = false;
+        await h.Cycle(T0);
+        h.Agents.Connected = true;
+        await h.Cycle(window.AddMinutes(-1));
+        h.Console.Syncs.Should().ContainSingle();
+
+        await h.Cycle(window.AddMinutes(1));
+
+        h.Console.Syncs.Should().HaveCount(2);
+        h.Console.Syncs.Last().Should().BeEmpty();
+        h.Console.OutboundSyncs.Last().Ips.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Release_OfABlockNoConsoleHolds_WritesNone_WhileTheAgentsEnforce()
+    {
+        var h = new Harness("b");
+        await h.Cycle(T0);
+        var block = Outbound("203.0.113.7", T0.AddMinutes(1), T0.AddDays(1));
+        h.Blocks.Add(block);
+        await h.Cycle(T0.AddMinutes(1));
+        h.Agents.LastOutbound.Should().ContainSingle();
+
+        block.ReleasedAt = T0.AddMinutes(2);
+        h.Service.Released("203.0.113.7");
+        await h.Cycle(T0.AddMinutes(2));
+
+        h.Agents.LastOutbound.Should().BeEmpty("the agents drop it at once");
+        h.Console.Syncs.Should().BeEmpty();
+        h.Console.OutboundSyncs.Should().BeEmpty("creating the outbound policies for a released block is a wasted provision");
+    }
+
+    [Theory]
+    [InlineData("203.0.113.7", 1)]
+    [InlineData("203.0.113.8", 0)]
+    public async Task Release_BeforeThisProcessWroteTheConsole_WritesWhenItMayHoldTheAddress(string blockedBefore, int writes)
+    {
+        var h = new Harness();
+        h.Blocks.Add(Outbound(blockedBefore, T0.AddDays(-3), T0.AddDays(-2)));
+        var block = Outbound("203.0.113.7", T0.AddMinutes(1), T0.AddDays(1));
+        await h.Cycle(T0);
+        h.Blocks.Add(block);
+        await h.Cycle(T0.AddMinutes(1));
+
+        block.ReleasedAt = T0.AddMinutes(2);
+        h.Service.Released("203.0.113.7");
+        await h.Cycle(T0.AddMinutes(2));
+
+        h.Console.Syncs.Should().HaveCount(writes, "an earlier block of the address may still be on the console");
+    }
+
+    [Fact]
+    public async Task Release_WritesOnlyTheConsoleThatHoldsTheAddress_Once()
+    {
+        var h = new Harness("b");
+        h.Agents.Offline.Add("b");
+        await h.Cycle(T0);
+        var block = Outbound("203.0.113.7", T0.AddMinutes(1), T0.AddDays(1));
+        h.Blocks.Add(block);
+        await h.Cycle(T0.AddMinutes(1));
+        h.Console.SyncedSites.Should().NotBeEmpty().And.OnlyContain(s => s == "b");
+        h.Agents.Offline.Clear();
+        await h.Cycle(T0.AddMinutes(2));
+        var sent = h.Console.SyncedSites.Count;
+
+        block.ReleasedAt = T0.AddMinutes(3);
+        h.Service.Released("203.0.113.7");
+        await h.Cycle(T0.AddMinutes(3));
+
+        h.Console.SyncedSites.Skip(sent).Should().Equal("b");
+        h.Console.Syncs.Last().Should().BeEmpty();
+        h.Console.OutboundSyncs.Last().Ips.Should().BeEmpty();
+
+        h.Blocks.Add(Outbound("203.0.113.8", T0.AddMinutes(4), T0.AddDays(1)));
+        await h.Cycle(T0.AddMinutes(4));
+        h.Console.SyncedSites.Count.Should().Be(sent + 1, "the release is answered; the next block waits for the daily write again");
     }
 
     [Fact]
