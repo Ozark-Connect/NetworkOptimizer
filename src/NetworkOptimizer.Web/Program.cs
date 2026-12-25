@@ -1123,7 +1123,9 @@ builder.Services.AddHttpClient("TcMonitor", client =>
     client.Timeout = TimeSpan.FromSeconds(5);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddHttpClient(NetworkOptimizer.Web.Services.ApAgent.ApAgentHttpTransport.HttpClientName)
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+    .ConfigurePrimaryHttpMessageHandler(() => NetworkOptimizer.Web.Services.ApAgent.ApAgentHttpTransport.CreateHandler(viaTunnel: false));
+builder.Services.AddHttpClient(NetworkOptimizer.Web.Services.ApAgent.ApAgentHttpTransport.TunnelHttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => NetworkOptimizer.Web.Services.ApAgent.ApAgentHttpTransport.CreateHandler(viaTunnel: true));
 
 // CORS for client speed test endpoint (OpenSpeedTest sends results from browser)
 // Auto-construct allowed origins from HOST_IP/HOST_NAME, or use CORS_ORIGINS if set

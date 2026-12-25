@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -699,5 +703,64 @@ func TestDueVapsStaggersSoOneTickCarriesFew(t *testing.T) {
 	}
 	if want := len(vaps)/sweepDivisor + 1; max > want {
 		t.Errorf("a single tick carried %d VAPs, want at most %d", max, want)
+	}
+}
+
+// The server asks for gzip only across a tunnel, and reads the same JSON either way.
+func TestServerCompressesOnlyWhenAsked(t *testing.T) {
+	payload := map[string]string{"filler": strings.Repeat("station ", 500)}
+	small := map[string]string{"ok": "yes"}
+	want, _ := json.Marshal(payload)
+
+	for _, tc := range []struct {
+		name, accept string
+		body         any
+		gzipped      bool
+	}{
+		{"asked", "gzip", payload, true},
+		{"not asked", "", payload, false},
+		{"too small", "gzip", small, false},
+	} {
+		// Twice each: the second reply runs on a pooled compressor.
+		for i := 0; i < 2; i++ {
+			r := httptest.NewRequest(http.MethodGet, "/clients", nil)
+			if tc.accept != "" {
+				r.Header.Set("Accept-Encoding", tc.accept)
+			}
+			w := httptest.NewRecorder()
+			jsonHandler(func() any { return tc.body })(w, r)
+
+			if got := w.Header().Get("Content-Encoding") == "gzip"; got != tc.gzipped {
+				t.Fatalf("%s: gzipped = %v, want %v", tc.name, got, tc.gzipped)
+			}
+			if w.Header().Get("Content-Length") != strconv.Itoa(w.Body.Len()) {
+				t.Errorf("%s: Content-Length %s for %d bytes", tc.name, w.Header().Get("Content-Length"), w.Body.Len())
+			}
+			if !tc.gzipped {
+				continue
+			}
+			if w.Body.Len() >= len(want) {
+				t.Errorf("%s: %d bytes is no smaller than %d", tc.name, w.Body.Len(), len(want))
+			}
+			zr, err := gzip.NewReader(w.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(zr)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Errorf("%s: body did not survive gzip (err %v)", tc.name, err)
+			}
+		}
+	}
+}
+
+func TestServerErrorKeepsItsStatus(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/clients/x", nil)
+	w := httptest.NewRecorder()
+	jsonRequestHandler(func(*http.Request) (any, error) {
+		return nil, httpError{status: http.StatusNotFound}
+	})(w, r)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"error"`) {
+		t.Errorf("got %d %s, want a 404 with a JSON error", w.Code, w.Body.String())
 	}
 }

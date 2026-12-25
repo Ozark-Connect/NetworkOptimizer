@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -81,15 +84,10 @@ func jsonMutatingHandler(payload func(*http.Request) (any, error)) http.HandlerF
 			} else {
 				slog.Debug("request refused", "path", r.URL.Path, "status", status, "error", err)
 			}
-			w.WriteHeader(status)
-			body = map[string]string{"error": err.Error()}
+			writeJSON(w, r, status, map[string]string{"error": err.Error()})
+			return
 		}
-
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(body); err != nil {
-			slog.Error("failed to encode response", "path", r.URL.Path, "error", err)
-		}
+		writeJSON(w, r, http.StatusOK, body)
 	}
 }
 
@@ -120,15 +118,54 @@ func jsonRequestHandler(payload func(*http.Request) (any, error)) http.HandlerFu
 			} else {
 				slog.Debug("request refused", "path", r.URL.Path, "status", status, "error", err)
 			}
-			w.WriteHeader(status)
-			body = map[string]string{"error": err.Error()}
+			writeJSON(w, r, status, map[string]string{"error": err.Error()})
+			return
 		}
+		writeJSON(w, r, http.StatusOK, body)
+	}
+}
 
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(body); err != nil {
-			slog.Error("failed to encode response", "path", r.URL.Path, "error", err)
+// gzipMinBytes is the smallest reply worth compressing: below it the reply already fits one packet.
+const gzipMinBytes = 1024
+
+// gzipWriters reuses compressors on purpose, never one per reply: each holds several hundred KB, and
+// an access point is polled every few seconds.
+var gzipWriters = sync.Pool{New: func() any {
+	zw, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+	return zw
+}}
+
+// writeJSON sends one reply, compact, and gzipped when the caller asks for it. The server asks only
+// when the reply crosses an On-Site Agent's tunnel, so an access point polled over the LAN never
+// spends CPU on it.
+func writeJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		slog.Error("failed to encode response", "path", r.URL.Path, "error", err)
+		http.Error(w, "failed to encode response", http.StatusInternalServerError)
+		return
+	}
+
+	if len(payload) >= gzipMinBytes && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		var packed bytes.Buffer
+		zw := gzipWriters.Get().(*gzip.Writer)
+		zw.Reset(&packed)
+		_, err := zw.Write(payload)
+		if closeErr := zw.Close(); err == nil {
+			err = closeErr
 		}
+		zw.Reset(io.Discard)
+		gzipWriters.Put(zw)
+		if err == nil {
+			payload = packed.Bytes()
+			w.Header().Set("Content-Encoding", "gzip")
+		}
+	}
+
+	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+	w.WriteHeader(status)
+	if _, err := w.Write(payload); err != nil {
+		slog.Debug("failed to send response", "path", r.URL.Path, "error", err)
 	}
 }
 
