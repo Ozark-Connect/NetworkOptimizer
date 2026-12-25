@@ -2167,6 +2167,31 @@ public class FirewallRuleAnalyzerTests
         issues.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(@"""matching_target"": ""IP"", ""ips"": [""198.51.100.7""]", "ANY", false)]
+    [InlineData(@"""matching_target"": ""IP"", ""ips"": []", "ANY", false)]
+    [InlineData(@"""matching_target"": ""NETWORK"", ""network_ids"": [""net-1""]", "ANY", false)]
+    [InlineData(@"""matching_target"": ""CLIENT"", ""client_macs"": [""aa:bb:cc:dd:ee:ff""]", "ANY", false)]
+    [InlineData(@"""matching_target"": ""IP"", ""ips"": [""198.51.100.7""], ""match_opposite_ips"": true", "ANY", true)]
+    [InlineData(@"""matching_target"": ""NETWORK"", ""network_ids"": [""net-1""], ""match_opposite_networks"": true", "ANY", true)]
+    [InlineData(@"""matching_target"": ""ANY""", "ANY", true)]
+    [InlineData(@"""matching_target"": ""IP"", ""ips"": [""198.51.100.7""]", "198.51.100.7", true)]
+    public void DetectShadowedRules_DenyForListedSources_ShadowsOnlyAnAllowForThoseSources(string denySource, string allowSource, bool shadows)
+    {
+        var from = allowSource == "ANY" ? @"""matching_target"": ""ANY""" : $@"""matching_target"": ""IP"", ""ips"": [""{allowSource}""]";
+        var rules = new List<FirewallRule>
+        {
+            ParseIpVersionPolicy("block-list", "BLOCK", 1, "IPV4", $@"{{ {denySource}, ""zone_id"": ""external-zone"" }}",
+                @"{ ""matching_target"": ""ANY"", ""zone_id"": ""dmz-zone"" }"),
+            ParseIpVersionPolicy("web-server", "ALLOW", 2, "IPV4", $@"{{ {from}, ""zone_id"": ""external-zone"" }}",
+                @"{ ""matching_target"": ""IP"", ""ips"": [""192.0.2.10""], ""port"": ""443"", ""zone_id"": ""dmz-zone"" }", protocol: "tcp")
+        };
+
+        var issues = _analyzer.DetectShadowedRules(rules, networkConfigs: null, externalZoneId: "external-zone");
+
+        issues.Any(i => i.Type == IssueTypes.DenyShadowsAllow).Should().Be(shadows);
+    }
+
     [Fact]
     public void DetectShadowedRules_UserDenyBeforeAnException_IsStillReported()
     {
