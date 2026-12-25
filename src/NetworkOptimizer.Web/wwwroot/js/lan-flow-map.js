@@ -2286,7 +2286,8 @@ export class LanFlowMap {
         const size = this._nodeRadius(node.kind) * ICON_BODY_SIZE;
         const holder = new THREE.Group();
         holder.scale.setScalar(size);
-        const posed = node.kind === NODE_KIND.AccessPoint && !!node.mountType && Number.isFinite(node.orientationDeg);
+        // The server sends a gateway's mount only for a desktop one on a wall.
+        const posed = (node.kind === NODE_KIND.AccessPoint || node.kind === NODE_KIND.Gateway) && !!node.mountType && Number.isFinite(node.orientationDeg);
         if (posed) {
             const heading = node.mountType === 'wall' ? this._wallSquareHeading(group.position, node.orientationDeg) : node.orientationDeg;
             holder.quaternion.copy(poseQuaternion(node.mountType, heading,
@@ -2311,7 +2312,7 @@ export class LanFlowMap {
         group.userData.bodyHolder = holder;
         group.userData.topHalf = box.max.y * size;
         if (group.userData.ceilingY != null) this._hangFromCeiling(group, this._positions.get(node.id));
-        // No saved orientation (clients, switches, gateways, unplaced APs): the body stands
+        // No saved orientation (clients, switches, most gateways, unplaced APs): the body stands
         // upright and the zoom pass turns its face to the camera.
         group.userData.faceCamera = posed || wallYaw != null ? null : holder;
         // Where the wall was looked up from. The zoom pass looks again when the node moves.

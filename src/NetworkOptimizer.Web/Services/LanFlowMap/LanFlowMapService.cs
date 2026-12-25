@@ -294,8 +294,10 @@ public class LanFlowMapService
 
         foreach (var node in snapshot.Nodes)
         {
-            if (node.Kind != LanNodeKind.AccessPoint || node.Mac == null) continue;
-            if (mountTypes.TryGetValue(node.Mac, out var mt))
+            if (node.Mac == null) continue;
+            mountTypes.TryGetValue(node.Mac, out var mt);
+            if (!DrawsSavedMount(node.Kind, node.Model, mt)) continue;
+            if (mt != null)
                 node.MountType = mt;
             if (orientations.TryGetValue(node.Mac, out var deg))
                 node.OrientationDeg = deg;
@@ -3377,6 +3379,15 @@ public class LanFlowMapService
         if (d.UplinkSpeedMbps > 0) return (long)d.UplinkSpeedMbps * 1_000_000L;
         return null;
     }
+
+    /// <summary>
+    /// Whether the 3D map draws a node by its saved mount and facing: every AP, and a desktop gateway (UX, UX7) put on
+    /// a wall. Any other gateway is left out on purpose: its mount is a model default, and its facing often never set.
+    /// </summary>
+    internal static bool DrawsSavedMount(LanNodeKind kind, string? model, string? mountType) =>
+        kind == LanNodeKind.AccessPoint
+        || (kind == LanNodeKind.Gateway && mountType == "wall"
+            && NetworkOptimizer.WiFi.Data.MountTypeHelper.GetDefaultMountType(model ?? "") == "desktop");
 
     private static string NormalizeMac(string? mac) =>
         string.IsNullOrEmpty(mac) ? string.Empty : mac.ToLowerInvariant().Replace("-", ":");
