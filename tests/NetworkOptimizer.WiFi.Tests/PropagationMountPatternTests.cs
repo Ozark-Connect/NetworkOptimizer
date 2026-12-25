@@ -64,4 +64,57 @@ public class PropagationMountPatternTests
         var change = Signal("U7-Pro", "wall", face, 2, 1, 30) - Signal("U7-Pro", "wall", Pattern(), 2, 1, 30);
         change.Should().BeApproximately(-20, 0.01f);
     }
+
+    [Fact]
+    public void ARoundMeshAp_StandsOnADesk_AsOnAWall()
+    {
+        var p = Pattern(Cut(360, 270, -6), Cut(359, 90, -12));
+        foreach (var floor in new[] { 1, 2 })
+            Signal("U7-Mesh", "desktop", p, 1, floor, 8).Should().Be(Signal("U7-Mesh", "wall", p, 1, floor, 8));
+    }
+
+    [Fact]
+    public void AMeshPro_LiesFlatOnADesk()
+    {
+        var p = Pattern(Cut(360, 270, -6), Cut(359, 90, -12));
+        Signal("U6-Mesh-Pro", "desktop", p, 1, 1, 8).Should().NotBe(Signal("U6-Mesh-Pro", "wall", p, 1, 1, 8));
+    }
+
+    [Theory]
+    [InlineData(8, -10)]  // toward the weak U-tips side: once, not twice
+    [InlineData(-8, 0)]   // toward the strong side: not at all
+    public void AnUprightMeshAp_CountsItsWeakSideOnce_AndOnlyThere(double northM, float expected)
+    {
+        var weakTips = Pattern(Cut(360, 270, -10), Cut(359, 90, -10));
+        var change = Signal("U7-Mesh", "wall", weakTips, 1, 1, northM) - Signal("U7-Mesh", "wall", Pattern(), 1, 1, northM);
+        change.Should().BeApproximately(expected, 0.05f);
+    }
+
+    [Fact]
+    public void AnUprightMeshAp_TurnsItsBaseToTheFloorBelow()
+    {
+        Change("U7-Mesh", "wall", Pattern(elevation: Cut(359, 180, -20)), 2, 1).Should().BeApproximately(-20, 0.2f);
+        Change("U7-Mesh", "wall", Pattern(elevation: Cut(359, 180, -20)), 1, 2).Should().BeApproximately(0, 0.2f);
+    }
+
+    [Theory]
+    [InlineData("U7-Pro", 270)]
+    [InlineData("UX7", 90)] // hangs the other way up, so its left and right swap
+    public void OnAWall_TheEastSideReadsItsOwnSideOfTheLevelCut(string model, int east)
+    {
+        var p = Pattern();
+        p.Elevation0 = Cut(359, east, -20);
+        float At(AntennaPattern pattern)
+        {
+            var svc = new PropagationService(new AntennaPatternLoader(NullLogger<AntennaPatternLoader>.Instance,
+                new() { [model] = new() { ["5"] = pattern } }), NullLogger<PropagationService>.Instance);
+            var ap = new PropagationAp
+            {
+                Mac = "aa:bb:cc:dd:ee:01", Model = model, Latitude = Lat0, Longitude = Lng0, Floor = 1,
+                TxPowerDbm = 20, MountType = "wall", OrientationDeg = 0, HeightM = 1.5,
+            };
+            return svc.ComputeSignalAtPoint(ap, Lat0, Lng0 + 0.0001, 1, "5", 5500, new(), null);
+        }
+        (At(p) - At(Pattern())).Should().BeApproximately(-20, 0.01f);
+    }
 }
