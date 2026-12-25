@@ -49,7 +49,7 @@
        bump replaces an already-staged older nginx. Keep on the nginx.org stable line.
        Never BeforeTargets="Build": that runs after WiX compiles, so the MSI ships the old nginx. -->
   <PropertyGroup>
-    <NginxVersion>1.30.7</NginxVersion>
+    <NginxVersion>1.30.9</NginxVersion>
   </PropertyGroup>
   <Target Name="DownloadNginx" BeforeTargets="CoreCompile" Condition="!Exists('$(SpeedTestDir)nginx\nginx-$(NginxVersion).version')">
     <Exec Command="powershell -ExecutionPolicy Bypass -File &quot;$(SpeedTestDir)Download-Nginx.ps1&quot; -Version $(NginxVersion)" />
