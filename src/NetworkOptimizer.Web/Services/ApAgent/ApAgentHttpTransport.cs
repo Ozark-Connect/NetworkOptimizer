@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 
 namespace NetworkOptimizer.Web.Services.ApAgent;
@@ -26,6 +27,21 @@ public sealed class ApAgentHttpTransport
     /// <summary>Named client registered with redirects off, since the agent never sends one.</summary>
     public const string HttpClientName = "ApAgent";
 
+    /// <summary>As <see cref="HttpClientName"/>, but asks for gzip: used through a site's tunnel.</summary>
+    public const string TunnelHttpClientName = "ApAgentTunnel";
+
+    /// <summary>The handler behind each named client.</summary>
+    public static HttpMessageHandler CreateHandler(bool viaTunnel) => new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        AutomaticDecompression = viaTunnel ? DecompressionMethods.GZip : DecompressionMethods.None,
+    };
+
+    // Never gzip for an AP dialed directly: it would cost the AP CPU to save LAN bytes. A routed
+    // host is loopback only when it is the site's tunnel proxy.
+    private static string ClientNameFor(string host)
+        => IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip) ? TunnelHttpClientName : HttpClientName;
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly SiteTunnelRouting _tunnelRouting;
     private readonly ILogger<ApAgentHttpTransport> _logger;
@@ -48,7 +64,7 @@ public sealed class ApAgentHttpTransport
     /// <summary>
     /// Issues one request and reads at most <paramref name="maxBytes"/> of the reply. The cap is
     /// load-bearing: /radios is tens of kilobytes on a healthy AP and nothing bounds what a broken
-    /// one returns.
+    /// one returns. It counts decompressed bytes.
     /// </summary>
     public Task<ApAgentHttpResult> SendAsync(
         string host,
@@ -74,7 +90,7 @@ public sealed class ApAgentHttpTransport
         string? jsonBody,
         CancellationToken ct = default)
     {
-        using var client = _httpClientFactory.CreateClient(HttpClientName);
+        using var client = _httpClientFactory.CreateClient(ClientNameFor(host));
         client.Timeout = timeout;
 
         var method = jsonBody is null ? HttpMethod.Get : HttpMethod.Post;
