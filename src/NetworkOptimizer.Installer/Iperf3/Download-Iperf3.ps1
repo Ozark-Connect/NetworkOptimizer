@@ -3,7 +3,7 @@
 
 param(
     [string]$OutputDir = "$PSScriptRoot",
-    [string]$Version = "3.20"  # Match Docker version for consistency
+    [string]$Version = "3.22.2"  # The build passes Iperf3Version from the wixproj
 )
 
 $ErrorActionPreference = "Stop"
@@ -71,6 +71,10 @@ Get-ChildItem -Path $Iperf3Dir -Filter "*.dll" | ForEach-Object {
 
 # Cleanup
 Remove-Item -Recurse -Force $ExtractPath
+
+# Marker the wixproj checks, so a version bump re-runs this script. Not installed by the MSI.
+Remove-Item (Join-Path $OutputDir "iperf3-*.version") -ErrorAction SilentlyContinue
+New-Item -ItemType File -Path (Join-Path $OutputDir "iperf3-$Version.version") -Force | Out-Null
 
 Write-Host "iperf3 $Version ready at $OutputDir"
 
