@@ -483,10 +483,11 @@ public sealed class ThreatBlockingOperations
     public async Task<bool> ReleaseAsync(string slug, int blockId, string releasedBy, CancellationToken ct)
     {
         using var scope = ScopeFor(Site(slug));
-        var released = await scope.ServiceProvider.GetRequiredService<IThreatRepository>()
-            .ReleaseBlockAsync(blockId, releasedBy, DateTime.UtcNow, ct);
-        if (released) _blocking.TriggerConsoleSync();
-        return released;
+        var repository = scope.ServiceProvider.GetRequiredService<IThreatRepository>();
+        var block = await repository.GetBlockAsync(blockId, ct);
+        if (block == null || !await repository.ReleaseBlockAsync(blockId, releasedBy, DateTime.UtcNow, ct)) return false;
+        _blocking.Released(block.SourceIp);
+        return true;
     }
 
     public async Task<GatewaySetUpResult> SetUpGatewayAsync(string slug, CancellationToken ct)
