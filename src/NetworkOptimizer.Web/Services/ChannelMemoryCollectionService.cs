@@ -494,7 +494,7 @@ public class ChannelMemoryCollectionService : BackgroundService
     /// Keep the recorded site move current. Recorded, not only derived, because channel history is
     /// kept months longer than the neighbor sightings that prove a move.
     /// </summary>
-    private async Task UpdateSiteMoveAsync(WiFiOptimizerService wifiService, CancellationToken cancellationToken)
+    internal async Task UpdateSiteMoveAsync(WiFiOptimizerService wifiService, CancellationToken cancellationToken)
     {
         var (inForce, recorded) = await wifiService.GetSiteMoveAsync();
         if (inForce == recorded) return;
