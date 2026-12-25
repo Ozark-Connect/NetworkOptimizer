@@ -18,6 +18,10 @@ public class AntennaPatternLoader
         _logger = logger;
     }
 
+    /// <summary>A loader over the given patterns instead of the pattern file, for tests.</summary>
+    internal AntennaPatternLoader(ILogger<AntennaPatternLoader> logger, Dictionary<string, Dictionary<string, AntennaPattern>> patterns)
+        : this(logger) => _patterns = patterns;
+
     /// <summary>
     /// Maps antenna mode names from the UniFi API to pattern variant keys.
     /// API names like "OMNI" → pattern key suffix "omni".

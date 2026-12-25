@@ -493,7 +493,12 @@ public class PropagationService
         // planes vs ceiling/desktop. If pattern and mount are both wall (e.g., omni
         // outdoor APs), no swap is needed - the pattern already matches the orientation (needSwap, above).
         float azGain, elGain;
-        if (needSwap)
+        if (needSwap && effectiveMount == "wall" && floorSeparation > 0)
+        {
+            azGain = WallMountGain(ap, band, azimuthDeg, distance2d, rise);
+            elGain = 0f;
+        }
+        else if (needSwap)
         {
             // Swapped: physical azimuth → elevation pattern, physical elevation → azimuth pattern.
             // Use Elevation 0 deg cut when available (more accurate than Elevation 90 deg from .ant files).
@@ -823,6 +828,34 @@ public class PropagationService
         return m.Contains("-IW", StringComparison.OrdinalIgnoreCase) ||
                m.Contains("-Wall", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Pattern gain of a ceiling-native AP on a wall toward another floor: its Elevation 0 deg cut lies level and its
+    /// Elevation 90 deg cut upright, blended by how far the ray leans from level, seen from the front of the AP.
+    /// Never the azimuth cut (it lies in the wall), and never the sum of the two cuts: both hold the face's own gain.
+    /// </summary>
+    private float WallMountGain(PropagationAp ap, string band, int azimuthDeg, double distance2d, double rise)
+    {
+        var azimuthRad = azimuthDeg * Math.PI / 180;
+        var outward = distance2d * Math.Cos(azimuthRad);
+        var sideways = distance2d * Math.Sin(azimuthRad);
+        var acrossWall = sideways * sideways + rise * rise;
+        var offFace = (int)Math.Round(Math.Atan2(Math.Sqrt(acrossWall), outward) * 180 / Math.PI);
+
+        // The upright cut has the U-tips at 90 and the edge below them at 270.
+        var towardTips = rise > 0 != HangsTipsDown(ap.Model);
+        var level = _antennaLoader.GetElevation0Gain(ap.Model, band, azimuthDeg <= 180 ? offFace : 360 - offFace, ap.AntennaMode);
+        var upright = _antennaLoader.GetElevationGain(ap.Model, band, towardTips ? offFace : 360 - offFace, ap.AntennaMode);
+        var lean = acrossWall > 0 ? rise * rise / acrossWall : 0;
+        return (float)(level * (1 - lean) + upright * lean);
+    }
+
+    /// <summary>
+    /// A UX or UX7 on a wall has its base against the wall and its screen up. The U-tips are on the side opposite the
+    /// screen, so they point down. Every other AP hangs with its U-tips up.
+    /// </summary>
+    private static bool HangsTipsDown(string model) =>
+        ApModelNames.StripColorSuffix(model).ToUpperInvariant() is "UX" or "UX7";
 
     /// <summary>
     /// Find the building with the smallest bounding area that contains the given point.
