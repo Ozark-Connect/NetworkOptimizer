@@ -432,13 +432,15 @@ public class PropagationService
         // Ceiling: 180° rotation + left/right mirror (looking at the back from above).
         // Mesh wall/pole: 180° rotation - the pattern is measured face-on but
         // OrientationDeg on the map points opposite to the pattern's 0° reference.
-        // Mesh on ceiling/desktop: skip these transforms - they're designed for the
-        // azimuth pattern, but mesh ceiling/desktop goes through the swap path which
+        // Round mesh on a ceiling: hangs upside down, its top toward the floor, so it takes the ceiling transform.
+        // Mesh Pro on ceiling/desktop: skip these transforms - they're designed for the
+        // azimuth pattern, but a flat mesh goes through the swap path which
         // reads the elevation pattern (different angular reference).
         var defaultMount = MountTypeHelper.GetDefaultMountType(ap.Model);
+        var isRoundMesh = IsRoundMeshModel(ap.Model);
         if (effectiveMount == "wall" && IsMeshModel(ap.Model))
             azimuthDeg = (azimuthDeg + 180) % 360;
-        else if (effectiveMount == "ceiling" && IsMeshModel(ap.Model))
+        else if (effectiveMount == "ceiling" && IsMeshModel(ap.Model) && !isRoundMesh)
             azimuthDeg = (360 - azimuthDeg) % 360; // Y-axis mirror: looking at back from above
         // Mesh desktop (a flat Mesh Pro): face up, looking from above at front = no transform needed
         else if (effectiveMount == "desktop" && defaultMount != "desktop" && !IsMeshModel(ap.Model))
@@ -493,9 +495,11 @@ public class PropagationService
         // planes vs ceiling/desktop. If pattern and mount are both wall (e.g., omni
         // outdoor APs), no swap is needed - the pattern already matches the orientation (needSwap, above).
         float azGain, elGain;
-        if (effectiveMount == "wall" && IsRoundMeshModel(ap.Model))
+        if (isRoundMesh)
         {
-            azGain = UprightMeshGain(ap, band, (azimuthDeg + azRotOffset) % 360, distance2d, rise);
+            // Hanging from a ceiling, its top looks down: up and down swap.
+            azGain = UprightMeshGain(ap, band, (azimuthDeg + azRotOffset) % 360, distance2d,
+                effectiveMount == "ceiling" ? -rise : rise);
             elGain = 0f;
         }
         else if (needSwap && effectiveMount == "wall" && floorSeparation > 0)
@@ -867,7 +871,8 @@ public class PropagationService
         mount == "wall" && HangsTipsDown(model) ? (360 - degrees) % 360 : degrees;
 
     /// <summary>
-    /// Pattern gain of an upright round mesh AP, measured standing: 0 is its top and the azimuth cut lies level. The
+    /// Pattern gain of a round mesh AP on its vertical axis, measured standing: 0 is its top and the azimuth cut lies
+    /// level. <paramref name="rise"/> is positive toward its top, so a hanging one passes it negated. The
     /// Elevation 90 deg cut has a U-tips half (0-180) and an opposite half (180-360), blended by which one faces the ray.
     /// The azimuth cut decides the level gain alone. Never add the two cuts: both hold the weak side, so it counted twice.
     /// </summary>
