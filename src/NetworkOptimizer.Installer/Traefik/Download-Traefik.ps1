@@ -3,7 +3,7 @@
 
 param(
     [string]$OutputDir = "$PSScriptRoot",
-    [string]$Version = "3.6.9",
+    [string]$Version = "3.8.3",
     # NetworkOptimizer-Proxy branch or tag that netopt-waf is built from
     [string]$WafRef = "main"
 )
@@ -19,12 +19,17 @@ if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir | Out-Null
 }
 
-# The binary is version-pinned and 170 MB, so fetch it only when it is missing.
+# The binary is version-pinned and 170 MB, so fetch it only when it is missing or
+# another version: a staged copy would otherwise outlive every bump of $Version.
 # The templates below are refreshed on every build instead - they track the
 # companion repo and are the part that actually drifts.
 $TraefikExePath = Join-Path $OutputDir "traefik.exe"
-if (Test-Path $TraefikExePath) {
-    Write-Host "traefik.exe already staged, skipping binary download"
+$StagedVersion = $null
+if ((Test-Path $TraefikExePath) -and ((& $TraefikExePath version | Out-String) -match '(?m)^Version:\s+(\S+)')) {
+    $StagedVersion = $Matches[1]
+}
+if ($StagedVersion -eq $Version) {
+    Write-Host "traefik.exe v$Version already staged, skipping binary download"
 }
 else {
     Write-Host "Downloading Traefik v$Version for Windows..."
