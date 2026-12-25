@@ -239,6 +239,23 @@ public class ChannelMemoryRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task SiteMovedAt_RoundTripsExactly_AndClears()
+    {
+        (await _repository.GetSiteMovedAtAsync()).Should().BeNull();
+        await _repository.SetSiteMovedAtAsync(null);
+
+        // Exact ticks: the move equals a sighting's time, and rounding would put that sighting before it.
+        var movedAt = new DateTime(2026, 7, 1, 12, 34, 56, DateTimeKind.Utc).AddTicks(1234567);
+        await _repository.SetSiteMovedAtAsync(movedAt);
+        (await _repository.GetSiteMovedAtAsync()).Should().Be(movedAt);
+        await _repository.SetSiteMovedAtAsync(movedAt.AddDays(1));
+        (await _repository.GetSiteMovedAtAsync()).Should().Be(movedAt.AddDays(1));
+
+        await _repository.SetSiteMovedAtAsync(null);
+        (await _repository.GetSiteMovedAtAsync()).Should().BeNull();
+    }
+
+    [Fact]
     public async Task CollectionWatermark_RoundTrips()
     {
         (await _repository.GetCollectionWatermarkAsync()).Should().BeNull();

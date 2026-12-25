@@ -303,6 +303,44 @@ public class ChannelMemoryRepository : IChannelMemoryRepository
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task<DateTime?> GetSiteMovedAtAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await CreateSiteDb(cancellationToken);
+        var setting = await db.SystemSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Key == SystemSettingKeys.ChannelMemorySiteMovedAt, cancellationToken);
+
+        return DateTime.TryParse(setting?.Value, null, System.Globalization.DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : null;
+    }
+
+    /// <inheritdoc />
+    public async Task SetSiteMovedAtAsync(DateTime? movedAtUtc, CancellationToken cancellationToken = default)
+    {
+        await using var db = await CreateSiteDb(cancellationToken);
+        var setting = await db.SystemSettings
+            .FirstOrDefaultAsync(s => s.Key == SystemSettingKeys.ChannelMemorySiteMovedAt, cancellationToken);
+
+        if (movedAtUtc is not { } movedAt)
+        {
+            if (setting == null) return;
+            db.SystemSettings.Remove(setting);
+        }
+        else
+        {
+            if (setting == null)
+            {
+                setting = new SystemSetting { Key = SystemSettingKeys.ChannelMemorySiteMovedAt };
+                db.SystemSettings.Add(setting);
+            }
+            setting.Value = movedAt.ToString("O");
+            setting.UpdatedAt = DateTime.UtcNow;
+        }
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     /// <summary>
     /// Stage sample aggregation into daily buckets on the given context (no save).
     /// </summary>
