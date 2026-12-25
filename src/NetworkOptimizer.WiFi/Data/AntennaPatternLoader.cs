@@ -156,6 +156,10 @@ public class AntennaPatternLoader
         return arr[index];
     }
 
+    /// <summary>Whether a model's band has its own Elevation 0 deg cut.</summary>
+    public bool HasElevation0(string model, string band, string? antennaMode = null) =>
+        GetPattern(model, band, antennaMode)?.Elevation0 is { Length: > 0 };
+
     /// <summary>
     /// Get all base model names from the antenna pattern file, excluding variant suffixes (e.g., ":omni").
     /// </summary>

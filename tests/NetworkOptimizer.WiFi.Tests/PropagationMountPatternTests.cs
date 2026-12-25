@@ -128,6 +128,62 @@ public class PropagationMountPatternTests
     }
 
     [Theory]
+    [InlineData("U6-Mesh-Pro")]
+    [InlineData("UAP-AC-M")]
+    [InlineData("UAP-AC-M-PRO")]
+    public void AMeshApOnAWall_SpreadsItsAzimuthCutLevel(string model)
+    {
+        float North(AntennaPattern p) => Signal(model, "wall", p, 1, 1, 8) - Signal(model, "wall", Pattern(), 1, 1, 8);
+        North(Pattern(azimuth: Cut(360, 270, -10))).Should().BeApproximately(-10, 0.05f);
+        North(Pattern(elevation: Cut(359, 0, -10))).Should().BeApproximately(0, 0.05f);
+    }
+
+    [Theory]
+    [InlineData("ceiling", 2, 1)]
+    [InlineData("desktop", 1, 2)]
+    public void AFlatMeshAp_TurnsItsFaceToTheNextFloor(string mount, int floor, int faced)
+    {
+        foreach (var model in new[] { "U6-Mesh-Pro", "UAP-AC-M", "UAP-AC-M-PRO" })
+        {
+            var face = Pattern(Cut(360, 270, -20), Cut(359, 90, -20));
+            Change(model, mount, face, floor, faced).Should().BeApproximately(-20, 0.2f);
+            var back = Pattern(Cut(360, 90, -20), Cut(359, 270, -20));
+            Change(model, mount, back, floor, faced).Should().BeApproximately(0, 0.2f);
+            Change(model, mount, back, faced, floor).Should().BeApproximately(-20, 0.2f);
+        }
+    }
+
+    [Theory]
+    [InlineData("ceiling", 270)]
+    [InlineData("desktop", 90)] // face up, its left and right swap
+    public void AFlatMeshAp_SpreadsItsElevation0CutLevel(string mount, int east)
+    {
+        float Level(int weakAt, double northM, double eastM)
+        {
+            var p = Pattern();
+            p.Elevation0 = Cut(359, weakAt, -10);
+            return Signal("U6-Mesh-Pro", mount, p, 1, 1, northM, eastM) - Signal("U6-Mesh-Pro", mount, Pattern(), 1, 1, northM, eastM);
+        }
+        Level(0, 8, 0).Should().BeApproximately(-10, 0.05f);
+        Level(east, 0, 8).Should().BeApproximately(-10, 0.05f);
+        Level(east, 0, -8).Should().BeApproximately(0, 0.05f);
+    }
+
+    [Fact]
+    public void AFlatMeshAp_WithoutAnElevation0Cut_TakesItsLevelGainFromTheOtherTwo()
+    {
+        float Level(float[] azimuth, float[] elevation, double northM, double eastM)
+        {
+            AntennaPattern Bare(float[] a, float[] e) => new() { Azimuth = a, Elevation = e };
+            return Signal("UAP-AC-M", "ceiling", Bare(azimuth, elevation), 1, 1, northM, eastM)
+                - Signal("UAP-AC-M", "ceiling", Bare(new float[360], new float[359]), 1, 1, northM, eastM);
+        }
+        Level(new float[360], Cut(359, 0, -10), 8, 0).Should().BeApproximately(-10, 0.05f);
+        Level(Cut(360, 180, -10), new float[359], 0, 8).Should().BeApproximately(-10, 0.05f);
+        Level(Cut(360, 180, -10), new float[359], 0, -8).Should().BeApproximately(0, 0.05f);
+    }
+
+    [Theory]
     [InlineData("U7-Pro", 270)]
     [InlineData("UX7", 90)] // hangs the other way up, so its left and right swap
     public void OnAWall_TheEastSideReadsItsOwnSideOfTheLevelCut(string model, int east)
