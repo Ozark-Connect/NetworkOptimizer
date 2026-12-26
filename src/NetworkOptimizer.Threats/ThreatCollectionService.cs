@@ -78,6 +78,10 @@ public class ThreatCollectionService : BackgroundService
     // the same tagging, de-duplication, and alerting as collected flows ("" = default site).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<ThreatEvent>> _gatewayDrops = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, FlowSyncHold> _flowSyncHolds = new();
+    // When a device's threat on an address left open was last alerted, by site, device, and signature. Never by
+    // address: a shared service answers from a different one each time, and the device is what needs a look.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _leftOpenAlerted = new();
+    private static readonly TimeSpan LeftOpenAlertEvery = TimeSpan.FromHours(24);
 
     public ThreatCollectionService(
         IServiceScopeFactory scopeFactory,
@@ -515,7 +519,7 @@ public class ThreatCollectionService : BackgroundService
     /// <summary>
     /// Enrich, classify, save events, run pattern analysis, and publish alerts.
     /// </summary>
-    private async Task ProcessAndSaveAsync(List<ThreatEvent> events,
+    internal async Task ProcessAndSaveAsync(List<ThreatEvent> events,
         IThreatRepository repository, IThreatSettingsAccessor settings, string? siteKey, CancellationToken cancellationToken)
     {
         if (events.Count == 0) return;
@@ -884,13 +888,17 @@ public class ThreatCollectionService : BackgroundService
                 var source = await sources.DescribeAsync(evt.SourceIp, evt.CountryCode, evt.AsnOrg, cancellationToken);
                 // A threat whose address Automatic Blocking left reachable says so: the device still needs a look.
                 var leftOpen = _ipsOutbound?.LeftOpenReason(alertSiteSlug, evt.SourceIp, evt.DestIp, evt.SignatureId);
+                // Raised as a Critical IPS event, on purpose: the console delivers it as a traffic flow, and no
+                // default alert rule covers those, so nobody would be told.
+                var firstLeftOpen = leftOpen != null && FirstLeftOpenToday(alertSiteSlug, evt, DateTime.UtcNow);
+                if (firstLeftOpen) (eventType, titlePrefix) = ("threats.ips_event", "IPS");
 
                 await _alertEventBus.PublishAsync(new AlertEvent
                 {
                     EventType = eventType,
                     Source = "threats",
                     SiteSlug = alertSiteSlug,
-                    Severity = evt.Severity >= 5 ? AlertSeverity.Critical : AlertSeverity.Error,
+                    Severity = evt.Severity >= 5 || firstLeftOpen ? AlertSeverity.Critical : AlertSeverity.Error,
                     Title = $"{titlePrefix}: {evt.SignatureName}",
                     Message = $"{evt.Action} {evt.Protocol} from {evt.SourceIp}:{evt.SourcePort}{source.InternalSuffix} to {evt.DestIp}:{evt.DestPort} - {evt.Category}"
                         + (leftOpen == null ? "" : $". Automatic Blocking left {evt.DestIp} open: {leftOpen}."),
@@ -909,6 +917,13 @@ public class ThreatCollectionService : BackgroundService
                 _logger.LogDebug(ex, "Failed to publish alert for threat event");
             }
         }
+    }
+
+    private bool FirstLeftOpenToday(string? site, ThreatEvent evt, DateTime now)
+    {
+        foreach (var old in _leftOpenAlerted.Where(kv => now - kv.Value >= LeftOpenAlertEvery).Select(kv => kv.Key).ToList())
+            _leftOpenAlerted.TryRemove(old, out _);
+        return _leftOpenAlerted.TryAdd($"{site}|{evt.SourceIp}|{evt.SignatureId}", now);
     }
 
     /// <summary>The site's Blocking exceptions in force now, or none when they cannot be read (null site = default site).</summary>
