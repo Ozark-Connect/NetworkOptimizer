@@ -901,7 +901,7 @@ public class ThreatCollectionService : BackgroundService
                     Severity = evt.Severity >= 5 || firstLeftOpen ? AlertSeverity.Critical : AlertSeverity.Error,
                     Title = $"{titlePrefix}: {evt.SignatureName}",
                     Message = $"{evt.Action} {evt.Protocol} from {evt.SourceIp}:{evt.SourcePort}{source.InternalSuffix} to {evt.DestIp}:{evt.DestPort} - {evt.Category}"
-                        + (leftOpen == null ? "" : $". Automatic Blocking left {evt.DestIp} open: {leftOpen}."),
+                        + (leftOpen == null ? "" : $". No automatic block: {leftOpen}."),
                     DeviceIp = evt.SourceIp,
                     SourceUrl = IpDrilldownUrl(evt.SourceIp),
                     Context = source.WithContext(new Dictionary<string, string>

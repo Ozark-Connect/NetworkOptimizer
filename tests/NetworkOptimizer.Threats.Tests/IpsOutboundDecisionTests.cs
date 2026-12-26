@@ -142,7 +142,7 @@ public class IpsOutboundDecisionTests
         shared.Block.Should().BeNull();
         shared.NeedsDistance.Should().BeFalse();
         shared.Skipped.Should().Be($"Shared cloud service (AS{asn})");
-        shared.LeftOpen.Should().Be("it is a shared cloud service");
+        shared.LeftOpen.Should().Be("shared cloud service");
         Decide(Alert("ET CNC Example Reported CnC Server", ubnt: "BOTCC"), asn: asn).Block.Should().BeNull("the address carries other services too");
     }
 
@@ -152,7 +152,7 @@ public class IpsOutboundDecisionTests
         var shared = Decide(Alert(), asn: 13335, extraRttMs: 300, rentedCloud: true);
 
         shared.Block.Should().BeNull();
-        shared.LeftOpen.Should().Be("many services share its network");
+        shared.LeftOpen.Should().Be("shared network");
     }
 
     [Fact]
@@ -179,7 +179,7 @@ public class IpsOutboundDecisionTests
     {
         Decide(Alert(), asnAvailable: false).NeedsDistance.Should().BeTrue();
         Decide(Alert(), asnAvailable: false, extraRttMs: 10).Block.Should().BeNull();
-        Decide(Alert(), asnAvailable: false, extraRttMs: 10).LeftOpen.Should().Be("it is near the site and its network is unknown");
+        Decide(Alert(), asnAvailable: false, extraRttMs: 10).LeftOpen.Should().Be("nearby, on an unknown network");
         Decide(Alert(), asnAvailable: false, extraRttMs: 150).Block.Should().NotBeNull();
         // The providers' ranges name a rented server without the database.
         Decide(Alert(), asnAvailable: false, rentedCloud: true).Block.Should().NotBeNull();

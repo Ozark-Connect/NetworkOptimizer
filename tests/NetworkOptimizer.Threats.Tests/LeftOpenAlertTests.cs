@@ -19,7 +19,7 @@ namespace NetworkOptimizer.Threats.Tests;
 /// </summary>
 public class LeftOpenAlertTests
 {
-    private const string Reason = "it is a shared cloud service";
+    private const string Reason = "shared cloud service";
 
     private sealed class Sink(string? reason) : IIpsOutboundSink
     {
@@ -64,7 +64,7 @@ public class LeftOpenAlertTests
         alert.EventType.Should().Be("threats.ips_event");
         alert.Severity.Should().Be(AlertSeverity.Critical);
         alert.Title.Should().Be("IPS: ET MALWARE Example Checkin");
-        alert.Message.Should().EndWith($"Automatic Blocking left 203.0.113.10 open: {Reason}.");
+        alert.Message.Should().EndWith($"No automatic block: {Reason}.");
     }
 
     [Fact]
@@ -89,6 +89,6 @@ public class LeftOpenAlertTests
 
         var alert = alerts.Should().ContainSingle().Subject;
         alert.EventType.Should().Be("threats.traffic_flow");
-        alert.Message.Should().NotContain("left");
+        alert.Message.Should().NotContain("No automatic block");
     }
 }

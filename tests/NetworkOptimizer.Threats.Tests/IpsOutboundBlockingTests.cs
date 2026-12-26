@@ -285,7 +285,7 @@ public class IpsOutboundBlockingTests
         h.Distance.ExtraRttMs = 10;
         await h.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None);
 
-        h.Service.LeftOpenReason(null, "192.168.1.50", Remote, 2023764).Should().Be("it is near the site and its network is unknown");
+        h.Service.LeftOpenReason(null, "192.168.1.50", Remote, 2023764).Should().Be("nearby, on an unknown network");
         h.Service.LeftOpenReason(null, "192.168.1.51", Remote, 2023764).Should().BeNull();
 
         var blocked = new Harness();

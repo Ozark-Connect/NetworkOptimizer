@@ -316,11 +316,11 @@ public static class IpsOutboundDecision
         if (allowlist.Exempts(ip) is { } exempt) return new(cls, null, $"Exempt: {exempt}");
         if (released?.Contains(ip) == true) return new(cls, null, "Released by a user in the last 7 days");
         if (remoteAsn is { } asn && SharedHostingAsns.Contains(asn))
-            return new(cls, null, $"Shared hosting (AS{asn})", LeftOpen: "many services share its network");
+            return new(cls, null, $"Shared hosting (AS{asn})", LeftOpen: "shared network");
         // No distance check here, on purpose: a rented server near the site is as easy to rent as a distant one,
         // and a provider's own service is shared however far away it answers from.
         if (remoteAsn is { } cloud && CloudComputeAsns.Contains(cloud) && !rentedCloud)
-            return new(cls, null, $"Shared cloud service (AS{cloud})", LeftOpen: "it is a shared cloud service");
+            return new(cls, null, $"Shared cloud service (AS{cloud})", LeftOpen: "shared cloud service");
         // Without the ASN database a shared front end cannot be told from ordinary hosting, unless the providers'
         // ranges already name the address as a rented server.
         if (!asnAvailable && !rentedCloud)
@@ -328,7 +328,7 @@ public static class IpsOutboundDecision
             const string hosting = "Hosting unknown (no ASN database)";
             if (extraRttMs is not { } extra) return new(cls, null, $"{hosting}, distance not measured", NeedsDistance: true);
             if (extra < DistantRttMs)
-                return new(cls, null, $"{hosting}, near the site (+{extra:F0} ms)", LeftOpen: "it is near the site and its network is unknown");
+                return new(cls, null, $"{hosting}, near the site (+{extra:F0} ms)", LeftOpen: "nearby, on an unknown network");
         }
 
         var strikes = priorStrikes.TryGetValue(ip, out var s) ? s : 0;
