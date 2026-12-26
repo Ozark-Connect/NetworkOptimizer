@@ -23,13 +23,13 @@ public class MeasuredClientHistoryTests
         Band = RadioBand.Band2_4GHz,
     };
 
-    private static MeasuredClientSample Sample(int bucketIndex, int signal) => new()
+    private static MeasuredClientSample Sample(int bucketIndex, int signal, int? width = 80) => new()
     {
         Timestamp = Start + Bucket * bucketIndex,
         ApMac = "aa:bb:cc:dd:ee:01",
         Band = RadioBand.Band5GHz,
         Channel = 44,
-        ChannelWidth = 80,
+        ChannelWidth = width,
         Signal = signal,
         TxRateKbps = 2_161_800,
         RxRateKbps = 1_080_900,
@@ -60,6 +60,20 @@ public class MeasuredClientHistoryTests
         metrics[0].Band.Should().Be(RadioBand.Band5GHz);
         metrics[0].Channel.Should().Be(44);
         metrics[0].TxRateKbps.Should().Be(2_161_800);
+    }
+
+    [Theory]
+    [InlineData(80)]
+    [InlineData(null)]
+    public void AMeasuredPointNeverKeepsTheConsolesWidth(int? measuredWidth)
+    {
+        var point = ConsolePoint(0, -70);
+        point.ChannelWidth = 160;
+        var sample = Sample(0, -54, measuredWidth);
+
+        var metrics = MeasuredClientOverlay.ApplyHistory([point], new[] { sample }, Bucket);
+
+        metrics.Should().ContainSingle().Which.ChannelWidth.Should().Be(measuredWidth);
     }
 
     private static MeasuredClientSample Partial(RadioBand band) => new()

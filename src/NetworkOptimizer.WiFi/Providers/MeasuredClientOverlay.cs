@@ -209,7 +209,8 @@ public static class MeasuredClientOverlay
         if (!string.IsNullOrEmpty(sample.ApMac)) point.ApMac = sample.ApMac;
         if (sample.Band != RadioBand.Unknown) point.Band = sample.Band;
         if (sample.Channel.HasValue) point.Channel = sample.Channel;
-        if (sample.ChannelWidth.HasValue) point.ChannelWidth = sample.ChannelWidth;
+        // Replaced even when absent: the console's history holds the AP's width, never the client's.
+        point.ChannelWidth = sample.ChannelWidth;
         if (sample.Signal.HasValue) point.Signal = sample.Signal;
         if (sample.TxRateKbps.HasValue) point.TxRateKbps = sample.TxRateKbps;
         if (sample.RxRateKbps.HasValue) point.RxRateKbps = sample.RxRateKbps;

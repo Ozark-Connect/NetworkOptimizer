@@ -1130,7 +1130,8 @@ public class ClientDashboardService
                         Timestamp = ts,
                         SignalDbm = m.Signal,
                         Channel = m.Channel,
-                        // ChannelWidth intentionally omitted - historic API returns AP width, not client's negotiated width
+                        // Never the console's: its history returns the AP's width, not the client's negotiated width.
+                        ChannelWidth = m.IsMeasured ? m.ChannelWidth : null,
                         Band = bandStr,
                         Protocol = m.Protocol,
                         TxRateKbps = m.TxRateKbps,

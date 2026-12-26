@@ -4142,6 +4142,7 @@
             {
                 var items = g.ToList();
                 var first = items[0];
+                var channel = items.GroupBy(i => i.Channel).OrderByDescending(bg => bg.Count()).First().Key;
                 return new SignalHistoryEntry
                 {
                     Timestamp = g.Key.Bucket,
@@ -4152,8 +4153,9 @@
                     Band = items.GroupBy(i => i.Band).OrderByDescending(bg => bg.Count()).First().Key,
                     ApName = items.GroupBy(i => i.ApName).OrderByDescending(bg => bg.Count()).First().Key,
                     ApMac = items.GroupBy(i => i.ApMac).OrderByDescending(bg => bg.Count()).First().Key,
-                    Channel = items.GroupBy(i => i.Channel).OrderByDescending(bg => bg.Count()).First().Key,
-                    ChannelWidth = items.LastOrDefault(i => i.ChannelWidth.HasValue)?.ChannelWidth ?? first.ChannelWidth,
+                    Channel = channel,
+                    // From the shown channel only: after a roam, another band's width would sit beside it.
+                    ChannelWidth = items.LastOrDefault(i => i.Channel == channel && i.ChannelWidth.HasValue)?.ChannelWidth,
                     Protocol = items.GroupBy(i => i.Protocol).OrderByDescending(bg => bg.Count()).First().Key,
                     TxRateKbps = items.Any(i => i.TxRateKbps.HasValue && i.TxRateKbps > 0)
                         ? items.Where(i => i.TxRateKbps.HasValue && i.TxRateKbps > 0).Max(i => i.TxRateKbps)
@@ -4190,6 +4192,7 @@
             Entry.Band == other.Band &&
             Entry.ApName == other.ApName &&
             Entry.Channel == other.Channel &&
+            Entry.ChannelWidth == other.ChannelWidth &&
             Entry.TxRateKbps == other.TxRateKbps &&
             Entry.RxRateKbps == other.RxRateKbps &&
             Entry.DataSource == other.DataSource;
