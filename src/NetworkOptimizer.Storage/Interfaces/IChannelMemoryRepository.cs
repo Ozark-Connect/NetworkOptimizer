@@ -129,4 +129,10 @@ public interface IChannelMemoryRepository
 
     /// <summary>Persist the end of the window the collector just aggregated.</summary>
     Task SetCollectionWatermarkAsync(DateTime watermarkUtc, CancellationToken cancellationToken = default);
+
+    /// <summary>When the site last moved to a new location (UTC), or null if no move is on record.</summary>
+    Task<DateTime?> GetSiteMovedAtAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Record when the site moved, or clear the record with null.</summary>
+    Task SetSiteMovedAtAsync(DateTime? movedAtUtc, CancellationToken cancellationToken = default);
 }

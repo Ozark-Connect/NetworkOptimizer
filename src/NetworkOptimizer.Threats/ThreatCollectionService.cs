@@ -73,10 +73,15 @@ public class ThreatCollectionService : BackgroundService
     private readonly IThreatSystemAudit? _systemAudit;
     private readonly IInfrastructureSourceProvider? _infrastructureSources;
     private readonly Blocking.IPublicListLookup? _publicLists;
+    private readonly Blocking.IIpsOutboundSink? _ipsOutbound;
     // Outbound drops gateway agents reported, saved with each site's next cycle so they run through
     // the same tagging, de-duplication, and alerting as collected flows ("" = default site).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<ThreatEvent>> _gatewayDrops = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, FlowSyncHold> _flowSyncHolds = new();
+    // When a device's threat on an address left open was last alerted, by site, device, and signature. Never by
+    // address: a shared service answers from a different one each time, and the device is what needs a look.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _leftOpenAlerted = new();
+    private static readonly TimeSpan LeftOpenAlertEvery = TimeSpan.FromHours(24);
 
     public ThreatCollectionService(
         IServiceScopeFactory scopeFactory,
@@ -93,8 +98,10 @@ public class ThreatCollectionService : BackgroundService
         IThreatSystemAudit? systemAudit = null,
         ISiteHttpClientProvider? siteHttp = null,
         IInfrastructureSourceProvider? infrastructureSources = null,
-        Blocking.IPublicListLookup? publicLists = null)
+        Blocking.IPublicListLookup? publicLists = null,
+        Blocking.IIpsOutboundSink? ipsOutbound = null)
     {
+        _ipsOutbound = ipsOutbound;
         _publicLists = publicLists;
         _systemAudit = systemAudit;
         _infrastructureSources = infrastructureSources;
@@ -512,7 +519,7 @@ public class ThreatCollectionService : BackgroundService
     /// <summary>
     /// Enrich, classify, save events, run pattern analysis, and publish alerts.
     /// </summary>
-    private async Task ProcessAndSaveAsync(List<ThreatEvent> events,
+    internal async Task ProcessAndSaveAsync(List<ThreatEvent> events,
         IThreatRepository repository, IThreatSettingsAccessor settings, string? siteKey, CancellationToken cancellationToken)
     {
         if (events.Count == 0) return;
@@ -535,11 +542,28 @@ public class ThreatCollectionService : BackgroundService
         {
             var list = Blocking.PublicListContact.IsCandidate(evt) ? lists.Find(evt.DestIp) : null;
             if (list == null && evt.Category != Blocking.PublicListContact.Category) continue;
-            Blocking.PublicListContact.Tag(evt, list);
+            Blocking.PublicListContact.Tag(evt, list, _ipsOutbound?.IsBlockedOutbound(alertSiteSlug, evt.DestIp) == true);
             contacts.Add(evt);
         }
 
         await repository.SaveEventsAsync(events, cancellationToken);
+
+        // The console's outbound IPS alerts: the fallback for a site without a gateway agent relaying them, and
+        // the confirmation of the ones an agent did relay.
+        if (_ipsOutbound != null)
+        {
+            foreach (var alert in events.Select(Blocking.IpsOutboundDecision.FromConsoleEvent).OfType<Blocking.IpsOutboundAlert>())
+            {
+                try
+                {
+                    await _ipsOutbound.OnIpsOutboundAlertAsync(alertSiteSlug, alert, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Automatic Blocking could not act on an outbound IPS alert from {Client} to {Remote}", alert.ClientIp, alert.RemoteIp);
+                }
+            }
+        }
 
         // Load noise filters once for all alert checks in this cycle
         List<ThreatNoiseFilter> noiseFilters;
@@ -862,15 +886,22 @@ public class ThreatCollectionService : BackgroundService
                     _ => ("threats.ips_event", "IPS")
                 };
                 var source = await sources.DescribeAsync(evt.SourceIp, evt.CountryCode, evt.AsnOrg, cancellationToken);
+                // A threat whose address Automatic Blocking left reachable says so: the device still needs a look.
+                var leftOpen = _ipsOutbound?.LeftOpenReason(alertSiteSlug, evt.SourceIp, evt.DestIp, evt.SignatureId);
+                // Raised as a Critical IPS event, on purpose: the console delivers it as a traffic flow, and no
+                // default alert rule covers those, so nobody would be told.
+                var firstLeftOpen = leftOpen != null && FirstLeftOpenToday(alertSiteSlug, evt, DateTime.UtcNow);
+                if (firstLeftOpen) (eventType, titlePrefix) = ("threats.ips_event", "IPS");
 
                 await _alertEventBus.PublishAsync(new AlertEvent
                 {
                     EventType = eventType,
                     Source = "threats",
                     SiteSlug = alertSiteSlug,
-                    Severity = evt.Severity >= 5 ? AlertSeverity.Critical : AlertSeverity.Error,
+                    Severity = evt.Severity >= 5 || firstLeftOpen ? AlertSeverity.Critical : AlertSeverity.Error,
                     Title = $"{titlePrefix}: {evt.SignatureName}",
-                    Message = $"{evt.Action} {evt.Protocol} from {evt.SourceIp}:{evt.SourcePort}{source.InternalSuffix} to {evt.DestIp}:{evt.DestPort} - {evt.Category}",
+                    Message = $"{evt.Action} {evt.Protocol} from {evt.SourceIp}:{evt.SourcePort}{source.InternalSuffix} to {evt.DestIp}:{evt.DestPort} - {evt.Category}"
+                        + (leftOpen == null ? "" : $". No automatic block: {leftOpen}."),
                     DeviceIp = evt.SourceIp,
                     SourceUrl = IpDrilldownUrl(evt.SourceIp),
                     Context = source.WithContext(new Dictionary<string, string>
@@ -886,6 +917,13 @@ public class ThreatCollectionService : BackgroundService
                 _logger.LogDebug(ex, "Failed to publish alert for threat event");
             }
         }
+    }
+
+    private bool FirstLeftOpenToday(string? site, ThreatEvent evt, DateTime now)
+    {
+        foreach (var old in _leftOpenAlerted.Where(kv => now - kv.Value >= LeftOpenAlertEvery).Select(kv => kv.Key).ToList())
+            _leftOpenAlerted.TryRemove(old, out _);
+        return _leftOpenAlerted.TryAdd($"{site}|{evt.SourceIp}|{evt.SignatureId}", now);
     }
 
     /// <summary>The site's Blocking exceptions in force now, or none when they cannot be read (null site = default site).</summary>
@@ -918,7 +956,8 @@ public class ThreatCollectionService : BackgroundService
             Source = "threats",
             SiteSlug = alertSiteSlug,
             Severity = blocked ? AlertSeverity.Warning : AlertSeverity.Critical,
-            Title = blocked ? $"Public Block List: {device.Text} tried to reach a listed address" : $"Public Block List: {device.Text} reached a listed address",
+            Title = listName == Blocking.PublicListContact.OwnBlocks ? $"Automatic Blocking: {device.Text} tried to reach a blocked address"
+                : blocked ? $"Public Block List: {device.Text} tried to reach a listed address" : $"Public Block List: {device.Text} reached a listed address",
             Message = blocked
                 ? $"{device.Text} tried to connect to {contact.DestIp}:{contact.DestPort} ({transport}), an address on {listName}. The connection was blocked. An exception can be added from its details in Threat Intelligence."
                 : $"{device.Text} connected to {contact.DestIp}:{contact.DestPort} ({transport}), an address on {listName}.",

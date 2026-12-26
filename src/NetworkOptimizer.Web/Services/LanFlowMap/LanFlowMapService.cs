@@ -294,9 +294,10 @@ public class LanFlowMapService
 
         foreach (var node in snapshot.Nodes)
         {
-            if (node.Kind != LanNodeKind.AccessPoint || node.Mac == null) continue;
-            if (mountTypes.TryGetValue(node.Mac, out var mt))
-                node.MountType = mt;
+            if (node.Mac == null) continue;
+            mountTypes.TryGetValue(node.Mac, out var mt);
+            node.MountType = DrawnMount(node.Kind, mt);
+            if (node.MountType == null && node.Kind != LanNodeKind.AccessPoint) continue;
             if (orientations.TryGetValue(node.Mac, out var deg))
                 node.OrientationDeg = deg;
         }
@@ -3377,6 +3378,17 @@ public class LanFlowMapService
         if (d.UplinkSpeedMbps > 0) return (long)d.UplinkSpeedMbps * 1_000_000L;
         return null;
     }
+
+    /// <summary>
+    /// The mount the 3D map draws a node with: an AP's own, and a Wi-Fi gateway's as wall or desktop. Null for every other
+    /// node. A gateway never hangs from a ceiling: that is only the default of a model with no mount of its own.
+    /// </summary>
+    internal static string? DrawnMount(LanNodeKind kind, string? mountType) => kind switch
+    {
+        LanNodeKind.AccessPoint => mountType,
+        LanNodeKind.Gateway when !string.IsNullOrEmpty(mountType) => mountType == "wall" ? "wall" : "desktop",
+        _ => null,
+    };
 
     private static string NormalizeMac(string? mac) =>
         string.IsNullOrEmpty(mac) ? string.Empty : mac.ToLowerInvariant().Replace("-", ":");

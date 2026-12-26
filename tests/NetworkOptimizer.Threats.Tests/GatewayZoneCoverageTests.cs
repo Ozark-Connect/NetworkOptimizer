@@ -54,6 +54,17 @@ public class GatewayZoneCoverageTests
     }
 
     [Fact]
+    public void OwnOutbound_FollowsTheZones_OnceItExists()
+    {
+        var state = State(["gw", "int", "iot"], []);
+        GatewayBlocklist.OwnOutboundUncovered(state, Zones, "ext").Should().BeFalse("never set up");
+        state.OwnOutboundPolicies = [new("o1", "int", "IPV4"), new("o2", "iot", "IPV4")];
+        GatewayBlocklist.OwnOutboundUncovered(state, Zones, "ext").Should().BeFalse();
+        GatewayBlocklist.OwnOutboundUncovered(state, [.. Zones, Z("cameras")], "ext").Should().BeTrue();
+        GatewayBlocklist.OwnOutboundUncovered(state, Zones.Where(z => z.Id != "iot").ToList(), "ext").Should().BeTrue();
+    }
+
+    [Fact]
     public void ZoneIdsCompareWithoutCase()
     {
         GatewayBlocklist.Uncovered(State(["GW", "INT", "IOT"], ["INT", "IOT"]), Zones, "ext").Should().Be((false, false));

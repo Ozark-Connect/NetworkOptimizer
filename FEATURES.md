@@ -82,6 +82,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - Per-client WAN usage at the gateway for Live Traffic, plus per-flow and DNS detail while Live Traffic, or a client's Live Traffic in Client Performance, is open (and up to a minute after)
 - UniFi Cable Internet DOCSIS capture (agent on the gateway)
 - [Automatic Blocking](#automatic-blocking) enforcement on the gateway in seconds, inbound and outbound, with Exceptions (agent on the gateway)
+- Relays CyberSecure's outbound threat alerts the moment the gateway logs them (agent on the gateway)
 - LAN speed test server (OpenSpeedTest and iperf3) and site-local WAN speed tests
 - LAN speed test hosted on the UniFi gateway itself (agent on the gateway, `--lan-speed-test`)
 - Buffers up to 12 hours of results to disk through outages; watchdog restarts a stuck agent
@@ -124,7 +125,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - UniFi devices and clients drawn as 3D bodies built from their icons; a placed access point sits as it is mounted (ceiling, wall, or desktop) and faces the way its orientation arrow points on the Signal Map
   - Clients sized and shaped by what they are (phone, laptop, TV, desktop, appliance), relative to each other rather than to scale; a TV, a sound bar, or a big appliance (washer, dryer, range, fridge) sits parallel to the nearest wall
   - A Wi-Fi client you have not placed sits as far from its access point as its signal on its band puts it, by the Signal Map's model of that access point (walls, floors, mounting), staying in its access point's room when its signal matches there, never in a narrow null of the antenna pattern or on top of a network device, and best effort inside a wall-mounted access point's directional lobe and away from where another access point is much stronger or right beside it; as its signal changes it glides nearer or farther in the same direction, never while its tooltip is open, and holds its distance for a while after a sudden drop (a wall in the way, or a client about to roam); a roam glides it to the new access point from where it was; in playback, by its signal at that time
-  - Buildings with wings get a gable roof per wing, joined in valleys, and floors that follow the drawn outline
+  - Buildings with wings get a gable roof per wing, joined in valleys, a part of a lower floor with no floor above it gets its own roof at its own height, and floors that follow the drawn outline
   - A Wi-Fi client's tooltip names its access point above its SSID (the access point at that time, in playback)
   - Search by name or MAC (Ctrl+F or Cmd+F focuses it while the 2D or 3D map has focus or is fullscreen), filter by band, WASD (in Map mode W/S move forward and back, in Orbit they zoom), Q/E (height), and mouse camera, fullscreen
   - Moves like a map: one finger or a left-drag moves across the site, a pinch zooms toward your fingers (and holds the turn still while it does), the wheel zooms toward the cursor (and walks forward and back when the cursor is on the sky), two fingers or a right-drag turn and tilt around a point just ahead of you
@@ -489,6 +490,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Snapshots** - the full UniFi Network config, stored encrypted outside the console
   - Taken on every change, daily, before every apply, Firmware Rollout, and Network app upgrade
   - **Compare** any two snapshots or one against live; **Download YAML**; **Pin**; **Roll Back** to a snapshot
+  - Floating Compare on desktop while two are selected
   - Baseline and **Drift from Baseline**, with **Return to Baseline** and **Accept as Baseline**
   - **Templates** - save collections from one site, apply them to others, or use one as the Baseline
     - Pare a template down to the fields to set; networks, zones, and groups it references match at each site by name, VLAN ID, or key
@@ -608,6 +610,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Propagation from floor plan, walls, and antenna patterns, each AP's real transmit power, and contention at the CCA threshold
   - How loud each AP is at its neighbors, as their scans heard it (remembered for a week), wherever that is louder than the floor-plan model
   - Measured airtime, noise floor (the site's own APs told apart from outside interference), triangulated neighbors, and months of per-channel outcome history beyond the console's retention
+  - Notices when the site itself has moved (gear staged in one place and installed in another) and leaves out the neighbors and channel history from before
   - Searches the whole site, then checks each AP: every move clears an improvement bar and never lands on a measurably worse channel
   - Respects mesh and MLO backhaul, DFS preference (include, avoid, prefer), regulatory limits, and **Pin Channel**
   - Width recommendations from actual client usage ([AP Telemetry](#ap-telemetry))
@@ -783,6 +786,14 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 Set up in **Settings - Security & Alerts**, per site.
 
 - Blocks the sources the WAF and attack pattern detection flag, with longer bans for repeat offenders
+- **CyberSecure outbound threats** - when CyberSecure flags a device talking to a malicious host, that host is blocked both ways for every device
+  - UniFi Network's CyberSecure blocks that one device, port, and host for 5 minutes; Automatic Blocking blocks the host for every device and every site sharing blocks
+  - At every site sharing blocks within seconds ([On-Site Agent](#on-site-agent) on the gateway); without one, through its own Block policies in UniFi Network
+  - Command servers held a day to start; never an attack's victim or shared hosting such as Cloudflare
+  - Rented cloud servers (AWS, Azure, Google Cloud, Oracle) blocked at any distance; the providers' own shared services (CloudFront, S3, Microsoft 365, Google Cloud Storage) never, told apart by each provider's published ranges
+  - An address left open as shared is named in the CyberSecure alert, with the reason
+  - A released block's address stays unblocked for 7 days
+  - Marked **Outbound** in **Blocking**, with the device and the CyberSecure signature
 - **Where Blocks Are Enforced** - the gateway, the [Web Application Firewall](#web-application-firewall), and **Cloudflare Edge Blocking**
   - With an [On-Site Agent](#on-site-agent) on the gateway, blocks apply in seconds with no gateway reprovisioning, and a change sends and writes only the entries that changed
   - Gateway policies follow the site's zones, including zones added later in UniFi Network
@@ -795,7 +806,7 @@ Set up in **Settings - Security & Alerts**, per site.
   - Up to 100,000 entries per site, least useful lists cut first
   - Optional outbound block keeps an infected device from reaching its botnet command server (attacker lists stay inbound only)
   - A device reaching a listed address raises an alert, Detection Only included
-  - Without an On-Site Agent on the gateway, list changes reach UniFi Network every 2 hours by default (**Update UniFi Network every**, 30 minutes to 24 hours), so the gateway reprovisions less; your own changes and detected attackers still apply at once
+  - Without an On-Site Agent on the gateway, list changes reach UniFi Network every 2 hours by default (**Update UniFi Network every**, 30 minutes to 24 hours), so the gateway reprovisions less; your own changes and new blocks still apply at once, and a block that runs out leaves with the next new one, or within 2 hours
 - **Exceptions** - let traffic through the public lists, Outbound or Inbound, by device, address, protocol, and port
   - Optional expiry and note; sources Automatic Blocking blocks itself stay blocked
   - Add one from **Public Block List Drops**, an address's details, or a device's drill-down

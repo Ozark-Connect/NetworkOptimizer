@@ -42,6 +42,7 @@ public class ThreatBlockingRegistrationTests
     [InlineData(typeof(ThreatCollectionService))]
     [InlineData(typeof(ThreatBlockingService))]
     [InlineData(typeof(IPublicListLookup))]
+    [InlineData(typeof(IIpsOutboundSink))]
     [InlineData(typeof(IGatewayAgentBlocklist))]
     [InlineData(typeof(GatewayAgentBlocklist))]
     public async Task Resolves_WithoutACycle(Type service)

@@ -42,6 +42,8 @@ const LEAN_TO_PITCH = 0.18;             // a lean-to's shallower slope (about 2 
 const GLASS_ROOF_OPACITY = 0.22;
 /** Roof shapes a building can set. KEEP IN SYNC: RoofShapes (C#), FloorPlanEditor.razor Roof select. */
 const ROOF_SHAPES = ['gable', 'lean-to', 'flat'];
+const LOWER_ROOF_MIN_M = 1.5;     // a lower floor's part narrower than this past the floor above stays under the main roof
+const LOWER_RIDGE_CLEAR_M = 0.4;  // a lower roof's ridge stays this far under the eaves of the floor above
 const MAX_RIDGE_M = 3.0;
 
 // Realistic colors for 3D rendering - muted real-world tones instead of
@@ -637,6 +639,12 @@ export function buildBuildings(snap, opts = {}) {
             const shared = mains[bi] ? _sharedEdge(mains[bi], mains.filter((m, j) => j !== bi && m && area(m) > area(mains[bi])), 0.3 * scale) : null;
             const shape = ROOF_SHAPES.includes(building.roofShape) ? building.roofShape : shared ? 'lean-to' : 'gable';
             const topH = building.floors[topIdx].wallHeightM > 0.5 ? building.floors[topIdx].wallHeightM : STOREY_M;
+            const split = _roofZones(structural.floors, decks, scale);
+            if (split) {
+                const others = mains.filter((m, j) => j !== bi && m && area(m) > area(mains[bi]));
+                const highEdge = _sharedEdge(split.main.loop, others, 0.3 * scale) || _longestEdge(split.main.loop);
+                return { topIdx, shape, topH, highEdge, zone: split.main, lower: split.lower };
+            }
             return { topIdx, shape, topH, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])) };
         })();
         let roofSurface;
@@ -796,16 +804,25 @@ export function buildBuildings(snap, opts = {}) {
             }
         }
         if (roofPlan) {
-            const { topIdx, shape, topH, highEdge } = roofPlan;
+            const { topIdx, shape, topH, highEdge, zone = null, lower = [] } = roofPlan;
             const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering
                 : _allGlass(structural.floors[topIdx]) ? 'glass' : 'shingles';
             // A top-floor run's gable runs back over the house: the main eaves stop at its roof's edge (its footprint and the
             // 0.3 m its own eaves overhang).
-            const topNumber = building.floors[topIdx]?.floorNumber;
-            const covers = decks.filter((d) => d.floorNumber === topNumber && d.run.roof === 'gable')
+            const coversOn = (num) => decks.filter((d) => d.floorNumber === num && d.run.roof === 'gable')
                 .map((d) => _growFootprint(d.footprint, [...d.footprint, d.footprint[0]], 0.3).map((q) => toScene(q, scale)));
             const surfaces = decks.map((d) => ({ loop: d.footprint.map((q) => toScene(q, scale)), y: d.y }));
-            _buildRoof(structural.floors[topIdx], structural, scale, topH * scale, bGroup, reg, { shape, covering, highEdge, groundAt: groundAtXZ, covers, surfaces });
+            _buildRoof(structural.floors[topIdx], structural, scale, topH * scale, bGroup, reg, { shape, covering, highEdge, groundAt: groundAtXZ, covers: coversOn(building.floors[topIdx]?.floorNumber), surfaces, zone });
+            // The parts of a lower floor with no floor over them, each under its own roof at that floor's wall tops. Its
+            // ridge stays under the eaves of the floor it stands against.
+            for (const z of lower) {
+                const f = building.floors[z.fi], above = building.floors.filter((g, gi) => g.floorNumber > f.floorNumber && (structural.floors[gi]?.walls || []).length)
+                    .sort((a, b) => a.floorNumber - b.floorNumber)[0];
+                const heightOf = (g) => (g.wallHeightM > 0.5 ? g.wallHeightM : STOREY_M), eave = f.z + heightOf(f);
+                const maxRidgeM = Math.max(0.3, above.z + heightOf(above) - eave - LOWER_RIDGE_CLEAR_M);
+                _buildRoof(structural.floors[z.fi], structural, scale, heightOf(f) * scale, bGroup, reg,
+                    { shape, covering, groundAt: groundAtXZ, covers: coversOn(f.floorNumber), surfaces, zone: { ...z, maxRidgeM }, trimOutside: z.against });
+            }
         }
 
         group.add(bGroup);
@@ -3920,15 +3937,15 @@ export function updateWallCutaway(group, camera, dt = 0) {
 // however shallow a pitch.
 // A building's roof planes before _buildRoof dresses them: its outlines, siding look, overhangs, the plane's base
 // height, and the triangles (verts: x, y, z per vertex; roof faces and near-vertical gable ends). given: an attached
-// run's own planes, used as they are.
-function _roofGeometry(topFloor, building, scale, wallH, { shape = 'gable', highEdge = null, given = null } = {}) {
+// run's own planes, used as they are. zone: the part of the building this roof covers (_roofZones), else all of it.
+function _roofGeometry(topFloor, building, scale, wallH, { shape = 'gable', highEdge = null, given = null, zone = null } = {}) {
     const eaveY = topFloor.z * scale + wallH;
-    const maxRidgeScene = MAX_RIDGE_M * scale;
+    const maxRidgeScene = Math.min(MAX_RIDGE_M, zone?.maxRidgeM ?? Infinity) * scale;
 
     // A right-angle footprint gets a gable per wing. Anything else keeps the single gable
     // over the bounding rectangle. A lean-to slopes down from its high edge; a flat roof is a slab.
     // `given` verts (an attached lean-to's plane) skip all of that.
-    const outlines = given ? null : _outlines(building.floors, scale);
+    const outlines = given ? null : zone ? [zone.loop] : _outlines(building.floors, scale);
     // Residential siding: a house's 18-inch eaves and 10-inch rakes; anything else a shed's 12 and 6 (ROOF_OVERHANG).
     const sidingLook = _roofGableLook(topFloor, scale).look;
     const smallShed = sidingLook === 'exterior_shed' && !!outlines && Math.abs(_signedArea(outlines[0])) / (scale * scale) < SMALL_SHED_M2;
@@ -3940,9 +3957,10 @@ function _roofGeometry(topFloor, building, scale, wallH, { shape = 'gable', high
     const roofBase = given ? eaveY : eaveY + ROOF_HEEL_M * scale;
     let verts = given;
     if (verts) { /* given */ }
+    else if (zone?.blocked) verts = _crossGableVerts(outlines, roofBase, maxRidgeScene, scale, { ...overhangs, zone, shape });
     else if (outlines && shape === 'lean-to' && highEdge) verts = _leanToVerts(outlines[0], highEdge, roofBase, maxRidgeScene, scale);
     else if (outlines && shape === 'flat') verts = _flatVerts(outlines[0], roofBase, scale);
-    verts ??= (outlines && _crossGableVerts(outlines, roofBase, maxRidgeScene, scale, overhangs))
+    verts ??= (outlines && _crossGableVerts(outlines, roofBase, maxRidgeScene, scale, { ...overhangs, zone }))
         || _boxGableVerts(building, scale, roofBase, maxRidgeScene, overhangs.eave);
     return { eaveY, maxRidgeScene, outlines, sidingLook, smallShed, overhangs, roofBase, verts };
 }
@@ -3972,8 +3990,8 @@ function _roofSurfaceAt(verts) {
     };
 }
 
-function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null, panels = false, fall = null, trimOutside = null, covers = [], surfaces = [] } = {}) {
-    const g = _roofGeometry(topFloor, building, scale, wallH, { shape, highEdge, given });
+function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null, panels = false, fall = null, trimOutside = null, covers = [], surfaces = [], zone = null } = {}) {
+    const g = _roofGeometry(topFloor, building, scale, wallH, { shape, highEdge, given, zone });
     const { eaveY, maxRidgeScene, outlines, sidingLook, smallShed, overhangs, roofBase } = g;
     const verts = g.verts;
     if (!verts) return;
@@ -4072,7 +4090,8 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         const gutters = building.gutters === 'on' || (building.gutters !== 'off' && residential);
         const ground = (building.floors || []).filter((f) => f.floorNumber >= 1).sort((p, q) => p.floorNumber - q.floorNumber)[0];
         // The walls the eaves overhang: the top floor's own outline (the merged outlines may hold a larger floor's).
-        let topLoop = null, topArea = 0;
+        // A lower floor's roof overhangs its own part's.
+        let topLoop = zone?.blocked ? zone.loop : null, topArea = topLoop ? Infinity : 0;
         for (const w of topFloor.walls || []) {
             const p = w.points || [];
             if (p.length < 4 || Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) > 0.05) continue;
@@ -4091,7 +4110,8 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
             return false;
         });
         const openFramed = sidingLook === 'exterior_shed' || unfinished;
-        ceiling = topLoop && !openFramed ? _ceiling(topLoop, eaveY - CEILING_DROP_M * scale, scale) : null;
+        // A lower floor has its ceiling already (_ceilingUnderFloor).
+        ceiling = topLoop && !openFramed && !zone?.blocked ? _ceiling(topLoop, eaveY - CEILING_DROP_M * scale, scale) : null;
         if (panels) {
             const metal = _metalPanelTexture();
             mat = new THREE.MeshStandardMaterial({ ...see, side: THREE.FrontSide, map: metal.map, normalMap: metal.normal,
@@ -5898,7 +5918,9 @@ function _nearest(lines, value) {
 // the widest is the main body and each narrower one is a wing whose ridge runs into the wider
 // roof. The surface is the upper envelope of those gables, so wings meet in valleys.
 // Returns triangle vertices, or null when the footprint is not right-angled.
-function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0.25 } = {}) {
+// The right-angle grid of these loops: their dominant axes (u, v) and every wall line on each, corners snapped onto
+// shared lines. extra: loops that add lines and never turn the axes. Null when the loops are not right-angled.
+function _roofGrid(loops, scale, extra = []) {
     const edges = [];
     for (const loop of loops) {
         for (let i = 0; i < loop.length; i++) {
@@ -5926,11 +5948,116 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
 
     // Axis frame (u, v), with corners snapped onto shared lines.
     const toU = p => p.x * ct + p.z * st, toV = p => -p.x * st + p.z * ct;
-    const us = _cluster(loops.flatMap(l => l.map(toU)), 0.3 * scale);
-    const vs = _cluster(loops.flatMap(l => l.map(toV)), 0.3 * scale);
+    const all = [...loops, ...extra];
+    const us = _cluster(all.flatMap(l => l.map(toU)), 0.3 * scale);
+    const vs = _cluster(all.flatMap(l => l.map(toV)), 0.3 * scale);
     if (us.length < 2 || vs.length < 2) return null;
-    const polys = loops.map(l => l.map(p => ({ x: _nearest(us, toU(p)), z: _nearest(vs, toV(p)) })));
-    const inFootprint = (u, v) => polys.some(poly => _inPoly(u, v, poly));
+    const snap = l => l.map(p => ({ x: _nearest(us, toU(p)), z: _nearest(vs, toV(p)) }));
+    // A flag per grid cell: is its middle inside any of these loops.
+    const cells = ls => {
+        const polys = ls.map(snap);
+        return us.slice(1).map((u, i) => vs.slice(1).map((v, j) => polys.some(poly => _inPoly((us[i] + u) / 2, (vs[j] + v) / 2, poly))));
+    };
+    return { ct, st, us, vs, snap, cells };
+}
+
+// The longest closed outline round these flagged grid cells, as a loop in the scene, in-line corners left out.
+function _cellsLoop(grid, on) {
+    const { us, vs, ct, st } = grid, at = (i, j) => !!on[i]?.[j], next = new Map();
+    const add = (a, b) => { const k = a.join(); if (!next.has(k)) next.set(k, []); next.get(k).push(b); };
+    on.forEach((col, i) => col.forEach((v, j) => {
+        if (!v) return;
+        if (!at(i, j - 1)) add([i, j], [i + 1, j]);
+        if (!at(i + 1, j)) add([i + 1, j], [i + 1, j + 1]);
+        if (!at(i, j + 1)) add([i + 1, j + 1], [i, j + 1]);
+        if (!at(i - 1, j)) add([i, j + 1], [i, j]);
+    }));
+    let best = null, bestA = 0;
+    for (const k0 of [...next.keys()]) {
+        const ring = [];
+        for (let k = k0; next.get(k)?.length;) { const p = next.get(k).pop(); ring.push(p); k = p.join(); }
+        const pts = ring.filter((p, n) => {
+            const a = ring[(n + ring.length - 1) % ring.length], b = ring[(n + 1) % ring.length];
+            return !((a[0] === p[0] && p[0] === b[0]) || (a[1] === p[1] && p[1] === b[1]));
+        }).map(([i, j]) => ({ x: us[i] * ct - vs[j] * st, z: us[i] * st + vs[j] * ct }));
+        const area = Math.abs(_signedArea(pts));
+        if (pts.length >= 4 && area > bestA) { best = pts; bestA = area; }
+    }
+    return best;
+}
+
+// The roofs of a building whose upper floors cover only part of a lower one (a one-story wing on a two-story house):
+// { main, lower }, or null when one roof covers it all. lower: each part of a floor with no floor over it, as { fi, grid,
+// occ, blocked (the cells the floors above cover), loop, against (the outline of blocked) }. main: { grid, occ, loop },
+// the rest, a strip narrower than LOWER_ROOF_MIN_M included: two floors are never drawn exactly on one line.
+// A part under a higher floor's deck takes no roof: the deck is on top of it.
+function _roofZones(floors, decks, scale) {
+    const closed = (f) => (f.walls || []).map((w) => (w.points || []).map((q) => toScene(q, scale)))
+        .filter((l) => l.length > 3 && Math.hypot(l[0].x - l[l.length - 1].x, l[0].z - l[l.length - 1].z) <= 0.05 * scale).map((l) => l.slice(0, -1));
+    const levels = floors.map((f, fi) => ({ fi, num: f.floorNumber, walls: (f.walls || []).length, loops: closed(f) }))
+        .filter((l) => l.num >= 1 && l.walls).sort((a, b) => b.num - a.num);
+    // An upper floor drawn without a closed outline says nothing about where it ends.
+    if (levels.length < 2 || levels.slice(0, -1).some((l) => !l.loops.length)) return null;
+    const slabs = decks.filter((d) => d.floorNumber > levels[levels.length - 1].num).map((d) => ({ num: d.floorNumber, loop: d.footprint.map((q) => toScene(q, scale)) }));
+    const grid = _roofGrid(levels.flatMap((l) => l.loops), scale, slabs.map((s) => s.loop));
+    if (!grid) return null;
+    const { us, vs } = grid, nu = us.length - 1, nv = vs.length - 1;
+    const map = (fn) => Array.from({ length: nu }, (_, i) => Array.from({ length: nv }, (_, j) => fn(i, j)));
+    // The flagged cells inside some flagged rectangle at least LOWER_ROOF_MIN_M each way.
+    const wide = (on) => {
+        const out = map(() => false), min = LOWER_ROOF_MIN_M * scale;
+        for (let i0 = 0; i0 < nu; i0++) for (let j0 = 0; j0 < nv; j0++) {
+            let jMax = nv - 1;
+            for (let i1 = i0; i1 < nu && on[i1][j0]; i1++) {
+                let j1 = j0;
+                while (j1 < jMax && on[i1][j1 + 1]) j1++;
+                jMax = Math.min(jMax, j1);
+                if (us[i1 + 1] - us[i0] < min || vs[jMax + 1] - vs[j0] < min) continue;
+                for (let i = i0; i <= i1; i++) for (let j = j0; j <= jMax; j++) out[i][j] = true;
+            }
+        }
+        return out;
+    };
+    let above = grid.cells(levels[0].loops);
+    const own = map(() => false), lower = [];
+    for (const l of levels.slice(1)) {
+        const occ = grid.cells(l.loops), over = above, bare = wide(map((i, j) => occ[i][j] && !over[i][j]));
+        above = map((i, j) => over[i][j] || occ[i][j]);
+        if (!bare.some((c) => c.includes(true))) continue;
+        bare.forEach((c, i) => c.forEach((v, j) => { if (v) own[i][j] = true; }));
+        const deck = grid.cells(slabs.filter((s) => s.num > l.num).map((s) => s.loop));
+        const left = wide(map((i, j) => bare[i][j] && !deck[i][j]));
+        const against = _cellsLoop(grid, over);
+        // Each connected part is a roof of its own.
+        for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+            if (!left[i][j]) continue;
+            const part = map(() => false), todo = [[i, j]];
+            while (todo.length) {
+                const [a, c] = todo.pop();
+                if (!left[a]?.[c]) continue;
+                left[a][c] = false; part[a][c] = true;
+                todo.push([a + 1, c], [a - 1, c], [a, c + 1], [a, c - 1]);
+            }
+            lower.push({ fi: l.fi, grid, occ: part, blocked: over, loop: _cellsLoop(grid, part), against });
+        }
+    }
+    if (!own.some((c) => c.includes(true))) return null;
+    const occ = map((i, j) => above[i][j] && !own[i][j]);
+    return { main: { grid, occ, loop: _cellsLoop(grid, occ) }, lower };
+}
+
+// zone ({ grid, occ, blocked }, _roofZones): the grid cells to roof, in place of the loops'. No roof is built over a
+// blocked cell (the floors above): a roof stops at their wall. A wing whose long side lies along that wall slopes down
+// from it as a shed roof, never as a gable with a valley against the wall; shape 'lean-to' does so along any side, and
+// 'flat' is a slab.
+function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0.25, zone = null, shape = 'gable' } = {}) {
+    const grid = zone?.grid ?? _roofGrid(loops, scale);
+    if (!grid) return null;
+    const { ct, st, us, vs } = grid;
+    const polys = zone ? null : loops.map(grid.snap);
+    const cellAt = (lines, x) => { for (let i = 0; i < lines.length - 1; i++) if (x >= lines[i] && x < lines[i + 1]) return i; return -1; };
+    const inCells = (on, u, v) => !!on?.[cellAt(us, u)]?.[cellAt(vs, v)];
+    const inFootprint = (u, v) => (zone ? inCells(zone.occ, u, v) : polys.some(poly => _inPoly(u, v, poly)));
 
     const nu = us.length - 1, nv = vs.length - 1;
     const occ = [], sum = [new Array(nv + 1).fill(0)];
@@ -5956,32 +6083,56 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
         }
     }
     if (rects.length === 0) return null;
-    const span = r => Math.min(r.du, r.dv);
+    // A rectangle's ridge line runs along u or v. wall: the side a shed roof slopes down from (-1 low, 1 high), else 0.
+    for (const r of rects) {
+        r.alongU = r.du >= r.dv; r.wall = 0;
+        if (!zone?.blocked || shape === 'flat') continue;
+        // How much of a side lies on the wall and how much is open. A part where this roof turns the wall's corner is neither.
+        const touch = (alongU, side) => {
+            let on = 0, open = 0;
+            const add = (i, j, len) => { if (zone.blocked[i]?.[j]) on += len; else if (!occ[i]?.[j]) open += len; };
+            if (alongU) for (let i = r.i0; i <= r.i1; i++) add(i, side < 0 ? r.j0 - 1 : r.j1 + 1, us[i + 1] - us[i]);
+            else for (let j = r.j0; j <= r.j1; j++) add(side < 0 ? r.i0 - 1 : r.i1 + 1, j, vs[j + 1] - vs[j]);
+            return on >= open ? on : 0;
+        };
+        let best = 0;
+        for (const alongU of [r.alongU, !r.alongU]) for (const side of [-1, 1]) {
+            if (alongU !== (r.du >= r.dv) && shape !== 'lean-to') continue;
+            const len = touch(alongU, side);
+            if (len > best) { best = len; r.alongU = alongU; r.wall = side; }
+        }
+    }
+    // The width the roof rises over: a gable's to its ridge and back, a shed roof's twice its own.
+    const span = r => (r.alongU ? r.dv : r.du) * (r.wall ? 2 : 1);
     rects.sort((a, b) => span(b) - span(a) || b.du * b.dv - a.du * a.dv);
 
     // One slope for the whole roof, so a narrower wing's ridge always meets a wider roof below
     // that roof's ridge. The widest span sets it when the ridge cap applies.
     const maxHalf = span(rects[0]) / 2;
-    const slope = Math.min(2 * ROOF_PITCH, maxRidge / maxHalf);
+    const slope = shape === 'flat' ? 0 : Math.min(2 * ROOF_PITCH, maxRidge / maxHalf), slab = shape === 'flat' ? 0.15 * scale : 0;
     // Overhangs in meters (ROOF_OVERHANG): the eaves past the side walls, the rakes past the gable ends.
-    const ohE = eave * scale, ohR = rake * scale;
+    // A slab's are one all round.
+    const ohE = (shape === 'flat' ? 0.25 : eave) * scale, ohR = (shape === 'flat' ? 0.25 : rake) * scale;
+    // Shed roofs all meet the wall at one height, so two that turn its corner meet in a hip from corner to corner.
+    const sheds = [], shedRise = slope * Math.min(...rects.filter(r => r.wall).map(r => span(r) / 2));
 
     // Each rectangle gables the stretch no wider rectangle covers. An end against a wider roof
     // runs on into it by the wing's half width, where the two surfaces cross.
     const covered = occ.map(row => row.map(() => false));
     const pieces = [];
     for (const r of rects) {
-        const alongU = r.du >= r.dv;
+        const alongU = r.alongU;
         const [a0, a1, b0, b1] = alongU ? [r.i0, r.i1, r.j0, r.j1] : [r.j0, r.j1, r.i0, r.i1];
         const al = alongU ? us : vs, ac = alongU ? vs : us;
         const hw = (ac[b1 + 1] - ac[b0]) / 2, mid = (ac[b1 + 1] + ac[b0]) / 2;
+        if (r.wall) sheds.push({ alongU, lo: al[a0], hi: al[a1 + 1], wall: r.wall < 0 ? ac[b0] : ac[b1 + 1], out: -r.wall, w: 2 * hw });
         const isCovered = a => {
             for (let b = b0; b <= b1; b++) if (!(alongU ? covered[a][b] : covered[b][a])) return false;
             return true;
         };
         let start = -1;
         for (let a = a0; a <= a1 + 1; a++) {
-            const open = a <= a1 && !isCovered(a);
+            const open = !r.wall && a <= a1 && !isCovered(a);
             if (open && start < 0) start = a;
             if (!open && start >= 0) {
                 pieces.push({
@@ -5995,6 +6146,10 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
         for (let i = r.i0; i <= r.i1; i++) for (let j = r.j0; j <= r.j1; j++) covered[i][j] = true;
     }
 
+    // A shed roof's end overhangs as a rake, or as an eave where it meets another's eave in a hip.
+    const shedEnds = sheds.map(s => [s.lo, s.hi].map(end => sheds.some(q => q.alongU !== s.alongU && Math.abs(q.wall + q.out * q.w - end) < 1e-6 * scale) ? ohE : ohR));
+    sheds.forEach((s, i) => { s.lo -= shedEnds[i][0]; s.hi += shedEnds[i][1]; });
+
     const height = (u, v) => {
         let h = -Infinity;
         for (const p of pieces) {
@@ -6002,14 +6157,20 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
             if (a < p.lo - 1e-9 || a > p.hi + 1e-9) continue;
             const d = Math.abs(b - p.mid);
             if (d > p.hw + ohE + 1e-9) continue;
-            h = Math.max(h, slope * (p.hw - d));
+            h = Math.max(h, slope * (p.hw - d) + slab);
         }
-        return h;
+        let shed = Infinity;
+        for (const s of sheds) {
+            const a = s.alongU ? u : v, d = ((s.alongU ? v : u) - s.wall) * s.out;
+            if (a < s.lo - 1e-9 || a > s.hi + 1e-9 || d < -1e-9 || d > s.w + ohE + 1e-9) continue;
+            shed = Math.min(shed, shedRise * (1 - d / s.w));
+        }
+        return shed < Infinity ? Math.max(h, shed) : h;
     };
 
     // Grid lines on every wall line, eave, ridge and gable end. A hairline twin beside each
     // gable end keeps the height step there vertical. Valleys run diagonally, so a roof with wings is subdivided.
-    const cell = pieces.length > 1 ? 0.25 * scale : Infinity;
+    const cell = pieces.length + sheds.length > 1 ? 0.25 * scale : Infinity;
     const eps = 0.004 * scale;
     const gridLines = (base, extra) => {
         const raw = [...extra];
@@ -6026,8 +6187,8 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
         return out;
     };
     const ends = p => [p.lo - eps, p.lo, p.hi, p.hi + eps];
-    const gu = gridLines(us, pieces.flatMap(p => p.alongU ? ends(p) : [p.mid]));
-    const gv = gridLines(vs, pieces.flatMap(p => p.alongU ? [p.mid] : ends(p)));
+    const gu = gridLines(us, [...pieces.flatMap(p => p.alongU ? ends(p) : [p.mid]), ...sheds.flatMap(p => p.alongU ? ends(p) : [])]);
+    const gv = gridLines(vs, [...pieces.flatMap(p => p.alongU ? [p.mid] : ends(p)), ...sheds.flatMap(p => p.alongU ? [] : ends(p))]);
 
     const hgt = gu.map(u => gv.map(v => height(u, v)));
     const out = [];
@@ -6039,6 +6200,7 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
             const cu = (gu[i] + gu[i + 1]) / 2, cv = (gv[j] + gv[j + 1]) / 2;
             const foot = inFootprint(cu, cv);
             inFoot[i].push(foot);
+            if (zone && inCells(zone.blocked, cu, cv)) continue;
             let roofed = foot;
             for (let k = 0; k < 8 && !roofed; k++) {
                 const oh = Math.max(ohE, ohR), ou = [1, 1, 0, -1, -1, -1, 0, 1][k] * oh, ov = [0, 1, 1, 1, 0, -1, -1, -1][k] * oh;
@@ -6061,6 +6223,11 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
 
     // Gable walls: the wall line under the roof, wherever the roof stands above the eave.
     const wallFace = (ia, ja, ib, jb) => {
+        // Against the floors above, their wall closes it.
+        if (zone?.blocked) {
+            const mu = (gu[ia] + gu[ib]) / 2, mv = (gv[ja] + gv[jb]) / 2, e = 0.02 * scale;
+            if ([[e, 0], [-e, 0], [0, e], [0, -e]].some(([a, c]) => inCells(zone.blocked, mu + a, mv + c))) return;
+        }
         const ha = Math.max(0, hgt[ia][ja]), hb = Math.max(0, hgt[ib][jb]);
         if (!Number.isFinite(ha + hb) || Math.max(ha, hb) < 0.01 * scale) return;
         push(gu[ia], gv[ja], 0); push(gu[ib], gv[jb], 0); push(gu[ib], gv[jb], hb);

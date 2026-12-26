@@ -192,8 +192,8 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=195';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=12';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=196';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, desktopBox, clientBox, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=17';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -2219,11 +2219,14 @@ export class LanFlowMap {
             const depth = [DEPTH.client, DEPTH.clientMid, DEPTH.chassis][isClient ? node.bodyDepth ?? 0 : 0] ?? DEPTH.client;
             // A thin client the map hangs on a wall is a TV: its body takes its bezel's colour, not its screen's.
             const screen = isClient && (node.bodyDepth ?? 0) === 0 && !!node.wallFlat;
-            return node.iconUrl ? { url: node.iconUrl, shape: { depth, screen } } : null;
+            const box = clientBox(node.iconUrl);
+            return node.iconUrl ? { url: node.iconUrl, shape: box ? { box } : { depth, screen } } : null;
         }
         const url = deviceIconUrl(node.model);
         if (!url) return null;
         if (isRoundBody(node.model)) return { url, shape: { round: true } };
+        const box = desktopBox(node.model);
+        if (box) return { url, shape: { box } };
         const depth = isPanelModel(node.model) ? DEPTH.panel
             : isSlimModel(node.model) ? DEPTH.wallPlate
             : node.kind !== NODE_KIND.AccessPoint ? DEPTH.chassis
@@ -2284,11 +2287,12 @@ export class LanFlowMap {
         const size = this._nodeRadius(node.kind) * ICON_BODY_SIZE;
         const holder = new THREE.Group();
         holder.scale.setScalar(size);
-        const posed = node.kind === NODE_KIND.AccessPoint && !!node.mountType && Number.isFinite(node.orientationDeg);
+        // The server sends a mount and facing only for an AP or a Wi-Fi gateway. A gateway's icon is its front, so it stands.
+        const posed = (node.kind === NODE_KIND.AccessPoint || node.kind === NODE_KIND.Gateway) && !!node.mountType && Number.isFinite(node.orientationDeg);
         if (posed) {
             const heading = node.mountType === 'wall' ? this._wallSquareHeading(group.position, node.orientationDeg) : node.orientationDeg;
             holder.quaternion.copy(poseQuaternion(node.mountType, heading,
-                { round: !!spec.shape.round, stand: isStandMountModel(node.model) }));
+                { round: !!spec.shape.round, box: !!spec.shape.box, stand: node.kind === NODE_KIND.Gateway || isStandMountModel(node.model) }));
         }
         // A big flat panel (a TV) hangs on or stands against a wall: turn it parallel to the nearest one. A
         // network device close to a wall (a rack, a desk switch, a wall AP) locks to it too, its back to
@@ -2309,7 +2313,7 @@ export class LanFlowMap {
         group.userData.bodyHolder = holder;
         group.userData.topHalf = box.max.y * size;
         if (group.userData.ceilingY != null) this._hangFromCeiling(group, this._positions.get(node.id));
-        // No saved orientation (clients, switches, gateways, unplaced APs): the body stands
+        // No saved orientation (clients, switches, gateways without Wi-Fi, unplaced APs): the body stands
         // upright and the zoom pass turns its face to the camera.
         group.userData.faceCamera = posed || wallYaw != null ? null : holder;
         // Where the wall was looked up from. The zoom pass looks again when the node moves.

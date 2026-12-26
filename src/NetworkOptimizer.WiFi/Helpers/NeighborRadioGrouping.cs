@@ -29,16 +29,24 @@ public static class NeighborRadioGrouping
     public static List<List<string>> Group(IReadOnlyDictionary<string, List<NeighborSighting>> sightingsByBssid)
     {
         var bssids = sightingsByBssid.Keys.ToList();
+        var best = bssids.Select(b => BestPerObserver(sightingsByBssid[b])).ToArray();
+        return Partition(bssids, (i, j) => ObserversAgree(best[i], best[j]));
+    }
+
+    /// <summary>
+    /// The BSSIDs partitioned by address alone, so one device's SSIDs and bands land together. Joins
+    /// more than <see cref="Group"/> does: use it to ask whether a device was heard at all, never to
+    /// count interferers.
+    /// </summary>
+    public static List<List<string>> GroupByAddress(IEnumerable<string> bssids) =>
+        Partition(bssids.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), (_, _) => true);
+
+    private static List<List<string>> Partition(List<string> bssids, Func<int, int, bool> join)
+    {
         var parent = Enumerable.Range(0, bssids.Count).ToArray();
         int Find(int i) => parent[i] == i ? i : parent[i] = Find(parent[i]);
 
-        var macs = new byte[bssids.Count][];
-        var best = new Dictionary<int, NeighborSighting>[bssids.Count];
-        for (var i = 0; i < bssids.Count; i++)
-        {
-            macs[i] = SiteBssidLookup.TryParseMac(bssids[i], out var mac) ? mac : [];
-            best[i] = BestPerObserver(sightingsByBssid[bssids[i]]);
-        }
+        var macs = bssids.Select(b => SiteBssidLookup.TryParseMac(b, out var mac) ? mac : []).ToArray();
 
         // Only addresses sharing octets 2-5 can be variants, so pairs are compared inside that bucket.
         var buckets = Enumerable.Range(0, bssids.Count)
@@ -52,7 +60,7 @@ public static class NeighborRadioGrouping
                 for (var b = a + 1; b < members.Count; b++)
                 {
                     var (i, j) = (members[a], members[b]);
-                    if (AreAddressVariants(macs[i], macs[j]) && ObserversAgree(best[i], best[j]))
+                    if (AreAddressVariants(macs[i], macs[j]) && join(i, j))
                         parent[Find(i)] = Find(j);
                 }
             }

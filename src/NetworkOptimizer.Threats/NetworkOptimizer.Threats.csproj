@@ -24,4 +24,8 @@
     <InternalsVisibleTo Include="NetworkOptimizer.Threats.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Blocking\CloudRanges.snapshot.gz" LogicalName="NetworkOptimizer.Threats.Blocking.CloudRanges.snapshot.gz" />
+  </ItemGroup>
+
 </Project>

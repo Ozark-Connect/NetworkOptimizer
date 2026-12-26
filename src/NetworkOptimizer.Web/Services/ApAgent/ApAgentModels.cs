@@ -303,12 +303,14 @@ public sealed class ApAgentFleetEntry
 /// <param name="Fatal">True for the one probe the agent cannot run without.</param>
 /// <param name="Detail">What the probe found, or why it failed.</param>
 /// <param name="Degrades">What the agent loses while this probe is unavailable.</param>
+/// <param name="Source">The tool standing in for the probe's own one, or null when it uses its own.</param>
 public sealed record ApAgentCapabilityProbe(
     string Name,
     bool Available,
     bool Fatal,
     string? Detail,
-    string? Degrades);
+    string? Degrades,
+    string? Source = null);
 
 /// <summary>
 /// An AP Agent's capability report, from its GET /capabilities. The agent probes what the access

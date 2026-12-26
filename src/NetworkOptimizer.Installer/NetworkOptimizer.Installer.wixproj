@@ -49,15 +49,19 @@
        bump replaces an already-staged older nginx. Keep on the nginx.org stable line.
        Never BeforeTargets="Build": that runs after WiX compiles, so the MSI ships the old nginx. -->
   <PropertyGroup>
-    <NginxVersion>1.30.7</NginxVersion>
+    <NginxVersion>1.30.9</NginxVersion>
   </PropertyGroup>
   <Target Name="DownloadNginx" BeforeTargets="CoreCompile" Condition="!Exists('$(SpeedTestDir)nginx\nginx-$(NginxVersion).version')">
     <Exec Command="powershell -ExecutionPolicy Bypass -File &quot;$(SpeedTestDir)Download-Nginx.ps1&quot; -Version $(NginxVersion)" />
   </Target>
 
-  <!-- Download iperf3 before build -->
-  <Target Name="DownloadIperf3" BeforeTargets="CoreCompile" Condition="!Exists('$(Iperf3Dir)iperf3.exe')">
-    <Exec Command="powershell -ExecutionPolicy Bypass -File &quot;$(Iperf3Dir)Download-Iperf3.ps1&quot;" />
+  <!-- Download iperf3 before build. Keyed on a per-version marker, as nginx is.
+       Keep in step with IPERF3_VERSION in docker/Dockerfile. -->
+  <PropertyGroup>
+    <Iperf3Version>3.22.2</Iperf3Version>
+  </PropertyGroup>
+  <Target Name="DownloadIperf3" BeforeTargets="CoreCompile" Condition="!Exists('$(Iperf3Dir)iperf3-$(Iperf3Version).version')">
+    <Exec Command="powershell -ExecutionPolicy Bypass -File &quot;$(Iperf3Dir)Download-Iperf3.ps1&quot; -Version $(Iperf3Version)" />
   </Target>
 
   <!-- Download Traefik binary and config templates before build -->

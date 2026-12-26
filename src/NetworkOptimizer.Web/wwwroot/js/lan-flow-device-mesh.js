@@ -1,7 +1,7 @@
 // 3D device bodies for the LAN Flow Map, built from the same icons the 2D map draws.
 // An icon is a product face shot with an alpha channel. Its outline is extruded into a slab
-// (the icon on the face, the body colour on the sides and back) or, for a round body,
-// revolved around the vertical axis.
+// (the icon on the face, the body colour on the sides and back), for a round body revolved around
+// the vertical axis, or for a desktop box carried around a rounded rectangle.
 //
 // Local frame of every geometry: the icon plane is XY, icon-up is +Y, the face looks along +Z,
 // and the longest side of the device is 1.
@@ -27,6 +27,40 @@ export function deviceIconUrl(model) {
 export function isRoundBody(model) {
     const m = (model || '').toLowerCase().replace(/ /g, '-');
     return /mesh(?!-pro)|^udr|^udm$|flexhd/.test(m);
+}
+
+// Published width, depth and height (mm) of the desktop boxes that share one shell: rounded corners, a tapered base.
+const BOX_MM = {
+    'ux': [98, 98, 30], 'ux7': [117, 117, 42.5], 'uxg-lite': [98, 98, 30],
+    'ucg-ultra': [141.8, 127.6, 30], 'ucg-max': [141.8, 127.6, 30], 'uxg-max': [141.8, 127.6, 30],
+    'ucg-fiber': [212.8, 127.6, 30], 'uxg-fiber': [212.8, 127.6, 30],
+};
+const BOX_CORNER_MM = 17;
+
+/**
+ * A desktop box's height, depth and corner radius as shares of its width, or null for any other model. Its icon is the
+ * front face with a strip of the top above it: the face is `height` of the icon's width, from the bottom.
+ */
+export function desktopBox(model) {
+    const mm = BOX_MM[(model || '').toLowerCase().replace(/ /g, '-')];
+    return mm ? { height: mm[2] / mm[0], depth: mm[1] / mm[0], corner: BOX_CORNER_MM / mm[0], plain: 0.3 } : null;
+}
+
+// Published side and height (mm) of the square desktop Macs, by the UniFi fingerprint icon that shows each one.
+const MAC_ICON_MM = {
+    2140: [197, 36], 2141: [197, 36], 4513: [197, 36], 4967: [197, 35.8], 4968: [197, 35.8],   // Mac mini, to 2023
+    5419: [127, 50],                                                                           // Mac mini, 2024
+    4731: [197, 95], 5050: [197, 95], 5051: [197, 95], 5590: [197, 95],                        // Mac Studio
+};
+
+/**
+ * The box of a client whose icon is a Mac mini or Mac Studio, as desktopBox gives it, or null. By icon, never by product
+ * name: a custom icon on the same Mac is another picture, and its outline is no box face.
+ */
+export function clientBox(iconUrl) {
+    const mm = MAC_ICON_MM[/\/fp-(\d+)(?=[?.]|$)/.exec(iconUrl || '')?.[1]];
+    // `plain` clears the ports and the power light, which sit further out than a gateway's screen.
+    return mm ? { height: mm[1] / mm[0], depth: 1, corner: 0.165, plain: 0.42 } : null;
 }
 
 /** Whether a model is a flat panel whose icon is its broad face (the U-LTE and U5G cellular modems), not a chassis front. */
@@ -78,7 +112,7 @@ export function isStandMountModel(model) {
 /**
  * The cached body for an icon, or null while it loads or when it cannot be built.
  * @param {string} url icon URL (same-origin: the outline is read from its pixels)
- * @param {{round?: boolean, depth?: number}} shape
+ * @param {{round?: boolean, box?: {height: number, depth: number, corner: number, plain: number}, depth?: number}} shape
  */
 export function getBody(url, shape) {
     const c = _cache.get(_key(url, shape));
@@ -127,15 +161,18 @@ export function makeBodyMesh(entry, emissiveIntensity) {
  *   ceiling: face down, icon-up along the heading.
  *   wall, or a stand-mount model on a desk: upright, face along the heading.
  *   desktop: face up, icon-up along the heading.
- * A round body stands upright on every mount.
+ * A round body stands upright, except on a ceiling: it hangs upside down, its base against the ceiling.
+ * A desktop box stands upright too, face along the heading, except on a wall: its base is against the wall, its face up.
  */
-export function poseQuaternion(mount, headingDeg, { round = false, stand = false } = {}) {
+export function poseQuaternion(mount, headingDeg, { round = false, box = false, stand = false } = {}) {
     const t = headingDeg * Math.PI / 180;
     // The map lays out x = -east, z = north.
     const h = new THREE.Vector3(-Math.sin(t), 0, Math.cos(t));
     const up = new THREE.Vector3(0, 1, 0);
     let normal, iconUp;
-    if (round || mount === 'wall' || (mount === 'desktop' && stand)) { normal = h; iconUp = up; }
+    if (box && mount === 'wall') { normal = up; iconUp = h; }
+    else if (round && mount === 'ceiling') { normal = h; iconUp = up.clone().negate(); }
+    else if (round || box || mount === 'wall' || (mount === 'desktop' && stand)) { normal = h; iconUp = up; }
     else if (mount === 'desktop') { normal = up; iconUp = h; }
     else { normal = up.clone().negate(); iconUp = h; }
     const x = new THREE.Vector3().crossVectors(iconUp, normal);
@@ -143,7 +180,7 @@ export function poseQuaternion(mount, headingDeg, { round = false, stand = false
 }
 
 function _key(url, shape) {
-    return `${url}|${shape?.round ? 'round' : (shape?.depth ?? DEPTH.client)}${shape?.greyBack ? '|grey' : ''}${shape?.screen ? '|screen' : ''}`;
+    return `${url}|${shape?.round ? 'round' : shape?.box ? `box${Object.values(shape.box)}` : (shape?.depth ?? DEPTH.client)}${shape?.greyBack ? '|grey' : ''}${shape?.screen ? '|screen' : ''}`;
 }
 
 function _loadImage(url) {
@@ -167,7 +204,7 @@ function _build(img, shape) {
 
     // Outline: the left and right extent of the opaque pixels on each row. Device outlines are
     // row-convex enough for this; a gap between legs or antennas fills in.
-    const rows = [];
+    let rows = [];
     let x0 = w, x1 = 0, y0 = h, y1 = 0;
     let sr = 0, sg = 0, sb = 0, sn = 0;
     for (let y = 0; y < h; y++) {
@@ -213,8 +250,14 @@ function _build(img, shape) {
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
 
+    if (shape?.box) {
+        // Only the face: the strip of the top above it would draw as a band across the front.
+        y0 = Math.max(y0, Math.round(y1 - (x1 - x0) * shape.box.height));
+        rows = rows.filter(r => r.y >= y0);
+    }
+
     const s = { rows: rows.filter((_, i) => i % 2 === 0 || i === rows.length - 1), w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) };
-    const geometry = shape?.round ? _lathe(s) : _slab(s, shape?.depth ?? DEPTH.client, !!shape?.greyBack);
+    const geometry = shape?.round ? _lathe(s) : shape?.box ? _box(s, shape.box) : _slab(s, shape?.depth ?? DEPTH.client, !!shape?.greyBack);
 
     geometry.computeBoundingBox();
     return { geometry, texture, bounds: geometry.boundingBox.clone() };
@@ -295,5 +338,71 @@ function _lathe(s) {
     geo.computeVertexNormals();
     // The first and last column's pole vertices sit only in zero-area triangles.
     _fixNormals(geo, i => [0, pos.getY(i) < 0 ? -1 : 1, 0]);
+    return geo;
+}
+
+// A box with rounded corners: each row of the face sets how far in from the full footprint the walls are at that height.
+function _box(s, { depth, corner, plain }) {
+    const HALF = 0.5, CX = HALF - corner, CZ = depth / 2 - corner, ARC = 8, EDGE = 0.012;
+    // One turn of the footprint from the middle of the back, as [corner center x, z, outward nx, nz].
+    // The fifth value is the half of the face the shell comes from: the right for the whole back, so no seam runs down it.
+    // The turn to the left half is one doubled point at the back's left corner, never a span: that would cross the screen.
+    const ring = [[0, -CZ, 0, -1, 1]];
+    for (const [cx, cz, from] of [[1, -1, -90], [1, 1, 0], [-1, 1, 90], [-1, -1, 180]]) {
+        for (let i = 0; i <= ARC; i++) {
+            const a = (from + 90 * i / ARC) * Math.PI / 180, nx = Math.cos(a), nz = Math.sin(a);
+            ring.push([cx * CX, cz * CZ, nx, nz, cx]);
+        }
+    }
+    ring.push([-CX, -CZ, 0, -1, 1], [0, -CZ, 0, -1, 1]);
+    const at = ([x, z, nx, nz], w) => { const r = Math.max(0, corner - (HALF - w)); return [x + nx * r, z + nz * r]; };
+
+    // The outline, top to bottom, as [half width, y]. The top edge is eased so it catches the light.
+    const Y = y => (s.cy - y) / s.size;
+    const top = Y(s.rows[0].y), bottom = Y(s.rows[s.rows.length - 1].y + 1);
+    // A wall within 2% of full width is straight: a one-pixel wobble in a small icon's outline shaded as a ridge.
+    const half = r => { const w = (r.r - r.l) / 2 / s.size; return w > HALF - 0.02 ? HALF : w; };
+    const outline = [[half(s.rows[0]) - EDGE, top], ...s.rows.map(r => [half(r), Y(r.y + 0.5)]).filter(p => p[1] < top - EDGE)];
+    outline.push([outline[outline.length - 1][0], bottom]);
+
+    const pos = [], uv = [], index = [], n = ring.length;
+    // The front carries the icon. The sides and back carry its shell at the same height, `plain` from the middle, where
+    // the face has no screen or ports.
+    const iconX = (p) => {
+        const [x, z] = at(p, HALF);
+        return z > 0 ? x * 0.96 : p[4] * (plain + (0.48 - plain) * Math.max(0, 1 + z / CZ));
+    };
+    const put = (x, y, z, ix, iy) => {
+        pos.push(x, y, z);
+        uv.push((ix * s.size + s.cx) / (s.w + STRIP * 2), 1 - (s.cy - iy * s.size) / s.h);
+    };
+    for (const [w, y] of outline) for (const p of ring) {
+        const [x, z] = at(p, w);
+        put(x, y, z, iconX(p), Math.min(y, top - EDGE * 2));
+    }
+    for (let j = 0; j < outline.length - 1; j++) {
+        for (let i = 0; i < n - 1; i++) {
+            const a = j * n + i, b = a + n;
+            index.push(a, a + 1, b, a + 1, b + 1, b);
+        }
+    }
+    const sideCount = pos.length / 3;
+    // The caps have their own vertices, so their edges stay crisp.
+    for (const [[w, y], up] of [[outline[0], true], [outline[outline.length - 1], false]]) {
+        const c = pos.length / 3, iy = up ? 0 : bottom + EDGE;
+        put(0, y, 0, plain, iy);
+        for (const p of ring) {
+            const [x, z] = at(p, w);
+            put(x, y, z, plain, iy);
+        }
+        for (let i = 1; i < n; i++) index.push(c, up ? c + i + 1 : c + i, up ? c + i : c + i + 1);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    geo.computeVertexNormals();
+    _fixNormals(geo, i => i < sideCount ? [ring[i % n][2], 0, ring[i % n][3]] : [0, pos[i * 3 + 1] > 0 ? 1 : -1, 0]);
     return geo;
 }

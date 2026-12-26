@@ -419,7 +419,7 @@ public class PropagationService
         // Indoor path loss (ITU-R P.1238): uses higher exponent than free-space for realistic indoor falloff
         var fspl = 10 * IndoorPathLossExponent * Math.Log10(distance3d) + 20 * Math.Log10(freqMhz) - 27.55;
 
-        // IW and Wall APs on a "desktop" stand sit upright (same as wall-mounted)
+        // IW, Wall and round mesh APs stand upright on a desk (same as wall-mounted)
         var effectiveMount = ap.MountType == "desktop" && IsStandMountModel(ap.Model) ? "wall" : ap.MountType;
         var patternNativeMount = GetPatternNativeMount(ap.Model, band, ap.AntennaMode);
 
@@ -432,16 +432,13 @@ public class PropagationService
         // Ceiling: 180° rotation + left/right mirror (looking at the back from above).
         // Mesh wall/pole: 180° rotation - the pattern is measured face-on but
         // OrientationDeg on the map points opposite to the pattern's 0° reference.
-        // Mesh on ceiling/desktop: skip these transforms - they're designed for the
-        // azimuth pattern, but mesh ceiling/desktop goes through the swap path which
-        // reads the elevation pattern (different angular reference).
+        // Round mesh on a ceiling: hangs upside down, its top toward the floor, so it takes the ceiling transform.
+        // A flat mesh lying on a ceiling or desk takes none of these (FlatMeshGain).
         var defaultMount = MountTypeHelper.GetDefaultMountType(ap.Model);
-        if (effectiveMount == "wall" && IsMeshModel(ap.Model))
+        var isMesh = IsMeshModel(ap.Model);
+        if (effectiveMount == "wall" && isMesh)
             azimuthDeg = (azimuthDeg + 180) % 360;
-        else if (effectiveMount == "ceiling" && IsMeshModel(ap.Model))
-            azimuthDeg = (360 - azimuthDeg) % 360; // Y-axis mirror: looking at back from above
-        // Mesh desktop: face up, looking from above at front = no transform needed
-        else if (effectiveMount == "desktop" && defaultMount != "desktop" && !IsMeshModel(ap.Model))
+        else if (effectiveMount == "desktop" && defaultMount != "desktop")
             azimuthDeg = (azimuthDeg + 180) % 360;
         else if (effectiveMount == "ceiling")
             azimuthDeg = (180 - azimuthDeg + 360) % 360;
@@ -493,11 +490,28 @@ public class PropagationService
         // planes vs ceiling/desktop. If pattern and mount are both wall (e.g., omni
         // outdoor APs), no swap is needed - the pattern already matches the orientation (needSwap, above).
         float azGain, elGain;
-        if (needSwap)
+        if (isMesh && effectiveMount != "wall" && !IsRoundMeshModel(ap.Model))
+        {
+            azGain = FlatMeshGain(ap, band, azimuth - ap.OrientationDeg, distance2d, effectiveMount == "desktop", rise);
+            elGain = 0f;
+        }
+        else if (isMesh)
+        {
+            // Hanging from a ceiling, its top looks down: up and down swap.
+            azGain = UprightMeshGain(ap, band, (azimuthDeg + azRotOffset) % 360, distance2d,
+                effectiveMount == "ceiling" ? -rise : rise);
+            elGain = 0f;
+        }
+        else if (needSwap && effectiveMount == "wall" && floorSeparation > 0)
+        {
+            azGain = WallMountGain(ap, band, azimuthDeg, distance2d, rise);
+            elGain = 0f;
+        }
+        else if (needSwap)
         {
             // Swapped: physical azimuth → elevation pattern, physical elevation → azimuth pattern.
             // Use Elevation 0 deg cut when available (more accurate than Elevation 90 deg from .ant files).
-            azGain = _antennaLoader.GetElevation0Gain(ap.Model, band, azimuthDeg, ap.AntennaMode);
+            azGain = _antennaLoader.GetElevation0Gain(ap.Model, band, LevelCutAngle(ap.Model, effectiveMount, azimuthDeg), ap.AntennaMode);
             // Cross-floor: the +90° offset belongs to the azimuth pattern, so apply it to elevationDeg.
             elGain = floorSeparation == 0 ? 0f
                 : _antennaLoader.GetAzimuthGain(ap.Model, band, (elevationDeg + azRotOffset) % 360, ap.AntennaMode);
@@ -507,9 +521,8 @@ public class PropagationService
             // Wall APs using azimuth pattern directly: mirror for top-down floor
             // plan view. Looking from above swaps left/right compared to face-on
             // measurement perspective.
-            // Mesh APs skip the mirror - their pattern data already matches top-down.
             // Omni patterns need front-to-back flip (180° rotation) instead of LR mirror.
-            var azIdx = effectiveMount == "wall" && !IsMeshModel(ap.Model)
+            var azIdx = effectiveMount == "wall"
                 ? IsOmniAntennaMode(ap.AntennaMode)
                     ? (azimuthDeg + 180) % 360
                     : (360 - azimuthDeg) % 360
@@ -791,8 +804,16 @@ public class PropagationService
         !string.IsNullOrEmpty(antennaMode) &&
         antennaMode.Equals("OMNI", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>A mesh AP: every one is measured standing up. The AC Mesh models carry no "Mesh" in their names.</summary>
     private static bool IsMeshModel(string model) =>
-        model.Contains("Mesh", StringComparison.OrdinalIgnoreCase);
+        model.Contains("Mesh", StringComparison.OrdinalIgnoreCase) || IsAcMeshModel(model);
+
+    private static bool IsAcMeshModel(string model) =>
+        ApModelNames.StripColorSuffix(model).ToUpperInvariant() is "UAP-AC-M" or "UAP-AC-M-PRO";
+
+    /// <summary>A cylindrical mesh AP (U6-Mesh, U7-Mesh). A Mesh Pro and the AC Mesh models are flat.</summary>
+    private static bool IsRoundMeshModel(string model) =>
+        IsMeshModel(model) && !IsAcMeshModel(model) && !model.Contains("Mesh-Pro", StringComparison.OrdinalIgnoreCase);
 
     private string GetPatternNativeMount(string model, string band, string? antennaMode)
     {
@@ -814,15 +835,100 @@ public class PropagationService
     }
 
     /// <summary>
-    /// IW and Wall APs can sit on a desk stand in the same upright orientation as wall-mounted.
+    /// IW and Wall APs can sit on a desk stand in the same upright orientation as wall-mounted, and a round mesh AP
+    /// stands on its base.
     /// "Desktop" for these models means wall orientation, not flipped like ceiling-mount APs.
     /// </summary>
     private static bool IsStandMountModel(string model)
     {
         var m = ApModelNames.StripColorSuffix(model);
         return m.Contains("-IW", StringComparison.OrdinalIgnoreCase) ||
-               m.Contains("-Wall", StringComparison.OrdinalIgnoreCase);
+               m.Contains("-Wall", StringComparison.OrdinalIgnoreCase) ||
+               IsRoundMeshModel(m);
     }
+
+    /// <summary>
+    /// Pattern gain of a ceiling-native AP on a wall toward another floor: its Elevation 0 deg cut lies level and its
+    /// Elevation 90 deg cut upright, blended by how far the ray leans from level, seen from the front of the AP.
+    /// Never the azimuth cut (it lies in the wall), and never the sum of the two cuts: both hold the face's own gain.
+    /// </summary>
+    private float WallMountGain(PropagationAp ap, string band, int azimuthDeg, double distance2d, double rise)
+    {
+        var azimuthRad = azimuthDeg * Math.PI / 180;
+        var outward = distance2d * Math.Cos(azimuthRad);
+        var sideways = distance2d * Math.Sin(azimuthRad);
+        var acrossWall = sideways * sideways + rise * rise;
+        var offFace = (int)Math.Round(Math.Atan2(Math.Sqrt(acrossWall), outward) * 180 / Math.PI);
+
+        // The upright cut has the U-tips at 90 and the edge below them at 270.
+        var towardTips = rise > 0 != HangsTipsDown(ap.Model);
+        var level = _antennaLoader.GetElevation0Gain(ap.Model, band,
+            LevelCutAngle(ap.Model, "wall", azimuthDeg <= 180 ? offFace : 360 - offFace), ap.AntennaMode);
+        var upright = _antennaLoader.GetElevationGain(ap.Model, band, towardTips ? offFace : 360 - offFace, ap.AntennaMode);
+        var lean = acrossWall > 0 ? rise * rise / acrossWall : 0;
+        return (float)(level * (1 - lean) + upright * lean);
+    }
+
+    /// <summary>The Elevation 0 deg cut's angle for a direction round a mount: hanging U-tips down swaps left and right.</summary>
+    private static int LevelCutAngle(string model, string mount, int degrees) =>
+        mount == "wall" && HangsTipsDown(model) ? (360 - degrees) % 360 : degrees;
+
+    /// <summary>
+    /// Pattern gain of a mesh AP on its vertical axis, measured standing: 0 is its top and the azimuth cut lies level.
+    /// <paramref name="rise"/> is positive toward its top, so a hanging one passes it negated. The
+    /// Elevation 90 deg cut has a U-tips half (0-180) and an opposite half (180-360), blended by which one faces the ray.
+    /// The azimuth cut decides the level gain alone. Never add the two cuts: both hold the weak side, so it counted twice.
+    /// </summary>
+    private float UprightMeshGain(PropagationAp ap, string band, int azimuthIndex, double distance2d, double rise)
+    {
+        var fromTop = Math.Atan2(distance2d, rise);
+        var degrees = (int)Math.Round(fromTop * 180 / Math.PI);
+        // The azimuth cut has the U-tips at 270.
+        var tips = (1 + Math.Cos((azimuthIndex - 270) * Math.PI / 180)) / 2;
+        double Upright(int d) => tips * _antennaLoader.GetElevationGain(ap.Model, band, d, ap.AntennaMode)
+            + (1 - tips) * _antennaLoader.GetElevationGain(ap.Model, band, d == 0 ? 0 : 360 - d, ap.AntennaMode);
+        var azimuth = _antennaLoader.GetAzimuthGain(ap.Model, band, azimuthIndex, ap.AntennaMode);
+        return (float)(Upright(degrees) + Math.Sin(fromTop) * (azimuth - Upright(90)));
+    }
+
+    /// <summary>
+    /// Pattern gain of a flat mesh AP lying flush, its top along Facing and its face down (ceiling) or up (desk). It was
+    /// measured standing, so its Elevation 0 deg cut lies level. The Elevation 90 deg (top to bottom) and azimuth (side
+    /// to side) cuts both cross its face and are blended by direction. Without an Elevation 0 deg cut that blend sets
+    /// the level gain too: never the Elevation 90 deg cut in its place, whose lobes point at the ceiling and the floor.
+    /// </summary>
+    private float FlatMeshGain(PropagationAp ap, string band, double fromFacingDeg, double distance2d, bool faceUp, double rise)
+    {
+        static int Wrap(double degrees) => ((int)Math.Round(degrees) % 360 + 360) % 360;
+
+        var fromFacing = fromFacingDeg * Math.PI / 180;
+        var towardTop = Math.Cos(fromFacing);
+        // The side at 180 in the azimuth cut: clockwise from Facing with the face down, the other way with it up.
+        var towardSide = Math.Sin(fromFacing) * (faceUp ? -1 : 1);
+        var fromFace = Math.Atan2(distance2d, faceUp ? rise : -rise);
+
+        // Elevation 90 deg cut: top 0, face 90, bottom 180, back 270. Azimuth cut: face 270, back 90.
+        double AcrossFace(double offFace)
+        {
+            var upright = _antennaLoader.GetElevationGain(ap.Model, band, Wrap(towardTop >= 0 ? 90 - offFace : 90 + offFace), ap.AntennaMode);
+            var side = _antennaLoader.GetAzimuthGain(ap.Model, band, Wrap(towardSide >= 0 ? 270 - offFace : 270 + offFace), ap.AntennaMode);
+            return towardTop * towardTop * upright + towardSide * towardSide * side;
+        }
+
+        var gain = AcrossFace(fromFace * 180 / Math.PI);
+        if (!_antennaLoader.HasElevation0(ap.Model, band, ap.AntennaMode)) return (float)gain;
+
+        // The Elevation 0 deg cut has the same side at 270.
+        var level = _antennaLoader.GetElevation0Gain(ap.Model, band, Wrap(-Math.Atan2(towardSide, towardTop) * 180 / Math.PI), ap.AntennaMode);
+        return (float)(gain + Math.Sin(fromFace) * (level - AcrossFace(90)));
+    }
+
+    /// <summary>
+    /// A UX or UX7 on a wall has its base against the wall and its screen up. The U-tips are on the side opposite the
+    /// screen, so they point down. Every other AP hangs with its U-tips up.
+    /// </summary>
+    private static bool HangsTipsDown(string model) =>
+        ApModelNames.StripColorSuffix(model).ToUpperInvariant() is "UX" or "UX7";
 
     /// <summary>
     /// Find the building with the smallest bounding area that contains the given point.

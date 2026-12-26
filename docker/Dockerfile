@@ -117,7 +117,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath \
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS iperf-build
 
 # iperf3 version - check https://github.com/esnet/iperf/releases for updates
-ARG IPERF3_VERSION=3.20
+ARG IPERF3_VERSION=3.22.2
 
 RUN apt-get update && apt-get install -y \
     build-essential \

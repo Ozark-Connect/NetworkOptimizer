@@ -64,4 +64,15 @@ public class ConsoleHandlerTests
         tunnelled.SslOptions.RemoteCertificateValidationCallback.Should()
             .NotBeNull("consoles use self-signed certificates whichever way they are reached");
     }
+
+    [Fact]
+    public void OnlyTheTunnelledPathAsksForGzip()
+    {
+        using var direct = (HttpClientHandler)UniFiApiClient.CreateHandler(new CookieContainer(), true, null);
+        using var tunnelled = (SocketsHttpHandler)UniFiApiClient.CreateHandler(new CookieContainer(), true, 41000);
+
+        tunnelled.AutomaticDecompression.Should().Be(DecompressionMethods.GZip,
+            "console replies cross the site's internet connection, and the tunnel cannot compress TLS");
+        direct.AutomaticDecompression.Should().Be(DecompressionMethods.None);
+    }
 }

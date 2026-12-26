@@ -298,6 +298,9 @@ public partial class UniFiApiClient : IDisposable
             {
                 CookieContainer = cookies,
                 UseCookies = true,
+                // Only here, on purpose: a tunnelled reply crosses the site's internet connection, and
+                // the tunnel cannot compress it once it is TLS. A direct console is usually on the LAN.
+                AutomaticDecompression = DecompressionMethods.GZip,
                 ConnectCallback = async (context, cancellationToken) =>
                 {
                     var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)

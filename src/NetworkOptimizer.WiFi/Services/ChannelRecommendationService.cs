@@ -1238,9 +1238,13 @@ public class ChannelRecommendationService
             // AP. Gating on total network score instead would let a healthy AP relocate purely for
             // its own gain (e.g. chasing a quieter channel it shares with no neighbor), which is not
             // altruism and sneaks past the per-AP move threshold.
-            double othersBaseline = 0;
+            // A healthy mesh child moves with the mover, so its gain is the group's own and is not
+            // counted; a rise in its score still is. A child at the move threshold counts in full:
+            // it cannot move itself, and this is the pass that can rescue it.
+            var othersBaselineScores = new double[n];
             for (int j = 0; j < n; j++)
-                if (j != i) othersBaseline += ScoreAp(graph, finalAssignment, j, band);
+                if (j != i) othersBaselineScores[j] = ScoreAp(graph, finalAssignment, j, band);
+            var othersBaseline = othersBaselineScores.Sum();
 
             int bestCh = -1;
             var bestNetwork = baselineNetworkScore;
@@ -1274,7 +1278,12 @@ public class ChannelRecommendationService
                 // interference, not just a lower total (which the mover's own score change inflates).
                 double othersTrial = 0;
                 for (int j = 0; j < n; j++)
-                    if (j != i) othersTrial += ScoreAp(graph, trial, j, band);
+                {
+                    if (j == i) continue;
+                    var trialScore = ScoreAp(graph, trial, j, band);
+                    var healthyChild = graph.Nodes[j].MeshGroupLeader == i && othersBaselineScores[j] < MinApScoreToMove;
+                    othersTrial += healthyChild ? Math.Max(trialScore, othersBaselineScores[j]) : trialScore;
+                }
                 if (othersBaseline - othersTrial < MinApAbsoluteImprovement) continue;
 
                 // Among genuinely altruistic moves, pick the best site-wide outcome (DFS-aware,

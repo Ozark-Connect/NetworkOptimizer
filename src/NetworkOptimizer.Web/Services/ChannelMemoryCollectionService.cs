@@ -148,6 +148,7 @@ public class ChannelMemoryCollectionService : BackgroundService
         try
         {
             await PersistNeighborSightingsAsync(wifiService, now, cancellationToken);
+            await UpdateSiteMoveAsync(wifiService, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -487,6 +488,25 @@ public class ChannelMemoryCollectionService : BackgroundService
         if (samples.Count == 0) return;
         await _repository.UpsertNeighborSightingsAsync(samples, cancellationToken);
         _logger.LogDebug("Neighbor memory: upserted {Count} sightings", samples.Count);
+    }
+
+    /// <summary>
+    /// Keep the recorded site move current. Recorded, not only derived, because channel history is
+    /// kept months longer than the neighbor sightings that prove a move.
+    /// </summary>
+    internal async Task UpdateSiteMoveAsync(WiFiOptimizerService wifiService, CancellationToken cancellationToken)
+    {
+        var (inForce, recorded) = await wifiService.GetSiteMoveAsync();
+        if (inForce == recorded) return;
+
+        await _repository.SetSiteMovedAtAsync(inForce?.UtcDateTime, cancellationToken);
+        if (inForce is { } at)
+            _logger.LogInformation(
+                "Site {Site} moved to a new location (first heard {MovedAt:yyyy-MM-dd HH:mm} UTC): channel memory from before it is ignored",
+                _siteSlug, at.UtcDateTime);
+        else
+            _logger.LogInformation(
+                "Site {Site}: a neighbor from before the recorded move was heard again, so the move is cleared", _siteSlug);
     }
 
     /// <summary>

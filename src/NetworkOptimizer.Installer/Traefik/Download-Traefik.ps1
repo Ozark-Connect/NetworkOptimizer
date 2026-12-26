@@ -3,7 +3,7 @@
 
 param(
     [string]$OutputDir = "$PSScriptRoot",
-    [string]$Version = "3.6.9",
+    [string]$Version = "3.8.3",
     # NetworkOptimizer-Proxy branch or tag that netopt-waf is built from
     [string]$WafRef = "main"
 )
@@ -19,12 +19,17 @@ if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir | Out-Null
 }
 
-# The binary is version-pinned and 170 MB, so fetch it only when it is missing.
+# The binary is version-pinned and 170 MB, so fetch it only when it is missing or
+# another version: a staged copy would otherwise outlive every bump of $Version.
 # The templates below are refreshed on every build instead - they track the
 # companion repo and are the part that actually drifts.
 $TraefikExePath = Join-Path $OutputDir "traefik.exe"
-if (Test-Path $TraefikExePath) {
-    Write-Host "traefik.exe already staged, skipping binary download"
+$StagedVersion = $null
+if ((Test-Path $TraefikExePath) -and ((& $TraefikExePath version | Out-String) -match '(?m)^Version:\s+(\S+)')) {
+    $StagedVersion = $Matches[1]
+}
+if ($StagedVersion -eq $Version) {
+    Write-Host "traefik.exe v$Version already staged, skipping binary download"
 }
 else {
     Write-Host "Downloading Traefik v$Version for Windows..."
@@ -123,12 +128,16 @@ if ($Go) {
     $WafZip = Join-Path $WafWork "src.zip"
     Write-Host "Building netopt-waf from NetworkOptimizer-Proxy $WafRef..."
     $PrevCgo = $env:CGO_ENABLED
+    $PrevToolchain = $env:GOTOOLCHAIN
     try {
         Invoke-WebRequest -Uri "https://codeload.github.com/Ozark-Connect/NetworkOptimizer-Proxy/zip/$WafRef" -OutFile $WafZip
         Expand-Archive -Path $WafZip -DestinationPath $WafWork -Force
         $WafSrc = Get-ChildItem -Path $WafWork -Directory -Recurse -Filter "waf" | Where-Object { Test-Path (Join-Path $_.FullName "go.mod") } | Select-Object -First 1
         if (-not $WafSrc) { throw "no waf/go.mod in NetworkOptimizer-Proxy@$WafRef" }
         $env:CGO_ENABLED = "0"
+        # Its go.mod names no toolchain, so an older Go on this machine would build it with unpatched libraries.
+        # Keep in step with the toolchain line in src/*/go.mod.
+        $env:GOTOOLCHAIN = "go1.27.5+auto"
         $Built = Join-Path $WafWork "netopt-waf.exe"
         Push-Location $WafSrc.FullName
         try { & go build -trimpath -ldflags "-s -w" -o $Built . } finally { Pop-Location }
@@ -141,6 +150,7 @@ if ($Go) {
     }
     finally {
         $env:CGO_ENABLED = $PrevCgo
+        $env:GOTOOLCHAIN = $PrevToolchain
         Remove-Item -Recurse -Force $WafWork -ErrorAction SilentlyContinue
     }
 }

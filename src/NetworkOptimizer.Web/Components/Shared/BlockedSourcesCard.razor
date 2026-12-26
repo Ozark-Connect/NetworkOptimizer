@@ -4,6 +4,7 @@
 @inject ISiteManagementService SiteManagement
 @inject AuthenticationStateProvider AuthState
 @inject IDisplayTimeZone DisplayTime
+@implements IDisposable
 
 @if (_overview != null && (ShowWhenOff || _overview.Settings.Mode != BlockingMode.Off || _overview.Active.Count > 0 || _overview.Shared.Count > 0))
 {
@@ -66,7 +67,7 @@
                             @foreach (var b in ActivePageRows)
                             {
                                 <tr>
-                                    <td><a href="@DrilldownUrl(b.SourceIp)" @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(b.SourceIp, threatsLink: false)"><code>@b.SourceIp</code></a>@if (!IsSent(b)) {<span class="status-badge blocked-sources-dry">Detection Only</span>}</td>
+                                    <td><a href="@DrilldownUrl(b.SourceIp)" @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(b.SourceIp, threatsLink: false)"><code>@b.SourceIp</code></a>@if (b.Direction == BlockDirection.Outbound) {<span class="status-badge blocked-sources-direction" data-tooltip="@OutboundTip(b)">Outbound</span>}@if (!IsSent(b)) {<span class="status-badge blocked-sources-dry">Detection Only</span>}</td>
                                     <td>@b.Reason@if (b.Strikes > 0) {<span class="blocked-sources-strikes" data-tooltip="Blocked @b.Strikes time(s) before in the last 30 days; each repeat blocks 4x longer">repeat</span>}</td>
                                     <td class="hide-mobile">@TimeFormatHelper.FormatRelativeTime(b.CreatedAt, DisplayTime.Zone, DisplayTime.Format)</td>
                                     <td>in @TimeFormatHelper.FormatDurationCompact(b.ExpiresAt - DateTime.UtcNow)</td>
@@ -112,7 +113,7 @@
                             @foreach (var s in SharedPageRows)
                             {
                                 <tr>
-                                    <td><a href="@DrilldownUrl(s.Block.SourceIp)" @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(s.Block.SourceIp, threatsLink: false)"><code>@s.Block.SourceIp</code></a></td>
+                                    <td><a href="@DrilldownUrl(s.Block.SourceIp)" @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(s.Block.SourceIp, threatsLink: false)"><code>@s.Block.SourceIp</code></a>@if (s.Block.Direction == BlockDirection.Outbound) {<span class="status-badge blocked-sources-direction" data-tooltip="@OutboundTip(s.Block)">Outbound</span>}</td>
                                     <td>@SiteName(s)</td>
                                     <td class="hide-mobile">@s.Block.Reason</td>
                                     <td>in @TimeFormatHelper.FormatDurationCompact(s.Block.ExpiresAt - DateTime.UtcNow)</td>
@@ -212,23 +213,55 @@
         "not from how often each site is scanned.";
     private string? _message;
 
-    protected override async Task OnInitializedAsync() => await Load();
+    private System.Threading.Timer? _timer;
+    private bool _disposed;
 
-    private async Task Load()
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+        _timer = new System.Threading.Timer(async _ =>
+        {
+            try
+            {
+                await InvokeAsync(async () =>
+                {
+                    // A release or a mode change reloads the card itself when it finishes.
+                    if (_disposed || _releasing != null || _turningOn) return;
+                    await Load(refresh: true);
+                    StateHasChanged();
+                });
+            }
+            catch { /* prevent timer death */ }
+        }, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _timer?.Dispose();
+    }
+
+    private async Task Load(bool refresh = false)
     {
         try
         {
+            var wasDryRun = _overview?.Settings.Mode == BlockingMode.DryRun;
             _overview = await Blocking.GetOverviewAsync();
-            _recommendationNote = _overview.Settings.Mode == BlockingMode.DryRun ? (await Blocking.GetRecommendationAsync()).Note : null;
-            if (_overview.Shared.Count > 0)
+            // Never on every refresh: the recommendation asks the UniFi Console for its port forwards.
+            if (_overview.Settings.Mode != BlockingMode.DryRun) _recommendationNote = null;
+            else if (!refresh || !wasDryRun) _recommendationNote = (await Blocking.GetRecommendationAsync()).Note;
+            // Site names are read again only for a site not seen yet, so the timer does not repeat the read.
+            if (_overview.Shared.Any(s => s.SiteSlug != null && !_siteNames.ContainsKey(s.SiteSlug)) || (!refresh && _overview.Shared.Count > 0))
                 _siteNames = (await SiteManagement.GetSitesAsync()).ToDictionary(s => s.Slug, s => s.Name);
             // The caller's own site is in the list, so the other sites are one fewer.
             _sharedSkewed = SharedIsSkewed(_overview.Shared, _siteNames.Count - 1);
         }
         catch (Exception)
         {
-            // A Viewer read: if it fails the card simply stays hidden.
-            _overview = null;
+            // A Viewer read: if it fails the card simply stays hidden. A failed refresh keeps the last answer.
+            if (!refresh) _overview = null;
         }
     }
 
@@ -299,6 +332,23 @@
         var held = shared.GroupBy(s => s.SiteSlug).Select(g => g.Count()).OrderDescending().Take(top).Sum();
         return held >= shared.Count * 0.8;
     }
+
+    // Who reached it and what CyberSecure saw; a block shared from another site carries no device.
+    private string OutboundTip(ThreatBlock b)
+    {
+        var e = IpsBlockEvidence.Parse(b.Evidence);
+        var who = string.IsNullOrEmpty(e?.ClientIp) ? "A device" : e.ClientIp;
+        var host = string.IsNullOrEmpty(e?.Hostname) ? "" : $" ({e.Hostname})";
+        var signature = e == null ? "" : $": {e.Signature} (SID {e.SignatureId})";
+        var state = !IsSent(b) ? ""
+            : BlocksOutbound ? " Devices on this site can no longer reach it."
+            : " Devices on this site can still reach it: the gateway isn't blocking it.";
+        return $"{who} reached this address{host} and CyberSecure flagged it{signature}.{state}";
+    }
+
+    // The gateway is the only target that stops outbound traffic, through its agent or UniFi Network.
+    private bool BlocksOutbound => _overview!.Settings.TargetGateway
+        && _overview.Targets.Any(t => t.Kind is BlockTargetKind.GatewayAgent or BlockTargetKind.Gateway && t.Ok);
 
     private static string DrilldownUrl(string ip) => "/threats?tab=drilldown&ip=" + Uri.EscapeDataString(ip);
 

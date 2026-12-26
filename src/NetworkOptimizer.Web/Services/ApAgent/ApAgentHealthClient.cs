@@ -164,13 +164,31 @@ public sealed class ApAgentHealthClient
                 version, model, firmware,
                 ReadStrings(root, "vaps"),
                 ReadStrings(root, "radios"),
-                probes,
+                CreditMcaDumpForSignal(probes),
                 ReadUtc(root, "probed_at"));
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// An access point without the wlanconfig tool (MediaTek, such as the U6-Lite) reads per-client
+    /// signal and rates from mca-dump, so that capability is available from mca-dump. A wlanconfig that
+    /// is present but fails stays unavailable: mca-dump never refreshes a link wlanconfig has reported.
+    /// </summary>
+    private static IReadOnlyList<ApAgentCapabilityProbe> CreditMcaDumpForSignal(List<ApAgentCapabilityProbe> probes)
+    {
+        var mcaDump = probes.FirstOrDefault(p => p.Name == "mca_dump" && p.Available);
+        if (mcaDump == null) return probes;
+
+        return probes
+            .Select(p => p.Name == "wlanconfig" && !p.Available
+                         && p.Detail?.Contains("executable file not found", StringComparison.Ordinal) == true
+                ? p with { Available = true, Detail = mcaDump.Detail, Degrades = null, Source = "mca-dump" }
+                : p)
+            .ToList();
     }
 
     /// <summary>Reads the /health fields the server acts on. Returns null when the body is not one.</summary>

@@ -12,9 +12,12 @@ public static class ThreatBlockingRegistration
         services.AddSingleton<NetworkOptimizer.Threats.ThreatCollectionService>();
         services.AddHostedService(sp => sp.GetRequiredService<NetworkOptimizer.Threats.ThreatCollectionService>());
         services.AddSingleton<NetworkOptimizer.Threats.Blocking.ISiteTimeZoneSource, ThreatSiteTimeZoneSource>();
+        services.AddSingleton<NetworkOptimizer.Threats.Blocking.CloudProviderRanges>();
         services.AddSingleton<NetworkOptimizer.Threats.Blocking.ThreatBlockingService>();
         services.AddHostedService(sp => sp.GetRequiredService<NetworkOptimizer.Threats.Blocking.ThreatBlockingService>());
         services.AddSingleton<NetworkOptimizer.Threats.Blocking.IPublicListLookup>(sp =>
+            sp.GetRequiredService<NetworkOptimizer.Threats.Blocking.ThreatBlockingService>());
+        services.AddSingleton<NetworkOptimizer.Threats.Blocking.IIpsOutboundSink>(sp =>
             sp.GetRequiredService<NetworkOptimizer.Threats.Blocking.ThreatBlockingService>());
         services.AddSingleton<GatewayAgentBlocklist>();
         services.AddSingleton<NetworkOptimizer.Threats.Blocking.IGatewayAgentBlocklist>(sp => sp.GetRequiredService<GatewayAgentBlocklist>());

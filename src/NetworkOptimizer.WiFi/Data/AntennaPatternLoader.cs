@@ -18,6 +18,10 @@ public class AntennaPatternLoader
         _logger = logger;
     }
 
+    /// <summary>A loader over the given patterns instead of the pattern file, for tests.</summary>
+    internal AntennaPatternLoader(ILogger<AntennaPatternLoader> logger, Dictionary<string, Dictionary<string, AntennaPattern>> patterns)
+        : this(logger) => _patterns = patterns;
+
     /// <summary>
     /// Maps antenna mode names from the UniFi API to pattern variant keys.
     /// API names like "OMNI" → pattern key suffix "omni".
@@ -151,6 +155,10 @@ public class AntennaPatternLoader
         var index = Math.Clamp(elevationDegrees, 0, arr.Length - 1);
         return arr[index];
     }
+
+    /// <summary>Whether a model's band has its own Elevation 0 deg cut.</summary>
+    public bool HasElevation0(string model, string band, string? antennaMode = null) =>
+        GetPattern(model, band, antennaMode)?.Elevation0 is { Length: > 0 };
 
     /// <summary>
     /// Get all base model names from the antenna pattern file, excluding variant suffixes (e.g., ":omni").

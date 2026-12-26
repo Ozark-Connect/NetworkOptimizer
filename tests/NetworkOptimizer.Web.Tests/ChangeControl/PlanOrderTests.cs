@@ -1,5 +1,8 @@
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using NetworkOptimizer.Storage.Models;
+using NetworkOptimizer.Threats.Blocking;
+using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Services.ChangeControl;
 using Xunit;
 
@@ -56,6 +59,53 @@ public class PlanOrderTests
 
     private static List<string> Before(PlanDocument doc) =>
         doc.Operations.Single(o => o.Action == PlanAction.Reorder).Body!["before_predefined_ids"]!.AsArray().Select(n => n!.ToString()).ToList();
+
+    /// <summary>The Baseline's site after its first outbound block: its own Network List and policies, ahead of the user's.</summary>
+    private static (ConfigState Baseline, ConfigState Live) FirstOutboundBlock(params JsonObject[] liveUserPolicies)
+    {
+        var baseline = Policies(Policy("a", 10000, "z-vpn", "z-ext"), Policy("b", 10001, "z-vpn", "z-ext"));
+        baseline.Collections["firewallgroup"] = [];
+        var live = Policies([Policy("own4", 9998, "z-vpn", "z-ext", ManagedFirewallPolicies.BlocklistOutbound),
+            Policy("own6", 9999, "z-vpn", "z-ext", ManagedFirewallPolicies.BlocklistOutbound), .. liveUserPolicies]);
+        live.Collections["firewallgroup"] = [new JsonObject { ["_id"] = "g4", ["name"] = GatewayBlocklist.OwnOutNameV4, ["group_type"] = "address-group",
+            ["group_members"] = new JsonArray("203.0.113.7") }];
+        return (baseline, live);
+    }
+
+    [Fact]
+    public void ThreatIntelligencesFirstOutboundBlock_IsNoDrift_AndNoPlanDeletesOrMovesIt()
+    {
+        var (baseline, live) = FirstOutboundBlock(Policy("a", 10000, "z-vpn", "z-ext"), Policy("b", 10001, "z-vpn", "z-ext"));
+        var options = new PlanOptions { SameSite = true, DeleteMissing = true };
+
+        DriftCalculator.DriftObjects(baseline, live, options).Objects.Should().BeEmpty();
+        PlanBuilder.Build(baseline, live, options).Operations.Should().BeEmpty();
+        // Gone again once the last block ends: a Snapshot that has them does not bring them back.
+        DriftCalculator.DriftObjects(live, baseline, options).Objects.Should().BeEmpty();
+        PlanBuilder.Build(live, baseline, options).Operations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ThreatIntelligencesFirstOutboundBlock_IsCreditedToIt_InChanges()
+    {
+        var (baseline, live) = FirstOutboundBlock(Policy("a", 10000, "z-vpn", "z-ext"), Policy("b", 10001, "z-vpn", "z-ext"));
+
+        var change = ChangeAttributor.Attribute(ConfigDiffEngine.Compare(baseline, live).Objects, [], [], DateTime.UtcNow, false)
+            .Should().ContainSingle().Which;
+
+        change.ActorKind.Should().Be(ConfigChangeActorKind.NetworkOptimizer);
+        change.ActorName.Should().Be("Threat Intelligence");
+        change.Objects.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public void Reorder_OfTheUsersPolicies_KeepsTheOutboundBlocksAhead()
+    {
+        var (baseline, live) = FirstOutboundBlock(Policy("b", 10000, "z-vpn", "z-ext"), Policy("a", 10001, "z-vpn", "z-ext"));
+
+        Before(PlanBuilder.Build(baseline, live, new PlanOptions { SameSite = true, DeleteMissing = true }))
+            .Should().Equal("own4", "own6", "a", "b");
+    }
 
     [Fact]
     public void Reorder_MatchesAThreatIntelligencePolicyReCreatedSinceTheBaseline_ByName()
