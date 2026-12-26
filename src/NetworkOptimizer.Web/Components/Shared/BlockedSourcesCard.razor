@@ -4,6 +4,7 @@
 @inject ISiteManagementService SiteManagement
 @inject AuthenticationStateProvider AuthState
 @inject IDisplayTimeZone DisplayTime
+@implements IDisposable
 
 @if (_overview != null && (ShowWhenOff || _overview.Settings.Mode != BlockingMode.Off || _overview.Active.Count > 0 || _overview.Shared.Count > 0))
 {
@@ -212,23 +213,52 @@
         "not from how often each site is scanned.";
     private string? _message;
 
-    protected override async Task OnInitializedAsync() => await Load();
+    private System.Threading.Timer? _timer;
+    private bool _disposed;
 
-    private async Task Load()
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+        _timer = new System.Threading.Timer(async _ =>
+        {
+            try
+            {
+                await InvokeAsync(async () =>
+                {
+                    // A release or a mode change reloads the card itself when it finishes.
+                    if (_disposed || _releasing != null || _turningOn) return;
+                    await Load(refresh: true);
+                    StateHasChanged();
+                });
+            }
+            catch { /* prevent timer death */ }
+        }, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _timer?.Dispose();
+    }
+
+    private async Task Load(bool refresh = false)
     {
         try
         {
             _overview = await Blocking.GetOverviewAsync();
             _recommendationNote = _overview.Settings.Mode == BlockingMode.DryRun ? (await Blocking.GetRecommendationAsync()).Note : null;
-            if (_overview.Shared.Count > 0)
+            // Site names are read again only for a site not seen yet, so the timer does not repeat the read.
+            if (_overview.Shared.Any(s => s.SiteSlug != null && !_siteNames.ContainsKey(s.SiteSlug)) || (!refresh && _overview.Shared.Count > 0))
                 _siteNames = (await SiteManagement.GetSitesAsync()).ToDictionary(s => s.Slug, s => s.Name);
             // The caller's own site is in the list, so the other sites are one fewer.
             _sharedSkewed = SharedIsSkewed(_overview.Shared, _siteNames.Count - 1);
         }
         catch (Exception)
         {
-            // A Viewer read: if it fails the card simply stays hidden.
-            _overview = null;
+            // A Viewer read: if it fails the card simply stays hidden. A failed refresh keeps the last answer.
+            if (!refresh) _overview = null;
         }
     }
 
