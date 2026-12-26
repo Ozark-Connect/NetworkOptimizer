@@ -131,6 +131,9 @@ public static class MeasuredClientOverlay
     /// keeping the console-only fields (protocol, packet and retry counts) on the same point. A
     /// bucket we do not have keeps the console point untouched, which is the gap fill. Nothing is
     /// ever synthesized, so an absent value stays absent rather than becoming a measured zero.
+    ///
+    /// The exception is a partial sample (<see cref="MeasuredClientSample.IsPartial"/>), which only
+    /// fills what the console's point is missing.
     /// </summary>
     public static List<ClientWiFiMetrics> ApplyHistory(
         List<ClientWiFiMetrics> consoleMetrics,
@@ -151,7 +154,8 @@ public static class MeasuredClientOverlay
             var key = BucketOf(sample.Timestamp, bucket);
             if (byBucket.TryGetValue(key, out var point))
             {
-                OverlayMetrics(point, sample);
+                if (sample.IsPartial) FillMissing(point, sample);
+                else OverlayMetrics(point, sample);
                 continue;
             }
 
@@ -201,14 +205,31 @@ public static class MeasuredClientOverlay
     /// </summary>
     private static void OverlayMetrics(ClientWiFiMetrics point, MeasuredClientSample sample)
     {
+        point.IsMeasured = true;
         if (!string.IsNullOrEmpty(sample.ApMac)) point.ApMac = sample.ApMac;
         if (sample.Band != RadioBand.Unknown) point.Band = sample.Band;
         if (sample.Channel.HasValue) point.Channel = sample.Channel;
-        if (sample.ChannelWidth.HasValue) point.ChannelWidth = sample.ChannelWidth;
+        // Replaced even when absent: the console's history holds the AP's width, never the client's.
+        point.ChannelWidth = sample.ChannelWidth;
         if (sample.Signal.HasValue) point.Signal = sample.Signal;
         if (sample.TxRateKbps.HasValue) point.TxRateKbps = sample.TxRateKbps;
         if (sample.RxRateKbps.HasValue) point.RxRateKbps = sample.RxRateKbps;
         if (sample.Satisfaction.HasValue) point.Satisfaction = sample.Satisfaction;
+        // The console's own figure stands: it counts every frame, ours only between two samples.
+        point.TxRetryPct ??= sample.TxRetryPct;
+    }
+
+    /// <summary>
+    /// A partial sample completes the console's point and never replaces a value on it. Rates only from
+    /// the console's own band: a 5 GHz rate on a 2.4 GHz point describes a link that never existed.
+    /// </summary>
+    private static void FillMissing(ClientWiFiMetrics point, MeasuredClientSample sample)
+    {
+        if (point.Band.HasValue && point.Band != sample.Band) return;
+        point.Signal ??= sample.Signal;
+        if (point.TxRateKbps is not > 0) point.TxRateKbps = sample.TxRateKbps ?? point.TxRateKbps;
+        if (point.RxRateKbps is not > 0) point.RxRateKbps = sample.RxRateKbps ?? point.RxRateKbps;
+        point.TxRetryPct ??= sample.TxRetryPct;
     }
 
     private static long BucketOf(DateTimeOffset at, TimeSpan bucket)

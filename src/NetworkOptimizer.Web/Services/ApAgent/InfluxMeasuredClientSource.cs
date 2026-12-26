@@ -51,6 +51,9 @@ public sealed class InfluxMeasuredClientSource : IMeasuredWirelessClientSource
     /// <summary>How far back band evidence is drawn from. A day covers a client's normal routine.</summary>
     private static readonly TimeSpan BandLookback = TimeSpan.FromHours(24);
 
+    /// <summary>How long one history read may take. Newest first, so a slow box loses the oldest part.</summary>
+    private static readonly TimeSpan HistoryReadBudget = TimeSpan.FromSeconds(10);
+
     private readonly MonitoringInfluxRegistry _influxRegistry;
     private readonly ApAgentTelemetryRegistry _telemetryRegistry;
     private readonly MeasuredClientBandCache _bandCache;
@@ -95,7 +98,7 @@ public sealed class InfluxMeasuredClientSource : IMeasuredWirelessClientSource
 
         var now = DateTime.UtcNow;
         var rows = await influx.QueryWifiClientSamplesAsync(
-            clientMac: null, from: now - LiveQueryWindow, to: now, aggregateWindow: null, ct: cancellationToken);
+            clientMac: null, from: now - LiveQueryWindow, to: now, ct: cancellationToken);
         if (rows.Count == 0) return empty;
 
         var bands = await GetObservedBandsAsync(influx, now, cancellationToken);
@@ -122,10 +125,39 @@ public sealed class InfluxMeasuredClientSource : IMeasuredWirelessClientSource
 
         // No source filter, unlike live state: over a range our own series is the record, whichever
         // tier wrote it, and the console report is only there for the buckets we never held.
-        var rows = await influx.QueryWifiClientSamplesAsync(
-            clientMac, start.UtcDateTime, end.UtcDateTime, bucket, cancellationToken);
+        var plan = MeasuredHistoryPlan.For(start.UtcDateTime, end.UtcDateTime, bucket);
+        var rows = new List<Storage.Services.MonitoringInfluxClient.WifiClientSamplePoint>();
 
-        return MeasuredClientReducer.ReduceHistory(rows, bucket);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(HistoryReadBudget);
+        try
+        {
+            // One at a time on purpose: a page load must not put several reads on a small box at once.
+            async Task ReadRowsAsync(IReadOnlyList<Storage.Services.MonitoringInfluxClient.WifiClientPresence> presence)
+            {
+                foreach (var read in plan.Reads(presence))
+                    rows.AddRange(await influx.QueryWifiClientSlicesAsync(clientMac, read.Radios, read.Slices, budget.Token));
+            }
+
+            if (plan.FindInSlices() is { } groups)
+            {
+                // Each group is found, then read, so a box that runs out of time keeps the newest part.
+                foreach (var slices in groups)
+                    await ReadRowsAsync(await influx.QueryWifiClientPresenceInSlicesAsync(clientMac, slices, budget.Token));
+            }
+            else
+            {
+                await ReadRowsAsync(await influx.QueryWifiClientPresenceAsync(
+                    clientMac, plan.From, plan.To, plan.PresenceWindow, budget.Token));
+            }
+        }
+        catch (Exception) when (budget.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogDebug("AP-measured history for {ClientMac} stopped at {Seconds} s with {Rows} rows; the console report fills the rest",
+                clientMac, HistoryReadBudget.TotalSeconds, rows.Count);
+        }
+
+        return MeasuredClientReducer.ReduceHistory(rows, bucket, plan.IsPartial ? plan.PresenceWindow : null);
     }
 
     private async Task<IReadOnlyDictionary<string, IReadOnlyCollection<string>>?> GetObservedBandsAsync(

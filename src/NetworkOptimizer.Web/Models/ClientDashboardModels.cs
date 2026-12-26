@@ -287,6 +287,13 @@ public class SignalHistoryEntry
     public string? Protocol { get; set; }
     public long? TxRateKbps { get; set; }
     public long? RxRateKbps { get; set; }
+
+    /// <summary>TX retries as a percentage of attempts, over the 5 minutes or the hour the entry falls in.</summary>
+    public double? TxRetryPct { get; set; }
+
+    /// <summary>When the figure's own minutes start, on an entry given another one's figure. Null on its own.</summary>
+    public DateTime? TxRetryFrom { get; set; }
+
     public string? ApMac { get; set; }
     public string? ApName { get; set; }
     public int? HopCount { get; set; }
@@ -294,6 +301,9 @@ public class SignalHistoryEntry
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
     public SignalDataSource DataSource { get; set; } = SignalDataSource.Local;
+
+    /// <summary>Whether the entry averages a whole day, so the next one is a day away.</summary>
+    public bool IsDaily { get; set; }
 }
 
 /// <summary>

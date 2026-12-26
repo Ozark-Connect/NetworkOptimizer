@@ -110,6 +110,45 @@ public static class ClientConnectionTimeline
         return new Result(segments, disconnects, roams, offline.Count > 0 ? offline.Max() : null);
     }
 
+    /// <summary>Most events the console is asked for, and so the count at which older ones may be missing.</summary>
+    public const int EventLimit = 200;
+
+    // Consoles drop a client's events after a little over a week.
+    private static readonly TimeSpan EventsKept = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// How far back <paramref name="events"/>, as the console returned them, tell the whole story. Before
+    /// it a disconnect may have gone unlisted.
+    /// </summary>
+    public static DateTime EventsFrom(IReadOnlyCollection<ClientConnectionEvent> events, DateTime nowUtc)
+    {
+        var kept = nowUtc - EventsKept;
+        if (events.Count == 0) return kept;
+        var oldest = events.Min(e => e.Timestamp).UtcDateTime;
+        return events.Count >= EventLimit || oldest < kept ? oldest : kept;
+    }
+
+    /// <summary>
+    /// Each stretch the client was offline, from its disconnect to the connect or roam after it. One with
+    /// no logged disconnect, or not over yet, is left out.
+    /// </summary>
+    public static IReadOnlyList<(DateTime From, DateTime To)> OfflineStretches(IEnumerable<ClientConnectionEvent> events)
+    {
+        var stretches = new List<(DateTime, DateTime)>();
+        DateTime? since = null;
+        foreach (var e in events.OrderBy(e => e.Timestamp))
+        {
+            var at = e.Timestamp.UtcDateTime;
+            if (e.Type == ClientConnectionEventType.Disconnected) since ??= at;
+            else if (e.Type is ClientConnectionEventType.Connected or ClientConnectionEventType.Roamed)
+            {
+                if (since is { } from) stretches.Add((from, at));
+                since = null;
+            }
+        }
+        return stretches;
+    }
+
     /// <summary>
     /// Splits <paramref name="seg"/> where the readings on its AP change band. The event's own band
     /// counts as a reading at the stretch's start, or at its end when <paramref name="bandAtEnd"/>.

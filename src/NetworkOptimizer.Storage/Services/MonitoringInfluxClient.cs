@@ -48,6 +48,13 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
     private static readonly TimeSpan FailureLogInterval = TimeSpan.FromHours(1);
     private const int MaxTrackedFailures = 256;
 
+    // Buckets the server said do not exist, and until when to stop asking. A site that never turned
+    // Monitoring on has none, and its background jobs would ask on every run.
+    private readonly ConcurrentDictionary<string, DateTime> _missingBuckets = new(StringComparer.Ordinal);
+    private static readonly TimeSpan MissingBucketHold = TimeSpan.FromMinutes(10);
+    private static readonly System.Text.RegularExpressions.Regex MissingBucketMessage =
+        new("could not find bucket \"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     private InfluxDBClient? _client;
     private WriteApiAsync? _writeApi;
     // Direct HTTP client for the high-volume raw-CSV reads (see QueryRawLinesAsync). Built and torn
@@ -146,6 +153,8 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
     private async Task<bool> ReconfigureCoreAsync(CancellationToken ct, bool refreshSpeedTestBackfill)
     {
         await _configLock.WaitAsync(ct);
+        // Setup reconfigures after it creates the buckets, so reads start at once.
+        _missingBuckets.Clear();
         var wasConfigured = IsConfigured;
         var ownsFlushGate = false;
         try
@@ -361,6 +370,8 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
             await PersistHealthAsync(true, null, ct);
             // The next failure must log and store again, or the stored state keeps saying healthy.
             _failureLoggedAt.Clear();
+            // Both buckets just answered. AP Telemetry creates them with no reconfigure, only this check.
+            _missingBuckets.Clear();
             return new InfluxHealthResult(true, null);
         }
         catch (InfluxDB.Client.Core.Exceptions.UnauthorizedException ex)
@@ -6199,19 +6210,20 @@ union(tables: [
         public double? LatencyAvgMs { get; init; }
     }
 
+    private const string WifiClientSampleFields = @"r._field == ""client_mac"" or r._field == ""signal_dbm"" or r._field == ""noise_dbm"" or r._field == ""rssi"" or r._field == ""tx_rate_kbps"" or r._field == ""rx_rate_kbps"" or r._field == ""tx_throughput_bps"" or r._field == ""rx_throughput_bps"" or r._field == ""channel"" or r._field == ""channel_width"" or r._field == ""satisfaction"" or r._field == ""satisfaction_reason"" or r._field == ""satisfaction_subscores"" or r._field == ""nss"" or r._field == ""ccq"" or r._field == ""tx_retries"" or r._field == ""tx_attempts"" or r._field == ""latency_avg_ms"" or r._field == ""idle_seconds""";
+
     /// <summary>
-    /// wifi_client rows, for one client or for every client on the site. Rows come back unreduced:
+    /// Raw wifi_client rows, for one client or for every client on the site. Rows come back unreduced:
     /// which row is newest, and which source wrote it, are both the caller's judgment.
     ///
-    /// Pass no <paramref name="aggregateWindow"/> for live state, which wants raw samples over a
-    /// short range; pass one for a history read, which wants a point per bucket. Leave
-    /// <paramref name="clientMac"/> null for the whole site.
+    /// For live state and other short ranges only. A client's history over hours goes through
+    /// <see cref="QueryWifiClientPresenceAsync"/> and <see cref="QueryWifiClientSlicesAsync"/>, which
+    /// read only the radios that held it. Leave <paramref name="clientMac"/> null for the whole site.
     /// </summary>
     public async Task<IReadOnlyList<WifiClientSamplePoint>> QueryWifiClientSamplesAsync(
         string? clientMac,
         DateTime from,
         DateTime to,
-        TimeSpan? aggregateWindow = null,
         CancellationToken ct = default)
     {
         if (!IsConfigured) return Array.Empty<WifiClientSamplePoint>();
@@ -6222,16 +6234,115 @@ union(tables: [
         builder.AppendLine($@"from(bucket: {FluxLiteral.Quote(_bucket)})");
         builder.AppendLine($@"  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})");
         builder.AppendLine(@"  |> filter(fn: (r) => r._measurement == ""wifi_client"")");
-        builder.AppendLine(@"  |> filter(fn: (r) => r._field == ""client_mac"" or r._field == ""signal_dbm"" or r._field == ""noise_dbm"" or r._field == ""rssi"" or r._field == ""tx_rate_kbps"" or r._field == ""rx_rate_kbps"" or r._field == ""tx_throughput_bps"" or r._field == ""rx_throughput_bps"" or r._field == ""channel"" or r._field == ""channel_width"" or r._field == ""satisfaction"" or r._field == ""satisfaction_reason"" or r._field == ""satisfaction_subscores"" or r._field == ""nss"" or r._field == ""ccq"" or r._field == ""tx_retries"" or r._field == ""tx_attempts"" or r._field == ""latency_avg_ms"" or r._field == ""idle_seconds"")");
-        if (aggregateWindow is { } window)
-            builder.AppendLine($@"  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: last, createEmpty: false)");
+        builder.AppendLine($@"  |> filter(fn: (r) => {WifiClientSampleFields})");
         builder.AppendLine(@"  |> pivot(rowKey:[""_time""], columnKey: [""_field""], valueColumn: ""_value"")");
         builder.AppendLine(@"  |> filter(fn: (r) => exists r.client_mac)");
         if (!string.IsNullOrEmpty(clientMac))
             builder.AppendLine($@"  |> filter(fn: (r) => r.client_mac == {FluxLiteral.Quote(NormalizeMac(clientMac))})");
 
+        return await ReadWifiClientSamplesAsync(builder.ToString(), ct);
+    }
+
+    /// <summary>How many rows one radio wrote for a client in one window.</summary>
+    /// <param name="WindowStart">Start of the window, or of the range where that is later.</param>
+    /// <param name="ApMac">Access point (device_mac tag).</param>
+    /// <param name="Band">Raw band tag ("2.4ghz"/"5ghz"/"6ghz").</param>
+    /// <param name="Rows">Rows written in the window.</param>
+    public sealed record WifiClientPresence(DateTime WindowStart, string ApMac, string Band, long Rows);
+
+    /// <summary>
+    /// Which radios held a client, and when. Matching the value of the one client_mac field runs inside
+    /// storage; do not add a field to the filter. It still scans the whole range, so a long one goes
+    /// through <see cref="QueryWifiClientPresenceInSlicesAsync"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<WifiClientPresence>> QueryWifiClientPresenceAsync(
+        string clientMac,
+        DateTime from,
+        DateTime to,
+        TimeSpan window,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(clientMac)) return Array.Empty<WifiClientPresence>();
+
+        var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""wifi_client"" and r._field == ""client_mac"" and r._value == {FluxLiteral.Quote(NormalizeMac(clientMac))})
+  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: count, createEmpty: false, timeSrc: ""_start"")";
+        return await ReadWifiClientPresenceAsync(flux, r => r.GetTimeInDateTime(), ct);
+    }
+
+    /// <summary>
+    /// Which radios held a client inside a few time slices. Its cost follows the number of slices, not the
+    /// length of the range, so it beats the whole scan once the slices are about an hour apart.
+    /// </summary>
+    public async Task<IReadOnlyList<WifiClientPresence>> QueryWifiClientPresenceInSlicesAsync(
+        string clientMac,
+        IReadOnlyCollection<(DateTime From, DateTime To)> slices,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(clientMac) || slices.Count == 0)
+            return Array.Empty<WifiClientPresence>();
+
+        // The range and filter repeat per slice on purpose: a shared stream would read the whole span.
+        var reads = slices.Select(s => $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(s.From)}, stop: {ToFluxInstant(s.To)})
+  |> filter(fn: (r) => r._measurement == ""wifi_client"" and r._field == ""client_mac"" and r._value == {FluxLiteral.Quote(NormalizeMac(clientMac))})
+  |> count()").ToList();
+
+        var flux = reads.Count == 1 ? reads[0] : $"union(tables: [\n{string.Join(",\n", reads)}\n])";
+        return await ReadWifiClientPresenceAsync(flux, r => r.GetStart()?.ToDateTimeUtc(), ct);
+    }
+
+    private async Task<IReadOnlyList<WifiClientPresence>> ReadWifiClientPresenceAsync(
+        string flux, Func<InfluxDB.Client.Core.Flux.Domain.FluxRecord, DateTime?> timeOf, CancellationToken ct)
+    {
+        var results = new List<WifiClientPresence>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+        {
+            if (timeOf(record) is not { } at) continue;
+            if (record.GetValueByKey("device_mac") is not string ap || ap.Length == 0) continue;
+            if (record.GetValueByKey("band") is not string band || band.Length == 0) continue;
+            var rows = (long)(AsDoubleOrNull(record.GetValue()) ?? 0);
+            if (rows > 0) results.Add(new WifiClientPresence(ToUtc(at), ap, band, rows));
+        }
+        return results;
+    }
+
+    /// <summary>
+    /// One client's raw rows inside a few time slices, read only from the radios that held it.
+    ///
+    /// Never window this with aggregateWindow ahead of the pivot: every client on a radio shares one
+    /// series, so last() per window keeps whichever client wrote last and drops the rest.
+    /// </summary>
+    public async Task<IReadOnlyList<WifiClientSamplePoint>> QueryWifiClientSlicesAsync(
+        string clientMac,
+        IReadOnlyCollection<(string ApMac, string Band)> radios,
+        IReadOnlyCollection<(DateTime From, DateTime To)> slices,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(clientMac) || radios.Count == 0 || slices.Count == 0)
+            return Array.Empty<WifiClientSamplePoint>();
+
+        var onRadio = string.Join(" or ", radios.Select(r =>
+            $@"(r.device_mac == {FluxLiteral.Quote(NormalizeMac(r.ApMac))} and r.band == {FluxLiteral.Quote(r.Band.ToLowerInvariant())})"));
+
+        // The range and filters repeat per slice on purpose: a shared stream would read the whole span.
+        var reads = slices.Select(s => $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(s.From)}, stop: {ToFluxInstant(s.To)})
+  |> filter(fn: (r) => r._measurement == ""wifi_client"")
+  |> filter(fn: (r) => {onRadio})
+  |> filter(fn: (r) => {WifiClientSampleFields})
+  |> pivot(rowKey:[""_time""], columnKey: [""_field""], valueColumn: ""_value"")
+  |> filter(fn: (r) => r.client_mac == {FluxLiteral.Quote(NormalizeMac(clientMac))})").ToList();
+
+        var flux = reads.Count == 1 ? reads[0] : $"union(tables: [\n{string.Join(",\n", reads)}\n])";
+        return await ReadWifiClientSamplesAsync(flux, ct);
+    }
+
+    private async Task<IReadOnlyList<WifiClientSamplePoint>> ReadWifiClientSamplesAsync(string flux, CancellationToken ct)
+    {
         var results = new List<WifiClientSamplePoint>();
-        await foreach (var record in QueryFluxAsync(builder.ToString(), ct))
+        await foreach (var record in QueryFluxAsync(flux, ct))
         {
             results.Add(new WifiClientSamplePoint
             {
@@ -6448,6 +6559,12 @@ union(tables: [
         bool refusalThrows = false)
     {
         if (_client == null || string.IsNullOrEmpty(_org)) yield break;
+        if (HeldMissingBucket(flux) is { } missing)
+        {
+            if (!refusalThrows) yield break;
+            throw InfluxDB.Client.Core.Exceptions.HttpException.Create("",
+                (IEnumerable<RestSharp.HeaderParameter>?)null, $"could not find bucket \"{missing}\"", System.Net.HttpStatusCode.NotFound);
+        }
 
         List<InfluxDB.Client.Core.Flux.Domain.FluxTable> tables;
         try
@@ -6460,7 +6577,7 @@ union(tables: [
             or InfluxDB.Client.Core.Exceptions.BadRequestException
             or InfluxDB.Client.Core.Exceptions.UnauthorizedException)
         {
-            LogQueryFailure(ex);
+            await LogQueryFailureAsync(ex);
             if (refusalThrows && ex is not InfluxDB.Client.Core.Exceptions.BadRequestException) throw;
             yield break;
         }
@@ -6558,6 +6675,7 @@ union(tables: [
     private async Task QueryRawLinesAsync(string flux, CsvLineSink onLine, CancellationToken ct)
     {
         if (_rawQueryHttp == null || string.IsNullOrEmpty(_org)) return;
+        if (HeldMissingBucket(flux) != null) return;
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post,
@@ -6580,23 +6698,53 @@ union(tables: [
             or InfluxDB.Client.Core.Exceptions.BadRequestException
             or InfluxDB.Client.Core.Exceptions.UnauthorizedException)
         {
-            LogQueryFailure(ex);
+            await LogQueryFailureAsync(ex).ConfigureAwait(false);
         }
     }
 
     /// <summary>
     /// Warns and stores the failure for Settings > Monitoring the first time within the interval;
     /// a repeat logs at Debug and skips the database write, since the stored state already says so.
+    /// A missing bucket with Monitoring off is expected, so it never warns.
     /// </summary>
-    private void LogQueryFailure(Exception ex)
+    private async Task LogQueryFailureAsync(Exception ex)
     {
-        if (!ShouldLogFailure(ex.Message))
+        var bucket = MissingBucketMessage.Match(ex.Message) is { Success: true } match ? match.Groups[1].Value : null;
+        if (bucket != null) _missingBuckets[bucket] = DateTime.UtcNow + MissingBucketHold;
+
+        // The setting is read before the slot is taken: a miss while Monitoring is off must not
+        // use up the hour's one warning.
+        if ((bucket != null && !await IsMonitoringOnAsync().ConfigureAwait(false)) || !ShouldLogFailure(ex.Message))
         {
             _logger.LogDebug("InfluxDB query failed ({Error})", ex.Message);
             return;
         }
         _logger.LogWarning("InfluxDB query failed ({Error}) — check Settings > Monitoring", ex.Message);
         _ = PersistHealthAsync(false, ex.Message, CancellationToken.None);
+    }
+
+    /// <summary>The bucket this query reads, when the server recently said it does not exist.</summary>
+    private string? HeldMissingBucket(string flux)
+    {
+        foreach (var (bucket, until) in _missingBuckets)
+            if (DateTime.UtcNow < until && flux.Contains($"from(bucket: {FluxLiteral.Quote(bucket)})", StringComparison.Ordinal))
+                return bucket;
+        return null;
+    }
+
+    /// <summary>Whether this site collects. An unreadable setting counts as on, so a real fault still warns.</summary>
+    private async Task<bool> IsMonitoringOnAsync()
+    {
+        try
+        {
+            await using var db = await CreateSettingsContextAsync(CancellationToken.None).ConfigureAwait(false);
+            return await db.MonitoringSettings.AsNoTracking().AnyAsync(s => s.Enabled).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not read whether Monitoring is on");
+            return true;
+        }
     }
 
     /// <summary>

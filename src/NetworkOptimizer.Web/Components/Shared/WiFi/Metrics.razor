@@ -250,7 +250,7 @@
     [Parameter] public string? InitialRange { get; set; }
 
     private bool _loading = true;
-    private string _selectedRange = "1D";
+    private string _selectedRange = "24h";
     private string _selectedApMac = "";  // Empty = all APs (site-wide)
     private bool _showAirtime = true;
     private bool _showInterference = true;
@@ -313,9 +313,9 @@
     {
         { "30m", TimeSpan.FromMinutes(30) },
         { "1h", TimeSpan.FromHours(1) },
-        { "1D", TimeSpan.FromDays(1) },
-        { "1W", TimeSpan.FromDays(7) },
-        { "1M", TimeSpan.FromDays(30) }
+        { "24h", TimeSpan.FromDays(1) },
+        { "7d", TimeSpan.FromDays(7) },
+        { "30d", TimeSpan.FromDays(30) }
     };
 
     protected override void OnInitialized()
@@ -323,8 +323,10 @@
         // Apply initial filters from parent navigation
         if (!string.IsNullOrEmpty(InitialApMac))
             _selectedApMac = InitialApMac;
-        if (InitialRange != null && _timeRanges.ContainsKey(InitialRange))
-            _selectedRange = InitialRange;
+        // The old names stay accepted: saved links and past alerts carry them.
+        var initialRange = InitialRange switch { "1D" => "24h", "1W" => "7d", "1M" => "30d", _ => InitialRange };
+        if (initialRange != null && _timeRanges.ContainsKey(initialRange))
+            _selectedRange = initialRange;
         if (InitialBand.HasValue)
         {
             _show24 = InitialBand.Value == RadioBand.Band2_4GHz;
@@ -484,9 +486,9 @@
             var granularity = _selectedRange switch
             {
                 "30m" or "1h" => MetricGranularity.FiveMinutes,
-                "1D" => MetricGranularity.FiveMinutes,
-                "1W" => MetricGranularity.Hourly,
-                "1M" => MetricGranularity.Daily,
+                "24h" => MetricGranularity.FiveMinutes,
+                "7d" => MetricGranularity.Hourly,
+                "30d" => MetricGranularity.Daily,
                 _ => MetricGranularity.FiveMinutes
             };
 
