@@ -44,6 +44,8 @@ public sealed class HealthHourInputs
     public int WifiBelow60 { get; init; }
     public string? WorstRadio { get; init; }
     public double WorstRadioShare { get; init; }
+    /// <summary>The page for <see cref="WorstRadio"/>.</summary>
+    public string? WorstRadioHref { get; init; }
 
     // Clients
     public int? WirelessClients { get; init; }
@@ -52,6 +54,8 @@ public sealed class HealthHourInputs
     // Availability
     public double Availability { get; init; }
     public string? AvailabilityText { get; init; }
+    /// <summary>The page for the device <see cref="AvailabilityText"/> names.</summary>
+    public string? AvailabilityHref { get; init; }
 
     // LAN
     /// <summary>The hour's Fabric loss, for display; scored from <see cref="FabricWindows"/> when there are any.</summary>
@@ -88,10 +92,12 @@ public sealed class HealthHourInputs
         WifiBelow60 = WifiBelow60,
         WorstRadio = WorstRadio,
         WorstRadioShare = WorstRadioShare,
+        WorstRadioHref = WorstRadioHref,
         WirelessClients = WirelessClients,
         WiredClients = WiredClients,
         Availability = Availability,
         AvailabilityText = AvailabilityText,
+        AvailabilityHref = AvailabilityHref,
         FabricLossPct = FabricLossPct,
         FabricWindows = FabricWindows,
         HasLinkData = HasLinkData,
@@ -104,7 +110,7 @@ public sealed class HealthHourInputs
 }
 
 /// <summary>One contributor to an hour's impairment, for the hover and the worst label.</summary>
-/// <summary>One area's cost in an hour. <paramref name="Href"/> opens the thing itself (a LAN Health link), when there is one.</summary>
+/// <summary>One area's cost in an hour. <paramref name="Href"/> opens the thing itself (a LAN Health link, a device, a radio), when there is one.</summary>
 public sealed record HealthContributor(string Area, double Impairment, string Text, string? Href = null);
 
 /// <summary>
@@ -114,7 +120,10 @@ public sealed record HealthContributor(string Area, double Impairment, string Te
 /// </summary>
 public static class SiteHealthScorer
 {
-    /// <summary>Bump when the scoring changes; stored hours at an older version are recomputed.</summary>
+    /// <summary>
+    /// Bump when the scoring changes; stored hours at an older version are recomputed. Never for a label or a link:
+    /// that recompute re-reads the whole retention from InfluxDB, and the pages fall back when an hour has no link.
+    /// </summary>
     public const int Version = 15;
 
     /// <summary>Gateway CPU at or above this, averaged over a window or an hour, makes that time's Internet impairment local.</summary>
@@ -194,10 +203,11 @@ public static class SiteHealthScorer
         if (wifiWeighted > 0)
             contributors.Add(new("Wi-Fi", wifiWeighted, x.WorstRadio is { } radio
                 ? $"{radio}, {x.WorstRadioShare * 100:0}% of client satisfaction under {GoodSatisfaction}"
-                : $"{(double)x.WifiBelow80 / Math.Max(1, x.WifiSamples) * 100:0}% of client satisfaction under {GoodSatisfaction}"));
+                : $"{(double)x.WifiBelow80 / Math.Max(1, x.WifiSamples) * 100:0}% of client satisfaction under {GoodSatisfaction}",
+                x.WorstRadio != null ? x.WorstRadioHref : null));
 
         var availability = Math.Clamp(x.Availability, 0, 1);
-        if (availability > 0) contributors.Add(new("Availability", availability, x.AvailabilityText ?? "devices offline"));
+        if (availability > 0) contributors.Add(new("Availability", availability, x.AvailabilityText ?? "devices offline", x.AvailabilityHref));
 
         double? lan;
         if (x.LanHealthImpairment is double lanHealth)
