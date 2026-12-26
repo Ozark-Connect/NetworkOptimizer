@@ -236,7 +236,8 @@ public class IpsOutboundBlockingTests
         h.Settings.Values[BlockingSettingKeys.BanMinutes] = "1";
         await h.Service.OnIpsOutboundAlertAsync(null, first, CancellationToken.None);
         var block = h.Blocks.Single();
-        block.ReleasedAt = DateTime.UtcNow;
+        // Long enough ago that the release itself no longer holds the address open.
+        block.ReleasedAt = DateTime.UtcNow - IpsOutboundDecision.ReleasedFor - TimeSpan.FromMinutes(1);
 
         // Another device's copy from before the block, as a restart re-reads it: a released block is not undone.
         (await h.Service.OnIpsOutboundAlertAsync(null, first with { ClientIp = "192.168.1.51" }, CancellationToken.None))!
@@ -256,6 +257,40 @@ public class IpsOutboundBlockingTests
         (await h.Service.OnIpsOutboundAlertAsync(null, C2() with { Timestamp = DateTime.UtcNow.AddSeconds(1) }, CancellationToken.None))
             .Should().BeNull();
         h.Blocks.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ReleasedBlock_KeepsItsAddressOpenForAnotherDevice_UntilSevenDaysPass()
+    {
+        var h = new Harness();
+        await h.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None);
+        var block = h.Blocks.Single();
+        block.ReleasedAt = DateTime.UtcNow;
+
+        // Another device, so the hour's memory of the first device's alert does not answer it.
+        var other = C2() with { ClientIp = "192.168.1.51", Timestamp = DateTime.UtcNow.AddSeconds(1) };
+        (await h.Service.OnIpsOutboundAlertAsync(null, other, CancellationToken.None))!
+            .Skipped.Should().Be("Released by a user in the last 7 days");
+        h.Blocks.Should().ContainSingle();
+
+        block.ReleasedAt = DateTime.UtcNow - IpsOutboundDecision.ReleasedFor - TimeSpan.FromMinutes(1);
+        (await h.Service.OnIpsOutboundAlertAsync(null, other with { ClientIp = "192.168.1.52" }, CancellationToken.None))!
+            .Block.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task LeftOpenReason_IsKeptForTheAlert_OnlyWhenTheAddressStaysReachableForWhatItIs()
+    {
+        var h = new Harness();
+        h.Distance.ExtraRttMs = 10;
+        await h.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None);
+
+        h.Service.LeftOpenReason(null, "192.168.1.50", Remote, 2023764).Should().Be("it is near the site and its network is unknown");
+        h.Service.LeftOpenReason(null, "192.168.1.51", Remote, 2023764).Should().BeNull();
+
+        var blocked = new Harness();
+        await blocked.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None);
+        blocked.Service.LeftOpenReason(null, "192.168.1.50", Remote, 2023764).Should().BeNull();
     }
 
     [Fact]

@@ -882,6 +882,8 @@ public class ThreatCollectionService : BackgroundService
                     _ => ("threats.ips_event", "IPS")
                 };
                 var source = await sources.DescribeAsync(evt.SourceIp, evt.CountryCode, evt.AsnOrg, cancellationToken);
+                // A threat whose address Automatic Blocking left reachable says so: the device still needs a look.
+                var leftOpen = _ipsOutbound?.LeftOpenReason(alertSiteSlug, evt.SourceIp, evt.DestIp, evt.SignatureId);
 
                 await _alertEventBus.PublishAsync(new AlertEvent
                 {
@@ -890,7 +892,8 @@ public class ThreatCollectionService : BackgroundService
                     SiteSlug = alertSiteSlug,
                     Severity = evt.Severity >= 5 ? AlertSeverity.Critical : AlertSeverity.Error,
                     Title = $"{titlePrefix}: {evt.SignatureName}",
-                    Message = $"{evt.Action} {evt.Protocol} from {evt.SourceIp}:{evt.SourcePort}{source.InternalSuffix} to {evt.DestIp}:{evt.DestPort} - {evt.Category}",
+                    Message = $"{evt.Action} {evt.Protocol} from {evt.SourceIp}:{evt.SourcePort}{source.InternalSuffix} to {evt.DestIp}:{evt.DestPort} - {evt.Category}"
+                        + (leftOpen == null ? "" : $". Automatic Blocking left {evt.DestIp} open: {leftOpen}."),
                     DeviceIp = evt.SourceIp,
                     SourceUrl = IpDrilldownUrl(evt.SourceIp),
                     Context = source.WithContext(new Dictionary<string, string>

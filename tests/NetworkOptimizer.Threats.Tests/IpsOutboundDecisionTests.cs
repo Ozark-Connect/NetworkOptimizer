@@ -41,9 +41,10 @@ public class IpsOutboundDecisionTests
 
     private static IpsOutboundOutcome Decide(IpsOutboundAlert alert, BlockingSettings? settings = null,
         IReadOnlySet<string>? active = null, IReadOnlyDictionary<string, int>? strikes = null,
-        BlockAllowlist? allowlist = null, int? asn = null, double? extraRttMs = null, bool asnAvailable = true) =>
+        BlockAllowlist? allowlist = null, int? asn = null, double? extraRttMs = null, bool asnAvailable = true,
+        bool rentedCloud = false, IReadOnlySet<string>? released = null) =>
         IpsOutboundDecision.Decide(alert, "site-a", settings ?? Enforce, Now, active ?? NoActive, strikes ?? NoStrikes,
-            allowlist ?? NoAllowlist, asn, extraRttMs, asnAvailable);
+            allowlist ?? NoAllowlist, asn, extraRttMs, asnAvailable, rentedCloud, released);
 
     [Theory]
     [InlineData("ET CNC Feodo Tracker Reported CnC Server group 1", "A Network Trojan was detected", "BOTCC")]
@@ -115,31 +116,73 @@ public class IpsOutboundDecisionTests
             .Should().Be(IpsAlertClass.CommandAndControl);
     }
 
-    [Fact]
-    public void CloudCompute_IsBlockedOnlyWhenDistant()
+    [Theory]
+    [InlineData(16509)]
+    [InlineData(396982)]
+    [InlineData(8075)]
+    [InlineData(31898)]
+    public void RentedCloudServer_IsBlockedAtAnyDistance_WithNoMeasurement(int asn)
     {
-        var unmeasured = Decide(Alert(), asn: 16509);
-        unmeasured.Block.Should().BeNull();
-        unmeasured.NeedsDistance.Should().BeTrue();
+        var rented = Decide(Alert(), asn: asn, rentedCloud: true);
 
-        var near = Decide(Alert(), asn: 16509, extraRttMs: IpsOutboundDecision.DistantRttMs - 1);
-        near.Block.Should().BeNull();
-        near.NeedsDistance.Should().BeFalse();
+        rented.Block.Should().NotBeNull("a server rented near the site is as easy to rent as a distant one");
+        rented.NeedsDistance.Should().BeFalse();
+        rented.LeftOpen.Should().BeNull();
+    }
 
-        var far = Decide(Alert(), asn: 16509, extraRttMs: IpsOutboundDecision.DistantRttMs);
-        IpsBlockEvidence.Parse(far.Block!.Evidence)!.ExtraRttMs.Should().Be(IpsOutboundDecision.DistantRttMs);
+    [Theory]
+    [InlineData(16509)]
+    [InlineData(396982)]
+    [InlineData(8075)]
+    [InlineData(31898)]
+    public void CloudProvidersOwnService_IsNeverBlocked_HoweverDistant_AndSaysWhy(int asn)
+    {
+        var shared = Decide(Alert(), asn: asn, extraRttMs: 300);
+
+        shared.Block.Should().BeNull();
+        shared.NeedsDistance.Should().BeFalse();
+        shared.Skipped.Should().Be($"Shared cloud service (AS{asn})");
+        shared.LeftOpen.Should().Be("it is a shared cloud service");
+        Decide(Alert("ET CNC Example Reported CnC Server", ubnt: "BOTCC"), asn: asn).Block.Should().BeNull("the address carries other services too");
     }
 
     [Fact]
-    public void SharedFrontEnds_AreNeverBlocked_HoweverDistant() =>
-        Decide(Alert(), asn: 13335, extraRttMs: 300).Block.Should().BeNull();
+    public void SharedFrontEnds_AreNeverBlocked_HoweverDistant_EvenInsideAProvidersRanges()
+    {
+        var shared = Decide(Alert(), asn: 13335, extraRttMs: 300, rentedCloud: true);
+
+        shared.Block.Should().BeNull();
+        shared.LeftOpen.Should().Be("many services share its network");
+    }
+
+    [Fact]
+    public void ReleasedAddress_IsNotBlockedAgain_AndRaisesNoNote()
+    {
+        var released = Decide(Alert(), released: new HashSet<string> { "203.0.113.10" });
+
+        released.Block.Should().BeNull();
+        released.Skipped.Should().Be("Released by a user in the last 7 days");
+        released.LeftOpen.Should().BeNull("the user chose it");
+        Decide(Alert(), released: new HashSet<string> { "203.0.113.99" }).Block.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void UsersOwnChoices_RaiseNoNote()
+    {
+        Decide(Alert(), Enforce with { IpsOutbound = false }).LeftOpen.Should().BeNull();
+        Decide(Alert(), active: new HashSet<string> { "203.0.113.10" }).LeftOpen.Should().BeNull();
+        Decide(Alert(), allowlist: new BlockAllowlist("203.0.113.10")).LeftOpen.Should().BeNull();
+    }
 
     [Fact]
     public void WithoutTheAsnDatabase_DistanceDecides()
     {
         Decide(Alert(), asnAvailable: false).NeedsDistance.Should().BeTrue();
         Decide(Alert(), asnAvailable: false, extraRttMs: 10).Block.Should().BeNull();
+        Decide(Alert(), asnAvailable: false, extraRttMs: 10).LeftOpen.Should().Be("it is near the site and its network is unknown");
         Decide(Alert(), asnAvailable: false, extraRttMs: 150).Block.Should().NotBeNull();
+        // The providers' ranges name a rented server without the database.
+        Decide(Alert(), asnAvailable: false, rentedCloud: true).Block.Should().NotBeNull();
         // With the database, an address on ordinary hosting is blocked at any distance.
         Decide(Alert(), asn: 64500).Block.Should().NotBeNull();
     }

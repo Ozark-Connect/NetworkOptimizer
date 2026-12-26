@@ -57,9 +57,18 @@ public interface IIpsOutboundSink
 
     /// <summary>Acts on an outbound alert from a site (null = default site); null when it was already handled.</summary>
     Task<IpsOutboundOutcome?> OnIpsOutboundAlertAsync(string? site, IpsOutboundAlert alert, CancellationToken ct);
+
+    /// <summary>
+    /// Why the site's alert in the last hour left its remote end reachable, as words for the alert's text
+    /// (<see cref="IpsOutboundOutcome.LeftOpen"/>); null when it was blocked, exempt, or not decided here.
+    /// </summary>
+    string? LeftOpenReason(string? site, string clientIp, string remoteIp, long signatureId);
 }
 
-/// <summary>How far an address is from a site, for telling a nearby cloud service from a distant cloud server.</summary>
+/// <summary>
+/// How far an address is from a site. Without the ASN database a shared front end cannot be told from ordinary
+/// hosting, and distance is what is left to judge by.
+/// </summary>
 public interface IRemoteDistanceProbe
 {
     /// <summary>
@@ -101,9 +110,11 @@ public sealed record IpsBlockEvidence(long SignatureId, string Signature, string
 
 /// <summary>
 /// The decision on one alert: a block to record, or why there is none. <paramref name="NeedsDistance"/> means
-/// only the remote end's distance from the site is missing.
+/// only the remote end's distance from the site is missing. <paramref name="LeftOpen"/> is set when a threat's
+/// address stays reachable because of what the address is, not because of a setting or the user's own exemption.
 /// </summary>
-public sealed record IpsOutboundOutcome(IpsAlertClass Class, ThreatBlock? Block, string? Skipped, bool NeedsDistance = false);
+public sealed record IpsOutboundOutcome(IpsAlertClass Class, ThreatBlock? Block, string? Skipped, bool NeedsDistance = false,
+    string? LeftOpen = null);
 
 /// <summary>
 /// Decides whether an outbound IPS alert blocks its remote end. Pure: the caller supplies the settings,
@@ -121,10 +132,17 @@ public static class IpsOutboundDecision
     public static readonly TimeSpan MaxAlertAge = TimeSpan.FromMinutes(45);
 
     /// <summary>
-    /// A cloud server this much farther than a nearby address is on another continent, not a region the site's own
-    /// apps use: AWS regions across the US and Canada measure up to about 70 ms past it, the nearest overseas about 90.
+    /// Without the ASN database, an address this much farther than a nearby one is on another continent, not a
+    /// region the site's own apps use: AWS regions across the US and Canada measure up to about 70 ms past it, the
+    /// nearest overseas about 90.
     /// </summary>
     public const double DistantRttMs = 80;
+
+    /// <summary>
+    /// How long an address stays unblocked after a user releases its block. Strikes count a released block, so
+    /// without this the device's next alert would bring a released false positive back for four times as long.
+    /// </summary>
+    public static readonly TimeSpan ReleasedFor = TimeSpan.FromDays(7);
 
     // Rule groups where the device on the site attacks: the remote end is the victim.
     private static readonly HashSet<string> AttackingGroups = new(StringComparer.OrdinalIgnoreCase)
@@ -176,8 +194,10 @@ public static class IpsOutboundDecision
     };
 
     /// <summary>
-    /// Networks that rent out servers and also carry services a site uses. Those services answer from a region near
-    /// the site, so an address here is blocked only when it is distant (<see cref="DistantRttMs"/>).
+    /// Networks that rent out servers and also carry services of their own that many sites share (CloudFront, S3,
+    /// Microsoft 365, Google Cloud Storage). Each publishes which addresses a customer can be assigned
+    /// (<see cref="CloudProviderRanges"/>): those are blocked like any other host, and the rest never are.
+    /// A provider belongs here only once its ranges are read; without them every address in it would go unblocked.
     /// </summary>
     public static readonly IReadOnlySet<int> CloudComputeAsns = new HashSet<int>
     {
@@ -185,7 +205,6 @@ public static class IpsOutboundDecision
         396982,                              // Google Cloud
         8075,                                // Microsoft Azure
         31898,                               // Oracle
-        45102,                               // Alibaba
     };
 
     /// <summary>
@@ -268,6 +287,9 @@ public static class IpsOutboundDecision
     /// site already blocks outbound; <paramref name="priorStrikes"/> its blocks per address in the strike window.
     /// <paramref name="asnAvailable"/> is false without the ASN database: any address may then be shared hosting, so
     /// distance decides. <paramref name="extraRttMs"/> is that distance, or null when it is not measured.
+    /// <paramref name="rentedCloud"/> is true for an address a cloud provider's customer can be assigned
+    /// (<see cref="CloudProviderRanges.IsRented"/>). <paramref name="released"/> holds addresses whose outbound block
+    /// a user released within <see cref="ReleasedFor"/>.
     /// </summary>
     public static IpsOutboundOutcome Decide(
         IpsOutboundAlert alert,
@@ -279,7 +301,9 @@ public static class IpsOutboundDecision
         BlockAllowlist allowlist,
         int? remoteAsn,
         double? extraRttMs = null,
-        bool asnAvailable = true)
+        bool asnAvailable = true,
+        bool rentedCloud = false,
+        IReadOnlySet<string>? released = null)
     {
         var cls = Classify(alert);
         if (cls is IpsAlertClass.Noise or IpsAlertClass.DeviceAttacking) return new(cls, null, null);
@@ -290,12 +314,21 @@ public static class IpsOutboundDecision
         if (!NetworkUtilities.IsPublicIpAddress(ip)) return new(cls, null, "Not a public address");
         if (activeOutbound.Contains(ip)) return new(cls, null, "Already blocked");
         if (allowlist.Exempts(ip) is { } exempt) return new(cls, null, $"Exempt: {exempt}");
-        if (remoteAsn is { } asn && SharedHostingAsns.Contains(asn)) return new(cls, null, $"Shared hosting (AS{asn})");
-        if (!asnAvailable || (remoteAsn is { } cloud && CloudComputeAsns.Contains(cloud)))
+        if (released?.Contains(ip) == true) return new(cls, null, "Released by a user in the last 7 days");
+        if (remoteAsn is { } asn && SharedHostingAsns.Contains(asn))
+            return new(cls, null, $"Shared hosting (AS{asn})", LeftOpen: "many services share its network");
+        // No distance check here, on purpose: a rented server near the site is as easy to rent as a distant one,
+        // and a provider's own service is shared however far away it answers from.
+        if (remoteAsn is { } cloud && CloudComputeAsns.Contains(cloud) && !rentedCloud)
+            return new(cls, null, $"Shared cloud service (AS{cloud})", LeftOpen: "it is a shared cloud service");
+        // Without the ASN database a shared front end cannot be told from ordinary hosting, unless the providers'
+        // ranges already name the address as a rented server.
+        if (!asnAvailable && !rentedCloud)
         {
-            var hosting = asnAvailable ? $"Cloud hosting (AS{remoteAsn})" : "Hosting unknown (no ASN database)";
+            const string hosting = "Hosting unknown (no ASN database)";
             if (extraRttMs is not { } extra) return new(cls, null, $"{hosting}, distance not measured", NeedsDistance: true);
-            if (extra < DistantRttMs) return new(cls, null, $"{hosting}, near the site (+{extra:F0} ms)");
+            if (extra < DistantRttMs)
+                return new(cls, null, $"{hosting}, near the site (+{extra:F0} ms)", LeftOpen: "it is near the site and its network is unknown");
         }
 
         var strikes = priorStrikes.TryGetValue(ip, out var s) ? s : 0;
