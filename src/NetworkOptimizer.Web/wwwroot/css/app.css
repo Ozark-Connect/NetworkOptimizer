@@ -30314,10 +30314,12 @@ body:has(.top-bar-hidden) .btn-fit {
     visibility: hidden;
 }
 
-/* The Baseline's pin: shown filled, but it is a state, not a control. */
+/* The Baseline's pin: shown filled, but it is a state, not a control. A span, so it centers its icon itself,
+   as the pin buttons on the other rows do. */
 .change-control .cc-pin-locked,
 .change-control .cc-pin-locked:hover {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
     cursor: default;
     color: var(--text-secondary);
 }
