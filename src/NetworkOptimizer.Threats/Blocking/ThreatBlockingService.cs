@@ -61,6 +61,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
     private readonly IThreatSystemAudit? _audit;
     private readonly PublicBlockListCache? _lists;
     private readonly IGatewayAgentBlocklist? _agents;
+    private readonly CloudProviderRanges? _cloudRanges;
     private readonly SemaphoreSlim _trigger = new(0, 1);
     // When each site's gateway agent last held the current set with its rules in place.
     private readonly ConcurrentDictionary<string, DateTime> _agentEnforcingAt = new();
@@ -97,8 +98,10 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         IThreatSystemAudit? audit = null,
         PublicBlockListCache? lists = null,
         IGatewayAgentBlocklist? agents = null,
-        ISiteTimeZoneSource? siteZones = null)
+        ISiteTimeZoneSource? siteZones = null,
+        CloudProviderRanges? cloudRanges = null)
     {
+        _cloudRanges = cloudRanges;
         _siteZones = siteZones;
         _lists = lists;
         _agents = agents;
@@ -326,6 +329,25 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         return scope;
     }
 
+    // Not awaited, on purpose: the downloads run to megabytes, and a cycle that waited on them would hold back
+    // every site's blocks. Decisions use the table as it stands.
+    private void RefreshCloudRanges(DateTime now, CancellationToken ct)
+    {
+        if (_cloudRanges is not { } ranges || !ranges.IsDue(now)) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = ScopeFor(null);
+                await ranges.RefreshAsync(scope.ServiceProvider.GetRequiredService<IThreatSettingsAccessor>(), now, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Automatic Blocking could not refresh the cloud provider ranges");
+            }
+        }, ct);
+    }
+
     internal async Task RunCycleAsync(DateTime now, CancellationToken ct)
     {
         if (_startedAt == DateTime.MinValue) _startedAt = now;
@@ -347,6 +369,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
                 _logger.LogError(ex, "Automatic Blocking failed to decide for site {Site}", site ?? SiteSlugs.Default);
             }
         }
+        if (settingsBySite.Values.Any(s => s.Mode != BlockingMode.Off && s.IpsOutbound)) RefreshCloudRanges(now, ct);
         foreach (var site in sites)
         {
             if (!settingsBySite.TryGetValue(Key(site), out var settings)) continue;
@@ -645,7 +668,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
     // Each IPS alert seen per site, so the same alert from the gateway agent and the console acts once.
     private readonly ConcurrentDictionary<string, IpsSeen> _ipsSeen = new();
     private sealed record IpsSeen(DateTime At, string? Site, IpsOutboundAlert Alert, bool Corroborated, bool Warned, bool Threat = false,
-        DateTime? BlockedUntil = null);
+        DateTime? BlockedUntil = null, string? LeftOpen = null);
     private static readonly TimeSpan IpsSeenFor = TimeSpan.FromHours(1);
     // The console's threat log is read once per Background Collection Interval; an agent alert it never shows is logged.
     private static readonly TimeSpan IpsCorroborateWithin = IpsOutboundDecision.MaxAlertAge;
@@ -696,6 +719,9 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             throw;
         }
 
+        if (outcome.LeftOpen != null && _ipsSeen.TryGetValue(key, out var decided))
+            _ipsSeen[key] = decided with { LeftOpen = outcome.LeftOpen };
+
         if (outcome.Block != null)
             _logger.LogInformation("Automatic Blocking on {Site}: {Ip} {Result} after {Client} hit \"{Signature}\" ({Source})",
                 site ?? SiteSlugs.Default, outcome.Block.SourceIp, outcome.Block.Enforced ? "blocked outbound" : "would be blocked outbound",
@@ -708,6 +734,12 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         if (outcome.Block is { Enforced: true }) Trigger();
         return outcome;
     }
+
+    /// <inheritdoc />
+    public string? LeftOpenReason(string? site, string clientIp, string remoteIp, long signatureId) =>
+        _ipsSeen.TryGetValue($"{Key(site)}|{clientIp.ToLowerInvariant()}|{remoteIp.ToLowerInvariant()}|{signatureId}", out var seen)
+            ? seen.LeftOpen
+            : null;
 
     private async Task<double?> MeasureDistanceAsync(string? site, IpsOutboundAlert alert, CancellationToken ct)
     {
@@ -738,7 +770,12 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             var accessor = services.GetRequiredService<IThreatSettingsAccessor>();
             var settings = await BlockingSettings.LoadAsync(k => accessor.GetSettingAsync(k, ct), site);
             var allowlist = await BuildAllowlistAsync(services, site, settings, now, ct);
-            var recent = await repository.GetBlocksAsync(now, now - IpsOutboundDecision.MaxAlertAge, ct);
+            // Far enough back to hold every block released within ReleasedFor, however long it had run first.
+            var recent = await repository.GetBlocksAsync(now,
+                now - IpsOutboundDecision.ReleasedFor - TimeSpan.FromMinutes(BlockingSettings.MaxBanMinutes), ct);
+            var released = recent.Where(b => b is { Direction: BlockDirection.Outbound, Trigger: BlockTrigger.IpsOutbound, ReleasedAt: not null }
+                    && now - b.ReleasedAt < IpsOutboundDecision.ReleasedFor)
+                .Select(b => b.SourceIp).ToHashSet(StringComparer.OrdinalIgnoreCase);
             // A block made after the alert answered it, even one released since: a restart re-reads recent alerts.
             var activeOutbound = recent.Where(b => b.Direction == BlockDirection.Outbound
                     && (b.IsActive(now) || b.CreatedAt >= alert.Timestamp)
@@ -748,7 +785,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             var geo = services.GetService<Enrichment.GeoEnrichmentService>();
 
             var outcome = IpsOutboundDecision.Decide(alert, site, settings, now, activeOutbound, strikes, allowlist,
-                geo?.Enrich(alert.RemoteIp).Asn, extraRttMs, geo?.IsAsnAvailable == true);
+                geo?.Enrich(alert.RemoteIp).Asn, extraRttMs, geo?.IsAsnAvailable == true,
+                _cloudRanges?.IsRented(alert.RemoteIp) == true, released);
             if ((outcome.Block != null || outcome.NeedsDistance) && await NotWorthBlockingAsync(site, settings, alert, services, accessor, ct) is { } why)
                 return new IpsOutboundOutcome(outcome.Class, null, why);
             if (outcome.Block != null && alert.FromAgent && !AdmitAgentBlock(site, now))
