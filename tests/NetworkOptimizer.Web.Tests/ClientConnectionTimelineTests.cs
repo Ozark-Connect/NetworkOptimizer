@@ -155,4 +155,26 @@ public class ClientConnectionTimelineTests
 
         r.Segments.Should().ContainSingle().Which.Band.Should().Be("na");
     }
+
+    [Fact]
+    public void Offline_stretches_run_from_a_disconnect_to_the_next_connect_or_roam()
+    {
+        ClientConnectionTimeline.OfflineStretches(new[]
+        {
+            Connected(1, "Office"), Disconnected(2, "Office"), Disconnected(3, "Office"), Connected(5, "Office"),
+            Disconnected(6, "Office"), Roamed(8, "Office", "Lobby"), Disconnected(9, "Lobby"),
+        }).Should().Equal((Start.AddHours(2), Start.AddHours(5)), (Start.AddHours(6), Start.AddHours(8)));
+    }
+
+    [Fact]
+    public void Events_are_complete_for_a_week_or_back_to_the_oldest_one_when_the_list_is_full()
+    {
+        var now = Start.AddDays(30);
+        ClientConnectionTimeline.EventsFrom([], now).Should().Be(now.AddDays(-7));
+        ClientConnectionTimeline.EventsFrom([Connected(29 * 24, "Office")], now).Should().Be(now.AddDays(-7));
+        ClientConnectionTimeline.EventsFrom([Connected(20 * 24, "Office")], now).Should().Be(now.AddDays(-10));
+        ClientConnectionTimeline.EventsFrom(
+            Enumerable.Range(0, ClientConnectionTimeline.EventLimit).Select(_ => Connected(29 * 24, "Office")).ToList(), now)
+            .Should().Be(now.AddDays(-1));
+    }
 }

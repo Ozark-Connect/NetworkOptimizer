@@ -552,6 +552,9 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
 
             await ApplyMeasuredHistoryAsync(metrics, clientMac, start, end, granularity, cancellationToken);
 
+            if (granularity == MetricGranularity.Hourly && DailyHistoryFill.End(metrics, start, end) is { } fillEnd)
+                metrics = await FillDaysAsync(metrics, clientMac, startMs, fillEnd, attrs, cancellationToken);
+
             _logger.LogDebug("Parsed {Count} client metrics data points for {ClientMac}", metrics.Count, clientMac);
             return metrics;
         }
@@ -1274,6 +1277,37 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
         MetricGranularity.Daily => TimeSpan.FromDays(1),
         _ => TimeSpan.FromMinutes(5)
     };
+
+    /// <summary>
+    /// Adds the console's daily points before the first hour. A failure keeps the hours. Never reads our
+    /// own series here: the hourly read just covered that span, and asking again doubles a slow box's wait.
+    /// </summary>
+    private async Task<List<ClientWiFiMetrics>> FillDaysAsync(
+        List<ClientWiFiMetrics> hours,
+        string clientMac,
+        long startMs,
+        DateTimeOffset fillEnd,
+        string[] attrs,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var endMs = fillEnd.ToUnixTimeMilliseconds();
+            var report = await _client.PostUserReportAsync("daily", clientMac, startMs, endMs, attrs, cancellationToken);
+            var days = ParseClientMetrics(report, clientMac);
+            await EnrichWithChannelInfoAsync(days, "daily", clientMac, startMs, endMs, cancellationToken);
+            return DailyHistoryFill.Prepend(hours, days, fillEnd);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Daily history unavailable for {ClientMac}, keeping the hours", clientMac);
+            return hours;
+        }
+    }
 
     /// <summary>
     /// Lays AP-measured history over the console's client report. Our own measurements win on every

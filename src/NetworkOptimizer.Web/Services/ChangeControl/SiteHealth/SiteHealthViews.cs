@@ -169,7 +169,7 @@ public static class SiteHealthSeriesBuilder
     /// <paramref name="band"/> is the stored tag ("2.4ghz").
     /// </summary>
     internal static string RadioHref(string mac, string band) =>
-        $"/wifi-optimizer?tab=metrics&ap={Uri.EscapeDataString(mac)}&band={Uri.EscapeDataString(band.Replace("ghz", "", StringComparison.OrdinalIgnoreCase))}&range=1D";
+        $"/wifi-optimizer?tab=metrics&ap={Uri.EscapeDataString(mac)}&band={Uri.EscapeDataString(band.Replace("ghz", "", StringComparison.OrdinalIgnoreCase))}&range=24h";
 
     /// <summary>"costs 9 health points", "costs &lt; 1 health point": the health an issue took in one hour.</summary>
     internal static string Costs(double points) => Points("costs", points);

@@ -550,11 +550,13 @@ public static class LanHealthDetectors
             yield return MeshFinding(ev, MeshSignalDropClass, $"Backhaul signal is {n:0} dBm, {b - n:0} dB weaker than its normal {b:0} dBm.", 15,
                 onset: SignalDropOnset(ev.MeshBaseline.Concat(ev.Mesh).Where(SameBasis), b));
         // The step across the upgrade shows as a note, so the reading change is explained rather than hidden.
-        if (ev.MeshSignalSince is DateTime since)
+        // Only while the upgrade is inside the window, against the day before it. Never the whole baseline: after a
+        // downgrade and a second upgrade, its median flips as hours age out, and the note came back days later.
+        if (ev.MeshSignalSince is DateTime since && since.AddHours(-1) is var upgrade && upgrade >= ev.From)
         {
             var all = ev.MeshBaseline.Concat(ev.Mesh).ToList();
             // The upgrade hour itself mixes both readings.
-            var pre = Median(all.Where(m => m.At < since.AddHours(-1)).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
+            var pre = Median(all.Where(m => m.At < upgrade && m.At >= upgrade.AddHours(-24)).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
             var post = Median(all.Where(m => m.At >= since).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
             if (pre is double p && post is double q && p - q >= MeshSignalDropDb)
                 yield return MeshFinding(ev, "Mesh Signal Reading Changed",
