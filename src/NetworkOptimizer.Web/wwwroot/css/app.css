@@ -31247,9 +31247,33 @@ body:has(.top-bar-hidden) .btn-fit {
     gap: 0.75rem;
     align-items: start;
     padding: 12px 16px;
-    border-bottom: 1px solid var(--border-color);
     cursor: pointer;
     font-size: 0.875rem;
+}
+
+.change-control .cc-snap-item {
+    border-bottom: 1px solid var(--border-color);
+}
+
+.change-control .cc-snap-card-tags {
+    margin-top: 0.35rem;
+}
+
+/* A phone card's actions, from the checkbox column (less the first action's own side padding) with a tight gap:
+   started at the text column, Set as Baseline wraps to a line of its own on every card. */
+.change-control .cc-snap-actions {
+    justify-content: flex-start;
+    gap: 0 0.25rem;
+    margin-top: -8px;
+    padding: 0 12px 6px;
+}
+
+.change-control .cc-snap-actions .cc-link-btn {
+    min-height: 40px;
+}
+
+.change-control .cc-snap-actions .cc-action-spacer {
+    display: none;
 }
 
 .change-control .cc-snap-card input {
@@ -31311,12 +31335,12 @@ body:has(.top-bar-hidden) .btn-fit {
 }
 
 /* A snapshot ticked for Compare: the app's selected-item color, with its edge drawn down the left of a row. */
-.change-control .cc-snap-card.is-selected,
+.change-control .cc-snap-item.is-selected,
 .change-control .data-table tr.cc-row-selected > td {
     background: var(--selected-bg);
 }
 
-.change-control .cc-snap-card.is-selected,
+.change-control .cc-snap-item.is-selected,
 .change-control .data-table tr.cc-row-selected > td:first-child {
     box-shadow: inset 2px 0 0 var(--primary-hover);
 }

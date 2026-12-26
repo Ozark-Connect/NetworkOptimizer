@@ -44,17 +44,27 @@ public class ChangeControlRenderHarness
         var plan = await RenderAsync<CcReviewPlan>(new Dictionary<string, object?> { ["PlanId"] = 7 });
         await File.WriteAllTextAsync(Path.Combine(dir, "plan.html"), Shell(plan));
 
+        // A tab that gained a service this harness lacks fails at the end, so the other tabs still render.
+        var failures = new List<Exception>();
         foreach (var tab in new[] { "overview", "changes", "snapshots", "edit", "migrate", "settings" })
         {
-            var html = await RenderAsync<CcPage>(new Dictionary<string, object?> { ["Tab"] = tab },
-                tab == "migrate" ? $"change-control/migrate?task=replace&old={SwOld}&new={SwNew}" : null);
-            await File.WriteAllTextAsync(Path.Combine(dir, $"{tab}.html"), Shell(html));
+            try
+            {
+                var html = await RenderAsync<CcPage>(new Dictionary<string, object?> { ["Tab"] = tab },
+                    tab == "migrate" ? $"change-control/migrate?task=replace&old={SwOld}&new={SwNew}" : null);
+                await File.WriteAllTextAsync(Path.Combine(dir, $"{tab}.html"), Shell(html));
+            }
+            catch (Exception ex)
+            {
+                failures.Add(new InvalidOperationException($"{tab}: {ex.Message}", ex));
+            }
         }
         var migrateAp = await RenderAsync<CcPage>(new Dictionary<string, object?> { ["Tab"] = "migrate" }, "change-control/migrate?task=replace&old=" + ApOld + "&new=" + ApNew);
         await File.WriteAllTextAsync(Path.Combine(dir, "migrate-ap.html"), Shell(migrateAp));
         foreach (var task in new[] { "restore", "adopt", "zones" })
             await File.WriteAllTextAsync(Path.Combine(dir, $"migrate-{task}.html"),
                 Shell(await RenderAsync<CcPage>(new Dictionary<string, object?> { ["Tab"] = "migrate" }, $"change-control/migrate?task={task}")));
+        if (failures.Count > 0) throw new AggregateException(failures);
     }
 
     private static async Task<string> RenderAsync<T>(Dictionary<string, object?> parameters, string? path = null) where T : IComponent
@@ -78,12 +88,20 @@ public class ChangeControlRenderHarness
         services.AddSingleton<IJSRuntime>(Mock.Of<IJSRuntime>());
         var displayTime = new Mock<IDisplayTimeZone>();
         displayTime.SetupGet(d => d.Zone).Returns(TimeZoneInfo.Utc);
+        displayTime.SetupGet(d => d.Now).Returns(Now);
         displayTime.SetupGet(d => d.Format).Returns(NetworkOptimizer.Core.Helpers.DisplayFormat.Fallback);
         displayTime.SetupGet(d => d.BrowserFormat).Returns(NetworkOptimizer.Core.Helpers.DisplayFormat.Fallback);
         services.AddSingleton(displayTime.Object);
         services.AddSingleton((SiteSwitchService)RuntimeHelpers.GetUninitializedObject(typeof(SiteSwitchService)));
         // Read for IsConnected (false here) and its change event only.
         services.AddSingleton((UniFiConnectionService)RuntimeHelpers.GetUninitializedObject(typeof(UniFiConnectionService)));
+        // Subscribed to for live refresh only; a static render raises nothing.
+        services.AddSingleton((ChangeControlRegistry)RuntimeHelpers.GetUninitializedObject(typeof(ChangeControlRegistry)));
+        services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthRegistry>();
+        services.AddSingleton(Mock.Of<Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider>());
+        services.AddSingleton(Mock.Of<NetworkOptimizer.Web.Services.Identity.IUserPreferences>());
+        services.AddSingleton(Mock.Of<Microsoft.EntityFrameworkCore.IDbContextFactory<NetworkOptimizerDbContext>>());
+        services.AddScoped<CcPlanDrafts>();
         services.AddScoped<CcNavigator>();
         services.AddScoped<CcEditDrafts>();
         services.AddAuthorizationCore(o =>
