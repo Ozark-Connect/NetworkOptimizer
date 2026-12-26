@@ -160,11 +160,11 @@ public class SignalHistoryChartTests
             .Should().OnlyContain(p => p.Signal != null);
 
     [Fact]
-    public void AReadingAloneAfterABreakIsPlottedTwiceSoItDraws()
+    public void AReadingAloneAfterABreakStaysOnePointOnItsOwnBand()
     {
         var points = SignalHistoryChart.All([Reading(0, -60), Reading(300, -60), Reading(4000, -70, "ng")], Offline(320, 3900));
 
-        points.Where(p => p.Band == "ng").Should().HaveCount(2).And.OnlyContain(p => p.SignalOn("na") == null);
+        points.Where(p => p.Band == "ng").Should().ContainSingle().Which.SignalOn("na").Should().BeNull();
     }
 
     [Fact]

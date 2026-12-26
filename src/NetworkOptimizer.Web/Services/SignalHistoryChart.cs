@@ -209,9 +209,9 @@ public static class SignalHistoryChart
                 });
             var left = !broken && k > 0 && bands[kept[k - 1]] != bands[i] ? bands[kept[k - 1]] : null;
             points.Add(Point(data[i], bands[i], left, TimeSpan.Zero));
-            // Plotted twice, a second apart: a one-reading stay, where the band on both sides would draw
-            // its own line over it, and a reading alone between breaks, which draws nothing by itself.
-            if (left != null && !endsHere && bands[kept[k + 1]] == left || (broken || k == 0) && endsHere && kept.Count > 1)
+            // A one-reading stay is plotted twice, a second apart: the band on both sides would draw its
+            // own line over it. A reading alone before a break needs no second point, it draws as a dot.
+            if (left != null && !endsHere && bands[kept[k + 1]] == left)
                 points.Add(Point(data[i], bands[i], null, TimeSpan.FromSeconds(1)));
         }
         DrawRetryLine(points);
@@ -242,6 +242,12 @@ public static class SignalHistoryChart
 
     /// <summary>The Signal series' color. It is invisible: it carries the tooltip's value, and the band lines carry the color.</summary>
     public const string Hidden = "rgba(0,0,0,0)";
+
+    /// <summary>
+    /// A line with a single point draws as a dot, which the chart outlines in white by default. This gives
+    /// each dot its series' color.
+    /// </summary>
+    public static Markers LonePointMarkers(List<string> colors) => new() { StrokeColors = colors };
 
     /// <summary>The retry line's color.</summary>
     public const string RetryColor = "#ef5858";
@@ -315,6 +321,7 @@ public static class SignalHistoryChart
             Yaxis = axes,
             Colors = colors,
             Stroke = new Stroke { Width = 2, Curve = Curve.Smooth },
+            Markers = LonePointMarkers(colors),
             Fill = new Fill { Type = fills, Gradient = BandShading() },
             Grid = new Grid { BorderColor = "#374151", StrokeDashArray = 3 },
             Tooltip = Tooltip(null),

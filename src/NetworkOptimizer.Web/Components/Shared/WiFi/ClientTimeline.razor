@@ -716,15 +716,6 @@
 
             _clientMetrics = await WiFiService.GetClientMetricsAsync(_selectedClientMac, start, end, granularity);
 
-            // The console keeps hours for about a week. Without our own readings, the days before that
-            // exist only as daily points.
-            var firstHour = _clientMetrics.Count > 0 ? _clientMetrics.Min(m => m.Timestamp) : end;
-            if (_selectedRange == "1M" && firstHour - start > TimeSpan.FromDays(1))
-            {
-                var days = await WiFiService.GetClientMetricsAsync(_selectedClientMac, start, firstHour, MetricGranularity.Daily);
-                _clientMetrics = days.Where(d => d.Timestamp < firstHour).Concat(_clientMetrics).ToList();
-            }
-
             Logger.LogInformation("Loaded {Count} client metrics data points", _clientMetrics.Count);
 
             // Fetch real connection events from UniFi
@@ -877,6 +868,7 @@
         // Update chart options
         _signalChartOptions.Yaxis = yAxes;
         _signalChartOptions.Colors = colors;
+        _signalChartOptions.Markers = SignalHistoryChart.LonePointMarkers(colors);
         // Only meaningful against the signal trace; on a retry-only view they mark nothing.
         _signalChartOptions.Annotations = new Annotations
         {

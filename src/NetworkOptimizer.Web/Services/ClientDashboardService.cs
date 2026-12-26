@@ -1113,8 +1113,9 @@ public class ClientDashboardService
 
             var apNameCache = await CurrentDeviceNamesAsync();
 
-            // The local log stores no retries: its rows take the figure of the point they fall in.
-            SignalHistoryChart.CarryRetries(localEntries, unifiMetrics.Select(m => new SignalHistoryEntry
+            // The local log stores no retries: its rows take the figure of the point they fall in. Never a
+            // daily point's, which is the whole day's.
+            SignalHistoryChart.CarryRetries(localEntries, unifiMetrics.Where(m => !m.IsDailyFill).Select(m => new SignalHistoryEntry
             {
                 Timestamp = m.Timestamp.UtcDateTime,
                 Band = RadioCode(m.Band),
@@ -1181,8 +1182,9 @@ public class ClientDashboardService
 
         try
         {
+            // Never a daily point: it names the day's band, not the one at its timestamp.
             foreach (var m in await GetControllerClientMetricsAsync(mac, from, to))
-                if (RadioCode(m.Band) is { } band)
+                if (!m.IsDailyFill && RadioCode(m.Band) is { } band)
                     samples.Add(new ClientConnectionTimeline.BandSample(m.Timestamp.UtcDateTime, m.ApMac, band));
         }
         catch (Exception ex)
@@ -1192,7 +1194,7 @@ public class ClientDashboardService
         return samples;
     }
 
-    /// <summary>The console's per-client metrics: 5-minute points, or hourly past 48 hours.</summary>
+    /// <summary>The console's per-client metrics: 5-minute points, or hourly past 48 hours with daily ones before the first hour.</summary>
     private async Task<List<ClientWiFiMetrics>> GetControllerClientMetricsAsync(string mac, DateTime from, DateTime to)
     {
         // Pin the fresh scope to this service's already-resolved site rather than

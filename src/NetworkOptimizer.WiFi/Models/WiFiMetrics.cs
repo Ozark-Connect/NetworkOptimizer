@@ -121,6 +121,12 @@ public class ClientWiFiMetrics
     /// missing rate filled in included.
     /// </summary>
     public bool IsMeasured { get; set; }
+
+    /// <summary>
+    /// Whether the point averages a whole day, standing in for days the console kept no hours of. Its
+    /// band, access point, and retries are the day's, not those at its timestamp.
+    /// </summary>
+    public bool IsDailyFill { get; set; }
 }
 
 /// <summary>
