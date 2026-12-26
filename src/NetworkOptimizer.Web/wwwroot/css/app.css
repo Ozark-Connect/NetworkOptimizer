@@ -31258,6 +31258,58 @@ body:has(.top-bar-hidden) .btn-fit {
     margin-top: 2px;
 }
 
+/* The Snapshots table by its own width, not the screen's: the side menu takes 260px of a small laptop's window.
+   Narrower, the badges move under the trigger so the four row actions keep one line; narrower still, the actions
+   sit two by two. Left to wrap, the column shrinks to one action a line and every row is as tall as four. */
+.change-control .cc-snap-table {
+    container: cc-snap-table / inline-size;
+}
+
+.change-control .cc-snap-tags-inline {
+    display: none;
+}
+
+@container cc-snap-table (max-width: 1200px) {
+    .change-control .cc-snap-tags-col {
+        display: none;
+    }
+
+    .change-control .cc-snap-tags-inline {
+        display: flex;
+        margin-top: 0.35rem;
+    }
+
+    .change-control .cc-snap-table .cc-trigger {
+        white-space: normal;
+    }
+
+    .change-control .cc-snap-table .cc-row-actions {
+        flex-wrap: nowrap;
+    }
+
+    .change-control .cc-snap-table .cc-link-btn {
+        white-space: nowrap;
+    }
+}
+
+@container cc-snap-table (max-width: 1000px) {
+    .change-control .cc-snap-table .cc-row-actions {
+        display: grid;
+        grid-template-columns: auto auto;
+        justify-content: end;
+        justify-items: end;
+        gap: 0 0.75rem;
+    }
+
+    .change-control .cc-snap-table .cc-live-actions {
+        display: flex;
+    }
+
+    .change-control .cc-snap-table .cc-live-actions .cc-action-spacer {
+        display: none;
+    }
+}
+
 /* A snapshot ticked for Compare: the app's selected-item color, with its edge drawn down the left of a row. */
 .change-control .cc-snap-card.is-selected,
 .change-control .data-table tr.cc-row-selected > td {
