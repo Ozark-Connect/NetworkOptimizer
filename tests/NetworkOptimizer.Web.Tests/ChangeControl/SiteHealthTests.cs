@@ -500,7 +500,7 @@ public class SiteHealthTests
 
         var series = SiteHealthSeriesBuilder.Build([bad], T, T.AddHours(1));
 
-        series.TopHref.Should().Be("/wifi-optimizer?tab=metrics&ap=aa%3A00%3A00%3A00%3A00%3A03&band=2.4&range=1D");
+        series.TopHref.Should().Be("/wifi-optimizer?tab=metrics&ap=aa%3A00%3A00%3A00%3A00%3A03&band=2.4&range=24h");
         series.TopHrefLabel.Should().Be("Wi-Fi Optimizer - Metrics");
     }
 

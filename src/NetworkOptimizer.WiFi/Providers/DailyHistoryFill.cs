@@ -3,8 +3,9 @@ using NetworkOptimizer.WiFi.Models;
 namespace NetworkOptimizer.WiFi.Providers;
 
 /// <summary>
-/// Fills the start of an hourly client history with daily points. The console keeps hours for about a
-/// week, so without our own readings the days before that exist only as daily points.
+/// Fills the start of an hourly client history with daily points, for a console that no longer holds the
+/// hours of its oldest days (Network 10's stat/report). Network 11 needs none: past its hourly range it
+/// answers the whole span in 8 hour points.
 /// </summary>
 public static class DailyHistoryFill
 {

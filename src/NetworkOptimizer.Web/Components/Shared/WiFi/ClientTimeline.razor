@@ -451,8 +451,8 @@
 
     private bool _loading = false;
     private string _selectedClientMac = "";
-    private string _selectedRange = "1D";  // For client detail view
-    private string _listTimeRange = "1W";  // For client list view (offline cutoff)
+    private string _selectedRange = "24h";  // For client detail view
+    private string _listTimeRange = "7d";  // For client list view (offline cutoff)
     private bool _showSignal = true;
     private bool _showTxRetries = true;
     private string _chartKey = "signal_retries"; // Key to force chart recreation
@@ -532,9 +532,9 @@
     private readonly Dictionary<string, TimeSpan> _timeRanges = new()
     {
         { "1h", TimeSpan.FromHours(1) },
-        { "1D", TimeSpan.FromDays(1) },
-        { "1W", TimeSpan.FromDays(7) },
-        { "1M", TimeSpan.FromDays(30) }
+        { "24h", TimeSpan.FromDays(1) },
+        { "7d", TimeSpan.FromDays(7) },
+        { "30d", TimeSpan.FromDays(30) }
     };
 
     /// <summary>The site's client icons for the table and the details banner. Empty until loaded.</summary>
@@ -705,9 +705,9 @@
             var granularity = _selectedRange switch
             {
                 "1h" => MetricGranularity.FiveMinutes,
-                "1D" => MetricGranularity.FiveMinutes,
-                "1W" => MetricGranularity.Hourly,
-                "1M" => MetricGranularity.Hourly,
+                "24h" => MetricGranularity.FiveMinutes,
+                "7d" => MetricGranularity.Hourly,
+                "30d" => MetricGranularity.Hourly,
                 _ => MetricGranularity.FiveMinutes
             };
 
@@ -749,8 +749,8 @@
         });
         var offline = ClientConnectionTimeline.OfflineStretches(_connectionEvents);
         // A new list to trigger Blazor change detection
-        _chartData = _selectedRange == "1M"
-            ? SignalHistoryChart.Pick(readings, (int)_timeRanges["1M"].TotalHours, MonthChartPoints, offline)
+        _chartData = _selectedRange == "30d"
+            ? SignalHistoryChart.Pick(readings, (int)_timeRanges["30d"].TotalHours, MonthChartPoints, offline)
             : SignalHistoryChart.All(readings, offline);
 
         BuildRoamAnnotations();
