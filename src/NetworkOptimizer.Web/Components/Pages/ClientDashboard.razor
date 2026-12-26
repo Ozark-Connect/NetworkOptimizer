@@ -2735,7 +2735,8 @@
             {
                 var previous = _ownIp;
                 _ownIp = null;
-                _ownIpLookup = null;
+                // The longer wait: a new route's first request can be slow, and a miss here is not retried.
+                _ownIpLookup = LookUpOwnIpAsync(WhoamiRetryTimeoutMs);
                 var address = await ResolveOwnIpAsync();
                 if (!_isOwnDevice)
                 {
