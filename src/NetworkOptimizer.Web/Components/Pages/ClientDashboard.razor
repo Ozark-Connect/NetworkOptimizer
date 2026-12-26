@@ -3240,6 +3240,8 @@
                     // first visit's chart came up empty.
                     "data" => !_tabLoading && !_dataUsageLoading && DateTime.UtcNow - _dataLoadedAt >= (_selectedTimeFilter is > 0 and <= 24
                         ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(5)),
+                    // Every poll, so connects, disconnects, roams, and path changes show at once. The one
+                    // costly read, the band history, keeps its own pace in LoadBandHistoryAsync.
                     _ => true,
                 };
                 if (reload)
@@ -3297,17 +3299,6 @@
                             ClientIp = _clientIp,
                             DeviceName = _client.DisplayName
                         });
-                    }
-                }
-
-                // Refresh connection data when trace changes or periodically (every 2 polls = ~10s)
-                if (_activeTab == "connection" && (_latestPoll.TraceChanged || _pollCount % 2 == 0))
-                {
-                    var (f, t) = GetTimeRange();
-                    await LoadConnectionDataAsync(f, t);
-                    if (!_isTooltipActive)
-                    {
-                        try { if (_connectionChart != null) await _connectionChart.UpdateSeriesAsync(true); } catch { }
                     }
                 }
             }
@@ -3657,6 +3648,7 @@
 
     // The band readings Connection History splits its bars by. The tab refreshes every few seconds;
     // the readings come from the console's 5-minute metrics, so a minute between reads loses nothing.
+    // Past a day each read covers days of the store, and a range change still reads at once.
     private async Task LoadBandHistoryAsync(DateTime from, DateTime to)
     {
         if (_client == null || _client.IsWired || _client.IsVpn)
@@ -3665,7 +3657,8 @@
             return;
         }
         var key = $"{_client.Mac}|{_selectedTimeFilter}";
-        if (key == _bandHistoryKey && DateTime.UtcNow - _bandHistoryAt < TimeSpan.FromMinutes(1)) return;
+        var pace = TimeSpan.FromMinutes(_selectedTimeFilter is > 0 and <= 24 ? 1 : 5);
+        if (key == _bandHistoryKey && DateTime.UtcNow - _bandHistoryAt < pace) return;
         // "All" has no start of its own: the earliest event stands in, as on the chart.
         if (from == DateTime.MinValue)
             from = _connectionEvents.Count > 0 ? _connectionEvents.Min(e => e.Timestamp.UtcDateTime) : to;
