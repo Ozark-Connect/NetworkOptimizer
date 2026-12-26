@@ -145,7 +145,7 @@ public sealed class InfluxMeasuredClientSource : IMeasuredWirelessClientSource
                 clientMac, HistoryReadBudget.TotalSeconds, rows.Count);
         }
 
-        return MeasuredClientReducer.ReduceHistory(rows, bucket, plan.IsPartial);
+        return MeasuredClientReducer.ReduceHistory(rows, bucket, plan.IsPartial ? plan.PresenceWindow : null);
     }
 
     private async Task<IReadOnlyDictionary<string, IReadOnlyCollection<string>>?> GetObservedBandsAsync(

@@ -155,4 +155,14 @@ public class ClientConnectionTimelineTests
 
         r.Segments.Should().ContainSingle().Which.Band.Should().Be("na");
     }
+
+    [Fact]
+    public void Offline_stretches_run_from_a_disconnect_to_the_next_connect_or_roam()
+    {
+        ClientConnectionTimeline.OfflineStretches(new[]
+        {
+            Connected(1, "Office"), Disconnected(2, "Office"), Disconnected(3, "Office"), Connected(5, "Office"),
+            Disconnected(6, "Office"), Roamed(8, "Office", "Lobby"), Disconnected(9, "Lobby"),
+        }).Should().Equal((Start.AddHours(2), Start.AddHours(5)), (Start.AddHours(6), Start.AddHours(8)));
+    }
 }

@@ -111,6 +111,27 @@ public static class ClientConnectionTimeline
     }
 
     /// <summary>
+    /// Each stretch the client was offline, from its disconnect to the connect or roam after it. One with
+    /// no logged disconnect, or not over yet, is left out.
+    /// </summary>
+    public static IReadOnlyList<(DateTime From, DateTime To)> OfflineStretches(IEnumerable<ClientConnectionEvent> events)
+    {
+        var stretches = new List<(DateTime, DateTime)>();
+        DateTime? since = null;
+        foreach (var e in events.OrderBy(e => e.Timestamp))
+        {
+            var at = e.Timestamp.UtcDateTime;
+            if (e.Type == ClientConnectionEventType.Disconnected) since ??= at;
+            else if (e.Type is ClientConnectionEventType.Connected or ClientConnectionEventType.Roamed)
+            {
+                if (since is { } from) stretches.Add((from, at));
+                since = null;
+            }
+        }
+        return stretches;
+    }
+
+    /// <summary>
     /// Splits <paramref name="seg"/> where the readings on its AP change band. The event's own band
     /// counts as a reading at the stretch's start, or at its end when <paramref name="bandAtEnd"/>.
     /// Before the first reading the stretch takes that reading's band.

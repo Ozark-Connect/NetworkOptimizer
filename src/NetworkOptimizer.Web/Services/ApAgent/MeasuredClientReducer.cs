@@ -101,23 +101,24 @@ public static class MeasuredClientReducer
     /// </summary>
     /// <param name="rows">Raw rows for ONE client, in any order.</param>
     /// <param name="bucket">Bucket duration.</param>
-    /// <param name="partial">
-    /// Whether the rows cover only slices of each bucket. Each band then gets its own sample, the
-    /// serving radio's first: a slice can miss the band the console reports for the whole bucket.
+    /// <param name="stride">
+    /// The time from one slice to the next when the rows cover only slices of the range. Each band
+    /// then gets its own sample, the serving radio's first: a slice can miss the band the console
+    /// reports for the whole bucket.
     /// </param>
     public static IReadOnlyList<MeasuredClientSample> ReduceHistory(
         IReadOnlyList<MonitoringInfluxClient.WifiClientSamplePoint> rows,
         TimeSpan bucket,
-        bool partial = false)
+        TimeSpan? stride = null)
     {
         if (bucket <= TimeSpan.Zero) return Array.Empty<MeasuredClientSample>();
 
-        var ms = (long)bucket.TotalMilliseconds;
+        var retries = RetryPercentages(rows, bucket, stride);
         return rows
-            .GroupBy(row => new DateTimeOffset(DateTime.SpecifyKind(row.Time, DateTimeKind.Utc)).ToUnixTimeMilliseconds() / ms * ms)
+            .GroupBy(row => BucketOf(row.Time, bucket))
             .OrderBy(b => b.Key)
-            .SelectMany(b => (partial ? ServingRadioPerBand(b) : [ServingRadio(b)])
-                .Select(serving => Summarize(b.Key, serving, partial)))
+            .SelectMany(b => (stride.HasValue ? ServingRadioPerBand(b) : [ServingRadio(b)])
+                .Select(serving => Summarize(b.Key, serving, stride.HasValue, retries)))
             .ToList();
     }
 
@@ -134,7 +135,8 @@ public static class MeasuredClientReducer
     }
 
     private static MeasuredClientSample Summarize(
-        long bucketStart, List<MonitoringInfluxClient.WifiClientSamplePoint> rows, bool partial)
+        long bucketStart, List<MonitoringInfluxClient.WifiClientSamplePoint> rows, bool partial,
+        IReadOnlyDictionary<(long Bucket, RadioBand Band), double> retries)
     {
         var newest = rows[^1];
         return new MeasuredClientSample
@@ -149,31 +151,53 @@ public static class MeasuredClientReducer
             TxRateKbps = rows.Average(r => Positive(r.TxRateKbps)) is { } tx ? (long)Math.Round(tx) : null,
             RxRateKbps = rows.Average(r => Positive(r.RxRateKbps)) is { } rx ? (long)Math.Round(rx) : null,
             Satisfaction = rows.Select(r => r.Satisfaction).LastOrDefault(s => s.HasValue),
-            // Never from a slice: a minute holds one or two counter samples, too few for a percentage.
-            TxRetryPct = partial ? null : RetryPct(rows),
+            TxRetryPct = retries.TryGetValue((bucketStart, BandFromTag(newest.Band)), out var pct) ? pct : null,
             IsPartial = partial,
         };
     }
 
     /// <summary>
-    /// Retries over attempts from the running counters of one radio's rows, oldest first. A counter
-    /// that went down restarted with a new association, so that step is left out.
+    /// TX retry percentage per band and bucket, from the rise of each radio's running counters between
+    /// one sample and the next, counted in the bucket the step starts in. Slices are compared with the
+    /// next slice, which gives the whole stride between them: inside one, a minute is too few frames.
+    ///
+    /// A counter that went down restarted with a new association, so that step is left out, as is one
+    /// too long to place in its bucket.
     /// </summary>
-    private static double? RetryPct(List<MonitoringInfluxClient.WifiClientSamplePoint> rows)
+    private static Dictionary<(long Bucket, RadioBand Band), double> RetryPercentages(
+        IReadOnlyList<MonitoringInfluxClient.WifiClientSamplePoint> rows, TimeSpan bucket, TimeSpan? stride)
     {
-        long retries = 0, attempts = 0;
-        (long Retries, long Attempts)? last = null;
-        foreach (var row in rows)
+        var longest = stride is { } s ? s * 1.5 : bucket;
+        var shortest = stride is { } t ? t / 2 : TimeSpan.Zero;
+        var totals = new Dictionary<(long, RadioBand), (long Retries, long Attempts)>();
+        foreach (var radio in rows.Where(r => r.TxRetries.HasValue && r.TxAttempts.HasValue)
+            .GroupBy(r => (Ap: Normalize(r.ApMac), Band: BandFromTag(r.Band))))
         {
-            if (row.TxRetries is not { } r || row.TxAttempts is not { } a) continue;
-            if (last is { } l && r >= l.Retries && a >= l.Attempts)
+            MonitoringInfluxClient.WifiClientSamplePoint? last = null;
+            foreach (var row in radio.OrderBy(r => r.Time))
             {
-                retries += r - l.Retries;
-                attempts += a - l.Attempts;
+                if (last != null && row.Time - last.Time is var step && step >= shortest && step <= longest)
+                {
+                    var retries = row.TxRetries!.Value - last.TxRetries!.Value;
+                    var attempts = row.TxAttempts!.Value - last.TxAttempts!.Value;
+                    if (retries >= 0 && attempts >= retries)
+                    {
+                        var key = (BucketOf(last.Time, bucket), radio.Key.Band);
+                        var held = totals.GetValueOrDefault(key);
+                        totals[key] = (held.Retries + retries, held.Attempts + attempts);
+                    }
+                }
+                last = row;
             }
-            last = (r, a);
         }
-        return attempts > 0 ? 100.0 * retries / attempts : null;
+        return totals.Where(t => t.Value.Attempts > 0)
+            .ToDictionary(t => t.Key, t => 100.0 * t.Value.Retries / t.Value.Attempts);
+    }
+
+    private static long BucketOf(DateTime at, TimeSpan bucket)
+    {
+        var ms = (long)bucket.TotalMilliseconds;
+        return new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc)).ToUnixTimeMilliseconds() / ms * ms;
     }
 
     /// <summary>

@@ -265,7 +265,7 @@ public class MeasuredClientReducerTests
             .Concat(Enumerable.Range(2, 6).Select(i => AgentRow("00:11:22:33:44:55", CoveredAp, start.AddSeconds(i * 5), signal: -50)))
             .ToArray();
 
-        var samples = MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromHours(1), partial: true);
+        var samples = MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromHours(1), stride: TimeSpan.FromMinutes(15));
 
         samples.Select(s => (s.Band, s.Signal)).Should().Equal((RadioBand.Band5GHz, -50), (RadioBand.Band6GHz, -80));
         samples.Should().OnlyContain(s => s.IsPartial && s.Timestamp.UtcDateTime == start);
@@ -341,15 +341,31 @@ public class MeasuredClientReducerTests
             Time = start.AddSeconds(seconds), ApMac = CoveredAp, Band = "5ghz", ClientMac = "00:11:22:33:44:55",
             SignalDbm = -60, TxRetries = retries, TxAttempts = attempts,
         };
-        double? Pct(bool partial, params MonitoringInfluxClient.WifiClientSamplePoint[] rows) =>
-            MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromMinutes(5), partial).Should().ContainSingle().Subject.TxRetryPct;
+        double? Pct(params MonitoringInfluxClient.WifiClientSamplePoint[] rows) =>
+            MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromMinutes(5)).Should().ContainSingle().Subject.TxRetryPct;
 
         // 10 of 100, a row without counters, a new association from zero, then 5 of 100.
         var rows = new[] { Row(0, 1000, 50_000), Row(30, null, null), Row(60, 1010, 50_100), Row(90, 2, 20), Row(120, 7, 120) };
-        Pct(false, rows).Should().Be(7.5);
-        Pct(true, rows).Should().BeNull();
+        Pct(rows).Should().Be(7.5);
         // One sample has nothing to compare with, and an idle client sent nothing.
-        Pct(false, Row(0, 1000, 50_000)).Should().BeNull();
-        Pct(false, Row(0, 1000, 50_000), Row(60, 1000, 50_000)).Should().BeNull();
+        Pct(Row(0, 1000, 50_000)).Should().BeNull();
+        Pct(Row(0, 1000, 50_000), Row(60, 1000, 50_000)).Should().BeNull();
+    }
+
+    [Fact]
+    public void HistoryRetries_FromSlices_CoverTheWholeStrideBetweenThem()
+    {
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        MonitoringInfluxClient.WifiClientSamplePoint Row(double minutes, long retries, long attempts) => new()
+        {
+            Time = start.AddMinutes(minutes), ApMac = CoveredAp, Band = "5ghz", ClientMac = "00:11:22:33:44:55",
+            SignalDbm = -60, TxRetries = retries, TxAttempts = attempts,
+        };
+        // Two samples per slice. 40 of 1,000 in the first hour, a missed slice, then the newest slice.
+        var rows = new[] { Row(0, 0, 0), Row(0.5, 9, 10), Row(60, 49, 1010), Row(60.5, 50, 1020), Row(240, 90, 2020), Row(240.5, 91, 2021) };
+
+        var samples = MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromHours(1), stride: TimeSpan.FromHours(1));
+
+        samples.Select(s => s.TxRetryPct).Should().Equal(4, null, null);
     }
 }

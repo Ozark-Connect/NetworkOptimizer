@@ -331,7 +331,7 @@
             @if (_clientMetrics.Count > 0)
             {
                 @* Key forces chart recreation when series visibility changes *@
-                <ApexChart @ref="_signalChart" TItem="ClientChartPoint"
+                <ApexChart @ref="_signalChart" TItem="SignalChartPoint"
                            @key="_chartKey"
                            Options="_signalChartOptions"
                            OnZoomed="OnChartZoomed"
@@ -339,35 +339,45 @@
 
                     @if (_showSignal)
                     {
-                        <ApexPointSeries TItem="ClientChartPoint"
-                                         Items="_signalData"
+                        <ApexPointSeries TItem="SignalChartPoint"
+                                         Items="_chartData"
                                          Name="Signal (dBm)"
                                          SeriesType="SeriesType.Line"
                                          XValue="e => DisplayTime.ToChart(e.Timestamp)"
-                                         YValue="e => e.Value"
+                                         YValue="e => e.Signal"
                                          OrderBy="e => e.X" />
                     }
                     @if (_showTxRetries)
                     {
-                        <ApexPointSeries TItem="ClientChartPoint"
-                                         Items="_txRetryData"
+                        <ApexPointSeries TItem="SignalChartPoint"
+                                         Items="_chartData"
                                          Name="TX Retries %"
                                          SeriesType="SeriesType.Line"
                                          XValue="e => DisplayTime.ToChart(e.Timestamp)"
-                                         YValue="e => e.Value"
+                                         YValue="e => e.TxRetryPct"
                                          OrderBy="e => e.X" />
                     }
-                    @* Last, so the tooltip's two series keep the first indexes. *@
+                    @* The drawn lines come last, so the tooltip's series keep the first indexes. *@
+                    @if (_showTxRetries)
+                    {
+                        <ApexPointSeries TItem="SignalChartPoint"
+                                         Items="_chartData"
+                                         Name="@SignalHistoryChart.RetryLineName"
+                                         SeriesType="SeriesType.Line"
+                                         XValue="e => DisplayTime.ToChart(e.Timestamp)"
+                                         YValue="e => e.TxRetryLine"
+                                         OrderBy="e => e.X" />
+                    }
                     @if (_showSignal)
                     {
                         @foreach (var line in SignalHistoryChart.BandLines)
                         {
-                            <ApexPointSeries TItem="ClientChartPoint"
-                                             Items="_signalData"
+                            <ApexPointSeries TItem="SignalChartPoint"
+                                             Items="_chartData"
                                              Name="@line.Name"
                                              SeriesType="SeriesType.Area"
                                              XValue="e => DisplayTime.ToChart(e.Timestamp)"
-                                             YValue="e => e.Reading?.SignalOn(line.Band)"
+                                             YValue="e => e.SignalOn(line.Band)"
                                              OrderBy="e => e.X" />
                         }
                     }
@@ -472,8 +482,8 @@
     private List<ClientConnectionEvent> _connectionEvents = new();
 
     // Chart data
-    private ApexChart<ClientChartPoint>? _signalChart;
-    private ApexChartOptions<ClientChartPoint> _signalChartOptions = new();
+    private ApexChart<SignalChartPoint>? _signalChart;
+    private ApexChartOptions<SignalChartPoint> _signalChartOptions = new();
 
     private bool _chartZoomed;
 
@@ -491,7 +501,7 @@
         _selectedClient.FixedIp = fixedIp;
     }
 
-    private void OnChartZoomed(ZoomedData<ClientChartPoint> data)
+    private void OnChartZoomed(ZoomedData<SignalChartPoint> data)
     {
         _chartZoomed = data.IsZoomed;
         StateHasChanged();
@@ -505,7 +515,7 @@
         _chartZoomed = false;
         if (_signalChart == null) return;
 
-        var points = _signalData.Concat(_txRetryData).ToList();
+        var points = _chartData;
         if (points.Count == 0) return;
 
         await _signalChart.ZoomXAsync(ChartMs(points.Min(p => p.Timestamp)), ChartMs(points.Max(p => p.Timestamp)));
@@ -514,8 +524,10 @@
     /// <summary>An instant as this chart's x in milliseconds, on the viewer's wall clock.</summary>
     private long ChartMs(DateTime utc) => new DateTimeOffset(DisplayTime.ToChart(utc)).ToUnixTimeMilliseconds();
     private List<AnnotationsXAxis> _roamAnnotations = new();
-    private List<ClientChartPoint> _signalData = new();
-    private List<ClientChartPoint> _txRetryData = new();
+    private List<SignalChartPoint> _chartData = new();
+
+    // A month of hours is 720 readings, more than the chart has room for.
+    private const int MonthChartPoints = 240;
 
     private readonly Dictionary<string, TimeSpan> _timeRanges = new()
     {
@@ -595,7 +607,7 @@
 
     private void InitializeChartOptions()
     {
-        _signalChartOptions = new ApexChartOptions<ClientChartPoint>
+        _signalChartOptions = new ApexChartOptions<SignalChartPoint>
         {
             Chart = new Chart
             {
@@ -695,7 +707,7 @@
                 "1h" => MetricGranularity.FiveMinutes,
                 "1D" => MetricGranularity.FiveMinutes,
                 "1W" => MetricGranularity.Hourly,
-                "1M" => MetricGranularity.Daily,
+                "1M" => MetricGranularity.Hourly,
                 _ => MetricGranularity.FiveMinutes
             };
 
@@ -704,13 +716,16 @@
 
             _clientMetrics = await WiFiService.GetClientMetricsAsync(_selectedClientMac, start, end, granularity);
 
+            // The console keeps hours for about a week. Without our own readings, the days before that
+            // exist only as daily points.
+            var firstHour = _clientMetrics.Count > 0 ? _clientMetrics.Min(m => m.Timestamp) : end;
+            if (_selectedRange == "1M" && firstHour - start > TimeSpan.FromDays(1))
+            {
+                var days = await WiFiService.GetClientMetricsAsync(_selectedClientMac, start, firstHour, MetricGranularity.Daily);
+                _clientMetrics = days.Where(d => d.Timestamp < firstHour).Concat(_clientMetrics).ToList();
+            }
+
             Logger.LogInformation("Loaded {Count} client metrics data points", _clientMetrics.Count);
-
-            // Transform for charts
-            TransformChartData();
-
-            Logger.LogInformation("Transformed chart data: Signal={SignalCount}, TxRetry={RetryCount}",
-                _signalData.Count, _txRetryData.Count);
 
             // Fetch real connection events from UniFi
             _connectionEvents = await WiFiService.GetClientConnectionEventsAsync(_selectedClientMac);
@@ -722,11 +737,8 @@
 
             Logger.LogInformation("Loaded {Count} connection events", _connectionEvents.Count);
 
-            // The chart is transformed before this point, so the annotations built there saw no
-            // events at all. Rebuild now that they exist, or they only appear once something else
-            // rebuilds the chart.
-            BuildRoamAnnotations();
-            UpdateChartOptionsForVisibleSeries();
+            // After the events: the roam markers and the offline breaks both come from them.
+            TransformChartData();
         }
         finally
         {
@@ -737,28 +749,18 @@
 
     private void TransformChartData()
     {
-        // Create new lists to trigger Blazor change detection
-        var newSignalData = SignalHistoryChart.All(_clientMetrics.Select(m => new SignalHistoryEntry
+        var readings = _clientMetrics.Select(m => new SignalHistoryEntry
         {
             Timestamp = m.Timestamp.UtcDateTime,
             SignalDbm = m.Signal,
-            Band = m.Band?.ToUniFiCode()
-        })).Select(p => new ClientChartPoint(p.Timestamp, (double)p.Signal) { Reading = p }).ToList();
-        var signalTimes = newSignalData.Select(p => p.Timestamp).ToHashSet();
-        var newTxRetryData = new List<ClientChartPoint>();
-
-        foreach (var metric in _clientMetrics.OrderBy(m => m.Timestamp))
-        {
-            var ts = metric.Timestamp.UtcDateTime;
-            newTxRetryData.Add(new ClientChartPoint(ts, metric.TxRetryPct ?? 0));
-            // The signal plots a one-reading stay twice, a second apart. The tooltip pairs the two series
-            // by position, so the retries need that second point too.
-            if (signalTimes.Contains(ts.AddSeconds(1)))
-                newTxRetryData.Add(new ClientChartPoint(ts.AddSeconds(1), metric.TxRetryPct ?? 0));
-        }
-
-        _signalData = newSignalData;
-        _txRetryData = newTxRetryData;
+            Band = m.Band?.ToUniFiCode(),
+            TxRetryPct = m.TxRetryPct
+        });
+        var offline = ClientConnectionTimeline.OfflineStretches(_connectionEvents);
+        // A new list to trigger Blazor change detection
+        _chartData = _selectedRange == "1M"
+            ? SignalHistoryChart.Pick(readings, (int)_timeRanges["1M"].TotalHours, MonthChartPoints, offline)
+            : SignalHistoryChart.All(readings, offline);
 
         BuildRoamAnnotations();
 
@@ -832,7 +834,7 @@
                 Labels = new YAxisLabels
                 {
                     Style = new AxisLabelStyle { Colors = "#9ca3af" },
-                    Formatter = "function(val) { return val + ' dBm'; }"
+                    Formatter = "function(val) { return val == null ? 'Offline' : val + ' dBm'; }"
                 }
             });
             colors.Add(SignalHistoryChart.Hidden);
@@ -850,15 +852,21 @@
                 Labels = new YAxisLabels
                 {
                     Style = new AxisLabelStyle { Colors = "#ef5858" },
-                    Formatter = "function(val) { return val.toFixed(1) + '%'; }"
+                    Formatter = "function(val) { return val == null ? '-' : val.toFixed(1) + '%'; }"
                 }
             });
-            colors.Add("#ef5858");
+            colors.Add(SignalHistoryChart.Hidden);
             fillTypes.Add(FillType.Solid);
         }
 
-        // The band lines would repeat the signal, so the tooltip reads only the series before them.
+        // The drawn lines would repeat a value, so the tooltip reads only the series before them.
         _signalChartOptions.Tooltip.EnabledOnSeries = [.. Enumerable.Range(0, yAxes.Count)];
+        if (_showTxRetries)
+        {
+            yAxes.Add(SignalHistoryChart.RetryLineAxis());
+            colors.Add(SignalHistoryChart.RetryColor);
+            fillTypes.Add(FillType.Solid);
+        }
         if (_showSignal)
         {
             yAxes.AddRange(SignalHistoryChart.BandAxes());
@@ -1171,21 +1179,4 @@
 
     private void GoToPreviousPage() { if (_currentPage > 1) _currentPage--; }
     private void GoToNextPage() { if (_currentPage < TotalPages) _currentPage++; }
-
-    public class ClientChartPoint
-    {
-        public DateTime Timestamp { get; set; }
-        public decimal Value { get; set; }
-
-        /// <summary>The signal reading behind the point, for its band line. Null on a TX Retries point.</summary>
-        public SignalChartPoint? Reading { get; init; }
-
-        public long X => new DateTimeOffset(Timestamp).ToUnixTimeMilliseconds();
-
-        public ClientChartPoint(DateTime timestamp, double value)
-        {
-            Timestamp = timestamp;
-            Value = (decimal)value;
-        }
-    }
 }

@@ -7,7 +7,9 @@ namespace NetworkOptimizer.Web.Services;
 public sealed class SignalChartPoint
 {
     public DateTime Timestamp { get; init; }
-    public decimal Signal { get; init; }
+
+    /// <summary>Null on the point that breaks the line where the client was offline.</summary>
+    public decimal? Signal { get; init; }
 
     /// <summary>Radio code (ng, na, 6e), or null when no reading in the range names a band.</summary>
     public string? Band { get; init; }
@@ -18,6 +20,9 @@ public sealed class SignalChartPoint
     public int? Channel { get; init; }
     public string? ApName { get; init; }
     public decimal? TxRetryPct { get; init; }
+
+    /// <summary>What the retry line draws: the figure, or the straight line between the two around it.</summary>
+    public decimal? TxRetryLine { get; set; }
 
     public long X => new DateTimeOffset(Timestamp, TimeSpan.Zero).ToUnixTimeMilliseconds();
 
@@ -36,10 +41,13 @@ public static class SignalHistoryChart
         TimeSpan.FromDays(1), TimeSpan.FromDays(2), TimeSpan.FromDays(7)
     ];
 
+    // A shorter drop is a blip at any range the charts offer.
+    private static readonly TimeSpan MinOffline = TimeSpan.FromMinutes(1);
+
     // Live readings land every 5 seconds; a longer pause than this is one the loaded rows fill.
     private static readonly TimeSpan LiveGap = TimeSpan.FromSeconds(30);
 
-    /// <summary>The band lines, in series order after Signal, Channel, AP, Band, and TX Retries. Null is a client with no known band.</summary>
+    /// <summary>The band lines, in series order at the end of the series. Null is a client with no known band.</summary>
     public static readonly (string? Band, string Name, string Color)[] BandLines =
     [
         ("ng", "2.4 GHz", "#fbbf24"),
@@ -96,7 +104,9 @@ public static class SignalHistoryChart
     /// and the whole line changed shape.
     /// </summary>
     /// <param name="hours">The selected range, or 0 for All.</param>
-    public static List<SignalChartPoint> Pick(IEnumerable<SignalHistoryEntry> history, int hours, int target)
+    /// <param name="offline">When the client was offline: the line breaks there.</param>
+    public static List<SignalChartPoint> Pick(IEnumerable<SignalHistoryEntry> history, int hours, int target,
+        IReadOnlyList<(DateTime From, DateTime To)>? offline = null)
     {
         var data = history.Where(h => h.SignalDbm.HasValue).OrderBy(h => h.Timestamp).ToList();
         if (data.Count == 0) return [];
@@ -135,42 +145,112 @@ public static class SignalHistoryChart
             }
             keep.Add(best);
         }
+        var breaks = Breaks(data, offline);
         for (var i = 1; i < data.Count; i++)
         {
-            if (bands[i] == bands[i - 1]) continue;
+            if (bands[i] == bands[i - 1] && !breaks.Contains(i)) continue;
             keep.Add(i - 1);
             keep.Add(i);
         }
 
-        return Plot(data, bands, keep.ToList());
+        return Plot(data, bands, keep.ToList(), breaks);
     }
 
     /// <summary>Every reading as a point, for a chart whose rows are few enough to plot as they are.</summary>
-    public static List<SignalChartPoint> All(IEnumerable<SignalHistoryEntry> history)
+    public static List<SignalChartPoint> All(IEnumerable<SignalHistoryEntry> history,
+        IReadOnlyList<(DateTime From, DateTime To)>? offline = null)
     {
         var data = history.Where(h => h.SignalDbm.HasValue).OrderBy(h => h.Timestamp).ToList();
-        return Plot(data, Bands(data), Enumerable.Range(0, data.Count).ToList());
+        return Plot(data, Bands(data), Enumerable.Range(0, data.Count).ToList(), Breaks(data, offline));
     }
 
-    /// <summary>The kept readings as points, each switch joined to the band it left.</summary>
-    private static List<SignalChartPoint> Plot(List<SignalHistoryEntry> data, string?[] bands, List<int> kept)
+    /// <summary>
+    /// The readings the line breaks before. Each offline stretch breaks it once, at the pair of readings
+    /// it covers most of. Never at every gap in the readings: a quiet client is still connected. A stretch
+    /// readings ran on through is left joined, since the client was heard.
+    /// </summary>
+    private static HashSet<int> Breaks(List<SignalHistoryEntry> data, IReadOnlyList<(DateTime From, DateTime To)>? offline)
+    {
+        var breaks = new HashSet<int>();
+        foreach (var (from, to) in offline ?? [])
+        {
+            if (to - from < MinOffline) continue;
+            var best = 0;
+            var bestOverlap = TimeSpan.Zero;
+            for (var i = 1; i < data.Count && data[i - 1].Timestamp < to; i++)
+            {
+                if (data[i].Timestamp <= from) continue;
+                var start = data[i - 1].Timestamp > from ? data[i - 1].Timestamp : from;
+                var end = data[i].Timestamp < to ? data[i].Timestamp : to;
+                if (end - start <= bestOverlap) continue;
+                (best, bestOverlap) = (i, end - start);
+            }
+            if (best > 0 && bestOverlap * 2 >= to - from
+                && bestOverlap * 2 >= data[best].Timestamp - data[best - 1].Timestamp)
+                breaks.Add(best);
+        }
+        return breaks;
+    }
+
+    /// <summary>The kept readings as points, each switch joined to the band it left, with a gap at each break.</summary>
+    private static List<SignalChartPoint> Plot(List<SignalHistoryEntry> data, string?[] bands, List<int> kept, HashSet<int> breaks)
     {
         var points = new List<SignalChartPoint>(kept.Count);
         for (var k = 0; k < kept.Count; k++)
         {
             var i = kept[k];
-            var left = k > 0 && bands[kept[k - 1]] != bands[i] ? bands[kept[k - 1]] : null;
+            // Both readings around a break are kept, so a break is always between two points in a row.
+            var broken = breaks.Contains(i);
+            var endsHere = k + 1 == kept.Count || breaks.Contains(kept[k + 1]);
+            if (broken)
+                points.Add(new SignalChartPoint
+                {
+                    Timestamp = DateTime.SpecifyKind(data[i - 1].Timestamp + (data[i].Timestamp - data[i - 1].Timestamp) / 2, DateTimeKind.Utc)
+                });
+            var left = !broken && k > 0 && bands[kept[k - 1]] != bands[i] ? bands[kept[k - 1]] : null;
             points.Add(Point(data[i], bands[i], left, TimeSpan.Zero));
-            // A one-reading stay is plotted twice, a second apart. Without the second point the band on
-            // both sides has no gap, and draws its own line over the stay.
-            if (left != null && k + 1 < kept.Count && bands[kept[k + 1]] == left)
+            // Plotted twice, a second apart: a one-reading stay, where the band on both sides would draw
+            // its own line over it, and a reading alone between breaks, which draws nothing by itself.
+            if (left != null && !endsHere && bands[kept[k + 1]] == left || (broken || k == 0) && endsHere && kept.Count > 1)
                 points.Add(Point(data[i], bands[i], null, TimeSpan.FromSeconds(1)));
         }
+        DrawRetryLine(points);
         return points;
+    }
+
+    /// <summary>
+    /// Joins the retry line across points with no figure, but not across a break. The missing figure stays
+    /// missing in the tooltip, which reads <see cref="SignalChartPoint.TxRetryPct"/>.
+    /// </summary>
+    private static void DrawRetryLine(List<SignalChartPoint> points)
+    {
+        var last = -1;
+        for (var i = 0; i < points.Count; i++)
+        {
+            if (points[i].Signal == null) last = -1;
+            if (points[i].TxRetryPct is not { } value) continue;
+            points[i].TxRetryLine = value;
+            for (var between = last + 1; last >= 0 && between < i; between++)
+            {
+                var from = points[last].TxRetryPct!.Value;
+                var share = (decimal)(points[between].X - points[last].X) / (points[i].X - points[last].X);
+                points[between].TxRetryLine = Math.Round(from + (value - from) * share, 2);
+            }
+            last = i;
+        }
     }
 
     /// <summary>The Signal series' color. It is invisible: it carries the tooltip's value, and the band lines carry the color.</summary>
     public const string Hidden = "rgba(0,0,0,0)";
+
+    /// <summary>The retry line's color.</summary>
+    public const string RetryColor = "#ef5858";
+
+    /// <summary>The series that draws the retry line. The TX Retries % series before it only feeds the tooltip.</summary>
+    public const string RetryLineName = "TX Retries line";
+
+    /// <summary>The retry line's hidden axis, on the TX Retries % axis's scale.</summary>
+    public static YAxis RetryLineAxis() => new() { Show = false, SeriesName = RetryLineName, Min = 0, Max = 100 };
 
     /// <summary>One hidden axis per band line, on the signal axis's scale.</summary>
     public static IEnumerable<YAxis> BandAxes() =>
@@ -186,9 +266,9 @@ public static class SignalHistoryChart
     /// <summary>The chart's fixed options. Tooltip and annotations are set as data arrives.</summary>
     public static ApexChartOptions<SignalChartPoint> Options()
     {
-        var colors = new List<string> { Hidden, Hidden, Hidden, Hidden, "#ef5858" };
+        var colors = new List<string> { Hidden, Hidden, Hidden, Hidden, Hidden, RetryColor };
         colors.AddRange(BandLines.Select(b => b.Color));
-        var fills = new List<FillType> { FillType.Solid, FillType.Solid, FillType.Solid, FillType.Solid, FillType.Solid };
+        var fills = Enumerable.Repeat(FillType.Solid, 6).ToList();
         fills.AddRange(BandLines.Select(_ => FillType.Gradient));
         var axes = new List<YAxis>
         {
@@ -214,10 +294,11 @@ public static class SignalHistoryChart
                 Max = 100,
                 Labels = new YAxisLabels
                 {
-                    Style = new AxisLabelStyle { Colors = "#ef5858" },
+                    Style = new AxisLabelStyle { Colors = RetryColor },
                     Formatter = "function(val) { return Math.round(val) + '%'; }"
                 }
-            }
+            },
+            RetryLineAxis()
         };
         axes.AddRange(BandAxes());
 
@@ -241,7 +322,7 @@ public static class SignalHistoryChart
         };
     }
 
-    /// <summary>The tooltip over the first five series only: a band line would repeat the signal.</summary>
+    /// <summary>The tooltip over the first five series only: the lines after them would repeat a value.</summary>
     public static Tooltip Tooltip(string? valueFormatter) => new()
     {
         Theme = Mode.Dark,

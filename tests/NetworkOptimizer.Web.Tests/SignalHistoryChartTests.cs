@@ -131,4 +131,55 @@ public class SignalHistoryChartTests
 
         entries.Select(e => e.TxRetryPct).Should().Equal(null, 4, null, 9, 4, null);
     }
+
+    private static (DateTime, DateTime)[] Offline(double from, double to) => [(Start.AddSeconds(from), Start.AddSeconds(to))];
+
+    [Fact]
+    public void AnOfflineStretchBreaksTheLineOnce_AndAQuietGapDoesNot()
+    {
+        // A quiet gap from 600 to 3,000. Then a disconnect at 3,400, with one late row before the real gap.
+        var data = new[] { 0, 300, 600, 3000, 3300, 3600, 7200, 7500 }.Select(s => Reading(s, -60)).ToList();
+
+        foreach (var points in new[] { SignalHistoryChart.All(data, Offline(3400, 7100)), SignalHistoryChart.Pick(data, 24, 4, Offline(3400, 7100)) })
+        {
+            var gap = points.Should().ContainSingle(p => p.Signal == null).Subject;
+            (gap.Timestamp - Start).TotalSeconds.Should().Be(5400);
+            SignalHistoryChart.BandLines.Should().OnlyContain(b => gap.SignalOn(b.Band) == null);
+            var at = points.IndexOf(gap);
+            (points[at - 1].Timestamp - Start).TotalSeconds.Should().Be(3600);
+            (points[at + 1].Timestamp - Start).TotalSeconds.Should().Be(7200);
+        }
+    }
+
+    [Theory]
+    [InlineData(610, 640)]    // a blip under a minute
+    [InlineData(610, 700)]    // too little of the gap between two readings
+    [InlineData(10, 1190)]    // readings ran on through it
+    public void ADropTheReadingsDoNotShowLeavesTheLineJoined(double from, double to) =>
+        SignalHistoryChart.All([Reading(0, -60), Reading(300, -60), Reading(600, -60), Reading(900, -60), Reading(1200, -60)], Offline(from, to))
+            .Should().OnlyContain(p => p.Signal != null);
+
+    [Fact]
+    public void AReadingAloneAfterABreakIsPlottedTwiceSoItDraws()
+    {
+        var points = SignalHistoryChart.All([Reading(0, -60), Reading(300, -60), Reading(4000, -70, "ng")], Offline(320, 3900));
+
+        points.Where(p => p.Band == "ng").Should().HaveCount(2).And.OnlyContain(p => p.SignalOn("na") == null);
+    }
+
+    [Fact]
+    public void TheRetryLineJoinsAcrossAMissingFigure_ButNotAcrossABreak()
+    {
+        SignalHistoryEntry With(double seconds, double? pct)
+        {
+            var entry = Reading(seconds, -60);
+            entry.TxRetryPct = pct;
+            return entry;
+        }
+        var points = SignalHistoryChart.All(
+            [With(0, 2), With(300, null), With(600, 6), With(900, null), With(5000, null), With(5300, 8), With(5600, 9)], Offline(1000, 4900));
+
+        points.Select(p => p.TxRetryLine).Should().Equal(2, 4, 6, null, null, null, 8, 9);
+        points[1].TxRetryPct.Should().BeNull();
+    }
 }

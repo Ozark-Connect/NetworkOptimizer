@@ -995,6 +995,13 @@
                                                      XValue="e => DisplayTime.ToChart(e.Timestamp)"
                                                      YValue="e => e.TxRetryPct"
                                                      OrderBy="e => e.X" />
+                                    <ApexPointSeries TItem="SignalChartPoint"
+                                                     Items="_signalChartData"
+                                                     Name="@SignalHistoryChart.RetryLineName"
+                                                     SeriesType="SeriesType.Line"
+                                                     XValue="e => DisplayTime.ToChart(e.Timestamp)"
+                                                     YValue="e => e.TxRetryLine"
+                                                     OrderBy="e => e.X" />
                                     @foreach (var line in SignalHistoryChart.BandLines)
                                     {
                                         <ApexPointSeries TItem="SignalChartPoint"
@@ -1694,6 +1701,8 @@
     // without them the newest stretch of the line fell back to 5 minute rows on every reload.
     private readonly List<SignalHistoryEntry> _signalLive = new();
     private string? _signalLiveMac;
+    // When the client was offline, from the console's events: the Signal History line breaks there.
+    private IReadOnlyList<(DateTime From, DateTime To)> _signalOffline = [];
     // Set by a range change: that one redraws the whole chart, every other refresh updates it in place.
     private bool _signalChartRedraw;
     private List<string> _apNameLookup = new();
@@ -3468,9 +3477,12 @@
     private async Task LoadSignalDataAsync(DateTime from, DateTime to)
     {
         // Use merged history (local high-res + UniFi controller data)
-        var history = await DashboardService.GetMergedSignalHistoryAsync(_client!.Mac, from, to);
+        var historyTask = DashboardService.GetMergedSignalHistoryAsync(_client!.Mac, from, to);
+        var eventsTask = DashboardService.GetConnectionEventsAsync(_client.Mac);
+        await Task.WhenAll(historyTask, eventsTask);
 
-        _signalHistory = history;
+        _signalHistory = await historyTask;
+        _signalOffline = ClientConnectionTimeline.OfflineStretches(await eventsTask);
         BuildSignalChart();
 
         // Build signal map points (consecutive duplicates are collapsed automatically)
@@ -3487,7 +3499,7 @@
     {
         SignalHistoryChart.CarryRetries(_signalLive, _signalHistory, TimeSpan.FromMinutes(5));
         var readings = SignalHistoryChart.Merge(_signalHistory, _signalLive, GetTimeRange().from);
-        var points = SignalHistoryChart.Pick(readings, _selectedTimeFilter, MaxSignalChartPoints);
+        var points = SignalHistoryChart.Pick(readings, _selectedTimeFilter, MaxSignalChartPoints, _signalOffline);
 
         _apNameLookup = readings.Select(h => h.ApName).OfType<string>().Distinct().OrderBy(n => n).ToList();
         // The same list instance: the series hold a reference to it.
@@ -3509,7 +3521,7 @@
 
         _signalChartOptions.Tooltip = SignalHistoryChart.Tooltip($@"function(val, opts) {{
                     var i = opts.seriesIndex;
-                    if (i === 0) return val + ' dBm';
+                    if (i === 0) return val == null ? 'Offline' : val + ' dBm';
                     if (i === 1) return val ? 'Ch ' + Math.round(val) : '';
                     if (i === 2) {{ var aps = [{apArray}]; return aps[Math.round(val)] || ''; }}
                     if (i === 3) {{

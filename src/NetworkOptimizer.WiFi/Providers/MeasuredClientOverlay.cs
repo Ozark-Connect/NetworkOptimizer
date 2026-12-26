@@ -215,7 +215,7 @@ public static class MeasuredClientOverlay
         if (sample.TxRateKbps.HasValue) point.TxRateKbps = sample.TxRateKbps;
         if (sample.RxRateKbps.HasValue) point.RxRateKbps = sample.RxRateKbps;
         if (sample.Satisfaction.HasValue) point.Satisfaction = sample.Satisfaction;
-        // The console's own figure stands: it counts the whole bucket, ours only between two samples in it.
+        // The console's own figure stands: it counts every frame, ours only between two samples.
         point.TxRetryPct ??= sample.TxRetryPct;
     }
 
@@ -229,6 +229,7 @@ public static class MeasuredClientOverlay
         point.Signal ??= sample.Signal;
         if (point.TxRateKbps is not > 0) point.TxRateKbps = sample.TxRateKbps ?? point.TxRateKbps;
         if (point.RxRateKbps is not > 0) point.RxRateKbps = sample.RxRateKbps ?? point.RxRateKbps;
+        point.TxRetryPct ??= sample.TxRetryPct;
     }
 
     private static long BucketOf(DateTimeOffset at, TimeSpan bucket)
