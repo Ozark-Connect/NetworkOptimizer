@@ -1,3 +1,4 @@
+@using NetworkOptimizer.Web.Models
 @using NetworkOptimizer.Web.Services
 @using NetworkOptimizer.WiFi
 @using NetworkOptimizer.WiFi.Helpers
@@ -341,7 +342,7 @@
                         <ApexPointSeries TItem="ClientChartPoint"
                                          Items="_signalData"
                                          Name="Signal (dBm)"
-                                         SeriesType="SeriesType.Area"
+                                         SeriesType="SeriesType.Line"
                                          XValue="e => DisplayTime.ToChart(e.Timestamp)"
                                          YValue="e => e.Value"
                                          OrderBy="e => e.X" />
@@ -355,6 +356,20 @@
                                          XValue="e => DisplayTime.ToChart(e.Timestamp)"
                                          YValue="e => e.Value"
                                          OrderBy="e => e.X" />
+                    }
+                    @* Last, so the tooltip's two series keep the first indexes. *@
+                    @if (_showSignal)
+                    {
+                        @foreach (var line in SignalHistoryChart.BandLines)
+                        {
+                            <ApexPointSeries TItem="ClientChartPoint"
+                                             Items="_signalData"
+                                             Name="@line.Name"
+                                             SeriesType="SeriesType.Area"
+                                             XValue="e => DisplayTime.ToChart(e.Timestamp)"
+                                             YValue="e => e.Reading?.SignalOn(line.Band)"
+                                             OrderBy="e => e.X" />
+                        }
                     }
                 </ApexChart>
             }
@@ -723,19 +738,23 @@
     private void TransformChartData()
     {
         // Create new lists to trigger Blazor change detection
-        var newSignalData = new List<ClientChartPoint>();
+        var newSignalData = SignalHistoryChart.All(_clientMetrics.Select(m => new SignalHistoryEntry
+        {
+            Timestamp = m.Timestamp.UtcDateTime,
+            SignalDbm = m.Signal,
+            Band = m.Band?.ToUniFiCode()
+        })).Select(p => new ClientChartPoint(p.Timestamp, (double)p.Signal) { Reading = p }).ToList();
+        var signalTimes = newSignalData.Select(p => p.Timestamp).ToHashSet();
         var newTxRetryData = new List<ClientChartPoint>();
 
         foreach (var metric in _clientMetrics.OrderBy(m => m.Timestamp))
         {
             var ts = metric.Timestamp.UtcDateTime;
-
-            if (metric.Signal.HasValue)
-            {
-                newSignalData.Add(new ClientChartPoint(ts, metric.Signal.Value));
-            }
-
             newTxRetryData.Add(new ClientChartPoint(ts, metric.TxRetryPct ?? 0));
+            // The signal plots a one-reading stay twice, a second apart. The tooltip pairs the two series
+            // by position, so the retries need that second point too.
+            if (signalTimes.Contains(ts.AddSeconds(1)))
+                newTxRetryData.Add(new ClientChartPoint(ts.AddSeconds(1), metric.TxRetryPct ?? 0));
         }
 
         _signalData = newSignalData;
@@ -812,12 +831,12 @@
                 Max = -20,
                 Labels = new YAxisLabels
                 {
-                    Style = new AxisLabelStyle { Colors = "#3b82f6" },
+                    Style = new AxisLabelStyle { Colors = "#9ca3af" },
                     Formatter = "function(val) { return val + ' dBm'; }"
                 }
             });
-            colors.Add("#3b82f6");
-            fillTypes.Add(FillType.Gradient);
+            colors.Add(SignalHistoryChart.Hidden);
+            fillTypes.Add(FillType.Solid);
         }
 
         if (_showTxRetries)
@@ -838,6 +857,15 @@
             fillTypes.Add(FillType.Solid);
         }
 
+        // The band lines would repeat the signal, so the tooltip reads only the series before them.
+        _signalChartOptions.Tooltip.EnabledOnSeries = [.. Enumerable.Range(0, yAxes.Count)];
+        if (_showSignal)
+        {
+            yAxes.AddRange(SignalHistoryChart.BandAxes());
+            colors.AddRange(SignalHistoryChart.BandLines.Select(b => b.Color));
+            fillTypes.AddRange(SignalHistoryChart.BandLines.Select(_ => FillType.Gradient));
+        }
+
         // Update chart options
         _signalChartOptions.Yaxis = yAxes;
         _signalChartOptions.Colors = colors;
@@ -849,12 +877,7 @@
         _signalChartOptions.Fill = new Fill
         {
             Type = fillTypes,
-            Gradient = new FillGradient
-            {
-                ShadeIntensity = 0.3,
-                OpacityFrom = 0.4,
-                OpacityTo = 0.1
-            }
+            Gradient = SignalHistoryChart.BandShading()
         };
     }
 
@@ -1153,6 +1176,10 @@
     {
         public DateTime Timestamp { get; set; }
         public decimal Value { get; set; }
+
+        /// <summary>The signal reading behind the point, for its band line. Null on a TX Retries point.</summary>
+        public SignalChartPoint? Reading { get; init; }
+
         public long X => new DateTimeOffset(Timestamp).ToUnixTimeMilliseconds();
 
         public ClientChartPoint(DateTime timestamp, double value)

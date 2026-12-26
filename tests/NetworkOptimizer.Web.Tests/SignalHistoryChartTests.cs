@@ -102,5 +102,17 @@ public class SignalHistoryChartTests
     }
 
     [Fact]
+    public void AllKeepsEveryReading_AndPlotsAOneReadingStayTwice()
+    {
+        var points = SignalHistoryChart.All([Reading(0, -60), Reading(300, -70, "ng"), Reading(600, -61), Reading(900, -62)]);
+
+        points.Select(p => (p.Timestamp - Start).TotalSeconds).Should().Equal(0, 300, 301, 600, 900);
+        points[1].SignalOn("na").Should().Be(-70);
+        points[2].SignalOn("na").Should().BeNull();
+        points[3].SignalOn("ng").Should().Be(-61);
+        points[4].SignalOn("ng").Should().BeNull();
+    }
+
+    [Fact]
     public void NoReadingsGiveNoPoints() => SignalHistoryChart.Pick([], 0, 60).Should().BeEmpty();
 }

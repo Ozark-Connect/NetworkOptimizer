@@ -14190,7 +14190,7 @@ h4 > .tooltip-icon-sm {
     color: var(--text-muted);
 }
 
-.filter-checkbox .checkbox-label.signal { color: #3b82f6; }
+.filter-checkbox .checkbox-label.signal { color: var(--text-primary); }
 
 .events-section {
     background: var(--bg-secondary);

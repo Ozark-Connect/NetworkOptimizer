@@ -3,7 +3,7 @@ using NetworkOptimizer.Web.Models;
 
 namespace NetworkOptimizer.Web.Services;
 
-/// <summary>One plotted instant on Client Performance's Signal History chart.</summary>
+/// <summary>One plotted instant on a client's signal chart (Client Performance, and Wi-Fi Optimizer - Client Stats).</summary>
 public sealed class SignalChartPoint
 {
     public DateTime Timestamp { get; init; }
@@ -24,7 +24,7 @@ public sealed class SignalChartPoint
     public decimal? SignalOn(string? band) => Band == band || (LeftBand != null && LeftBand == band) ? Signal : null;
 }
 
-/// <summary>Picks the points and builds the options for the Signal History chart.</summary>
+/// <summary>Picks the points and builds the options for a client's signal chart, its line colored by band.</summary>
 public static class SignalHistoryChart
 {
     // Slot widths for the "All" range, whose span grows: a rounded width keeps the slots still.
@@ -122,7 +122,19 @@ public static class SignalHistoryChart
             keep.Add(i);
         }
 
-        var kept = keep.ToList();
+        return Plot(data, bands, keep.ToList());
+    }
+
+    /// <summary>Every reading as a point, for a chart whose rows are few enough to plot as they are.</summary>
+    public static List<SignalChartPoint> All(IEnumerable<SignalHistoryEntry> history)
+    {
+        var data = history.Where(h => h.SignalDbm.HasValue).OrderBy(h => h.Timestamp).ToList();
+        return Plot(data, Bands(data), Enumerable.Range(0, data.Count).ToList());
+    }
+
+    /// <summary>The kept readings as points, each switch joined to the band it left.</summary>
+    private static List<SignalChartPoint> Plot(List<SignalHistoryEntry> data, string?[] bands, List<int> kept)
+    {
         var points = new List<SignalChartPoint>(kept.Count);
         for (var k = 0; k < kept.Count; k++)
         {
@@ -137,12 +149,24 @@ public static class SignalHistoryChart
         return points;
     }
 
+    /// <summary>The Signal series' color. It is invisible: it carries the tooltip's value, and the band lines carry the color.</summary>
+    public const string Hidden = "rgba(0,0,0,0)";
+
+    /// <summary>One hidden axis per band line, on the signal axis's scale.</summary>
+    public static IEnumerable<YAxis> BandAxes() =>
+        BandLines.Select(b => new YAxis { Show = false, SeriesName = b.Name, Min = -100, Max = -20 });
+
+    /// <summary>
+    /// Shades above the line, since dBm is negative. Vertical, so every stretch of a band has the same
+    /// tint: a horizontal fade starts over at each band switch.
+    /// </summary>
+    public static FillGradient BandShading() =>
+        new() { Type = GradientType.Vertical, ShadeIntensity = 0, OpacityFrom = 0.04, OpacityTo = 0.22 };
+
     /// <summary>The chart's fixed options. Tooltip and annotations are set as data arrives.</summary>
     public static ApexChartOptions<SignalChartPoint> Options()
     {
-        const string hidden = "rgba(0,0,0,0)";
-        // The Signal series is invisible: it carries the tooltip's value, and the band lines carry the color.
-        var colors = new List<string> { hidden, hidden, hidden, hidden };
+        var colors = new List<string> { Hidden, Hidden, Hidden, Hidden };
         colors.AddRange(BandLines.Select(b => b.Color));
         var fills = new List<FillType> { FillType.Solid, FillType.Solid, FillType.Solid, FillType.Solid };
         fills.AddRange(BandLines.Select(_ => FillType.Gradient));
@@ -163,7 +187,7 @@ public static class SignalHistoryChart
             new() { Show = false, SeriesName = "AP" },
             new() { Show = false, SeriesName = "Band" }
         };
-        axes.AddRange(BandLines.Select(b => new YAxis { Show = false, SeriesName = b.Name, Min = -100, Max = -20 }));
+        axes.AddRange(BandAxes());
 
         return new ApexChartOptions<SignalChartPoint>
         {
@@ -178,13 +202,7 @@ public static class SignalHistoryChart
             Yaxis = axes,
             Colors = colors,
             Stroke = new Stroke { Width = 2, Curve = Curve.Smooth },
-            // Shades above the line, since dBm is negative. Vertical, so every stretch of a band has the
-            // same tint: a horizontal fade starts over at each band switch.
-            Fill = new Fill
-            {
-                Type = fills,
-                Gradient = new FillGradient { Type = GradientType.Vertical, ShadeIntensity = 0, OpacityFrom = 0.04, OpacityTo = 0.22 }
-            },
+            Fill = new Fill { Type = fills, Gradient = BandShading() },
             Grid = new Grid { BorderColor = "#374151", StrokeDashArray = 3 },
             Tooltip = Tooltip(null),
             Legend = new Legend { Show = false }
