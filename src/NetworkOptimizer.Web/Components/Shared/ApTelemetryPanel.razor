@@ -270,7 +270,7 @@
                                                                          data-tooltip="@(string.IsNullOrEmpty(probe.Detail) ? null : probe.Detail)">
                                                                         <span class="status-dot @(probe.Available ? "online" : "offline")"></span>
                                                                         <span class="ap-agent-cap-name">@ProbeLabel(probe.Name)</span>
-                                                                        <span class="ap-agent-cap-src">@ProbeSource(probe.Name)</span>
+                                                                        <span class="ap-agent-cap-src">@ProbeSource(probe)</span>
                                                                     </div>
                                                                 }
                                                             </div>
@@ -516,7 +516,8 @@
     };
 
     private static string ProbeLabel(string name) => ProbeNames.TryGetValue(name, out var p) ? p.Label : name;
-    private static string ProbeSource(string name) => ProbeNames.TryGetValue(name, out var p) ? p.Source : name;
+    private static string ProbeSource(ApAgentCapabilityProbe probe)
+        => probe.Source ?? (ProbeNames.TryGetValue(probe.Name, out var p) ? p.Source : probe.Name);
 
     private string Ago(DateTime utc) => TimeFormatHelper.FormatRelativeTime(utc, DisplayTime.Zone, DisplayTime.Format);
 
