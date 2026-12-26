@@ -101,7 +101,10 @@ public static class MeasuredClientReducer
     /// </summary>
     /// <param name="rows">Raw rows for ONE client, in any order.</param>
     /// <param name="bucket">Bucket duration.</param>
-    /// <param name="partial">Whether the rows cover only slices of each bucket.</param>
+    /// <param name="partial">
+    /// Whether the rows cover only slices of each bucket. Each band then gets its own sample, the
+    /// serving radio's first: a slice can miss the band the console reports for the whole bucket.
+    /// </param>
     public static IReadOnlyList<MeasuredClientSample> ReduceHistory(
         IReadOnlyList<MonitoringInfluxClient.WifiClientSamplePoint> rows,
         TimeSpan bucket,
@@ -113,8 +116,21 @@ public static class MeasuredClientReducer
         return rows
             .GroupBy(row => new DateTimeOffset(DateTime.SpecifyKind(row.Time, DateTimeKind.Utc)).ToUnixTimeMilliseconds() / ms * ms)
             .OrderBy(b => b.Key)
-            .Select(b => Summarize(b.Key, ServingRadio(b), partial))
+            .SelectMany(b => (partial ? ServingRadioPerBand(b) : [ServingRadio(b)])
+                .Select(serving => Summarize(b.Key, serving, partial)))
             .ToList();
+    }
+
+    private static IEnumerable<List<MonitoringInfluxClient.WifiClientSamplePoint>> ServingRadioPerBand(
+        IEnumerable<MonitoringInfluxClient.WifiClientSamplePoint> bucket)
+    {
+        var rows = bucket.ToList();
+        var serving = ServingRadio(rows);
+        var band = BandFromTag(serving[0].Band);
+        return rows.GroupBy(r => BandFromTag(r.Band))
+            .Where(b => b.Key != band)
+            .Select(b => ServingRadio(b))
+            .Prepend(serving);
     }
 
     private static MeasuredClientSample Summarize(
