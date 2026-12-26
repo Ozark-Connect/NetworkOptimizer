@@ -93,7 +93,7 @@
             </div>
             @ErrorAlert(HeaderKey)
         </div>
-        <div class="table-responsive hide-mobile">
+        <div class="table-responsive hide-mobile cc-snap-table">
             <table class="data-table">
                 <thead>
                     <tr>
@@ -106,7 +106,7 @@
                         <th>Trigger</th>
                         <th class="hide-mobile">Changed</th>
                         <th>Security Audit</th>
-                        <th class="hide-mobile"></th>
+                        <th class="hide-mobile cc-snap-tags-col"></th>
                         <th class="hide-mobile"></th>
                     </tr>
                 </thead>
@@ -117,9 +117,9 @@
                         <td>Live config</td>
                         <td class="hide-mobile">-</td>
                         <td>@IssueBadge(_list.LiveIssueCount, 0)</td>
-                        <td class="hide-mobile"></td>
+                        <td class="hide-mobile cc-snap-tags-col"></td>
                         <td class="hide-mobile">
-                            <div class="cc-row-actions">
+                            <div class="cc-row-actions cc-live-actions">
                                 <SiteOperatorOnly>
                                     @YamlButton(null, "The live config as a YAML file, secrets redacted")
                                     @* Hold the snapshot rows' later actions, so YAML lines up with theirs. *@
@@ -143,14 +143,17 @@
                                     }
                                     @s.Trigger
                                 </span>
-                                <span class="cc-phone-inline">
-                                    @if (s.IsBaseline) { <span class="status-badge status-connected">Baseline</span> }
-                                    @if (s.Pinned) { <span class="status-badge status-info" data-tooltip="@PinTooltip(s.PinReason)">Pinned</span> }
-                                </span>
+                                @if (s.IsBaseline || s.Pinned)
+                                {
+                                    <span class="cc-snap-tags-inline cc-tags">
+                                        @if (s.IsBaseline) { <span class="status-badge status-connected">Baseline</span> }
+                                        @if (s.Pinned) { <span class="status-badge status-info" data-tooltip="@PinTooltip(s.PinReason)">Pinned</span> }
+                                    </span>
+                                }
                             </td>
                             <td class="hide-mobile">@(s.ChangedObjects == 0 ? "-" : CcFormat.Plural(s.ChangedObjects, "object", "objects"))</td>
                             <td>@IssueBadge(s.IssueCount, s.RegressionCount)</td>
-                            <td class="hide-mobile">
+                            <td class="hide-mobile cc-snap-tags-col">
                                 <span class="cc-tags">
                                     @if (s.IsBaseline) { <span class="status-badge status-connected">Baseline</span> }
                                     @if (s.Pinned) { <span class="status-badge status-info" data-tooltip="@PinTooltip(s.PinReason)">Pinned</span> }
