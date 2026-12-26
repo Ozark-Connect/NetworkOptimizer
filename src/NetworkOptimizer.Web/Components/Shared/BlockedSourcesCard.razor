@@ -247,8 +247,11 @@
     {
         try
         {
+            var wasDryRun = _overview?.Settings.Mode == BlockingMode.DryRun;
             _overview = await Blocking.GetOverviewAsync();
-            _recommendationNote = _overview.Settings.Mode == BlockingMode.DryRun ? (await Blocking.GetRecommendationAsync()).Note : null;
+            // Never on every refresh: the recommendation asks the UniFi Console for its port forwards.
+            if (_overview.Settings.Mode != BlockingMode.DryRun) _recommendationNote = null;
+            else if (!refresh || !wasDryRun) _recommendationNote = (await Blocking.GetRecommendationAsync()).Note;
             // Site names are read again only for a site not seen yet, so the timer does not repeat the read.
             if (_overview.Shared.Any(s => s.SiteSlug != null && !_siteNames.ContainsKey(s.SiteSlug)) || (!refresh && _overview.Shared.Count > 0))
                 _siteNames = (await SiteManagement.GetSitesAsync()).ToDictionary(s => s.Slug, s => s.Name);
