@@ -1059,7 +1059,16 @@
                                                     }
                                                 </td>
                                                 <td class="@GetSignalClass(entry.SignalDbm ?? 0)" style="color: @SignalClassification.GetSignalColor(entry.SignalDbm, entry.Band ?? _client?.Band)">@(entry.SignalDbm?.ToString() ?? "-") dBm</td>
-                                                <td>@FormatBand(entry.Band)</td>
+                                                <td>
+                                                    @if (GetBandClass(entry.Band) is { Length: > 0 } bandClass)
+                                                    {
+                                                        <span class="band-badge @bandClass">@FormatBand(entry.Band)</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        @FormatBand(entry.Band)
+                                                    }
+                                                </td>
                                                 <td>@(entry.ApName ?? "-")</td>
                                                 <td>@(entry.Channel?.ToString() ?? "-")@(entry.ChannelWidth.HasValue ? $" - {entry.ChannelWidth} MHz" : "")</td>
                                                 <td>@RenderRate(entry.TxRateKbps, "speed-down")</td>
@@ -1198,7 +1207,16 @@
                                                 </td>
                                                 @if (!(_client?.IsWired == true))
                                                 {
-                                                    <td>@(evt.GetRadioBandDisplay() ?? "—")</td>
+                                                    <td>
+                                                        @if (GetBandClass(evt.RadioBand) is { Length: > 0 } bandClass)
+                                                        {
+                                                            <span class="band-badge @bandClass">@evt.GetRadioBandDisplay()</span>
+                                                        }
+                                                        else
+                                                        {
+                                                            @(evt.GetRadioBandDisplay() ?? "—")
+                                                        }
+                                                    </td>
                                                     <td class="@GetSignalClass(evt.Signal ?? 0)" style="color: @SignalClassification.GetSignalColor(evt.Signal, evt.RadioBand ?? _client?.Band)">@(evt.Signal?.ToString() ?? "—") dBm</td>
                                                 }
                                                 <td class="event-details-cell">
@@ -1622,6 +1640,7 @@
     private int? _appUsageFilter;
     private int _appUsageGeneration;
     private DateTime _dataLoadedAt;
+    private DateTime _signalLoadedAt;
     private const int AppRowsShown = 25;
     private bool _appShowAll;
     // Column sort, three states per header: one way, the other way, then back to largest first.
@@ -3209,7 +3228,11 @@
                 _fullPollCount++;
                 var reload = _activeTab switch
                 {
-                    "signal" => _fullPollCount % 6 == 0,
+                    // A week and up reads the store for days at a time, and live readings reach the
+                    // chart and log without a reload.
+                    "signal" => _selectedTimeFilter is > 0 and <= 24
+                        ? _fullPollCount % 6 == 0
+                        : DateTime.UtcNow - _signalLoadedAt >= TimeSpan.FromMinutes(5),
                     // By time, not by poll: the poll runs anywhere from twice a second to every 5 s
                     // depending on the source. Totals move slowly, and the long ranges read the
                     // console and the store for days at a time.
@@ -3482,6 +3505,7 @@
         await Task.WhenAll(historyTask, eventsTask);
 
         _signalHistory = await historyTask;
+        _signalLoadedAt = DateTime.UtcNow;
         _signalOffline = ClientConnectionTimeline.OfflineStretches(await eventsTask);
         BuildSignalChart();
 

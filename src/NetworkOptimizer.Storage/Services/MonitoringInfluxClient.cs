@@ -6250,7 +6250,8 @@ union(tables: [
 
     /// <summary>
     /// Which radios held a client, and when. Matching the value of the one client_mac field runs inside
-    /// storage, so this stays cheap over any range; do not add a field to the filter.
+    /// storage; do not add a field to the filter. It still scans the whole range, so a long one goes
+    /// through <see cref="QueryWifiClientPresenceInSlicesAsync"/>.
     /// </summary>
     public async Task<IReadOnlyList<WifiClientPresence>> QueryWifiClientPresenceAsync(
         string clientMac,
@@ -6265,11 +6266,38 @@ union(tables: [
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
   |> filter(fn: (r) => r._measurement == ""wifi_client"" and r._field == ""client_mac"" and r._value == {FluxLiteral.Quote(NormalizeMac(clientMac))})
   |> aggregateWindow(every: {ToFluxDuration(window)}, fn: count, createEmpty: false, timeSrc: ""_start"")";
+        return await ReadWifiClientPresenceAsync(flux, r => r.GetTimeInDateTime(), ct);
+    }
 
+    /// <summary>
+    /// Which radios held a client inside a few time slices. Its cost follows the number of slices, not the
+    /// length of the range, so it beats the whole scan once the slices are about an hour apart.
+    /// </summary>
+    public async Task<IReadOnlyList<WifiClientPresence>> QueryWifiClientPresenceInSlicesAsync(
+        string clientMac,
+        IReadOnlyCollection<(DateTime From, DateTime To)> slices,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(clientMac) || slices.Count == 0)
+            return Array.Empty<WifiClientPresence>();
+
+        // The range and filter repeat per slice on purpose: a shared stream would read the whole span.
+        var reads = slices.Select(s => $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(s.From)}, stop: {ToFluxInstant(s.To)})
+  |> filter(fn: (r) => r._measurement == ""wifi_client"" and r._field == ""client_mac"" and r._value == {FluxLiteral.Quote(NormalizeMac(clientMac))})
+  |> count()").ToList();
+
+        var flux = reads.Count == 1 ? reads[0] : $"union(tables: [\n{string.Join(",\n", reads)}\n])";
+        return await ReadWifiClientPresenceAsync(flux, r => r.GetStart()?.ToDateTimeUtc(), ct);
+    }
+
+    private async Task<IReadOnlyList<WifiClientPresence>> ReadWifiClientPresenceAsync(
+        string flux, Func<InfluxDB.Client.Core.Flux.Domain.FluxRecord, DateTime?> timeOf, CancellationToken ct)
+    {
         var results = new List<WifiClientPresence>();
         await foreach (var record in QueryFluxAsync(flux, ct))
         {
-            if (record.GetTimeInDateTime() is not { } at) continue;
+            if (timeOf(record) is not { } at) continue;
             if (record.GetValueByKey("device_mac") is not string ap || ap.Length == 0) continue;
             if (record.GetValueByKey("band") is not string band || band.Length == 0) continue;
             var rows = (long)(AsDoubleOrNull(record.GetValue()) ?? 0);

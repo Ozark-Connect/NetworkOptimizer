@@ -62,6 +62,28 @@ public class MeasuredHistoryPlanTests
         slices.Select(s => s.From).Should().OnlyHaveUniqueItems();
     }
 
+    [Theory]
+    [InlineData(30)]
+    [InlineData(35)]
+    [InlineData(90)]
+    public void ALongRangeLooksForTheClientInExactlyTheSlicesItReads(int days)
+    {
+        var plan = MeasuredHistoryPlan.For(To.AddDays(-days), To, Hour);
+
+        var found = plan.FindInSlices()!.SelectMany(g => g).ToList();
+
+        found.Should().Equal(plan.Reads(Everywhere(plan)).SelectMany(r => r.Slices));
+        // A row found in a slice leads back to that slice.
+        plan.Reads([new(found[5].From, Ap, "5ghz", 2)]).Single().Slices.Should().Equal(found[5]);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(14)]
+    public void AShorterRangeIsScannedWhole(int days) =>
+        MeasuredHistoryPlan.For(To.AddDays(-days), To, days <= 2 ? FiveMinutes : Hour).FindInSlices().Should().BeNull();
+
     [Fact]
     public void AllTimeStartsAtTheOldestRowsWorthAskingFor()
     {

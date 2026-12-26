@@ -132,12 +132,24 @@ public sealed class InfluxMeasuredClientSource : IMeasuredWirelessClientSource
         budget.CancelAfter(HistoryReadBudget);
         try
         {
-            var presence = await influx.QueryWifiClientPresenceAsync(
-                clientMac, plan.From, plan.To, plan.PresenceWindow, budget.Token);
-
             // One at a time on purpose: a page load must not put several reads on a small box at once.
-            foreach (var read in plan.Reads(presence))
-                rows.AddRange(await influx.QueryWifiClientSlicesAsync(clientMac, read.Radios, read.Slices, budget.Token));
+            async Task ReadRowsAsync(IReadOnlyList<Storage.Services.MonitoringInfluxClient.WifiClientPresence> presence)
+            {
+                foreach (var read in plan.Reads(presence))
+                    rows.AddRange(await influx.QueryWifiClientSlicesAsync(clientMac, read.Radios, read.Slices, budget.Token));
+            }
+
+            if (plan.FindInSlices() is { } groups)
+            {
+                // Each group is found, then read, so a box that runs out of time keeps the newest part.
+                foreach (var slices in groups)
+                    await ReadRowsAsync(await influx.QueryWifiClientPresenceInSlicesAsync(clientMac, slices, budget.Token));
+            }
+            else
+            {
+                await ReadRowsAsync(await influx.QueryWifiClientPresenceAsync(
+                    clientMac, plan.From, plan.To, plan.PresenceWindow, budget.Token));
+            }
         }
         catch (Exception) when (budget.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {

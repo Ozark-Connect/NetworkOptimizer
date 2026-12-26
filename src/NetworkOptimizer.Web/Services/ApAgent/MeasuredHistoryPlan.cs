@@ -25,6 +25,10 @@ public sealed class MeasuredHistoryPlan
     private static readonly TimeSpan SliceLength = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan MinStride = TimeSpan.FromMinutes(15);
 
+    // At this stride, looking for the client in the slices alone costs less than scanning the whole range.
+    // Below it the scan is short, and opening every slice costs more.
+    private static readonly TimeSpan FindInSlicesStride = TimeSpan.FromHours(1);
+
     private MeasuredHistoryPlan(DateTime from, DateTime to, TimeSpan step, bool partial)
     {
         From = from;
@@ -44,6 +48,24 @@ public sealed class MeasuredHistoryPlan
 
     /// <summary>Whether the rows cover only slices of each bucket.</summary>
     public bool IsPartial { get; }
+
+    /// <summary>
+    /// The slices to look for the client in, newest first, one group per query. Null when one scan of the
+    /// whole range is cheaper. The rows read are the same either way: they come from these slices only.
+    /// </summary>
+    public IEnumerable<IReadOnlyCollection<(DateTime From, DateTime To)>>? FindInSlices()
+    {
+        if (!IsPartial || PresenceWindow < FindInSlicesStride) return null;
+
+        var step = PresenceWindow.Ticks;
+        var slices = new List<(DateTime From, DateTime To)>();
+        for (var t = (To - DateTime.UnixEpoch).Ticks / step * step; DateTime.UnixEpoch.AddTicks(t) + SliceLength > From; t -= step)
+        {
+            var slice = Clip(DateTime.UnixEpoch.AddTicks(t));
+            if (slice.To > slice.From) slices.Add(slice);
+        }
+        return slices.Chunk(SlicesPerRead);
+    }
 
     /// <summary>One query: the radios that held the client, and the times to read them.</summary>
     public sealed record Read(
