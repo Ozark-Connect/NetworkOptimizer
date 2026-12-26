@@ -258,6 +258,21 @@ public class MeasuredClientReducerTests
     }
 
     [Fact]
+    public void ASampledBucketKeepsEveryBandWithTheServingRadioFirst()
+    {
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var rows = Enumerable.Range(0, 2).Select(i => AgentRow("00:11:22:33:44:55", BareAp, start.AddSeconds(i * 5), band: "6ghz", signal: -80))
+            .Concat(Enumerable.Range(2, 6).Select(i => AgentRow("00:11:22:33:44:55", CoveredAp, start.AddSeconds(i * 5), signal: -50)))
+            .ToArray();
+
+        var samples = MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromHours(1), partial: true);
+
+        samples.Select(s => (s.Band, s.Signal)).Should().Equal((RadioBand.Band5GHz, -50), (RadioBand.Band6GHz, -80));
+        samples.Should().OnlyContain(s => s.IsPartial && s.Timestamp.UtcDateTime == start);
+        MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromHours(1)).Should().ContainSingle();
+    }
+
+    [Fact]
     public void ARadioThatStoppedHearingTheClientLosesHoweverManyRowsItWrote()
     {
         var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);

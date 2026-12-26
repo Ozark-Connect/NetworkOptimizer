@@ -89,6 +89,16 @@ public class MeasuredClientHistoryTests
     }
 
     [Fact]
+    public void AMissingBucketTakesTheFirstPartialSampleAndIgnoresOtherBands()
+    {
+        var metrics = new List<ClientWiFiMetrics>();
+
+        MeasuredClientOverlay.ApplyHistory(metrics, new[] { Partial(RadioBand.Band5GHz), Partial(RadioBand.Band6GHz) }, Bucket);
+
+        metrics.Should().ContainSingle().Which.Band.Should().Be(RadioBand.Band5GHz);
+    }
+
+    [Fact]
     public void APartialSampleFromAnotherBandFillsNothing()
     {
         var point = ConsolePoint(0, -70);
