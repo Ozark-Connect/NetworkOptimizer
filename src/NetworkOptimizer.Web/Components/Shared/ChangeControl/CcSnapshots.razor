@@ -60,32 +60,41 @@
     else
     {
         <div class="cc-phone-only">
-            <label class="cc-snap-card @(_selected.Contains(Now) ? "is-selected" : null)">
-                <input type="checkbox" checked="@_selected.Contains(Now)" @onchange="() => ToggleSelect(Now)" />
-                <div>
-                    <div class="cc-change-card-head"><b>Now</b><span>@IssueBadge(_list.LiveIssueCount, 0)</span></div>
-                    <div class="cc-item-detail">Live config</div>
-                </div>
-            </label>
-            @foreach (var s in Filtered().Take(_shown))
-            {
-                <label class="cc-snap-card @(_selected.Contains(s.Id) ? "is-selected" : null)">
-                    <input type="checkbox" checked="@_selected.Contains(s.Id)" @onchange="() => ToggleSelect(s.Id)" />
+            <div class="cc-snap-item @(_selected.Contains(Now) ? "is-selected" : null)">
+                <label class="cc-snap-card">
+                    <input type="checkbox" checked="@_selected.Contains(Now)" @onchange="() => ToggleSelect(Now)" />
                     <div>
-                        <div class="cc-change-card-head">
-                            <b>@CcFormat.Time(DisplayTime, s.TakenAt)</b>
-                            <span class="cc-tags">
-                                @if (s.IsBaseline) { <span class="status-badge status-connected">Baseline</span> }
-                                @if (s.Pinned) { <span class="status-badge status-info" data-tooltip="@PinTooltip(s.PinReason)">Pinned</span> }
-                                @if (!s.IsBaseline && !s.Pinned) { @IssueBadge(s.IssueCount, s.RegressionCount) }
-                            </span>
-                        </div>
-                        <div class="cc-item-detail">
-                            @if (!string.IsNullOrEmpty(s.TriggerDot)) { <span class="cc-dot @s.TriggerDot"></span> }
-                            @s.Trigger@(s.ChangedObjects > 0 ? $", {CcFormat.Plural(s.ChangedObjects, "object", "objects")}" : s.IsBaseline && s.IssueCount != null ? $", {CcFormat.Plural(s.IssueCount.Value, "issue", "issues")}" : "")
-                        </div>
+                        <div class="cc-change-card-head"><b>Now</b><span>@IssueBadge(_list.LiveIssueCount, 0)</span></div>
+                        <div class="cc-item-detail">Live config</div>
                     </div>
                 </label>
+                <SiteOperatorOnly><div class="cc-row-actions cc-snap-actions">@YamlButton(null, "The live config as a YAML file, secrets redacted")</div></SiteOperatorOnly>
+                @ErrorAlert(RowKey(Now))
+            </div>
+            @foreach (var s in Filtered().Take(_shown))
+            {
+                <div class="cc-snap-item @(_selected.Contains(s.Id) ? "is-selected" : null)">
+                    <label class="cc-snap-card">
+                        <input type="checkbox" checked="@_selected.Contains(s.Id)" @onchange="() => ToggleSelect(s.Id)" />
+                        <div>
+                            <div class="cc-change-card-head"><b>@CcFormat.Time(DisplayTime, s.TakenAt)</b><span>@IssueBadge(s.IssueCount, s.RegressionCount)</span></div>
+                            <div class="cc-item-detail">
+                                @if (!string.IsNullOrEmpty(s.TriggerDot)) { <span class="cc-dot @s.TriggerDot"></span> }
+                                @s.Trigger@(s.ChangedObjects > 0 ? $", {CcFormat.Plural(s.ChangedObjects, "object", "objects")}" : "")
+                            </div>
+                            @if (s.IsBaseline || s.Pinned)
+                            {
+                                <div class="cc-tags cc-snap-card-tags">
+                                    @if (s.IsBaseline) { <span class="status-badge status-connected">Baseline</span> }
+                                    @if (s.Pinned) { <span class="status-badge status-info" data-tooltip="@PinTooltip(s.PinReason)">Pinned</span> }
+                                </div>
+                            }
+                        </div>
+                    </label>
+                    @* Outside the label: a tap that just misses an action must not tick the snapshot. *@
+                    <SiteOperatorOnly><div class="cc-row-actions cc-snap-actions">@RowActions(s)</div></SiteOperatorOnly>
+                    @ErrorAlert(RowKey(s.Id))
+                </div>
             }
             <div class="cc-card-footer">
                 <button class="btn btn-primary" disabled="@(_compareLoading || _selected.Count != 2)" @onclick="CompareSelectedAsync">Compare</button>
@@ -160,34 +169,7 @@
                                 </span>
                             </td>
                             <td class="hide-mobile">
-                                <div class="cc-row-actions">
-                                    <SiteOperatorOnly>
-                                        @if (s.IsBaseline)
-                                        {
-                                            <span class="cc-link-btn cc-pin-locked" aria-label="Kept as the Baseline"
-                                                  data-tooltip="The Baseline is always kept. Setting another Baseline releases it.">@PinIcon(true)</span>
-                                        }
-                                        else
-                                        {
-                                            <button class="cc-link-btn" @onclick="() => TogglePinAsync(s)"
-                                                    aria-label="@(s.Pinned ? "Unpin" : "Pin")"
-                                                    data-tooltip="@(s.Pinned ? "Pinned: kept forever. Unpin to let retention remove it on schedule." : "Pin to keep this snapshot forever, out of retention pruning.")">
-                                                @PinIcon(s.Pinned)
-                                            </button>
-                                        }
-                                        @YamlButton(s.Id, "This snapshot's config as a YAML file, secrets redacted")
-                                        <button class="cc-link-btn" disabled="@(_busy || !ConsoleConnected)" @onclick="() => RollBackAsync(s.Id)">@Spinner($"rollback:{s.Id}") Roll Back To</button>
-                                    </SiteOperatorOnly>
-                                    @if (s.IsBaseline)
-                                    {
-                                        @* Holds the button's width, so this row's actions line up with the rows that have it. *@
-                                        <SiteAdminOnly><span class="cc-link-btn cc-action-spacer" aria-hidden="true">Set as Baseline</span></SiteAdminOnly>
-                                    }
-                                    else
-                                    {
-                                        <SiteAdminOnly><button class="cc-link-btn" disabled="@_busy" @onclick="() => SetBaselineAsync(s.Id)" data-tooltip="The reference config: Drift from Baseline and drift alerts compare against it, and Return to Baseline restores it." data-tooltip-hover-only>Set as Baseline</button></SiteAdminOnly>
-                                    }
-                                </div>
+                                <div class="cc-row-actions">@RowActions(s)</div>
                             </td>
                         </tr>
                         @RowError(s.Id)
@@ -568,6 +550,37 @@ else if (_compare != null)
 
     // The action RunAsync is running, so its button shows a spinner: building a plan can take a while.
     private string? _running;
+
+    /// <summary>A snapshot's own actions, the same set in the table row and the phone card.</summary>
+    private RenderFragment RowActions(SnapshotRowView s) => __builder =>
+    {
+        <SiteOperatorOnly>
+            @if (s.IsBaseline)
+            {
+                <span class="cc-link-btn cc-pin-locked" aria-label="Kept as the Baseline"
+                      data-tooltip="The Baseline is always kept. Setting another Baseline releases it.">@PinIcon(true)</span>
+            }
+            else
+            {
+                <button class="cc-link-btn" @onclick="() => TogglePinAsync(s)"
+                        aria-label="@(s.Pinned ? "Unpin" : "Pin")"
+                        data-tooltip="@(s.Pinned ? "Pinned: kept forever. Unpin to let retention remove it on schedule." : "Pin to keep this snapshot forever, out of retention pruning.")">
+                    @PinIcon(s.Pinned)
+                </button>
+            }
+            @YamlButton(s.Id, "This snapshot's config as a YAML file, secrets redacted")
+            <button class="cc-link-btn" disabled="@(_busy || !ConsoleConnected)" @onclick="() => RollBackAsync(s.Id)">@Spinner($"rollback:{s.Id}") Roll Back To</button>
+        </SiteOperatorOnly>
+        @if (s.IsBaseline)
+        {
+            @* Holds the button's width, so this row's actions line up with the rows that have it. *@
+            <SiteAdminOnly><span class="cc-link-btn cc-action-spacer" aria-hidden="true">Set as Baseline</span></SiteAdminOnly>
+        }
+        else
+        {
+            <SiteAdminOnly><button class="cc-link-btn" disabled="@_busy" @onclick="() => SetBaselineAsync(s.Id)" data-tooltip="The reference config: Drift from Baseline and drift alerts compare against it, and Return to Baseline restores it." data-tooltip-hover-only>Set as Baseline</button></SiteAdminOnly>
+        }
+    };
 
     /// <summary>The download icon plus "YAML"; a null id is the live config.</summary>
     private RenderFragment YamlButton(int? snapshotId, string tooltip) =>
