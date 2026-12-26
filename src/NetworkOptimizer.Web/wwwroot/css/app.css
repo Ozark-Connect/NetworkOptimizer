@@ -14222,6 +14222,7 @@ h4 > .tooltip-icon-sm {
     color: var(--text-muted);
 }
 
+.chart-empty p,
 .events-empty p {
     margin: 0;
     font-size: 0.8125rem;
