@@ -31259,10 +31259,10 @@ body:has(.top-bar-hidden) .btn-fit {
     margin-top: 0.35rem;
 }
 
-/* A phone card's actions, from the checkbox column (less the first action's own side padding) with a tight gap:
-   started at the text column, Set as Baseline wraps to a line of its own on every card. */
+/* A phone card's actions, on the right as in the table. The tight gap and the full card width keep all four on one
+   line at 360px. */
 .change-control .cc-snap-actions {
-    justify-content: flex-start;
+    justify-content: flex-end;
     gap: 0 0.25rem;
     margin-top: -8px;
     padding: 0 12px 6px;
