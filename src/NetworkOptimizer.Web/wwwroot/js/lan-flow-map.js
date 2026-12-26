@@ -611,6 +611,9 @@ const CLOUD_TIER = {
 // names an instant, so only one at the live edge should keep playing.
 const ExplicitSeekLiveToleranceMs = 1000;
 
+// How long the map stays in view, or uncovered, before it draws: its first frames stall the page.
+const IN_VIEW_DRAW_DELAY_MS = 500;
+
 export class LanFlowMap {
     constructor(canvasEl, options = {}) {
         this.canvas = canvasEl;
@@ -1377,7 +1380,7 @@ export class LanFlowMap {
         this._resizeObserver = new ResizeObserver(() => this._handleResize());
         this._resizeObserver.observe(this.canvas.parentElement || this.canvas);
         // Off screen (Live View stacks both maps) or in a hidden page, the scene is not drawn.
-        // Scrolled into view, it starts drawing only once it has stayed there 500 ms: its first
+        // Scrolled into view, it starts drawing only after IN_VIEW_DRAW_DELAY_MS there: its first
         // frames stall the page, which a reader scrolling past to Live Traffic should not feel.
         // The first observation applies at once, so a map already in view draws on load.
         this._onScreen = true;
@@ -1386,10 +1389,11 @@ export class LanFlowMap {
             const visible = entries[entries.length - 1].isIntersecting;
             clearTimeout(this._onScreenTimer);
             if (!visible || firstSeen) this._onScreen = visible;
-            else this._onScreenTimer = setTimeout(() => { this._onScreen = true; }, 500);
+            else this._onScreenTimer = setTimeout(() => { this._onScreen = true; }, IN_VIEW_DRAW_DELAY_MS);
             firstSeen = false;
         });
         this._visibilityObserver.observe(this.canvas);
+        this._fullscreenEls = document.getElementsByClassName('lan-flow-map-fullscreen');
         // Any input on the page wakes a still scene (render loop above): a hover, a click, a scroll, a key, or a panel
         // control changing what the map shows.
         this._wake = () => { this._wakeUntil = performance.now() + STILL_WAKE_MS; };
@@ -1587,6 +1591,16 @@ export class LanFlowMap {
             detail: { fullscreen: !isFs }
         }));
         requestAnimationFrame(() => requestAnimationFrame(() => this._handleResize()));
+    }
+
+    // Another map's fullscreen covers this one. Never rely on the IntersectionObserver for this: it ignores what is
+    // on top, and the 2D map leaving the page flow pulls this canvas into view, so its first frames froze that map.
+    // The delay after it closes lets the observer see the restored page before anything draws.
+    _behindFullscreen(now) {
+        for (const el of this._fullscreenEls) {
+            if (!el.contains(this.canvas)) { this._coveredUntil = now + IN_VIEW_DRAW_DELAY_MS; return true; }
+        }
+        return now < (this._coveredUntil || 0);
     }
 
     _handleResize() {
@@ -3890,7 +3904,7 @@ export class LanFlowMap {
 
             // Everything above stays live while unseen: the fly-in must land even for a map
             // mounted below the fold, and arrow-key scrubbing drives the timeline both maps share.
-            if (!this._onScreen || document.hidden) { this._perfLast = 0; return; }
+            if (!this._onScreen || document.hidden || this._behindFullscreen(now)) { this._perfLast = 0; return; }
 
             // A still scene is not redrawn: while paused (no particles move), a frame draws only when the camera moved,
             // a fade, fly-in, nudge, or shadow is under way, or the viewer or new data touched it in the last
