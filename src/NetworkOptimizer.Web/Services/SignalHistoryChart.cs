@@ -17,6 +17,7 @@ public sealed class SignalChartPoint
 
     public int? Channel { get; init; }
     public string? ApName { get; init; }
+    public decimal? TxRetryPct { get; init; }
 
     public long X => new DateTimeOffset(Timestamp, TimeSpan.Zero).ToUnixTimeMilliseconds();
 
@@ -38,7 +39,7 @@ public static class SignalHistoryChart
     // Live readings land every 5 seconds; a longer pause than this is one the loaded rows fill.
     private static readonly TimeSpan LiveGap = TimeSpan.FromSeconds(30);
 
-    /// <summary>The band lines, in series order after Signal, Channel, AP, and Band. Null is a client with no known band.</summary>
+    /// <summary>The band lines, in series order after Signal, Channel, AP, Band, and TX Retries. Null is a client with no known band.</summary>
     public static readonly (string? Band, string Name, string Color)[] BandLines =
     [
         ("ng", "2.4 GHz", "#fbbf24"),
@@ -64,6 +65,25 @@ public static class SignalHistoryChart
             if (next >= 0) return true;
             next = ~next;
             return next > 0 && next < times.Count && times[next] - times[next - 1] <= LiveGap;
+        }
+    }
+
+    /// <summary>
+    /// Gives each entry with no retry figure the newest earlier one, at most <paramref name="within"/> old
+    /// and from the same access point and band: retries are counted over minutes, never per reading.
+    /// </summary>
+    public static void CarryRetries(IEnumerable<SignalHistoryEntry> entries, IEnumerable<SignalHistoryEntry> figures, TimeSpan within)
+    {
+        var known = figures.Where(f => f.TxRetryPct.HasValue).OrderBy(f => f.Timestamp).ToList();
+        var next = 0;
+        foreach (var entry in entries.OrderBy(e => e.Timestamp))
+        {
+            while (next < known.Count && known[next].Timestamp <= entry.Timestamp) next++;
+            if (next == 0 || entry.TxRetryPct.HasValue) continue;
+            var figure = known[next - 1];
+            if (entry.Timestamp - figure.Timestamp < within && figure.Band == entry.Band
+                && string.Equals(figure.ApMac, entry.ApMac, StringComparison.OrdinalIgnoreCase))
+                entry.TxRetryPct = figure.TxRetryPct;
         }
     }
 
@@ -166,9 +186,9 @@ public static class SignalHistoryChart
     /// <summary>The chart's fixed options. Tooltip and annotations are set as data arrives.</summary>
     public static ApexChartOptions<SignalChartPoint> Options()
     {
-        var colors = new List<string> { Hidden, Hidden, Hidden, Hidden };
+        var colors = new List<string> { Hidden, Hidden, Hidden, Hidden, "#ef5858" };
         colors.AddRange(BandLines.Select(b => b.Color));
-        var fills = new List<FillType> { FillType.Solid, FillType.Solid, FillType.Solid, FillType.Solid };
+        var fills = new List<FillType> { FillType.Solid, FillType.Solid, FillType.Solid, FillType.Solid, FillType.Solid };
         fills.AddRange(BandLines.Select(_ => FillType.Gradient));
         var axes = new List<YAxis>
         {
@@ -185,7 +205,19 @@ public static class SignalHistoryChart
             },
             new() { Show = false, SeriesName = "Channel" },
             new() { Show = false, SeriesName = "AP" },
-            new() { Show = false, SeriesName = "Band" }
+            new() { Show = false, SeriesName = "Band" },
+            new()
+            {
+                SeriesName = "TX Retries %",
+                Opposite = true,
+                Min = 0,
+                Max = 100,
+                Labels = new YAxisLabels
+                {
+                    Style = new AxisLabelStyle { Colors = "#ef5858" },
+                    Formatter = "function(val) { return Math.round(val) + '%'; }"
+                }
+            }
         };
         axes.AddRange(BandAxes());
 
@@ -209,11 +241,11 @@ public static class SignalHistoryChart
         };
     }
 
-    /// <summary>The tooltip over the first four series only: a band line would repeat the signal.</summary>
+    /// <summary>The tooltip over the first five series only: a band line would repeat the signal.</summary>
     public static Tooltip Tooltip(string? valueFormatter) => new()
     {
         Theme = Mode.Dark,
-        EnabledOnSeries = [0, 1, 2, 3],
+        EnabledOnSeries = [0, 1, 2, 3, 4],
         X = new TooltipX { Format = "MMM dd, HH:mm", Formatter = ChartTimeFormat.TooltipMinutes },
         Y = valueFormatter == null ? null : new TooltipY { Formatter = valueFormatter }
     };
@@ -250,6 +282,7 @@ public static class SignalHistoryChart
         Band = band,
         LeftBand = left,
         Channel = entry.Channel,
-        ApName = entry.ApName
+        ApName = entry.ApName,
+        TxRetryPct = (decimal?)entry.TxRetryPct
     };
 }

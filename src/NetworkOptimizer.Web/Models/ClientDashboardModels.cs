@@ -287,6 +287,10 @@ public class SignalHistoryEntry
     public string? Protocol { get; set; }
     public long? TxRateKbps { get; set; }
     public long? RxRateKbps { get; set; }
+
+    /// <summary>TX retries as a percentage of attempts, over the 5 minutes or the hour the entry falls in.</summary>
+    public double? TxRetryPct { get; set; }
+
     public string? ApMac { get; set; }
     public string? ApName { get; set; }
     public int? HopCount { get; set; }

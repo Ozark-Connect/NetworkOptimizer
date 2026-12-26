@@ -35,8 +35,7 @@ public interface IMeasuredWirelessClientSource
 
 /// <summary>
 /// One bucket of AP-measured history for a client. Only the values the access point actually
-/// measured are here: protocol and packet counts are console-only, and the stored counters are
-/// cumulative rather than the per-bucket deltas the console report gives, so neither is carried.
+/// measured are here: protocol and packet counts are console-only, so neither is carried.
 /// </summary>
 public sealed class MeasuredClientSample
 {
@@ -66,6 +65,9 @@ public sealed class MeasuredClientSample
 
     /// <summary>The access point's satisfaction score.</summary>
     public double? Satisfaction { get; init; }
+
+    /// <summary>TX retries as a percentage of attempts over the bucket. Null when nothing was sent.</summary>
+    public double? TxRetryPct { get; init; }
 
     /// <summary>
     /// True when only part of the bucket was read. The console's average over the whole bucket then

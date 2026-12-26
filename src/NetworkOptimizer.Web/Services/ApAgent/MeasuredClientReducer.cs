@@ -149,8 +149,31 @@ public static class MeasuredClientReducer
             TxRateKbps = rows.Average(r => Positive(r.TxRateKbps)) is { } tx ? (long)Math.Round(tx) : null,
             RxRateKbps = rows.Average(r => Positive(r.RxRateKbps)) is { } rx ? (long)Math.Round(rx) : null,
             Satisfaction = rows.Select(r => r.Satisfaction).LastOrDefault(s => s.HasValue),
+            // Never from a slice: a minute holds one or two counter samples, too few for a percentage.
+            TxRetryPct = partial ? null : RetryPct(rows),
             IsPartial = partial,
         };
+    }
+
+    /// <summary>
+    /// Retries over attempts from the running counters of one radio's rows, oldest first. A counter
+    /// that went down restarted with a new association, so that step is left out.
+    /// </summary>
+    private static double? RetryPct(List<MonitoringInfluxClient.WifiClientSamplePoint> rows)
+    {
+        long retries = 0, attempts = 0;
+        (long Retries, long Attempts)? last = null;
+        foreach (var row in rows)
+        {
+            if (row.TxRetries is not { } r || row.TxAttempts is not { } a) continue;
+            if (last is { } l && r >= l.Retries && a >= l.Attempts)
+            {
+                retries += r - l.Retries;
+                attempts += a - l.Attempts;
+            }
+            last = (r, a);
+        }
+        return attempts > 0 ? 100.0 * retries / attempts : null;
     }
 
     /// <summary>

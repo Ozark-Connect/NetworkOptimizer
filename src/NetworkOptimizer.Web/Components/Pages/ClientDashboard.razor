@@ -988,6 +988,13 @@
                                                      XValue="e => DisplayTime.ToChart(e.Timestamp)"
                                                      YValue="e => SignalBandNumber(e.Band)"
                                                      OrderBy="e => e.X" />
+                                    <ApexPointSeries TItem="SignalChartPoint"
+                                                     Items="_signalChartData"
+                                                     Name="TX Retries %"
+                                                     SeriesType="SeriesType.Line"
+                                                     XValue="e => DisplayTime.ToChart(e.Timestamp)"
+                                                     YValue="e => e.TxRetryPct"
+                                                     OrderBy="e => e.X" />
                                     @foreach (var line in SignalHistoryChart.BandLines)
                                     {
                                         <ApexPointSeries TItem="SignalChartPoint"
@@ -1020,6 +1027,7 @@
                                             <th class="sortable @SignalSortClass("channel")" @onclick='() => ToggleSignalSort("channel")'>Channel</th>
                                             <th data-tooltip="AP transmit rate (to device)">TX Rate</th>
                                             <th data-tooltip="AP receive rate (from device)">RX Rate</th>
+                                            <th>TX Retries</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -1049,6 +1057,7 @@
                                                 <td>@(entry.Channel?.ToString() ?? "-")@(entry.ChannelWidth.HasValue ? $" - {entry.ChannelWidth} MHz" : "")</td>
                                                 <td>@RenderRate(entry.TxRateKbps, "speed-down")</td>
                                                 <td>@RenderRate(entry.RxRateKbps, "speed-up")</td>
+                                                <td>@FormatRetries(entry.TxRetryPct)</td>
                                             </tr>
                                         }
                                     </tbody>
@@ -3476,6 +3485,7 @@
     /// <summary>Rebuilds the Signal History points, tooltip, and markers from the loaded and live readings.</summary>
     private void BuildSignalChart()
     {
+        SignalHistoryChart.CarryRetries(_signalLive, _signalHistory, TimeSpan.FromMinutes(5));
         var readings = SignalHistoryChart.Merge(_signalHistory, _signalLive, GetTimeRange().from);
         var points = SignalHistoryChart.Pick(readings, _selectedTimeFilter, MaxSignalChartPoints);
 
@@ -3511,6 +3521,7 @@
                         }};
                         return bands[String(val)] || '';
                     }}
+                    if (i === 4) return val == null ? '-' : val.toFixed(1) + '%';
                     return val;
                 }}");
     }
@@ -4130,6 +4141,7 @@
                     RxRateKbps = items.Any(i => i.RxRateKbps.HasValue && i.RxRateKbps > 0)
                         ? items.Where(i => i.RxRateKbps.HasValue && i.RxRateKbps > 0).Max(i => i.RxRateKbps)
                         : null,
+                    TxRetryPct = items.Average(i => i.TxRetryPct),
                     HopCount = items.LastOrDefault(i => i.HopCount.HasValue)?.HopCount ?? first.HopCount,
                     BottleneckLinkSpeedMbps = items.LastOrDefault(i => i.BottleneckLinkSpeedMbps.HasValue)?.BottleneckLinkSpeedMbps ?? first.BottleneckLinkSpeedMbps,
                     Latitude = items.LastOrDefault(i => i.Latitude.HasValue)?.Latitude ?? first.Latitude,
@@ -4162,6 +4174,7 @@
             Entry.ChannelWidth == other.ChannelWidth &&
             Entry.TxRateKbps == other.TxRateKbps &&
             Entry.RxRateKbps == other.RxRateKbps &&
+            FormatRetries(Entry.TxRetryPct) == FormatRetries(other.TxRetryPct) &&
             Entry.DataSource == other.DataSource;
     }
 
@@ -4586,6 +4599,8 @@
     /// <summary>The compact form of <see cref="FormatSpeed"/>: whole Mbps from 10, one decimal below.</summary>
     private static string FormatSpeedCompact(double mbps) =>
         mbps > 0 ? DisplayFormatters.FormatMbpsCompact(mbps) : "-";
+
+    private static string FormatRetries(double? pct) => pct.HasValue ? $"{pct:F1}%" : "-";
 
     private static MarkupString RenderRate(long? rateKbps, string colorClass)
     {

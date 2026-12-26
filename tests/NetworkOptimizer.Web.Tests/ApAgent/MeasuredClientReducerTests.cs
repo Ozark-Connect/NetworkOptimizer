@@ -331,4 +331,25 @@ public class MeasuredClientReducerTests
         client.SatisfactionReason.Should().BeNull();
         client.SatisfactionSubscores.Should().BeNull();
     }
+
+    [Fact]
+    public void HistoryRetries_AreRetriesOverAttemptsInTheBucket_AcrossACounterRestart()
+    {
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        MonitoringInfluxClient.WifiClientSamplePoint Row(int seconds, long? retries, long? attempts) => new()
+        {
+            Time = start.AddSeconds(seconds), ApMac = CoveredAp, Band = "5ghz", ClientMac = "00:11:22:33:44:55",
+            SignalDbm = -60, TxRetries = retries, TxAttempts = attempts,
+        };
+        double? Pct(bool partial, params MonitoringInfluxClient.WifiClientSamplePoint[] rows) =>
+            MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromMinutes(5), partial).Should().ContainSingle().Subject.TxRetryPct;
+
+        // 10 of 100, a row without counters, a new association from zero, then 5 of 100.
+        var rows = new[] { Row(0, 1000, 50_000), Row(30, null, null), Row(60, 1010, 50_100), Row(90, 2, 20), Row(120, 7, 120) };
+        Pct(false, rows).Should().Be(7.5);
+        Pct(true, rows).Should().BeNull();
+        // One sample has nothing to compare with, and an idle client sent nothing.
+        Pct(false, Row(0, 1000, 50_000)).Should().BeNull();
+        Pct(false, Row(0, 1000, 50_000), Row(60, 1000, 50_000)).Should().BeNull();
+    }
 }

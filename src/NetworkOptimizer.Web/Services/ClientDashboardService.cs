@@ -1113,6 +1113,15 @@ public class ClientDashboardService
 
             var apNameCache = await CurrentDeviceNamesAsync();
 
+            // The local log stores no retries: its rows take the figure of the point they fall in.
+            SignalHistoryChart.CarryRetries(localEntries, unifiMetrics.Select(m => new SignalHistoryEntry
+            {
+                Timestamp = m.Timestamp.UtcDateTime,
+                Band = RadioCode(m.Band),
+                ApMac = m.ApMac,
+                TxRetryPct = m.TxRetryPct
+            }), spanHours > 48 ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(5));
+
             // Add UniFi entries that don't overlap with local data
             foreach (var m in unifiMetrics)
             {
@@ -1136,6 +1145,7 @@ public class ClientDashboardService
                         Protocol = m.Protocol,
                         TxRateKbps = m.TxRateKbps,
                         RxRateKbps = m.RxRateKbps,
+                        TxRetryPct = m.TxRetryPct,
                         ApMac = m.ApMac,
                         ApName = apName,
                         DataSource = m.IsMeasured ? SignalDataSource.Local : SignalDataSource.UniFiController

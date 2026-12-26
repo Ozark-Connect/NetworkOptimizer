@@ -201,4 +201,16 @@ public class MeasuredClientHistoryTests
         missing.Should().Be(0);
         longestRun.Should().Be(0);
     }
+
+    [Theory]
+    [InlineData(6.5, 6.5)]
+    [InlineData(null, 3.0)]
+    public void MeasuredRetries_FillOnlyWhatTheConsoleLeftOut(double? console, double expected)
+    {
+        var point = new ClientWiFiMetrics { Timestamp = Start, TxRetryPct = console };
+        var sample = new MeasuredClientSample { Timestamp = Start, Band = RadioBand.Band5GHz, Signal = -60, TxRetryPct = 3 };
+
+        MeasuredClientOverlay.ApplyHistory([point], new[] { sample }, Bucket).Should().ContainSingle()
+            .Which.TxRetryPct.Should().Be(expected);
+    }
 }

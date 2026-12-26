@@ -215,6 +215,8 @@ public static class MeasuredClientOverlay
         if (sample.TxRateKbps.HasValue) point.TxRateKbps = sample.TxRateKbps;
         if (sample.RxRateKbps.HasValue) point.RxRateKbps = sample.RxRateKbps;
         if (sample.Satisfaction.HasValue) point.Satisfaction = sample.Satisfaction;
+        // The console's own figure stands: it counts the whole bucket, ours only between two samples in it.
+        point.TxRetryPct ??= sample.TxRetryPct;
     }
 
     /// <summary>

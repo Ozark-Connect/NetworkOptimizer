@@ -115,4 +115,20 @@ public class SignalHistoryChartTests
 
     [Fact]
     public void NoReadingsGiveNoPoints() => SignalHistoryChart.Pick([], 0, 60).Should().BeEmpty();
+
+    [Fact]
+    public void ARetryFigureCarriesToTheReadingsInItsWindow_OnTheSameRadioOnly()
+    {
+        SignalHistoryEntry With(double seconds, double? pct, string band = "na")
+        {
+            var entry = Reading(seconds, -60, band);
+            (entry.ApMac, entry.TxRetryPct) = ("aa:bb:cc:dd:ee:01", pct);
+            return entry;
+        }
+        var entries = new[] { With(-5, null), With(10, null), With(20, null, "ng"), With(30, 9), With(299, null), With(300, null) };
+
+        SignalHistoryChart.CarryRetries(entries, [With(0, 4)], TimeSpan.FromMinutes(5));
+
+        entries.Select(e => e.TxRetryPct).Should().Equal(null, 4, null, 9, 4, null);
+    }
 }
