@@ -963,31 +963,41 @@
                                     <ApexPointSeries TItem="SignalChartPoint"
                                                      Items="_signalChartData"
                                                      Name="Signal"
-                                                     SeriesType="SeriesType.Area"
+                                                     SeriesType="SeriesType.Line"
                                                      XValue="e => DisplayTime.ToChart(e.Timestamp)"
-                                                     YValue="e => e.Value"
+                                                     YValue="e => e.Signal"
                                                      OrderBy="e => e.X" />
                                     <ApexPointSeries TItem="SignalChartPoint"
-                                                     Items="_signalChannelData"
+                                                     Items="_signalChartData"
                                                      Name="Channel"
                                                      SeriesType="SeriesType.Line"
                                                      XValue="e => DisplayTime.ToChart(e.Timestamp)"
-                                                     YValue="e => e.Value"
+                                                     YValue="e => e.Channel"
                                                      OrderBy="e => e.X" />
                                     <ApexPointSeries TItem="SignalChartPoint"
-                                                     Items="_signalApData"
+                                                     Items="_signalChartData"
                                                      Name="AP"
                                                      SeriesType="SeriesType.Line"
                                                      XValue="e => DisplayTime.ToChart(e.Timestamp)"
-                                                     YValue="e => e.Value"
+                                                     YValue="e => SignalApIndex(e.ApName)"
                                                      OrderBy="e => e.X" />
                                     <ApexPointSeries TItem="SignalChartPoint"
-                                                     Items="_signalBandData"
+                                                     Items="_signalChartData"
                                                      Name="Band"
                                                      SeriesType="SeriesType.Line"
                                                      XValue="e => DisplayTime.ToChart(e.Timestamp)"
-                                                     YValue="e => e.Value"
+                                                     YValue="e => SignalBandNumber(e.Band)"
                                                      OrderBy="e => e.X" />
+                                    @foreach (var line in SignalHistoryChart.BandLines)
+                                    {
+                                        <ApexPointSeries TItem="SignalChartPoint"
+                                                         Items="_signalChartData"
+                                                         Name="@line.Name"
+                                                         SeriesType="SeriesType.Area"
+                                                         XValue="e => DisplayTime.ToChart(e.Timestamp)"
+                                                         YValue="e => e.SignalOn(line.Band)"
+                                                         OrderBy="e => e.X" />
+                                    }
                                 </ApexChart>
                             </div>
                             }
@@ -1470,6 +1480,13 @@
     // State
     private bool _isOwnDevice; // true when viewing own device (no ?ip= param)
     private string? _ownIp;    // the viewer's own address, once anything has resolved it
+    // The one lookup of it, shared and kept until the circuit reconnects. A miss is kept too: off
+    // site, every device pick waited out the agent's timeout again.
+    private Task<string?>? _ownIpLookup;
+    // On site the agent answers well inside this, and the page waits on it.
+    private const int WhoamiTimeoutMs = 500;
+    // Background retries hold nothing up, so a slow first TLS handshake gets longer.
+    private const int WhoamiRetryTimeoutMs = 2000;
     private bool _isLogging; // true when actively persisting signal data
     private bool _loading = true;
     private bool _pendingChartUpdate;
@@ -1664,9 +1681,12 @@
     // Signal tab
     private List<SignalHistoryEntry> _signalHistory = new();
     private List<SignalChartPoint> _signalChartData = new();
-    private List<SignalChartPoint> _signalChannelData = new();
-    private List<SignalChartPoint> _signalApData = new();
-    private List<SignalChartPoint> _signalBandData = new();
+    // Readings polled while the page is open. Kept apart from _signalHistory, which each reload replaces:
+    // without them the newest stretch of the line fell back to 5 minute rows on every reload.
+    private readonly List<SignalHistoryEntry> _signalLive = new();
+    private string? _signalLiveMac;
+    // Set by a range change: that one redraws the whole chart, every other refresh updates it in place.
+    private bool _signalChartRedraw;
     private List<string> _apNameLookup = new();
     private List<SignalMapPoint> _signalMapPoints = new();
     private ApexChart<SignalChartPoint>? _signalChart;
@@ -1894,7 +1914,7 @@
         // Configure charts
         ConfigureSpeedChart();
         ConfigureLatencyChart();
-        ConfigureSignalChart();
+        _signalChartOptions = SignalHistoryChart.Options();
         _usageChartOptions = CreateUsageChartOptions();
         ChartTimeFormat.ApplyTimeAxis(_speedChartOptions.Xaxis.Labels, DisplayTime);
         ChartTimeFormat.ApplyTimeAxis(_latencyChartOptions.Xaxis.Labels, DisplayTime);
@@ -2337,28 +2357,14 @@
     /// sees the site's WAN IP), then identify that IP against the site's console.
     /// Returns true and loads the dashboard when a client is resolved.
     /// </summary>
-    private async Task<bool> TryResolveSiteIdentityAsync()
+    private async Task<bool> TryResolveSiteIdentityAsync(bool retry = false)
     {
-        string? ip = null;
-        try
-        {
-            var target = await SiteTarget.ResolveAsync();
-            if (target.UsesAgent && UrlSafety.IsSafeHttpUrl(target.BaseUrl))
-            {
-                ip = await JS.InvokeAsync<string?>("eval",
-                    $"fetch('{target.BaseUrl}/netopt/whoami', {{signal: AbortSignal.timeout(4000)}})" +
-                    ".then(r => r.json()).then(j => j.ip).catch(() => null)");
-            }
-        }
-        catch { return false; }
+        // Only a miss is asked again: an address that matched no client yet is still the viewer's.
+        if (retry && _ownIp == null) _ownIpLookup = LookUpOwnIpAsync(WhoamiRetryTimeoutMs);
+        var ip = await ResolveOwnIpAsync();
+        if (ip == null) return false;
 
-        if (string.IsNullOrEmpty(ip) || !System.Net.IPAddress.TryParse(ip, out _))
-            return false;
-
-        // The agent's nginx whoami returns $remote_addr, which can be ::ffff:a.b.c.d on a
-        // dual-stack listener; unwrap so it matches the console client list.
-        _clientIp = NetworkUtilities.NormalizeToIPv4String(ip);
-        _ownIp = _clientIp;
+        _clientIp = ip;
         await IdentifyAndLoadAsync();
         if (_client != null)
         {
@@ -2369,7 +2375,7 @@
         // The agent answered but the console hasn't listed the client yet (still warming
         // up on a cold connect) - or the viewer isn't a client of this site at all (an
         // off-site/VPN vantage: whoami reports their address at another site). Clear so
-        // the next retry re-probes cleanly, and say so - a silent miss here reads as
+        // the page does not take it for a chosen device, and say so - a silent miss here reads as
         // "the probe never delivered" when debugging from logs.
         Logger.LogDebug("Client identity (site {Site}): whoami returned {Ip} but it matches no client on this site", SiteContext.Slug, _clientIp);
         _clientIp = null;
@@ -2402,7 +2408,7 @@
                         return;
                     }
 
-                    if (await TryResolveSiteIdentityAsync())
+                    if (await TryResolveSiteIdentityAsync(retry: true))
                     {
                         _showClientPicker = false;
                         done = true;
@@ -2633,12 +2639,21 @@
     private async Task<bool> IsOwnAddressAsync(string ip) =>
         string.Equals(await ResolveOwnIpAsync(), ip, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The viewer's own address, resolved once; null when nothing on the site can see it.</summary>
+    /// <summary>The viewer's own address, asked once per connection; null when nothing on the site can see it.</summary>
     private async Task<string?> ResolveOwnIpAsync()
     {
         if (_ownIp != null)
             return _ownIp;
 
+        var lookup = _ownIpLookup ??= LookUpOwnIpAsync(WhoamiTimeoutMs);
+        var address = await lookup;
+        // A reconnect while this waited started a newer lookup: the old route's answer is stale.
+        if (lookup == _ownIpLookup) _ownIp ??= address;
+        return address;
+    }
+
+    private async Task<string?> LookUpOwnIpAsync(int whoamiTimeoutMs)
+    {
         try
         {
             string? address;
@@ -2652,13 +2667,12 @@
                 var target = await SiteTarget.ResolveAsync();
                 if (!target.UsesAgent || !UrlSafety.IsSafeHttpUrl(target.BaseUrl)) return null;
                 address = await JS.InvokeAsync<string?>("eval",
-                    $"fetch('{target.BaseUrl}/netopt/whoami', {{signal: AbortSignal.timeout(4000)}})" +
+                    $"fetch('{target.BaseUrl}/netopt/whoami', {{signal: AbortSignal.timeout({whoamiTimeoutMs})}})" +
                     ".then(r => r.json()).then(j => j.ip).catch(() => null)");
             }
 
-            if (string.IsNullOrEmpty(address) || address == "unknown") return null;
-            _ownIp = NetworkUtilities.NormalizeToIPv4String(address);
-            return _ownIp;
+            // A dual-stack listener reports ::ffff:a.b.c.d; unwrapped, it matches the console's client list.
+            return System.Net.IPAddress.TryParse(address, out _) ? NetworkUtilities.NormalizeToIPv4String(address) : null;
         }
         catch (Exception ex)
         {
@@ -2669,13 +2683,13 @@
     }
 
     /// <summary>
-    /// Own device only: a reconnect over another network (VPN off, back on the LAN) can make this
-    /// browser a different client. Reloads when the new address matches a client on the site;
-    /// a pinned ?ip= never moves.
+    /// A reconnect is the sign of a new address or route, so the viewer's own address is looked up
+    /// again. On the viewer's own device (VPN off, back on the LAN) the page reloads when the new
+    /// address matches a client on the site; a pinned ?ip= never moves.
     /// </summary>
     private void OnCircuitReconnected()
     {
-        if (!_isOwnDevice || _disposed) return;
+        if (_disposed) return;
         _ = InvokeAsync(async () =>
         {
             if (_reconnectCheckRunning) return;
@@ -2684,7 +2698,14 @@
             {
                 var previous = _ownIp;
                 _ownIp = null;
+                _ownIpLookup = null;
                 var address = await ResolveOwnIpAsync();
+                if (!_isOwnDevice)
+                {
+                    // A pinned device stays; only the header's "This device" jump follows the address.
+                    StateHasChanged();
+                    return;
+                }
                 if (address == null)
                 {
                     _ownIp = previous;
@@ -3193,11 +3214,8 @@
                 // Add to live signal chart data and history table
                 if (_activeTab == "signal" && _client.SignalDbm.HasValue)
                 {
-                    _signalChartData.Add(new SignalChartPoint(
-                        _latestPoll.Timestamp, (decimal)_client.SignalDbm.Value));
-
                     // Append to signal history so the table updates live
-                    _signalHistory.Add(new SignalHistoryEntry
+                    var reading = new SignalHistoryEntry
                     {
                         Timestamp = _latestPoll.Timestamp,
                         SignalDbm = _client.SignalDbm,
@@ -3211,34 +3229,17 @@
                         ApMac = _client.ApMac,
                         ApName = _client.ApName,
                         DataSource = SignalDataSource.Local
-                    });
+                    };
+                    _signalHistory.Add(reading);
+                    if (_signalLiveMac != _client.Mac) _signalLive.Clear();
+                    _signalLiveMac = _client.Mac;
+                    _signalLive.Add(reading);
+                    if (_signalLive.Count > 1800) _signalLive.RemoveAt(0);
 
-                    // Add live metadata for tooltip
-                    if (_client.Channel.HasValue)
-                        _signalChannelData.Add(new SignalChartPoint(_latestPoll.Timestamp, _client.Channel.Value));
-                    if (_client.ApName != null)
-                    {
-                        var apIdx = _apNameLookup.IndexOf(_client.ApName);
-                        if (apIdx < 0) { _apNameLookup.Add(_client.ApName); apIdx = _apNameLookup.Count - 1; }
-                        _signalApData.Add(new SignalChartPoint(_latestPoll.Timestamp, apIdx));
-                    }
-                    if (_client.Band != null)
-                    {
-                        decimal bandNum = _client.Band switch { "ng" => 2.4m, "na" => 5m, "6e" => 6m, _ => 0m };
-                        if (bandNum > 0) _signalBandData.Add(new SignalChartPoint(_latestPoll.Timestamp, bandNum));
-                    }
-
-                    // Keep last 1800 points (30 min at 1s interval)
-                    if (_signalChartData.Count > 1800)
-                        _signalChartData.RemoveAt(0);
-                    if (_signalChannelData.Count > 1800) _signalChannelData.RemoveAt(0);
-                    if (_signalApData.Count > 1800) _signalApData.RemoveAt(0);
-                    if (_signalBandData.Count > 1800) _signalBandData.RemoveAt(0);
-
-                    if (!_isTooltipActive)
-                    {
-                        try { if (_signalChart != null) await _signalChart.UpdateSeriesAsync(true); } catch { }
-                    }
+                    // One refresh after the render, shared with a reload in the same poll. Data and
+                    // markers go in one update, so an AP name never pairs with an older lookup.
+                    BuildSignalChart();
+                    if (!_isTooltipActive) _pendingChartUpdate = true;
 
                     // Add live signal map point when GPS is available
                     if (_gpsLat.HasValue && _gpsLng.HasValue)
@@ -3460,55 +3461,8 @@
         // Use merged history (local high-res + UniFi controller data)
         var history = await DashboardService.GetMergedSignalHistoryAsync(_client!.Mac, from, to);
 
-        // Build AP name lookup for tooltip
-        var apLookup = history
-            .Where(h => h.ApName != null)
-            .Select(h => h.ApName!)
-            .Distinct()
-            .OrderBy(n => n)
-            .ToList();
-
         _signalHistory = history;
-        _apNameLookup = apLookup;
-
-        // Build chart data from history, then LTTB downsample for visual smoothing
-        var rawSignal = new List<SignalChartPoint>();
-        var rawChannel = new List<SignalChartPoint>();
-        var rawAp = new List<SignalChartPoint>();
-        var rawBand = new List<SignalChartPoint>();
-
-        foreach (var h in history.Where(h => h.SignalDbm.HasValue))
-        {
-            rawSignal.Add(new SignalChartPoint(h.Timestamp, (decimal)h.SignalDbm!.Value));
-            if (h.Channel.HasValue)
-                rawChannel.Add(new SignalChartPoint(h.Timestamp, h.Channel.Value));
-            if (h.ApName != null)
-            {
-                var apIdx = apLookup.IndexOf(h.ApName);
-                if (apIdx >= 0) rawAp.Add(new SignalChartPoint(h.Timestamp, apIdx));
-            }
-            if (h.Band != null)
-            {
-                decimal bandNum = h.Band switch { "ng" => 2.4m, "na" => 5m, "6e" => 6m, _ => 0m };
-                if (bandNum > 0) rawBand.Add(new SignalChartPoint(h.Timestamp, bandNum));
-            }
-        }
-
-        // LTTB downsample signal, sync others to same timestamps
-        var downsampled = DownsampleLttb(rawSignal, MaxSignalChartPoints, p => p.X, p => (double)p.Value);
-        var keptTimestamps = new HashSet<long>(downsampled.Select(p => p.X));
-
-        _signalChartData.Clear();
-        _signalChartData.AddRange(downsampled);
-        _signalChannelData.Clear();
-        _signalChannelData.AddRange(rawChannel.Where(p => keptTimestamps.Contains(p.X)));
-        _signalApData.Clear();
-        _signalApData.AddRange(rawAp.Where(p => keptTimestamps.Contains(p.X)));
-        _signalBandData.Clear();
-        _signalBandData.AddRange(rawBand.Where(p => keptTimestamps.Contains(p.X)));
-
-        // Update tooltip formatter with current AP name lookup
-        UpdateSignalTooltipFormatter();
+        BuildSignalChart();
 
         // Build signal map points (consecutive duplicates are collapsed automatically)
         var signalTask = DashboardService.GetSignalMapPointsAsync(_client!.Mac, from, to);
@@ -3517,23 +3471,33 @@
         _signalMapPoints = await signalTask;
         _speedResults = await speedTask;
         RebuildResultRows();
-
-        // Build chart annotations for band/AP changes
-        BuildSignalAnnotations();
     }
+
+    /// <summary>Rebuilds the Signal History points, tooltip, and markers from the loaded and live readings.</summary>
+    private void BuildSignalChart()
+    {
+        var readings = SignalHistoryChart.Merge(_signalHistory, _signalLive, GetTimeRange().from);
+        var points = SignalHistoryChart.Pick(readings, _selectedTimeFilter, MaxSignalChartPoints);
+
+        _apNameLookup = readings.Select(h => h.ApName).OfType<string>().Distinct().OrderBy(n => n).ToList();
+        // The same list instance: the series hold a reference to it.
+        _signalChartData.Clear();
+        _signalChartData.AddRange(points);
+        UpdateSignalTooltipFormatter();
+        BuildSignalAnnotations(readings);
+    }
+
+    private decimal? SignalApIndex(string? apName) =>
+        apName != null && _apNameLookup.IndexOf(apName) is >= 0 and var index ? index : null;
+
+    private static decimal? SignalBandNumber(string? band) => band switch { "ng" => 2.4m, "na" => 5m, "6e" => 6m, _ => null };
 
     private void UpdateSignalTooltipFormatter()
     {
         // Build JS array of AP names for lookup in tooltip
         var apArray = string.Join(",", _apNameLookup.Select(n => "'" + n.Replace("\\", "\\\\").Replace("'", "\\'") + "'"));
 
-        _signalChartOptions.Tooltip = new Tooltip
-        {
-            Theme = Mode.Dark,
-            X = new TooltipX { Format = "MMM dd, HH:mm", Formatter = ChartTimeFormat.TooltipMinutes },
-            Y = new TooltipY
-            {
-                Formatter = $@"function(val, opts) {{
+        _signalChartOptions.Tooltip = SignalHistoryChart.Tooltip($@"function(val, opts) {{
                     var i = opts.seriesIndex;
                     if (i === 0) return val + ' dBm';
                     if (i === 1) return val ? 'Ch ' + Math.round(val) : '';
@@ -3548,12 +3512,10 @@
                         return bands[String(val)] || '';
                     }}
                     return val;
-                }}"
-            }
-        };
+                }}");
     }
 
-    private void BuildSignalAnnotations()
+    private void BuildSignalAnnotations(List<SignalHistoryEntry> readings)
     {
         var annotations = new List<AnnotationsXAxis>();
 
@@ -3568,7 +3530,7 @@
         string? prevAp = null;
         int yOffset = -5; // alternating offset to stack overlapping labels
 
-        foreach (var entry in _signalHistory)
+        foreach (var entry in readings)
         {
             var ts = new DateTimeOffset(DisplayTime.ToChart(entry.Timestamp)).ToUnixTimeMilliseconds();
             bool added = false;
@@ -3735,6 +3697,7 @@
             finally
             {
                 _tabLoading = false;
+                _signalChartRedraw = true;
                 _pendingChartUpdate = true;
                 StateHasChanged(); // triggers render → OnAfterRenderAsync → UpdateActiveChartsAsync
             }
@@ -3776,7 +3739,11 @@
                 if (_latencyChart != null) await WithChartRetry(() => _latencyChart.UpdateSeriesAsync(true));
                 break;
             case "signal":
-                if (_signalChart != null) await WithChartRetry(() => _signalChart.RenderAsync());
+                // Never RenderAsync on a refresh: it destroys the chart and replays its opening animation.
+                var redraw = _signalChartRedraw;
+                _signalChartRedraw = false;
+                if (_signalChart != null)
+                    await WithChartRetry(() => redraw ? _signalChart.RenderAsync() : _signalChart.UpdateOptionsAsync(false, false, false));
                 break;
             case "connection":
                 if (_connectionChart != null) await WithChartRetry(() => _connectionChart.UpdateSeriesAsync(true));
@@ -4543,61 +4510,6 @@
         };
     }
 
-    private void ConfigureSignalChart()
-    {
-        _signalChartOptions = new ApexChartOptions<SignalChartPoint>
-        {
-            Chart = new Chart
-            {
-                Background = "transparent",
-                Toolbar = new Toolbar { Show = false },
-                Zoom = new Zoom { Enabled = false }
-            },
-            Theme = new Theme { Mode = Mode.Dark },
-            Xaxis = new XAxis
-            {
-                Type = XAxisType.Datetime,
-                Labels = new XAxisLabels()
-            },
-            Yaxis = new List<YAxis>
-            {
-                new YAxis
-                {
-                    SeriesName = "Signal",
-                    Min = -100,
-                    Max = -20,
-                    Labels = new YAxisLabels
-                    {
-                        Style = new AxisLabelStyle { Colors = "#3b82f6" },
-                        Formatter = "function(val) { return val + ' dBm'; }"
-                    }
-                },
-                new YAxis { Show = false, SeriesName = "Channel" },
-                new YAxis { Show = false, SeriesName = "AP" },
-                new YAxis { Show = false, SeriesName = "Band" }
-            },
-            Colors = new List<string> { "#3b82f6", "rgba(0,0,0,0)", "rgba(0,0,0,0)", "rgba(0,0,0,0)" },
-            Stroke = new Stroke { Width = 2, Curve = Curve.Smooth },
-            Fill = new Fill
-            {
-                Type = new List<FillType> { FillType.Gradient, FillType.Solid, FillType.Solid, FillType.Solid },
-                Gradient = new FillGradient
-                {
-                    ShadeIntensity = 0.3,
-                    OpacityFrom = 0.4,
-                    OpacityTo = 0.1
-                }
-            },
-            Grid = new Grid { BorderColor = "#374151", StrokeDashArray = 3 },
-            Tooltip = new Tooltip
-            {
-                Theme = Mode.Dark,
-                X = new TooltipX { Format = "MMM dd, HH:mm", Formatter = ChartTimeFormat.TooltipMinutes }
-            },
-            Legend = new Legend { Show = false }
-        };
-    }
-
     // --- Formatting Helpers ---
 
     private static string GetSignalClass(int dbm, string? band = null) =>
@@ -4763,19 +4675,6 @@
             Value = value;
             Series = series;
             ResultId = resultId;
-        }
-    }
-
-    private class SignalChartPoint
-    {
-        public DateTime Timestamp { get; set; }
-        public decimal Value { get; set; }
-        public long X => new DateTimeOffset(Timestamp, TimeSpan.Zero).ToUnixTimeMilliseconds();
-
-        public SignalChartPoint(DateTime timestamp, decimal value)
-        {
-            Timestamp = DateTime.SpecifyKind(timestamp, DateTimeKind.Utc);
-            Value = value;
         }
     }
 

@@ -1,0 +1,106 @@
+using FluentAssertions;
+using NetworkOptimizer.Web.Models;
+using NetworkOptimizer.Web.Services;
+using Xunit;
+
+namespace NetworkOptimizer.Web.Tests;
+
+public class SignalHistoryChartTests
+{
+    private static readonly DateTime Start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private static SignalHistoryEntry Reading(double seconds, int signal, string? band = "na") => new()
+    {
+        Timestamp = Start.AddSeconds(seconds),
+        SignalDbm = signal,
+        Band = band,
+        Channel = 44,
+        ApName = "AP1"
+    };
+
+    private static List<SignalHistoryEntry> Wave(int seconds, int step = 5) =>
+        Enumerable.Range(0, seconds / step).Select(i => Reading(i * step, -60 + (int)(12 * Math.Sin(i * 0.37)) - i * 7 % 5)).ToList();
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(30)]
+    [InlineData(300)]
+    public void OlderPointsStayPutAsTheWindowSlides(int slideSeconds)
+    {
+        var data = Wave(5400);
+        List<SignalChartPoint> Window(double from) => SignalHistoryChart.Pick(
+            data.Where(d => d.Timestamp >= Start.AddSeconds(from) && d.Timestamp < Start.AddSeconds(from + 3600)), 1, 60);
+
+        var before = Window(600);
+        var after = Window(600 + slideSeconds);
+
+        // Inside both windows, two slots clear of either edge: a slot's pick reads its neighbors.
+        var low = Start.AddSeconds(600 + slideSeconds + 180);
+        var high = Start.AddSeconds(600 + 3600 - 180);
+        List<long> Middle(List<SignalChartPoint> p) => p.Where(x => x.Timestamp >= low && x.Timestamp <= high).Select(x => x.X).ToList();
+        Middle(before).Should().HaveCountGreaterThan(40).And.Equal(Middle(after));
+    }
+
+    [Fact]
+    public void KeepsAboutTheTargetAndTheNewestReading()
+    {
+        var points = SignalHistoryChart.Pick(Wave(3600), 1, 60);
+
+        points.Count.Should().BeInRange(55, 63);
+        points[^1].Timestamp.Should().Be(Start.AddSeconds(3595));
+        points.Select(p => p.X).Should().BeInAscendingOrder().And.OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public void ABandChangeMeetsAtTheSwitch()
+    {
+        var points = SignalHistoryChart.Pick([Reading(0, -60), Reading(300, -61), Reading(600, -70, "ng"), Reading(900, -71, "ng")], 1, 60);
+
+        points.Select(p => p.SignalOn("na")).Should().Equal(-60, -61, -70, null);
+        points.Select(p => p.SignalOn("ng")).Should().Equal(null, null, -70, -71);
+        points.Select(p => p.SignalOn("6e")).Should().OnlyContain(v => v == null);
+    }
+
+    [Fact]
+    public void AShortStayOnAnotherBandSurvivesInACrowdedSlot()
+    {
+        var data = Wave(3600);
+        data[400].Band = "ng";
+
+        var points = SignalHistoryChart.Pick(data, 24, 60);
+
+        // The return to 5 GHz is drawn in 2.4 GHz's color, never under a second 5 GHz line.
+        var stay = points.FindIndex(p => p.Band == "ng");
+        points[stay].Timestamp.Should().Be(data[400].Timestamp);
+        points[stay + 1].Should().Match<SignalChartPoint>(p => p.Band == "ng" && p.SignalOn("na") == null);
+        points[stay + 2].SignalOn("ng").Should().NotBeNull();
+    }
+
+    [Fact]
+    public void AReadingWithNoBandTakesItsNeighbors()
+    {
+        SignalHistoryChart.Pick([Reading(0, -60, null), Reading(300, -61, "6e"), Reading(600, -62, null)], 1, 60)
+            .Should().OnlyContain(p => p.Band == "6e" && p.LeftBand == null);
+        SignalHistoryChart.Pick([Reading(0, -60, null)], 1, 60)
+            .Should().ContainSingle().Which.SignalOn(null).Should().Be(-60);
+    }
+
+    [Fact]
+    public void ALoadedRowGivesWayToTheLiveReadingsAroundIt()
+    {
+        var live = Enumerable.Range(0, 60).Select(i => Reading(100 + i * 5, -70)).ToList();
+        live.RemoveAll(l => l.Timestamp > Start.AddSeconds(200) && l.Timestamp < Start.AddSeconds(320));
+
+        var merged = SignalHistoryChart.Merge(
+            [Reading(0, -50, "ng"), Reading(150, -50, "ng"), Reading(260, -50, "ng"), Reading(395, -50, "ng"), Reading(600, -50, "ng")],
+            live, Start);
+
+        // 150 and 395 sit among live readings; 260 sits in a pause in them.
+        merged.Where(m => m.Band == "ng").Select(m => m.Timestamp).Should()
+            .Equal(Start, Start.AddSeconds(260), Start.AddSeconds(600));
+        merged.Select(m => m.Timestamp).Should().BeInAscendingOrder();
+    }
+
+    [Fact]
+    public void NoReadingsGiveNoPoints() => SignalHistoryChart.Pick([], 0, 60).Should().BeEmpty();
+}
