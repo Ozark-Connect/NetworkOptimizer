@@ -1,3 +1,4 @@
+using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.WiFi.Models;
 using NetworkOptimizer.WiFi.Providers;
@@ -94,42 +95,93 @@ public static class MeasuredClientReducer
     }
 
     /// <summary>
-    /// One history sample per bucket. Rows arrive already bucketed by the query, so the newest row
-    /// in a bucket wins and nothing is averaged here - averaging a channel would invent one.
+    /// One history sample per bucket, from the radio that served the client for most of it. Signal and
+    /// rates average over that radio's rows. Channel, width and satisfaction take its newest row:
+    /// averaging channels 1 and 11 would name one that was never in use.
     /// </summary>
+    /// <param name="rows">Raw rows for ONE client, in any order.</param>
+    /// <param name="bucket">Bucket duration.</param>
+    /// <param name="partial">
+    /// Whether the rows cover only slices of each bucket. Each band then gets its own sample, the
+    /// serving radio's first: a slice can miss the band the console reports for the whole bucket.
+    /// </param>
     public static IReadOnlyList<MeasuredClientSample> ReduceHistory(
         IReadOnlyList<MonitoringInfluxClient.WifiClientSamplePoint> rows,
-        TimeSpan bucket)
+        TimeSpan bucket,
+        bool partial = false)
     {
         if (bucket <= TimeSpan.Zero) return Array.Empty<MeasuredClientSample>();
 
         var ms = (long)bucket.TotalMilliseconds;
-        var newest = new Dictionary<long, MonitoringInfluxClient.WifiClientSamplePoint>();
-
-        foreach (var row in rows)
-        {
-            var at = new DateTimeOffset(DateTime.SpecifyKind(row.Time, DateTimeKind.Utc));
-            var key = at.ToUnixTimeMilliseconds() / ms * ms;
-            if (!newest.TryGetValue(key, out var held) || Outranks(row, held))
-                newest[key] = row;
-        }
-
-        return newest
-            .OrderBy(kv => kv.Key)
-            .Select(kv => new MeasuredClientSample
-            {
-                Timestamp = DateTimeOffset.FromUnixTimeMilliseconds(kv.Key),
-                ApMac = Normalize(kv.Value.ApMac) is { Length: > 0 } ap ? ap : null,
-                Band = BandFromTag(kv.Value.Band),
-                Channel = Positive(kv.Value.Channel),
-                ChannelWidth = Positive(kv.Value.ChannelWidth),
-                Signal = kv.Value.SignalDbm is { } signal ? (int)Math.Round(signal) : null,
-                TxRateKbps = Positive(kv.Value.TxRateKbps),
-                RxRateKbps = Positive(kv.Value.RxRateKbps),
-                Satisfaction = kv.Value.Satisfaction,
-            })
+        return rows
+            .GroupBy(row => new DateTimeOffset(DateTime.SpecifyKind(row.Time, DateTimeKind.Utc)).ToUnixTimeMilliseconds() / ms * ms)
+            .OrderBy(b => b.Key)
+            .SelectMany(b => (partial ? ServingRadioPerBand(b) : [ServingRadio(b)])
+                .Select(serving => Summarize(b.Key, serving, partial)))
             .ToList();
     }
+
+    private static IEnumerable<List<MonitoringInfluxClient.WifiClientSamplePoint>> ServingRadioPerBand(
+        IEnumerable<MonitoringInfluxClient.WifiClientSamplePoint> bucket)
+    {
+        var rows = bucket.ToList();
+        var serving = ServingRadio(rows);
+        var band = BandFromTag(serving[0].Band);
+        return rows.GroupBy(r => BandFromTag(r.Band))
+            .Where(b => b.Key != band)
+            .Select(b => ServingRadio(b))
+            .Prepend(serving);
+    }
+
+    private static MeasuredClientSample Summarize(
+        long bucketStart, List<MonitoringInfluxClient.WifiClientSamplePoint> rows, bool partial)
+    {
+        var newest = rows[^1];
+        return new MeasuredClientSample
+        {
+            Timestamp = DateTimeOffset.FromUnixTimeMilliseconds(bucketStart),
+            ApMac = Normalize(newest.ApMac) is { Length: > 0 } ap ? ap : null,
+            Band = BandFromTag(newest.Band),
+            // Most rows carry only signal and rates, so the newest one that has the value answers.
+            Channel = rows.Select(r => Positive(r.Channel)).LastOrDefault(c => c.HasValue),
+            ChannelWidth = rows.Select(r => Positive(r.ChannelWidth)).LastOrDefault(w => w.HasValue),
+            Signal = rows.Average(r => r.SignalDbm) is { } signal ? (int)Math.Round(signal) : null,
+            TxRateKbps = rows.Average(r => Positive(r.TxRateKbps)) is { } tx ? (long)Math.Round(tx) : null,
+            RxRateKbps = rows.Average(r => Positive(r.RxRateKbps)) is { } rx ? (long)Math.Round(rx) : null,
+            Satisfaction = rows.Select(r => r.Satisfaction).LastOrDefault(s => s.HasValue),
+            IsPartial = partial,
+        };
+    }
+
+    /// <summary>
+    /// The rows of the radio that served the client, oldest first. An access point can go on writing a
+    /// client that left it, so one that has stopped hearing it loses to one that still does. Then the
+    /// radio with the most rows wins, and <see cref="Outranks"/> breaks a tie.
+    /// </summary>
+    private static List<MonitoringInfluxClient.WifiClientSamplePoint> ServingRadio(
+        IEnumerable<MonitoringInfluxClient.WifiClientSamplePoint> bucket)
+    {
+        List<MonitoringInfluxClient.WifiClientSamplePoint>? best = null;
+        foreach (var radio in bucket.GroupBy(r => (Normalize(r.ApMac), BandFromTag(r.Band))))
+        {
+            var rows = radio.OrderBy(r => r.Time).ToList();
+            if (best == null || Serves(rows, best)) best = rows;
+        }
+        return best!;
+    }
+
+    private static bool Serves(
+        List<MonitoringInfluxClient.WifiClientSamplePoint> rows,
+        List<MonitoringInfluxClient.WifiClientSamplePoint> held)
+    {
+        var hears = StillHears(rows);
+        if (hears != StillHears(held)) return hears;
+        return rows.Count != held.Count ? rows.Count > held.Count : Outranks(rows[^1], held[^1]);
+    }
+
+    /// <summary>Judged on the newest row that carries idle time: rows without throughput have none.</summary>
+    private static bool StillHears(List<MonitoringInfluxClient.WifiClientSamplePoint> rows) =>
+        ClientPresence.IsPresent(rows.Select(r => r.IdleSeconds).LastOrDefault(i => i.HasValue), agentMeasured: true);
 
     private static IReadOnlyCollection<RadioBand> BandsFor(
         string clientMac,
@@ -148,7 +200,7 @@ public static class MeasuredClientReducer
     }
 
     /// <summary>
-    /// Which of two access points claiming a client in the same bucket is serving it. Recency says
+    /// Which of two access points claiming a client equally in the same bucket is serving it. Recency says
     /// who wrote last, not who has the client: one still holding a departed station keeps writing.
     /// Idle decides, signal breaks a tie, and a point without idle falls back to recency.
     /// </summary>

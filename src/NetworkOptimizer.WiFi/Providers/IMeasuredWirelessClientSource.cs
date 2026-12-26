@@ -66,6 +66,12 @@ public sealed class MeasuredClientSample
 
     /// <summary>The access point's satisfaction score.</summary>
     public double? Satisfaction { get; init; }
+
+    /// <summary>
+    /// True when only part of the bucket was read. The console's average over the whole bucket then
+    /// describes it better, so this sample only fills what the console left out.
+    /// </summary>
+    public bool IsPartial { get; init; }
 }
 
 /// <summary>

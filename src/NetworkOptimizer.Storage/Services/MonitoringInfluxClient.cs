@@ -6199,19 +6199,20 @@ union(tables: [
         public double? LatencyAvgMs { get; init; }
     }
 
+    private const string WifiClientSampleFields = @"r._field == ""client_mac"" or r._field == ""signal_dbm"" or r._field == ""noise_dbm"" or r._field == ""rssi"" or r._field == ""tx_rate_kbps"" or r._field == ""rx_rate_kbps"" or r._field == ""tx_throughput_bps"" or r._field == ""rx_throughput_bps"" or r._field == ""channel"" or r._field == ""channel_width"" or r._field == ""satisfaction"" or r._field == ""satisfaction_reason"" or r._field == ""satisfaction_subscores"" or r._field == ""nss"" or r._field == ""ccq"" or r._field == ""tx_retries"" or r._field == ""tx_attempts"" or r._field == ""latency_avg_ms"" or r._field == ""idle_seconds""";
+
     /// <summary>
-    /// wifi_client rows, for one client or for every client on the site. Rows come back unreduced:
+    /// Raw wifi_client rows, for one client or for every client on the site. Rows come back unreduced:
     /// which row is newest, and which source wrote it, are both the caller's judgment.
     ///
-    /// Pass no <paramref name="aggregateWindow"/> for live state, which wants raw samples over a
-    /// short range; pass one for a history read, which wants a point per bucket. Leave
-    /// <paramref name="clientMac"/> null for the whole site.
+    /// For live state and other short ranges only. A client's history over hours goes through
+    /// <see cref="QueryWifiClientPresenceAsync"/> and <see cref="QueryWifiClientSlicesAsync"/>, which
+    /// read only the radios that held it. Leave <paramref name="clientMac"/> null for the whole site.
     /// </summary>
     public async Task<IReadOnlyList<WifiClientSamplePoint>> QueryWifiClientSamplesAsync(
         string? clientMac,
         DateTime from,
         DateTime to,
-        TimeSpan? aggregateWindow = null,
         CancellationToken ct = default)
     {
         if (!IsConfigured) return Array.Empty<WifiClientSamplePoint>();
@@ -6222,16 +6223,87 @@ union(tables: [
         builder.AppendLine($@"from(bucket: {FluxLiteral.Quote(_bucket)})");
         builder.AppendLine($@"  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})");
         builder.AppendLine(@"  |> filter(fn: (r) => r._measurement == ""wifi_client"")");
-        builder.AppendLine(@"  |> filter(fn: (r) => r._field == ""client_mac"" or r._field == ""signal_dbm"" or r._field == ""noise_dbm"" or r._field == ""rssi"" or r._field == ""tx_rate_kbps"" or r._field == ""rx_rate_kbps"" or r._field == ""tx_throughput_bps"" or r._field == ""rx_throughput_bps"" or r._field == ""channel"" or r._field == ""channel_width"" or r._field == ""satisfaction"" or r._field == ""satisfaction_reason"" or r._field == ""satisfaction_subscores"" or r._field == ""nss"" or r._field == ""ccq"" or r._field == ""tx_retries"" or r._field == ""tx_attempts"" or r._field == ""latency_avg_ms"" or r._field == ""idle_seconds"")");
-        if (aggregateWindow is { } window)
-            builder.AppendLine($@"  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: last, createEmpty: false)");
+        builder.AppendLine($@"  |> filter(fn: (r) => {WifiClientSampleFields})");
         builder.AppendLine(@"  |> pivot(rowKey:[""_time""], columnKey: [""_field""], valueColumn: ""_value"")");
         builder.AppendLine(@"  |> filter(fn: (r) => exists r.client_mac)");
         if (!string.IsNullOrEmpty(clientMac))
             builder.AppendLine($@"  |> filter(fn: (r) => r.client_mac == {FluxLiteral.Quote(NormalizeMac(clientMac))})");
 
+        return await ReadWifiClientSamplesAsync(builder.ToString(), ct);
+    }
+
+    /// <summary>How many rows one radio wrote for a client in one window.</summary>
+    /// <param name="WindowStart">Start of the window, or of the range where that is later.</param>
+    /// <param name="ApMac">Access point (device_mac tag).</param>
+    /// <param name="Band">Raw band tag ("2.4ghz"/"5ghz"/"6ghz").</param>
+    /// <param name="Rows">Rows written in the window.</param>
+    public sealed record WifiClientPresence(DateTime WindowStart, string ApMac, string Band, long Rows);
+
+    /// <summary>
+    /// Which radios held a client, and when. Matching the value of the one client_mac field runs inside
+    /// storage, so this stays cheap over any range; do not add a field to the filter.
+    /// </summary>
+    public async Task<IReadOnlyList<WifiClientPresence>> QueryWifiClientPresenceAsync(
+        string clientMac,
+        DateTime from,
+        DateTime to,
+        TimeSpan window,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(clientMac)) return Array.Empty<WifiClientPresence>();
+
+        var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""wifi_client"" and r._field == ""client_mac"" and r._value == {FluxLiteral.Quote(NormalizeMac(clientMac))})
+  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: count, createEmpty: false, timeSrc: ""_start"")";
+
+        var results = new List<WifiClientPresence>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+        {
+            if (record.GetTimeInDateTime() is not { } at) continue;
+            if (record.GetValueByKey("device_mac") is not string ap || ap.Length == 0) continue;
+            if (record.GetValueByKey("band") is not string band || band.Length == 0) continue;
+            var rows = (long)(AsDoubleOrNull(record.GetValue()) ?? 0);
+            if (rows > 0) results.Add(new WifiClientPresence(ToUtc(at), ap, band, rows));
+        }
+        return results;
+    }
+
+    /// <summary>
+    /// One client's raw rows inside a few time slices, read only from the radios that held it.
+    ///
+    /// Never window this with aggregateWindow ahead of the pivot: every client on a radio shares one
+    /// series, so last() per window keeps whichever client wrote last and drops the rest.
+    /// </summary>
+    public async Task<IReadOnlyList<WifiClientSamplePoint>> QueryWifiClientSlicesAsync(
+        string clientMac,
+        IReadOnlyCollection<(string ApMac, string Band)> radios,
+        IReadOnlyCollection<(DateTime From, DateTime To)> slices,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(clientMac) || radios.Count == 0 || slices.Count == 0)
+            return Array.Empty<WifiClientSamplePoint>();
+
+        var onRadio = string.Join(" or ", radios.Select(r =>
+            $@"(r.device_mac == {FluxLiteral.Quote(NormalizeMac(r.ApMac))} and r.band == {FluxLiteral.Quote(r.Band.ToLowerInvariant())})"));
+
+        // The range and filters repeat per slice on purpose: a shared stream would read the whole span.
+        var reads = slices.Select(s => $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(s.From)}, stop: {ToFluxInstant(s.To)})
+  |> filter(fn: (r) => r._measurement == ""wifi_client"")
+  |> filter(fn: (r) => {onRadio})
+  |> filter(fn: (r) => {WifiClientSampleFields})
+  |> pivot(rowKey:[""_time""], columnKey: [""_field""], valueColumn: ""_value"")
+  |> filter(fn: (r) => r.client_mac == {FluxLiteral.Quote(NormalizeMac(clientMac))})").ToList();
+
+        var flux = reads.Count == 1 ? reads[0] : $"union(tables: [\n{string.Join(",\n", reads)}\n])";
+        return await ReadWifiClientSamplesAsync(flux, ct);
+    }
+
+    private async Task<IReadOnlyList<WifiClientSamplePoint>> ReadWifiClientSamplesAsync(string flux, CancellationToken ct)
+    {
         var results = new List<WifiClientSamplePoint>();
-        await foreach (var record in QueryFluxAsync(builder.ToString(), ct))
+        await foreach (var record in QueryFluxAsync(flux, ct))
         {
             results.Add(new WifiClientSamplePoint
             {

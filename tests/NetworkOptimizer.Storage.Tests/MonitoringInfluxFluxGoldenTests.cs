@@ -358,6 +358,11 @@ public sealed class MonitoringInfluxFluxGoldenTests : IDisposable
                 ? new List<(string, int)> { ("AA-BB-CC-DD-EE-FF", 3), ("aa:bb:cc:dd:ee:01", 7) }
                 : new List<(string, int)> { ("AA-BB-CC-DD-EE-FF", 3) };
 
+        if (element == typeof((DateTime, DateTime)))
+            return fillOptional
+                ? new List<(DateTime, DateTime)> { (From, From.AddMinutes(1)), (From.AddHours(1), From.AddMinutes(61)) }
+                : new List<(DateTime, DateTime)> { (From, To) };
+
         throw new NotSupportedException($"No golden input for {p.Member.Name}({p.ParameterType} {p.Name})");
     }
 
