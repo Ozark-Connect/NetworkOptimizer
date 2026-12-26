@@ -906,6 +906,24 @@ public class LanHealthTests
         SignalDrop(link, MeshHours(link, t0, steady, -1), 27).Should().BeTrue();
     }
 
+    [Fact]
+    public void MeshSignalReadingNote_ShowsOnlyWhileTheUpgradeIsInTheWindow_AgainstTheDayBeforeIt()
+    {
+        var link = MloMesh();
+        var t0 = new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc);
+        // The new basis, a two-day downgrade to the old one, then the upgrade back at hour 148.
+        var hours = MeshHours(link, t0, Enumerable.Repeat(-42, 100).Concat(Enumerable.Repeat(-33, 48)).Append(-38).Concat(Enumerable.Repeat(-43, 200)).ToArray(), 148);
+        bool Note(int skip, int windowFrom) =>
+            MeshFindings(link, hours.Skip(skip).ToList(), windowFrom - skip).Any(f => f.Class == "Mesh Signal Reading Changed");
+
+        // The day before reads -33, though most of the baseline before the upgrade reads -42.
+        Note(0, 140).Should().BeTrue();
+        Note(0, 148).Should().BeTrue();
+        // The upgrade has left the window: no note, also once the baseline before it is mostly the downgrade's hours.
+        Note(0, 149).Should().BeFalse();
+        Note(80, 325).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData("8.8.16.17890", "8.9.3.21798", true, "8.9.0")]
     [InlineData("8.8.16", "8.9.0", true, "8.9.0")]
