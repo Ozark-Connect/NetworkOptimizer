@@ -86,6 +86,7 @@ public class MeasuredClientHistoryTests
         metrics[0].TxRateKbps.Should().Be(2_161_800);
         metrics[0].RxRateKbps.Should().Be(20_000);
         metrics[0].Signal.Should().Be(-70);
+        metrics[0].IsMeasured.Should().BeFalse();
     }
 
     [Fact]
@@ -133,6 +134,7 @@ public class MeasuredClientHistoryTests
         metrics[0].Signal.Should().Be(-54);
         metrics[1].Signal.Should().Be(-71);
         metrics[1].Band.Should().Be(RadioBand.Band2_4GHz);
+        metrics.Select(m => m.IsMeasured).Should().Equal(true, false, true);
         metrics[2].Signal.Should().Be(-56);
     }
 

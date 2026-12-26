@@ -205,6 +205,7 @@ public static class MeasuredClientOverlay
     /// </summary>
     private static void OverlayMetrics(ClientWiFiMetrics point, MeasuredClientSample sample)
     {
+        point.IsMeasured = true;
         if (!string.IsNullOrEmpty(sample.ApMac)) point.ApMac = sample.ApMac;
         if (sample.Band != RadioBand.Unknown) point.Band = sample.Band;
         if (sample.Channel.HasValue) point.Channel = sample.Channel;

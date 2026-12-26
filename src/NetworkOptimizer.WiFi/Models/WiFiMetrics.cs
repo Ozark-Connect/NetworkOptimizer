@@ -115,6 +115,12 @@ public class ClientWiFiMetrics
 
     /// <summary>Satisfaction score (0-100)</summary>
     public double? Satisfaction { get; set; }
+
+    /// <summary>
+    /// True when our own readings supplied the link values. False for a console point, one with a
+    /// missing rate filled in included.
+    /// </summary>
+    public bool IsMeasured { get; set; }
 }
 
 /// <summary>

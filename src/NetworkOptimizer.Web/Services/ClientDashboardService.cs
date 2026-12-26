@@ -1137,7 +1137,7 @@ public class ClientDashboardService
                         RxRateKbps = m.RxRateKbps,
                         ApMac = m.ApMac,
                         ApName = apName,
-                        DataSource = SignalDataSource.UniFiController
+                        DataSource = m.IsMeasured ? SignalDataSource.Local : SignalDataSource.UniFiController
                     });
                 }
             }
