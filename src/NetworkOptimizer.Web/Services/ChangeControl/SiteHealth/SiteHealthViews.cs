@@ -1,5 +1,6 @@
 using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
+using NetworkOptimizer.Web.Services.Monitoring;
 
 namespace NetworkOptimizer.Web.Services.ChangeControl.SiteHealth;
 
@@ -25,11 +26,9 @@ public sealed class SiteHealthSeries
     /// <summary>"Wi-Fi: Back Yard 5 GHz": the issue up to its first comma, for tiles.</summary>
     public string? TopShort { get; init; }
     /// <summary>Where to investigate <see cref="TopIssue"/>, as a site-relative URL; null when there is none.</summary>
-    public string? TopHref => TopItemHref ?? SiteHealthSeriesBuilder.IssueHref(TopArea);
+    public string? TopHref { get; init; }
     /// <summary>The page <see cref="TopHref"/> opens, for its tooltip.</summary>
-    public string? TopHrefLabel => TopItemHref != null && TopArea == "LAN" ? "Monitoring - LAN Health" : SiteHealthSeriesBuilder.IssueHrefLabel(TopArea);
-    /// <summary>The issue's own page (a LAN Health link), from the hour <see cref="TopIssue"/>'s text came from.</summary>
-    public string? TopItemHref { get; init; }
+    public string? TopHrefLabel { get; init; }
 
     /// <summary>
     /// <see cref="TopIssue"/> with its latest-hour measure, for hovers: "Wi-Fi: Back Yard 5 GHz (avg 9 health
@@ -120,33 +119,57 @@ public static class SiteHealthSeriesBuilder
             TopDetail = comma > 0 ? text![(comma + 1)..].Trim() : null,
             TopDetailAt = comma > 0 ? at : null,
             TopArea = area,
-            TopItemHref = href,
+            TopHref = href ?? IssueHref(area, text, at),
+            TopHrefLabel = IssueHrefLabel(area, ownPage: href != null),
             TopShort = text == null ? null : $"{lead}{area}: {text.Split(',')[0]}",
         };
     }
 
     /// <summary>
-    /// The page that shows an issue area's detail: ISP Health for Internet (outages, loss, latency,
-    /// bufferbloat), the Wi-Fi Optimizer for Wi-Fi, Device Stats for devices offline, Network Performance on the LAN
-    /// scope for LAN loss and port errors (each Fabric target's loss, side by side). Null for an unknown area.
+    /// The page that shows an issue's detail, framed on the hour it was measured in, for a contributor that stored no
+    /// page of its own: Network Performance on the primary WAN for Internet, Device Stats for devices offline, Network
+    /// Performance on the LAN scope for LAN loss and port errors. The Wi-Fi Optimizer takes no moment. Null for an
+    /// unknown area.
     /// </summary>
-    internal static string? IssueHref(string? area) => area switch
+    internal static string? IssueHref(string? area, string? text, DateTime hour) => area switch
     {
-        "Internet" => "/monitoring?tab=isp-health",
+        // Never ISP Health: it scores days and cannot open on an hour. Latency is measured at the access hop; loss and
+        // outages anywhere on the path show on the Internet targets.
+        "Internet" => MonitoringLinks.Analysis(
+            text?.StartsWith("latency", StringComparison.Ordinal) == true ? MonitoringLinks.AccessIspCategory : MonitoringLinks.InternetServiceCategory,
+            HourCenterMs(hour), HourMs, LiveWanScope.PrimaryWanToken) + "&via=dashboard",
         "Wi-Fi" => "/wifi-optimizer",
-        "Availability" => "/monitoring?tab=devices",
-        "LAN" => "/monitoring?tab=performance&wan=lan",
+        "Availability" => DeviceHref(null, hour),
+        "LAN" => MonitoringLinks.FabricTargetWindow(null, HourCenterMs(hour), HourMs, "dashboard"),
         _ => null,
     };
 
-    internal static string? IssueHrefLabel(string? area) => area switch
+    /// <param name="ownPage">The contributor stored its own page (a LAN Health link, a radio's Metrics).</param>
+    internal static string? IssueHrefLabel(string? area, bool ownPage) => area switch
     {
-        "Internet" => "Monitoring - ISP Health",
-        "Wi-Fi" => "Wi-Fi Optimizer",
+        "Internet" => "Monitoring - Network Performance",
+        "Wi-Fi" => ownPage ? "Wi-Fi Optimizer - Metrics" : "Wi-Fi Optimizer",
         "Availability" => "Monitoring - Device Stats",
-        "LAN" => "Monitoring - Network Performance",
+        "LAN" => ownPage ? "Monitoring - LAN Health" : "Monitoring - Network Performance",
         _ => null,
     };
+
+    private const long HourMs = 60 * 60 * 1000;
+
+    /// <summary>The middle of an hour, since the pages an <c>at</c> link opens center their window on it.</summary>
+    private static long HourCenterMs(DateTime hour) =>
+        new DateTimeOffset(DateTime.SpecifyKind(hour, DateTimeKind.Utc)).ToUnixTimeMilliseconds() + HourMs / 2;
+
+    /// <summary>Device Stats on one device (every device when null) over the hour.</summary>
+    internal static string DeviceHref(string? mac, DateTime hour) =>
+        MonitoringLinks.DeviceStats(mac, HourCenterMs(hour).ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <summary>
+    /// Wi-Fi Optimizer - Metrics on one radio over the last day, which holds any hour the Sites card names.
+    /// <paramref name="band"/> is the stored tag ("2.4ghz").
+    /// </summary>
+    internal static string RadioHref(string mac, string band) =>
+        $"/wifi-optimizer?tab=metrics&ap={Uri.EscapeDataString(mac)}&band={Uri.EscapeDataString(band.Replace("ghz", "", StringComparison.OrdinalIgnoreCase))}&range=1D";
 
     /// <summary>"costs 9 health points", "costs &lt; 1 health point": the health an issue took in one hour.</summary>
     internal static string Costs(double points) => Points("costs", points);
