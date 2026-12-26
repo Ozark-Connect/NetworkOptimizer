@@ -44,6 +44,9 @@ public static class SignalHistoryChart
     // A shorter drop is a blip at any range the charts offer.
     private static readonly TimeSpan MinOffline = TimeSpan.FromMinutes(1);
 
+    // Late or skipped points: a gap counts as time away only past this many point spacings.
+    private const double GapSlack = 1.5;
+
     // Live readings land every 5 seconds; a longer pause than this is one the loaded rows fill.
     private static readonly TimeSpan LiveGap = TimeSpan.FromSeconds(30);
 
@@ -105,8 +108,9 @@ public static class SignalHistoryChart
     /// </summary>
     /// <param name="hours">The selected range, or 0 for All.</param>
     /// <param name="offline">When the client was offline: the line breaks there.</param>
+    /// <param name="eventsFrom">Where <paramref name="offline"/> starts to be complete: before it, a long gap breaks the line.</param>
     public static List<SignalChartPoint> Pick(IEnumerable<SignalHistoryEntry> history, int hours, int target,
-        IReadOnlyList<(DateTime From, DateTime To)>? offline = null)
+        IReadOnlyList<(DateTime From, DateTime To)>? offline = null, DateTime? eventsFrom = null)
     {
         var data = history.Where(h => h.SignalDbm.HasValue).OrderBy(h => h.Timestamp).ToList();
         if (data.Count == 0) return [];
@@ -145,7 +149,7 @@ public static class SignalHistoryChart
             }
             keep.Add(best);
         }
-        var breaks = Breaks(data, offline);
+        var breaks = Breaks(data, hours, offline, eventsFrom);
         for (var i = 1; i < data.Count; i++)
         {
             if (bands[i] == bands[i - 1] && !breaks.Contains(i)) continue;
@@ -157,21 +161,30 @@ public static class SignalHistoryChart
     }
 
     /// <summary>Every reading as a point, for a chart whose rows are few enough to plot as they are.</summary>
-    public static List<SignalChartPoint> All(IEnumerable<SignalHistoryEntry> history,
-        IReadOnlyList<(DateTime From, DateTime To)>? offline = null)
+    public static List<SignalChartPoint> All(IEnumerable<SignalHistoryEntry> history, int hours,
+        IReadOnlyList<(DateTime From, DateTime To)>? offline = null, DateTime? eventsFrom = null)
     {
         var data = history.Where(h => h.SignalDbm.HasValue).OrderBy(h => h.Timestamp).ToList();
-        return Plot(data, Bands(data), Enumerable.Range(0, data.Count).ToList(), Breaks(data, offline));
+        return Plot(data, Bands(data), Enumerable.Range(0, data.Count).ToList(), Breaks(data, hours, offline, eventsFrom));
     }
 
     /// <summary>
     /// The readings the line breaks before. Each offline stretch breaks it once, at the pair of readings
     /// it covers most of. Never at every gap in the readings: a quiet client is still connected. A stretch
     /// readings ran on through is left joined, since the client was heard.
+    ///
+    /// Before <paramref name="eventsFrom"/> the console no longer holds the disconnects, so there a gap
+    /// longer than its point spacing breaks the line: a connected client has a point in every slot.
     /// </summary>
-    private static HashSet<int> Breaks(List<SignalHistoryEntry> data, IReadOnlyList<(DateTime From, DateTime To)>? offline)
+    private static HashSet<int> Breaks(List<SignalHistoryEntry> data, int hours,
+        IReadOnlyList<(DateTime From, DateTime To)>? offline, DateTime? eventsFrom)
     {
         var breaks = new HashSet<int>();
+        for (var i = 1; i < data.Count && data[i - 1].Timestamp < eventsFrom; i++)
+        {
+            var spacing = data[i - 1].IsDaily || data[i].IsDaily ? TimeSpan.FromDays(1) : ConsoleSpacing(hours);
+            if (data[i].Timestamp - data[i - 1].Timestamp > spacing * GapSlack) breaks.Add(i);
+        }
         foreach (var (from, to) in offline ?? [])
         {
             if (to - from < MinOffline) continue;
@@ -191,6 +204,14 @@ public static class SignalHistoryChart
         }
         return breaks;
     }
+
+    /// <summary>The widest spacing a console answers a range of this many hours (0 for All) with.</summary>
+    private static TimeSpan ConsoleSpacing(int hours) => hours switch
+    {
+        <= 0 or > 720 => TimeSpan.FromDays(1),
+        > 168 => TimeSpan.FromHours(8),
+        _ => TimeSpan.FromHours(1)
+    };
 
     /// <summary>The kept readings as points, each switch joined to the band it left, with a gap at each break.</summary>
     private static List<SignalChartPoint> Plot(List<SignalHistoryEntry> data, string?[] bands, List<int> kept, HashSet<int> breaks)

@@ -480,6 +480,7 @@
     private WirelessClientSnapshot? _selectedClient;
     private List<ClientWiFiMetrics> _clientMetrics = new();
     private List<ClientConnectionEvent> _connectionEvents = new();
+    private DateTime? _eventsFrom;
 
     // Chart data
     private ApexChart<SignalChartPoint>? _signalChart;
@@ -720,6 +721,7 @@
 
             // Fetch real connection events from UniFi
             _connectionEvents = await WiFiService.GetClientConnectionEventsAsync(_selectedClientMac);
+            _eventsFrom = ClientConnectionTimeline.EventsFrom(_connectionEvents, DateTime.UtcNow);
             // Filter to time range and sort newest first
             _connectionEvents = _connectionEvents
                 .Where(e => e.Timestamp >= start && e.Timestamp <= end)
@@ -745,13 +747,15 @@
             Timestamp = m.Timestamp.UtcDateTime,
             SignalDbm = m.Signal,
             Band = m.Band?.ToUniFiCode(),
-            TxRetryPct = m.TxRetryPct
+            TxRetryPct = m.TxRetryPct,
+            IsDaily = m.IsDailyFill
         });
+        var hours = (int)_timeRanges[_selectedRange].TotalHours;
         var offline = ClientConnectionTimeline.OfflineStretches(_connectionEvents);
         // A new list to trigger Blazor change detection
         _chartData = _selectedRange == "30d"
-            ? SignalHistoryChart.Pick(readings, (int)_timeRanges["30d"].TotalHours, MonthChartPoints, offline)
-            : SignalHistoryChart.All(readings, offline);
+            ? SignalHistoryChart.Pick(readings, hours, MonthChartPoints, offline, _eventsFrom)
+            : SignalHistoryChart.All(readings, hours, offline, _eventsFrom);
 
         BuildRoamAnnotations();
 

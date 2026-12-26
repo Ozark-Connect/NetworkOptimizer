@@ -298,6 +298,9 @@ public class SignalHistoryEntry
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
     public SignalDataSource DataSource { get; set; } = SignalDataSource.Local;
+
+    /// <summary>Whether the entry averages a whole day, so the next one is a day away.</summary>
+    public bool IsDaily { get; set; }
 }
 
 /// <summary>

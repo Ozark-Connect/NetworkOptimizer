@@ -104,7 +104,7 @@ public class SignalHistoryChartTests
     [Fact]
     public void AllKeepsEveryReading_AndPlotsAOneReadingStayTwice()
     {
-        var points = SignalHistoryChart.All([Reading(0, -60), Reading(300, -70, "ng"), Reading(600, -61), Reading(900, -62)]);
+        var points = SignalHistoryChart.All([Reading(0, -60), Reading(300, -70, "ng"), Reading(600, -61), Reading(900, -62)], 24);
 
         points.Select(p => (p.Timestamp - Start).TotalSeconds).Should().Equal(0, 300, 301, 600, 900);
         points[1].SignalOn("na").Should().Be(-70);
@@ -140,7 +140,7 @@ public class SignalHistoryChartTests
         // A quiet gap from 600 to 3,000. Then a disconnect at 3,400, with one late row before the real gap.
         var data = new[] { 0, 300, 600, 3000, 3300, 3600, 7200, 7500 }.Select(s => Reading(s, -60)).ToList();
 
-        foreach (var points in new[] { SignalHistoryChart.All(data, Offline(3400, 7100)), SignalHistoryChart.Pick(data, 24, 4, Offline(3400, 7100)) })
+        foreach (var points in new[] { SignalHistoryChart.All(data, 24, Offline(3400, 7100)), SignalHistoryChart.Pick(data, 24, 4, Offline(3400, 7100)) })
         {
             var gap = points.Should().ContainSingle(p => p.Signal == null).Subject;
             (gap.Timestamp - Start).TotalSeconds.Should().Be(5400);
@@ -156,13 +156,42 @@ public class SignalHistoryChartTests
     [InlineData(610, 700)]    // too little of the gap between two readings
     [InlineData(10, 1190)]    // readings ran on through it
     public void ADropTheReadingsDoNotShowLeavesTheLineJoined(double from, double to) =>
-        SignalHistoryChart.All([Reading(0, -60), Reading(300, -60), Reading(600, -60), Reading(900, -60), Reading(1200, -60)], Offline(from, to))
+        SignalHistoryChart.All([Reading(0, -60), Reading(300, -60), Reading(600, -60), Reading(900, -60), Reading(1200, -60)], 24, Offline(from, to))
             .Should().OnlyContain(p => p.Signal != null);
+
+    private static double[] BreakHours(IEnumerable<SignalChartPoint> points) =>
+        points.Where(p => p.Signal == null).Select(p => (p.Timestamp - Start).TotalHours).ToArray();
+
+    [Fact]
+    public void BeforeTheConsolesEvents_AGapLongerThanItsPointSpacingBreaksTheLine()
+    {
+        // On for an hour or two at a time, days apart. The events start at hour 600.
+        var data = new[] { 0, 1, 2, 50, 51, 210, 420, 428, 436, 640 }.Select(h => Reading(h * 3600, -70)).ToList();
+
+        BreakHours(SignalHistoryChart.Pick(data, 720, 240, null, Start.AddHours(600))).Should().Equal(26, 130.5, 315, 538);
+        // Once the events cover it, a gap alone breaks nothing.
+        BreakHours(SignalHistoryChart.Pick(data, 720, 240, null, Start)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DailyPointsStayJoined_UnlessADayIsMissing()
+    {
+        SignalHistoryEntry Day(int day)
+        {
+            var entry = Reading(day * 86400, -70);
+            entry.IsDaily = true;
+            return entry;
+        }
+        // The last reading is the first of the hours that follow the days.
+        SignalHistoryEntry[] data = [Day(0), Day(1), Day(2), Day(5), Day(6), Reading(7 * 86400, -70)];
+
+        BreakHours(SignalHistoryChart.Pick(data, 720, 240, null, Start.AddDays(20))).Should().Equal(84);
+    }
 
     [Fact]
     public void AReadingAloneAfterABreakStaysOnePointOnItsOwnBand()
     {
-        var points = SignalHistoryChart.All([Reading(0, -60), Reading(300, -60), Reading(4000, -70, "ng")], Offline(320, 3900));
+        var points = SignalHistoryChart.All([Reading(0, -60), Reading(300, -60), Reading(4000, -70, "ng")], 24, Offline(320, 3900));
 
         points.Where(p => p.Band == "ng").Should().ContainSingle().Which.SignalOn("na").Should().BeNull();
     }
@@ -177,7 +206,7 @@ public class SignalHistoryChartTests
             return entry;
         }
         var points = SignalHistoryChart.All(
-            [With(0, 2), With(300, null), With(600, 6), With(900, null), With(5000, null), With(5300, 8), With(5600, 9)], Offline(1000, 4900));
+            [With(0, 2), With(300, null), With(600, 6), With(900, null), With(5000, null), With(5300, 8), With(5600, 9)], 24, Offline(1000, 4900));
 
         points.Select(p => p.TxRetryLine).Should().Equal(2, 4, 6, null, null, null, 8, 9);
         points[1].TxRetryPct.Should().BeNull();

@@ -1149,6 +1149,7 @@ public class ClientDashboardService
                         TxRetryPct = m.TxRetryPct,
                         ApMac = m.ApMac,
                         ApName = apName,
+                        IsDaily = m.IsDailyFill,
                         DataSource = m.IsMeasured ? SignalDataSource.Local : SignalDataSource.UniFiController
                     });
                 }

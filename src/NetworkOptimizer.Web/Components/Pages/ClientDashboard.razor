@@ -1722,6 +1722,7 @@
     private string? _signalLiveMac;
     // When the client was offline, from the console's events: the Signal History line breaks there.
     private IReadOnlyList<(DateTime From, DateTime To)> _signalOffline = [];
+    private DateTime? _signalEventsFrom;
     // Set by a range change: that one redraws the whole chart, every other refresh updates it in place.
     private bool _signalChartRedraw;
     private List<string> _apNameLookup = new();
@@ -3499,6 +3500,7 @@
         _signalHistory = await historyTask;
         _signalLoadedAt = DateTime.UtcNow;
         _signalOffline = ClientConnectionTimeline.OfflineStretches(await eventsTask);
+        _signalEventsFrom = ClientConnectionTimeline.EventsFrom(await eventsTask, DateTime.UtcNow);
         BuildSignalChart();
 
         // Build signal map points (consecutive duplicates are collapsed automatically)
@@ -3515,7 +3517,7 @@
     {
         SignalHistoryChart.CarryRetries(_signalLive, _signalHistory, TimeSpan.FromMinutes(5));
         var readings = SignalHistoryChart.Merge(_signalHistory, _signalLive, GetTimeRange().from);
-        var points = SignalHistoryChart.Pick(readings, _selectedTimeFilter, MaxSignalChartPoints, _signalOffline);
+        var points = SignalHistoryChart.Pick(readings, _selectedTimeFilter, MaxSignalChartPoints, _signalOffline, _signalEventsFrom);
 
         _apNameLookup = readings.Select(h => h.ApName).OfType<string>().Distinct().OrderBy(n => n).ToList();
         // The same list instance: the series hold a reference to it.
