@@ -12,7 +12,7 @@ namespace NetworkOptimizer.Storage.Tests;
 
 /// <summary>
 /// A site whose buckets were never provisioned fails every read, every few seconds. The first
-/// failure warns; repeats of the same failure log at Debug.
+/// failure warns; after it the bucket is not asked for again until the hold passes or setup reconfigures.
 /// </summary>
 public sealed class MonitoringInfluxClientFailureLogTests : IDisposable
 {
@@ -91,18 +91,61 @@ public sealed class MonitoringInfluxClientFailureLogTests : IDisposable
             for (var i = 0; i < 3; i++)
                 (await client.QueryWifiClientBandsAsync(DateTime.UtcNow.AddHours(-1), DateTime.UtcNow)).Should().BeEmpty();
 
-            _queries.Should().Be(3);
-            List<(LogLevel Level, string Message)> failures;
-            lock (logger.Entries)
-                failures = logger.Entries.Where(e => e.Message.Contains("InfluxDB query failed")).ToList();
-            failures.Should().HaveCount(3);
-            failures.Count(e => e.Level == LogLevel.Warning).Should().Be(1);
-            failures.Skip(1).Should().OnlyContain(e => e.Level == LogLevel.Debug);
+            _queries.Should().Be(1, "a missing bucket is not asked for again");
+
+            (await client.ReconfigureAsync(refreshSpeedTestBackfill: false)).Should().BeTrue();
+            (await client.QueryWifiClientBandsAsync(DateTime.UtcNow.AddHours(-1), DateTime.UtcNow)).Should().BeEmpty();
+            _queries.Should().Be(2, "setup may have created the bucket");
+
+            Failures(logger).Select(e => e.Level).Should().Equal(LogLevel.Warning, LogLevel.Debug);
         }
         finally
         {
             await client.DisposeOwnedAsync();
         }
+    }
+
+    [Fact]
+    public async Task A_missing_bucket_never_warns_while_Monitoring_is_off()
+    {
+        var (client, logger) = await ConfiguredClientAsync(monitoringOn: false);
+        try
+        {
+            (await client.ReconfigureAsync(refreshSpeedTestBackfill: false)).Should().BeTrue();
+            (await client.QueryWifiClientBandsAsync(DateTime.UtcNow.AddHours(-1), DateTime.UtcNow)).Should().BeEmpty();
+
+            Failures(logger).Select(e => e.Level).Should().Equal(LogLevel.Debug);
+        }
+        finally
+        {
+            await client.DisposeOwnedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_rollup_still_fails_while_its_bucket_is_held()
+    {
+        var (client, _) = await ConfiguredClientAsync();
+        try
+        {
+            (await client.ReconfigureAsync(refreshSpeedTestBackfill: false)).Should().BeTrue();
+            var rollup = () => client.QueryFirstUsageRollupHourAsync(1);
+
+            await rollup.Should().ThrowAsync<InfluxDB.Client.Core.Exceptions.NotFoundException>();
+            // Held now, so nothing is sent. "No data" here would mark the hours as rolled for good.
+            await rollup.Should().ThrowAsync<InfluxDB.Client.Core.Exceptions.NotFoundException>();
+            _queries.Should().Be(1);
+        }
+        finally
+        {
+            await client.DisposeOwnedAsync();
+        }
+    }
+
+    private static List<(LogLevel Level, string Message)> Failures(RecordingLogger logger)
+    {
+        lock (logger.Entries)
+            return logger.Entries.Where(e => e.Message.Contains("InfluxDB query failed")).ToList();
     }
 
     [Fact]
@@ -116,11 +159,7 @@ public sealed class MonitoringInfluxClientFailureLogTests : IDisposable
             await Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Task.Run(() =>
                 client.QueryWifiClientBandsAsync(DateTime.UtcNow.AddHours(-1), DateTime.UtcNow))));
 
-            List<(LogLevel Level, string Message)> failures;
-            lock (logger.Entries)
-                failures = logger.Entries.Where(e => e.Message.Contains("InfluxDB query failed")).ToList();
-            failures.Should().HaveCount(16);
-            failures.Count(e => e.Level == LogLevel.Warning).Should().Be(1);
+            Failures(logger).Count(e => e.Level == LogLevel.Warning).Should().Be(1);
         }
         finally
         {
@@ -156,7 +195,7 @@ public sealed class MonitoringInfluxClientFailureLogTests : IDisposable
         }
     }
 
-    private async Task<(MonitoringInfluxClient Client, RecordingLogger Logger)> ConfiguredClientAsync()
+    private async Task<(MonitoringInfluxClient Client, RecordingLogger Logger)> ConfiguredClientAsync(bool monitoringOn = true)
     {
         var options = new DbContextOptionsBuilder<NetworkOptimizerDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -165,7 +204,9 @@ public sealed class MonitoringInfluxClientFailureLogTests : IDisposable
         {
             db.MonitoringSettings.Add(new MonitoringSettings
             {
+                Enabled = monitoringOn,
                 InfluxDbUrl = _url,
+                InfluxDbLongtermBucket = "test-network_monitoring",
                 InfluxDbOrg = "test-org",
                 InfluxDbToken = "test-token",
                 InfluxDbBucket = "test-network_monitoring",

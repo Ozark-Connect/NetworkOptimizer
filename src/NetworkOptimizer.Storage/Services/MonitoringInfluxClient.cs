@@ -48,6 +48,13 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
     private static readonly TimeSpan FailureLogInterval = TimeSpan.FromHours(1);
     private const int MaxTrackedFailures = 256;
 
+    // Buckets the server said do not exist, and until when to stop asking. A site that never turned
+    // Monitoring on has none, and its background jobs would ask on every run.
+    private readonly ConcurrentDictionary<string, DateTime> _missingBuckets = new(StringComparer.Ordinal);
+    private static readonly TimeSpan MissingBucketHold = TimeSpan.FromMinutes(10);
+    private static readonly System.Text.RegularExpressions.Regex MissingBucketMessage =
+        new("could not find bucket \"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     private InfluxDBClient? _client;
     private WriteApiAsync? _writeApi;
     // Direct HTTP client for the high-volume raw-CSV reads (see QueryRawLinesAsync). Built and torn
@@ -146,6 +153,8 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
     private async Task<bool> ReconfigureCoreAsync(CancellationToken ct, bool refreshSpeedTestBackfill)
     {
         await _configLock.WaitAsync(ct);
+        // Setup reconfigures after it creates the buckets, so reads start at once.
+        _missingBuckets.Clear();
         var wasConfigured = IsConfigured;
         var ownsFlushGate = false;
         try
@@ -6520,6 +6529,12 @@ union(tables: [
         bool refusalThrows = false)
     {
         if (_client == null || string.IsNullOrEmpty(_org)) yield break;
+        if (HeldMissingBucket(flux) is { } missing)
+        {
+            if (!refusalThrows) yield break;
+            throw InfluxDB.Client.Core.Exceptions.HttpException.Create("",
+                (IEnumerable<RestSharp.HeaderParameter>?)null, $"could not find bucket \"{missing}\"", System.Net.HttpStatusCode.NotFound);
+        }
 
         List<InfluxDB.Client.Core.Flux.Domain.FluxTable> tables;
         try
@@ -6532,7 +6547,7 @@ union(tables: [
             or InfluxDB.Client.Core.Exceptions.BadRequestException
             or InfluxDB.Client.Core.Exceptions.UnauthorizedException)
         {
-            LogQueryFailure(ex);
+            await LogQueryFailureAsync(ex);
             if (refusalThrows && ex is not InfluxDB.Client.Core.Exceptions.BadRequestException) throw;
             yield break;
         }
@@ -6630,6 +6645,7 @@ union(tables: [
     private async Task QueryRawLinesAsync(string flux, CsvLineSink onLine, CancellationToken ct)
     {
         if (_rawQueryHttp == null || string.IsNullOrEmpty(_org)) return;
+        if (HeldMissingBucket(flux) != null) return;
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post,
@@ -6652,23 +6668,53 @@ union(tables: [
             or InfluxDB.Client.Core.Exceptions.BadRequestException
             or InfluxDB.Client.Core.Exceptions.UnauthorizedException)
         {
-            LogQueryFailure(ex);
+            await LogQueryFailureAsync(ex).ConfigureAwait(false);
         }
     }
 
     /// <summary>
     /// Warns and stores the failure for Settings > Monitoring the first time within the interval;
     /// a repeat logs at Debug and skips the database write, since the stored state already says so.
+    /// A missing bucket with Monitoring off is expected, so it never warns.
     /// </summary>
-    private void LogQueryFailure(Exception ex)
+    private async Task LogQueryFailureAsync(Exception ex)
     {
-        if (!ShouldLogFailure(ex.Message))
+        var bucket = MissingBucketMessage.Match(ex.Message) is { Success: true } match ? match.Groups[1].Value : null;
+        if (bucket != null) _missingBuckets[bucket] = DateTime.UtcNow + MissingBucketHold;
+
+        // The setting is read before the slot is taken: a miss while Monitoring is off must not
+        // use up the hour's one warning.
+        if ((bucket != null && !await IsMonitoringOnAsync().ConfigureAwait(false)) || !ShouldLogFailure(ex.Message))
         {
             _logger.LogDebug("InfluxDB query failed ({Error})", ex.Message);
             return;
         }
         _logger.LogWarning("InfluxDB query failed ({Error}) — check Settings > Monitoring", ex.Message);
         _ = PersistHealthAsync(false, ex.Message, CancellationToken.None);
+    }
+
+    /// <summary>The bucket this query reads, when the server recently said it does not exist.</summary>
+    private string? HeldMissingBucket(string flux)
+    {
+        foreach (var (bucket, until) in _missingBuckets)
+            if (DateTime.UtcNow < until && flux.Contains($"from(bucket: {FluxLiteral.Quote(bucket)})", StringComparison.Ordinal))
+                return bucket;
+        return null;
+    }
+
+    /// <summary>Whether this site collects. An unreadable setting counts as on, so a real fault still warns.</summary>
+    private async Task<bool> IsMonitoringOnAsync()
+    {
+        try
+        {
+            await using var db = await CreateSettingsContextAsync(CancellationToken.None).ConfigureAwait(false);
+            return await db.MonitoringSettings.AsNoTracking().AnyAsync(s => s.Enabled).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not read whether Monitoring is on");
+            return true;
+        }
     }
 
     /// <summary>
