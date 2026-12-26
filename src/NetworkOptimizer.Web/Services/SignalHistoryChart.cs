@@ -80,21 +80,29 @@ public static class SignalHistoryChart
     }
 
     /// <summary>
-    /// Gives each entry with no retry figure the newest earlier one, at most <paramref name="within"/> old
-    /// and from the same access point and band: retries are counted over minutes, never per reading.
+    /// Gives each entry with no retry figure of its own the newest earlier one, at most <paramref name="within"/>
+    /// old and from the same access point and band: retries are counted over minutes, never per reading.
+    ///
+    /// A figure given before is worked out again, and passes on with the age of its own minutes. Never the
+    /// age of the entry holding it: readings seconds apart then hand one figure along without end.
     /// </summary>
     public static void CarryRetries(IEnumerable<SignalHistoryEntry> entries, IEnumerable<SignalHistoryEntry> figures, TimeSpan within)
     {
-        var known = figures.Where(f => f.TxRetryPct.HasValue).OrderBy(f => f.Timestamp).ToList();
+        // Copied out first: the entries can be among the figures.
+        var known = figures.Where(f => f.TxRetryPct.HasValue)
+            .Select(f => (From: f.TxRetryFrom ?? f.Timestamp, f.TxRetryPct, f.Band, f.ApMac))
+            .OrderBy(f => f.From).ToList();
         var next = 0;
         foreach (var entry in entries.OrderBy(e => e.Timestamp))
         {
-            while (next < known.Count && known[next].Timestamp <= entry.Timestamp) next++;
-            if (next == 0 || entry.TxRetryPct.HasValue) continue;
+            while (next < known.Count && known[next].From <= entry.Timestamp) next++;
+            if (entry.TxRetryPct.HasValue && entry.TxRetryFrom == null) continue;
+            (entry.TxRetryPct, entry.TxRetryFrom) = (null, null);
+            if (next == 0) continue;
             var figure = known[next - 1];
-            if (entry.Timestamp - figure.Timestamp < within && figure.Band == entry.Band
+            if (entry.Timestamp - figure.From < within && figure.Band == entry.Band
                 && string.Equals(figure.ApMac, entry.ApMac, StringComparison.OrdinalIgnoreCase))
-                entry.TxRetryPct = figure.TxRetryPct;
+                (entry.TxRetryPct, entry.TxRetryFrom) = (figure.TxRetryPct, figure.From);
         }
     }
 

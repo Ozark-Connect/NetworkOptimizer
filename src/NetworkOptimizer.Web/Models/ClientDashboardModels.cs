@@ -291,6 +291,9 @@ public class SignalHistoryEntry
     /// <summary>TX retries as a percentage of attempts, over the 5 minutes or the hour the entry falls in.</summary>
     public double? TxRetryPct { get; set; }
 
+    /// <summary>When the figure's own minutes start, on an entry given another one's figure. Null on its own.</summary>
+    public DateTime? TxRetryFrom { get; set; }
+
     public string? ApMac { get; set; }
     public string? ApName { get; set; }
     public int? HopCount { get; set; }

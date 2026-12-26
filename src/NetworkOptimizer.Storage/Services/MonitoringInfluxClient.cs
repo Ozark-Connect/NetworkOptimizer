@@ -370,6 +370,8 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
             await PersistHealthAsync(true, null, ct);
             // The next failure must log and store again, or the stored state keeps saying healthy.
             _failureLoggedAt.Clear();
+            // Both buckets just answered. AP Telemetry creates them with no reconfigure, only this check.
+            _missingBuckets.Clear();
             return new InfluxHealthResult(true, null);
         }
         catch (InfluxDB.Client.Core.Exceptions.UnauthorizedException ex)

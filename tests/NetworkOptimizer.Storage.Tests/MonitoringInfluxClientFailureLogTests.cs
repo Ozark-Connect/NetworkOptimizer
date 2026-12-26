@@ -21,6 +21,7 @@ public sealed class MonitoringInfluxClientFailureLogTests : IDisposable
     private readonly HttpListener _influx = new();
     private readonly string _url;
     private int _queries;
+    private volatile bool _bucketExists;
 
     public MonitoringInfluxClientFailureLogTests()
     {
@@ -42,6 +43,18 @@ public sealed class MonitoringInfluxClientFailureLogTests : IDisposable
             HttpListenerContext context;
             try { context = await _influx.GetContextAsync(); }
             catch { return; }
+
+            if (_bucketExists)
+            {
+                context.Response.StatusCode = context.Request.Url!.AbsolutePath == "/ping" ? 204 : 200;
+                if (context.Response.StatusCode == 200)
+                {
+                    Interlocked.Increment(ref _queries);
+                    context.Response.ContentType = "text/csv";
+                }
+                context.Response.Close();
+                continue;
+            }
 
             Interlocked.Increment(ref _queries);
             var body = Encoding.UTF8.GetBytes($"{{\"code\":\"not found\",\"message\":\"{MissingBucket.Replace("\"", "\\\"")}\"}}");
@@ -98,6 +111,29 @@ public sealed class MonitoringInfluxClientFailureLogTests : IDisposable
             _queries.Should().Be(2, "setup may have created the bucket");
 
             Failures(logger).Select(e => e.Level).Should().Equal(LogLevel.Warning, LogLevel.Debug);
+        }
+        finally
+        {
+            await client.DisposeOwnedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_passing_health_check_ends_the_hold()
+    {
+        var (client, _) = await ConfiguredClientAsync();
+        try
+        {
+            (await client.ReconfigureAsync(refreshSpeedTestBackfill: false)).Should().BeTrue();
+            await client.QueryWifiClientBandsAsync(DateTime.UtcNow.AddHours(-1), DateTime.UtcNow);
+
+            // AP Telemetry creates the bucket and checks health, with no reconfigure.
+            _bucketExists = true;
+            (await client.CheckHealthAsync()).Reachable.Should().BeTrue();
+            var before = _queries;
+            await client.QueryWifiClientBandsAsync(DateTime.UtcNow.AddHours(-1), DateTime.UtcNow);
+
+            _queries.Should().Be(before + 1, "the bucket answers now");
         }
         finally
         {

@@ -1641,6 +1641,8 @@
     private int _appUsageGeneration;
     private DateTime _dataLoadedAt;
     private DateTime _signalLoadedAt;
+    private int _signalGeneration;
+    private bool _signalLoading;
     private const int AppRowsShown = 25;
     private bool _appShowAll;
     // Column sort, three states per header: one way, the other way, then back to largest first.
@@ -3231,10 +3233,11 @@
                 var reload = _activeTab switch
                 {
                     // A week and up reads the store for days at a time, and live readings reach the
-                    // chart and log without a reload.
-                    "signal" => _selectedTimeFilter is > 0 and <= 24
+                    // chart and log without a reload. Not while one is loading: on a slow box a long
+                    // range outlasts the poll, and every poll would start another.
+                    "signal" => !_signalLoading && (_selectedTimeFilter is > 0 and <= 24
                         ? _fullPollCount % 6 == 0
-                        : DateTime.UtcNow - _signalLoadedAt >= TimeSpan.FromMinutes(5),
+                        : DateTime.UtcNow - _signalLoadedAt >= TimeSpan.FromMinutes(5)),
                     // By time, not by poll: the poll runs anywhere from twice a second to every 5 s
                     // depending on the source. Totals move slowly, and the long ranges read the
                     // console and the store for days at a time.
@@ -3492,30 +3495,45 @@
 
     private async Task LoadSignalDataAsync(DateTime from, DateTime to)
     {
-        // Use merged history (local high-res + UniFi controller data)
-        var historyTask = DashboardService.GetMergedSignalHistoryAsync(_client!.Mac, from, to);
-        var eventsTask = DashboardService.GetConnectionEventsAsync(_client.Mac);
-        await Task.WhenAll(historyTask, eventsTask);
+        var generation = ++_signalGeneration;
+        _signalLoading = true;
+        try
+        {
+            // Use merged history (local high-res + UniFi controller data)
+            var historyTask = DashboardService.GetMergedSignalHistoryAsync(_client!.Mac, from, to);
+            var eventsTask = DashboardService.GetConnectionEventsAsync(_client.Mac);
+            await Task.WhenAll(historyTask, eventsTask);
+            // Only the newest load may publish, so a slow earlier range cannot overwrite a later one.
+            if (generation != _signalGeneration) return;
 
-        _signalHistory = await historyTask;
-        _signalLoadedAt = DateTime.UtcNow;
-        _signalOffline = ClientConnectionTimeline.OfflineStretches(await eventsTask);
-        _signalEventsFrom = ClientConnectionTimeline.EventsFrom(await eventsTask, DateTime.UtcNow);
-        BuildSignalChart();
+            _signalHistory = await historyTask;
+            _signalLoadedAt = DateTime.UtcNow;
+            _signalOffline = ClientConnectionTimeline.OfflineStretches(await eventsTask);
+            _signalEventsFrom = ClientConnectionTimeline.EventsFrom(await eventsTask, DateTime.UtcNow);
+            BuildSignalChart();
 
-        // Build signal map points (consecutive duplicates are collapsed automatically)
-        var signalTask = DashboardService.GetSignalMapPointsAsync(_client!.Mac, from, to);
-        var speedTask = DashboardService.GetSpeedResultsAsync(_client!.Mac, from, to);
-        await Task.WhenAll(signalTask, speedTask);
-        _signalMapPoints = await signalTask;
-        _speedResults = await speedTask;
-        RebuildResultRows();
+            // Build signal map points (consecutive duplicates are collapsed automatically)
+            var signalTask = DashboardService.GetSignalMapPointsAsync(_client!.Mac, from, to);
+            var speedTask = DashboardService.GetSpeedResultsAsync(_client!.Mac, from, to);
+            await Task.WhenAll(signalTask, speedTask);
+            if (generation != _signalGeneration) return;
+            _signalMapPoints = await signalTask;
+            _speedResults = await speedTask;
+            RebuildResultRows();
+        }
+        finally
+        {
+            // A superseded load leaves the flag to the one that replaced it.
+            if (generation == _signalGeneration) _signalLoading = false;
+        }
     }
 
     /// <summary>Rebuilds the Signal History points, tooltip, and markers from the loaded and live readings.</summary>
     private void BuildSignalChart()
     {
-        SignalHistoryChart.CarryRetries(_signalLive, _signalHistory, TimeSpan.FromMinutes(5));
+        // The loaded history's own spacing: 5 minutes, or hours past 48 of them.
+        SignalHistoryChart.CarryRetries(_signalLive, _signalHistory,
+            _selectedTimeFilter is > 0 and <= 48 ? TimeSpan.FromMinutes(5) : TimeSpan.FromHours(1));
         var readings = SignalHistoryChart.Merge(_signalHistory, _signalLive, GetTimeRange().from);
         var points = SignalHistoryChart.Pick(readings, _selectedTimeFilter, MaxSignalChartPoints, _signalOffline, _signalEventsFrom);
 

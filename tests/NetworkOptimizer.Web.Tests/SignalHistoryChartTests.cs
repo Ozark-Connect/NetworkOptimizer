@@ -132,6 +132,40 @@ public class SignalHistoryChartTests
         entries.Select(e => e.TxRetryPct).Should().Equal(null, 4, null, 9, 4, null);
     }
 
+    [Fact]
+    public void ACarriedRetryFigureKeepsItsOwnAge_AndGivesWayToTheRightOne()
+    {
+        SignalHistoryEntry With(double seconds, double? pct = null)
+        {
+            var entry = Reading(seconds, -60);
+            (entry.ApMac, entry.TxRetryPct) = ("aa:bb:cc:dd:ee:01", pct);
+            return entry;
+        }
+        var window = TimeSpan.FromMinutes(5);
+        var live = new[] { With(290), With(310), With(420) };
+
+        // Logged rows that were given the first bucket's figure sit seconds before the newer readings.
+        var log = new[] { With(200), With(299) };
+        SignalHistoryChart.CarryRetries(log, [With(0, 10)], window);
+        SignalHistoryChart.CarryRetries(live, log, window);
+        live.Select(e => e.TxRetryPct).Should().Equal(10, null, null);
+
+        // The next load has the second bucket's figure, on a logged row only.
+        log = [With(299), With(305)];
+        SignalHistoryChart.CarryRetries(log, [With(0, 10), With(300, 50)], window);
+        SignalHistoryChart.CarryRetries(live, log, window);
+        live.Select(e => e.TxRetryPct).Should().Equal(10, 50, 50);
+
+        // Readings that feed each other never stretch a figure past its window.
+        var history = new List<SignalHistoryEntry> { With(0, 10) };
+        for (var s = 5; s <= 600; s += 5)
+        {
+            history.Add(With(s));
+            SignalHistoryChart.CarryRetries(history, history, window);
+        }
+        history.Count(e => e.TxRetryPct.HasValue).Should().Be(60);
+    }
+
     private static (DateTime, DateTime)[] Offline(double from, double to) => [(Start.AddSeconds(from), Start.AddSeconds(to))];
 
     [Fact]
