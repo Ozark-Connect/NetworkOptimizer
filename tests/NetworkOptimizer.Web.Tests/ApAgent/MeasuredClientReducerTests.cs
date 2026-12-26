@@ -200,9 +200,80 @@ public class MeasuredClientReducerTests
         var samples = MeasuredClientReducer.ReduceHistory(rows, bucket);
 
         samples.Should().HaveCount(2);
-        samples[0].Signal.Should().Be(-54);
+        samples[0].Signal.Should().Be(-67);
         samples[1].Signal.Should().Be(-60);
-        samples.Select(s => s.Timestamp).Should().BeInAscendingOrder();
+        samples[0].Timestamp.UtcDateTime.Should().Be(start);
+        samples[1].Timestamp.UtcDateTime.Should().Be(start.AddMinutes(5));
+    }
+
+    [Fact]
+    public void AveragesRatesAndIgnoresRowsWithoutOne()
+    {
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var rows = new[]
+        {
+            AgentRow("00:11:22:33:44:55", CoveredAp, start) with { TxRateKbps = 60_000, RxRateKbps = 20_000 },
+            AgentRow("00:11:22:33:44:55", CoveredAp, start.AddMinutes(1)) with { TxRateKbps = 40_000, RxRateKbps = null },
+            AgentRow("00:11:22:33:44:55", CoveredAp, start.AddMinutes(2)) with { TxRateKbps = null, RxRateKbps = 0 },
+        };
+
+        var sample = MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromMinutes(5)).Should().ContainSingle().Subject;
+
+        sample.TxRateKbps.Should().Be(50_000);
+        sample.RxRateKbps.Should().Be(20_000);
+        sample.IsPartial.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TakesTheNewestChannelAndNeverAveragesIt()
+    {
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var rows = new[]
+        {
+            AgentRow("00:11:22:33:44:55", CoveredAp, start, band: "2.4ghz") with { Channel = 1, ChannelWidth = 40 },
+            AgentRow("00:11:22:33:44:55", CoveredAp, start.AddMinutes(1), band: "2.4ghz") with { Channel = 11, ChannelWidth = 20 },
+            AgentRow("00:11:22:33:44:55", CoveredAp, start.AddMinutes(2), band: "2.4ghz") with { Channel = null, ChannelWidth = null, Satisfaction = null },
+        };
+
+        var sample = MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromMinutes(5)).Single();
+
+        sample.Channel.Should().Be(11);
+        sample.ChannelWidth.Should().Be(20);
+        sample.Satisfaction.Should().Be(97);
+    }
+
+    [Fact]
+    public void DescribesOneRadioWhenAClientRoamsInsideABucket()
+    {
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var rows = Enumerable.Range(0, 6).Select(i => AgentRow("00:11:22:33:44:55", CoveredAp, start.AddSeconds(i * 30), signal: -50))
+            .Concat(Enumerable.Range(6, 3).Select(i => AgentRow("00:11:22:33:44:55", BareAp, start.AddSeconds(i * 30), band: "6ghz", signal: -80)))
+            .ToArray();
+
+        var sample = MeasuredClientReducer.ReduceHistory(rows, TimeSpan.FromMinutes(5)).Single();
+
+        sample.ApMac.Should().Be(CoveredAp);
+        sample.Band.Should().Be(RadioBand.Band5GHz);
+        sample.Signal.Should().Be(-50);
+    }
+
+    [Fact]
+    public void ARadioThatStoppedHearingTheClientLosesHoweverManyRowsItWrote()
+    {
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var departed = Enumerable.Range(0, 9).Select(i => AgentRow("00:11:22:33:44:55", CoveredAp, start.AddSeconds(i * 30), signal: -90)
+            with { IdleSeconds = 3000 });
+        // Rows without throughput carry no idle time, so the newest row that has it decides.
+        var serving = new[]
+        {
+            AgentRow("00:11:22:33:44:55", BareAp, start.AddMinutes(2), signal: -52) with { IdleSeconds = 1 },
+            AgentRow("00:11:22:33:44:55", BareAp, start.AddMinutes(3), signal: -52),
+        };
+
+        var sample = MeasuredClientReducer.ReduceHistory(departed.Concat(serving).ToArray(), TimeSpan.FromMinutes(5)).Single();
+
+        sample.ApMac.Should().Be(BareAp);
+        sample.Signal.Should().Be(-52);
     }
 
     [Fact]

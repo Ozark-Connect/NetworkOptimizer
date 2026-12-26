@@ -62,6 +62,44 @@ public class MeasuredClientHistoryTests
         metrics[0].TxRateKbps.Should().Be(2_161_800);
     }
 
+    private static MeasuredClientSample Partial(RadioBand band) => new()
+    {
+        Timestamp = Start,
+        ApMac = "aa:bb:cc:dd:ee:01",
+        Band = band,
+        Signal = -54,
+        TxRateKbps = 2_161_800,
+        RxRateKbps = 1_080_900,
+        IsPartial = true,
+    };
+
+    [Fact]
+    public void APartialSampleFillsOnlyWhatTheConsoleLeftOut()
+    {
+        var point = ConsolePoint(0, -70);
+        point.TxRateKbps = null;
+        point.RxRateKbps = 20_000;
+        var metrics = new List<ClientWiFiMetrics> { point };
+
+        MeasuredClientOverlay.ApplyHistory(metrics, new[] { Partial(RadioBand.Band2_4GHz) }, Bucket);
+
+        metrics[0].TxRateKbps.Should().Be(2_161_800);
+        metrics[0].RxRateKbps.Should().Be(20_000);
+        metrics[0].Signal.Should().Be(-70);
+    }
+
+    [Fact]
+    public void APartialSampleFromAnotherBandFillsNothing()
+    {
+        var point = ConsolePoint(0, -70);
+        point.TxRateKbps = null;
+        var metrics = new List<ClientWiFiMetrics> { point };
+
+        MeasuredClientOverlay.ApplyHistory(metrics, new[] { Partial(RadioBand.Band5GHz) }, Bucket);
+
+        metrics[0].TxRateKbps.Should().BeNull();
+    }
+
     [Fact]
     public void KeepsConsoleOnlyFieldsOnABucketTheSeriesCovers()
     {
