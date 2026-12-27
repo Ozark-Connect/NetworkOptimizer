@@ -142,7 +142,8 @@ public static class RadioRateDetector
             var partners = allShares.Where(kv => kv.Key.Ap == ap && kv.Key.Band != band).Select(kv => (kv.Key.Band, kv.Value)).ToList();
             // An MLO link low while its partner is low too is the backhaul as a whole (Mesh Signal Drop's case), not this radio.
             // By its recent rate on purpose: a partner stuck short after its own drop would otherwise hide this one for days.
-            bool PartnerHolds(DateTime hour) => partners.Select(p => p.Value.GetValueOrDefault(hour)?.RecentShare).OfType<double>().ToList() is var at
+            // One low for so long that it has no recent normal is still low, never missing.
+            bool PartnerHolds(DateTime hour) => partners.Select(p => p.Value.GetValueOrDefault(hour)).OfType<UplinkShare>().Select(s => s.RecentShare ?? s.Share).ToList() is var at
                 && (at.Count == 0 || at.Any(s => s >= UplinkNormalShare));
             var shares = (allShares.GetValueOrDefault((ap, band))?.Values ?? Enumerable.Empty<UplinkShare>())
                 .Where(s => s.Share >= UplinkLowShare || PartnerHolds(s.Hour)).OrderBy(s => s.Hour).ToList();
@@ -303,15 +304,18 @@ public static class RadioRateDetector
                 && (h.Channel == null || p.Channel == h.Channel) && (h.WidthMhz == null || p.WidthMhz == h.WidthMhz))
                 .Select(p => (double)p.PeakKbps).OrderBy(v => v).ToList();
             double? recent = prior.Count >= UplinkMinNormalHours && prior[prior.Count / 2] > 0 ? prior[prior.Count / 2] : null;
-            var held = drop is { } d && d.At.Channel == h.Channel && d.At.WidthMhz == h.WidthMhz ? d.Normal : (double?)null;
+            // An hour that names no channel or width still belongs to the drop, as it does to the normal above.
+            var held = drop is { } d && (h.Channel == null || d.At.Channel == null || d.At.Channel == h.Channel)
+                && (h.WidthMhz == null || d.At.WidthMhz == null || d.At.WidthMhz == h.WidthMhz) ? d.Normal : (double?)null;
             if ((held ?? recent) is not double normal) continue;
             var share = h.PeakKbps / normal;
             var recentShare = h.PeakKbps / recent;
-            if (recentShare < UplinkLowShare) low.Add(h.Hour);
+            // Low for a week leaves no recent normal: judge it by the drop's, or its low hours become the recent normal.
+            if ((recentShare ?? share) < UplinkLowShare) low.Add(h.Hour);
             result.Add(new UplinkShare(h.Hour, share, h.PeakKbps, (long)normal, recentShare));
 
             if (held != null && share >= UplinkNormalShare) drop = null;
-            else if (drop == null && share < UplinkLowShare)
+            else if (held == null && share < UplinkLowShare)
             {
                 lowToday.RemoveAll(l => l.Date != h.Hour.Date);
                 lowToday.Add(h.Hour);
