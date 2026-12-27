@@ -94,7 +94,7 @@
                     Settings
                 </button>
 
-                <PastAuditPicker Load="AuditService.GetPastAuditsAsync" Selected="_pastAudit" OnPick="OpenPastAuditAsync" Disabled="@(isRunning || !hasResults || _openingPast)" />
+                <PastAuditPicker Load="AuditService.GetStoredAuditsAsync" Selected="_pastAudit" ShownAt="lastResult?.CompletedAt" OnPick="p => p.IsLatest ? ShowLatestAsync() : OpenPastAuditAsync(p.Audit)" Disabled="@(isRunning || !hasResults || _openingPast)" />
 
                 <div class="audit-options">
                     <label class="checkbox-label">

@@ -160,7 +160,7 @@ public class AuditRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task GetPastAuditsAsync_ListsWholeAuditsBeforeTheLatest_NewestFirst()
+    public async Task GetStoredAuditsAsync_ListsWholeAudits_NewestFirst()
     {
         var now = DateTime.UtcNow;
         AuditResult Audit(string id, int daysAgo, string? json) => new()
@@ -171,10 +171,10 @@ public class AuditRepositoryTests : IDisposable
         _context.AuditResults.AddRange(Audit("older", 2, "{}"), Audit("latest", 0, "{}"), Audit("trimmed", 3, null), Audit("newer", 1, "{}"));
         await _context.SaveChangesAsync();
 
-        var past = await _repository.GetPastAuditsAsync();
+        var stored = await _repository.GetStoredAuditsAsync();
 
-        past.Select(a => (a.Score, a.Critical, a.Recommended)).Should().Equal((81, 1, 2), (82, 2, 3));
-        past.Select(a => a.AuditDate).Should().BeInDescendingOrder();
+        stored.Select(a => (a.Score, a.Critical, a.Recommended)).Should().Equal((80, 0, 1), (81, 1, 2), (82, 2, 3));
+        stored.Select(a => a.AuditDate).Should().BeInDescendingOrder();
     }
 
     [Fact]

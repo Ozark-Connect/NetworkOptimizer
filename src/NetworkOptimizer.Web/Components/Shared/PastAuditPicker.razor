@@ -1,4 +1,4 @@
-@* Security Audit: opens an earlier audit on the page. Closed over a picked audit it shows that audit's date. *@
+@* Security Audit: opens a stored audit on the page, the latest included. Closed over a picked audit it shows that audit's date. *@
 @using NetworkOptimizer.Storage.Models
 @inject IJSRuntime JS
 @inject IDisplayTimeZone DisplayTime
@@ -39,7 +39,7 @@
                     var index = i;
                     <div @key="audit.Id" class="filterable-select-option @(i == _highlight ? "is-active" : null)"
                          role="option" aria-selected="@(i == _highlight ? "true" : "false")"
-                         data-selected="@(audit.Id == Selected?.Id ? "true" : null)"
+                         data-selected="@(audit.AuditDate == ShownAt ? "true" : null)"
                          @onmouseenter="() => _highlight = index"
                          @onmousedown="() => PickAsync(audit)" @onmousedown:preventDefault>
                         <span class="option-text">@When(audit.AuditDate)</span>
@@ -74,7 +74,10 @@
     [Parameter, EditorRequired] public Func<Task<List<StoredAudit>>> Load { get; set; } = null!;
     /// <summary>The past audit on the page, or null while the page shows the latest.</summary>
     [Parameter] public StoredAudit? Selected { get; set; }
-    [Parameter] public EventCallback<StoredAudit> OnPick { get; set; }
+    /// <summary>When the audit on the page ran, latest or past, to mark its row.</summary>
+    [Parameter] public DateTime? ShownAt { get; set; }
+    /// <summary>The audit picked, and whether it was the latest in the list.</summary>
+    [Parameter] public EventCallback<(StoredAudit Audit, bool IsLatest)> OnPick { get; set; }
     [Parameter] public bool Disabled { get; set; }
 
     private const int NoHighlight = -1;
@@ -111,7 +114,7 @@
         ResetList();
         if (_loading) return;
 
-        // Read again at each open on purpose: an audit that ran since, scheduled or not, moves the last one into this list.
+        // Read again at each open on purpose: an audit that ran since, scheduled or not, is the latest now.
         _loading = true;
         _failed = false;
         StateHasChanged();
@@ -138,7 +141,7 @@
         if (Disabled) return;
         await OpenAsync();
         // The audit on the page can sit past the first page of the list.
-        _limit = Math.Max(_limit, Matches().FindIndex(a => a.Id == Selected?.Id) + 1);
+        _limit = Math.Max(_limit, Matches().FindIndex(a => a.AuditDate == ShownAt) + 1);
         StateHasChanged();
         await Task.Delay(1); // the input has to be drawn before it can take focus
         await RunJsAsync($"document.querySelector('#{_listId}')?.parentElement.querySelector('input')?.focus();"
@@ -204,7 +207,7 @@
         var last = Math.Min(matches.Count, _limit) - 1;
         if (last < 0) return;
         // From nothing the arrows step off the audit on the page, else they enter the list at their end.
-        var from = _highlight != NoHighlight ? _highlight : matches.FindIndex(a => a.Id == Selected?.Id);
+        var from = _highlight != NoHighlight ? _highlight : matches.FindIndex(a => a.AuditDate == ShownAt);
         if (e.Key == "ArrowDown")
         {
             if (from == last && matches.Count > _limit)
@@ -227,7 +230,7 @@
     {
         // The search stays, as in ClientSelector: opening several audits from one date is the usual way through.
         _open = false;
-        await OnPick.InvokeAsync(audit);
+        await OnPick.InvokeAsync((audit, audit.Id == _audits[0].Id));
     }
 
     private async Task RunJsAsync(string script)
