@@ -143,6 +143,13 @@ public sealed class LiveFlowSortState
 /// <summary>Whether Live Traffic can run on this site, and why not.</summary>
 public enum LiveTrafficState { Live, Starting, NoGatewayAgent, AgentNeedsUpdate, NoConntrack, MonitoringOff, AwaitingAgent, TurnedOff }
 
+/// <summary>
+/// What a client that arrives over a tunnel is moving, in its own frame; the totals hold the WAN part. A Tailscale
+/// device's <see cref="Via"/> is the site's exit node or subnet router it is using, by tailnet name and LAN address.
+/// </summary>
+public sealed record TunnelClientRates(double DownBps, double UpBps, double WanDownBps, double WanUpBps,
+    string? Via = null, string? ViaIp = null);
+
 /// <summary>One flow row, enriched and in the client's frame (download is toward the client).</summary>
 public sealed record LiveFlowRow
 {

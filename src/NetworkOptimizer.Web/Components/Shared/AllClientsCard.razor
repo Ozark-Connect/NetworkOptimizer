@@ -10,6 +10,7 @@
 @inject ClientDashboardService DashboardService
 @inject UniFiConnectionService ConnectionService
 @inject BandwidthHogsService Hogs
+@inject ILiveTrafficService LiveTraffic
 @inject NetworkOptimizer.Web.Services.Monitoring.LiveWanScope Wans
 @inject MonitoringLiveStats LiveStats
 @inject IClientIcons ClientIcons
@@ -70,6 +71,18 @@
                         <button class="time-btn @(wired == false ? "active" : "")" @onclick="() => SetWiredAsync(false)">Wi-Fi<span class="wan-pill-token">@wifiCount</span></button>
                         <button class="time-btn @(wired == true ? "active" : "")" @onclick="() => SetWiredAsync(true)">Wired<span class="wan-pill-token">@wiredCount</span></button>
                         <button class="time-btn @(wired == null ? "active" : "")" @onclick="() => SetWiredAsync(null)">All</button>
+                    </div>
+                }
+                @{
+                    var online = AllClientsTable.EffectiveOnline(rows, _online);
+                    var onlineCount = rows.Count(r => r.IsOnline);
+                }
+                @if (onlineCount > 0 && onlineCount < rows.Count)
+                {
+                    <div class="time-range-selector device-type-tabs">
+                        <button class="time-btn @(online == true ? "active" : "")" aria-label="Show online clients" @onclick="() => SetOnlineAsync(true)">Online<span class="wan-pill-token">@onlineCount</span></button>
+                        <button class="time-btn @(online == false ? "active" : "")" aria-label="Show offline clients" @onclick="() => SetOnlineAsync(false)">Offline<span class="wan-pill-token">@(rows.Count - onlineCount)</span></button>
+                        <button class="time-btn @(online == null ? "active" : "")" @onclick="() => SetOnlineAsync(null)">All</button>
                     </div>
                 }
             </div>
@@ -208,9 +221,9 @@
     @* Outside the header: its container query would make it, not the screen, what the phone's bottom sheet is placed in. *@
     @if (_editor is { } open && _editorAnchor != null)
     {
-        <FilterChipEditor @key="_editorAnchor" Label="@FieldLabel(open.Field)" AnchorId="@_editorAnchor" AllowTyped="false" Icon="v => TypeIcon(open.Field, v)" Exclude="open.Exclude"
+        <FilterChipEditor @key="_editorAnchor" Label="@FieldLabel(open.Field)" AnchorId="@_editorAnchor" AllowTyped="false" Icon="v => ValueIcon(open.Field, v)" Exclude="open.Exclude"
                           Selected="Filters.Selected(_filters, open.Field, open.Exclude)"
-                          Facets="AllClientsTable.Facets(_rows, _wired, _search, _filters, open.Field)" Loading="!_loaded || !_liveRead"
+                          Facets="AllClientsTable.Facets(_rows, _wired, _search, _filters, open.Field, _online)" Loading="!_loaded || !_liveRead"
                           OnToggle="v => EditAsync(() => Filters.Toggle(_filters, new AllClientsFilter(open.Field, v, open.Exclude)))"
                           OnSetExclude="ex => SwitchKindAsync(open, ex)"
                           OnSelectMany="vs => EditAsync(() => { foreach (var v in vs) Filters.Add(_filters, new AllClientsFilter(open.Field, v, open.Exclude)); })"
@@ -240,10 +253,16 @@
     private int? _listedWindow;
 
     private string? _gatewayMac;
+    private string? _gatewayName;
+    private Dictionary<string, string?> _viaIcons = new();
     private List<string> _wanIfNames = new();
 
     private string? _search;
     private bool? _wired;
+    private bool? _online;
+
+    private readonly string _viewerId = Guid.NewGuid().ToString("N");
+    private IReadOnlyDictionary<string, TunnelClientRates>? _tunnels;
     private readonly List<AllClientsFilter> _filters = new();
     private AllClientsSort _sort = AllClientsSort.Name;
     private bool _descending;
@@ -256,7 +275,8 @@
     private bool _disposed;
     private bool _liveRead;
 
-    private sealed record ViewState(string? Search, bool? Wired, AllClientsSort Sort, bool Descending, List<AllClientsFilter>? Filters = null);
+    private sealed record ViewState(string? Search, bool? Wired, AllClientsSort Sort, bool Descending, List<AllClientsFilter>? Filters = null,
+        bool? Online = null);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -300,11 +320,13 @@
             var result = await Hogs.GetThroughputAsync(null, down, up, Wans.SelectedKeys.ToList(),
                 Wans.LiveRateHistoryKeys(_gatewayMac, _wanIfNames), CancellationToken.None);
             _live = result.Clients;
+            _tunnels = await TunnelRatesAsync();
         }
         catch (Exception ex)
         {
             // Rates a refresh could not renew are not live any more.
             _live = new Dictionary<string, HogClient>();
+            _tunnels = null;
             Logger.LogDebug(ex, "All Clients: refresh failed");
         }
         finally
@@ -315,6 +337,22 @@
         if (_disposed) return;
         Rebuild();
         StateHasChanged();
+    }
+
+    /// <summary>
+    /// The tunnel clients' rates, which only the Gateway's flows hold. Asked for only while one is online: it keeps the
+    /// agent sending flow detail, as an open Live Traffic page does.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, TunnelClientRates>?> TunnelRatesAsync()
+    {
+        var addresses = _clients.Where(c => c.Vpn != null && c.IsOnline).Select(c => c.Ip).ToList();
+        if (addresses.Count == 0) return null;
+        try { return await LiveTraffic.GetTunnelRatesAsync(_viewerId, addresses); }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "All Clients: tunnel client rates unavailable");
+            return null;
+        }
     }
 
     /// <summary>Who is on the site, their icons and types, and the WANs their rates are read against.</summary>
@@ -338,7 +376,7 @@
             _icons = await ClientIcons.GetMapAsync();
             // Asked until answered, and only of a console that has answered for its clients.
             if ((_gatewayMac == null || !Wans.Loaded) && _clients.Count > 0)
-                (_gatewayMac, _wanIfNames) = await Hogs.ResolveEveryWanAsync(Wans);
+                (_gatewayMac, _wanIfNames, _gatewayName) = await Hogs.ResolveEveryWanAsync(Wans);
         }
         catch (Exception ex)
         {
@@ -349,9 +387,10 @@
 
     private void Rebuild()
     {
-        _rows = AllClientsTable.Build(_clients, _live, _icons, OuiDatabase.GetVendor);
-        var sorted = AllClientsTable.Sort(AllClientsTable.Filter(_rows, _wired, _search, _filters), _sort, _descending);
-        _shown = _hold.Apply(sorted, r => r.Key, $"{_sort}|{_descending}|{_wired}|{_search}|{string.Join(",", _filters)}");
+        _rows = AllClientsTable.Build(_clients, _live, _icons, OuiDatabase.GetVendor, _tunnels, _gatewayName);
+        _viaIcons = _rows.Where(r => r.Live?.ViaDevice != null).DistinctBy(r => r.Live!.ViaDevice).ToDictionary(r => r.Live!.ViaDevice!, r => ViaIconUrl(r.Live!));
+        var sorted = AllClientsTable.Sort(AllClientsTable.Filter(_rows, _wired, _search, _filters, _online), _sort, _descending);
+        _shown = _hold.Apply(sorted, r => r.Key, $"{_sort}|{_descending}|{_wired}|{_online}|{_search}|{string.Join(",", _filters)}");
     }
 
     private void Open(string? href)
@@ -378,6 +417,12 @@
     private Task SetWiredAsync(bool? wired)
     {
         _wired = wired;
+        return ViewChangedAsync();
+    }
+
+    private Task SetOnlineAsync(bool? online)
+    {
+        _online = online;
         return ViewChangedAsync();
     }
 
@@ -435,11 +480,24 @@
         var kept = _filters.Any(f => !f.Exclude && f.Field == field && Filters.Same(f.Value, value));
         @PillButton(value, FieldLabel(field), kept,
             e => e.AltKey ? HideAsync(field, value) : EditAsync(() => Filters.Toggle(_filters, new AllClientsFilter(field, value))),
-            () => HideAsync(field, value), icon: TypeIcon(field, value))
+            () => HideAsync(field, value), icon: ValueIcon(field, value))
+    };
+
+    /// <summary>A network device's image, or the client icon of an exit node, which is a client itself.</summary>
+    private string? ViaIconUrl(HogClient live) =>
+        _icons.DeviceUrlFor(live.ViaDeviceIp)
+        ?? (live.ViaDevice == _gatewayName ? _icons.GatewayUrl : null)
+        ?? (live.ViaDeviceIp is { } ip ? _icons.UrlFor(_clients.FirstOrDefault(c => c.Ip == ip)?.Mac) : null);
+
+    private RenderFragment? ValueIcon(AllClientsField field, string value) => field switch
+    {
+        AllClientsField.Type => TypeIcon(value),
+        AllClientsField.Via when _viaIcons.GetValueOrDefault(value) is { } url => @<ClientIcon Url="@url" Size="16" Class="all-clients-device-icon" />,
+        _ => null,
     };
 
     /// <summary>The mark of a type that is a tunnel with a logo of its own.</summary>
-    private static RenderFragment? TypeIcon(AllClientsField field, string value) => field != AllClientsField.Type ? null : value switch
+    private static RenderFragment? TypeIcon(string value) => value switch
     {
         "Tailscale" => @<VpnIcon Type="HopType.Tailscale" Size="12" Class="all-clients-type-icon" />,
         "Teleport" => @<VpnIcon Type="HopType.Teleport" Size="14" Class="all-clients-type-icon" />,
@@ -460,6 +518,7 @@
     {
         _filters.Clear();
         _wired = null;
+        _online = null;
         _search = null;
         return ViewChangedAsync();
     }
@@ -490,7 +549,7 @@
         try
         {
             await JS.InvokeVoidAsync("sessionStorage.setItem", ViewKey,
-                JsonSerializer.Serialize(new ViewState(_search, _wired, _sort, _descending, _filters)));
+                JsonSerializer.Serialize(new ViewState(_search, _wired, _sort, _descending, _filters, _online)));
         }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the view"); }
     }
@@ -501,7 +560,7 @@
         {
             var saved = await JS.InvokeAsync<string?>("sessionStorage.getItem", ViewKey);
             if (string.IsNullOrEmpty(saved) || JsonSerializer.Deserialize<ViewState>(saved) is not { } view) return;
-            (_search, _wired, _sort, _descending, var filters) = view;
+            (_search, _wired, _sort, _descending, var filters, _online) = view;
             _filters.Clear();
             _filters.AddRange(filters ?? []);
             Rebuild();
@@ -536,12 +595,12 @@
         }
         else if (live!.IsWired)
         {
-            @(down ?? up)
+            <span data-tooltip="Negotiated link speed" data-tooltip-hover-only>@(down ?? up)</span>
         }
         else
         {
-            if (down != null) { <span class="lt-recent"><RecentArrow Up="false" /> @down</span> }
-            if (up != null) { <span class="lt-recent"><RecentArrow Up="true" /> @up</span> }
+            if (down != null) { <span class="lt-recent" data-tooltip="AP transmit rate (to device)" data-tooltip-hover-only><RecentArrow Up="false" /> @down</span> }
+            if (up != null) { <span class="lt-recent" data-tooltip="AP receive rate (from device)" data-tooltip-hover-only><RecentArrow Up="true" /> @up</span> }
         }
 
         static string Speed(long kbps) => DisplayFormatters.FormatLinkSpeed((int)Math.Round(kbps / 1000.0));
@@ -574,5 +633,7 @@
         _disposed = true;
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         _timer?.Dispose();
+        try { _ = LiveTraffic.ReleaseAsync(_viewerId); }
+        catch { /* circuit going away */ }
     }
 }

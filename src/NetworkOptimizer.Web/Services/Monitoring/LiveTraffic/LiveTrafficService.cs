@@ -38,6 +38,13 @@ public interface ILiveTrafficService
     Task<LiveTrafficView> GetViewAsync(LiveTrafficQuery query, CancellationToken ct = default);
 
     /// <summary>
+    /// What the site's tunnel clients (Tailscale, Teleport, VPN) at <paramref name="addresses"/> are moving now, off
+    /// the same flows and lease as the view. Null while no rates arrive: no gateway agent, just started, or turned off.
+    /// </summary>
+    [RequireRole(Roles.Viewer)]
+    Task<IReadOnlyDictionary<string, TunnelClientRates>?> GetTunnelRatesAsync(string viewerId, IReadOnlyCollection<string> addresses);
+
+    /// <summary>
     /// History: the console's own flow records for the last ~48 minutes, filtered like Live. Needs no
     /// agent and never touches the agent's lease.
     /// </summary>
@@ -162,23 +169,7 @@ public sealed class LiveTrafficService : ILiveTrafficService
         }
         else
         {
-            if (store.TouchViewer(query.ViewerId, now))
-            {
-                foreach (var agent in agents)
-                {
-                    agent.TrySend(new ServerMessage
-                    {
-                        LiveTrafficConfig = new LiveTrafficConfig
-                        {
-                            LeaseSeconds = (int)LiveTrafficStore.LeaseLength.TotalSeconds,
-                            MaxFlows = LeaseMaxFlows,
-                            Dns = agent.HasCapability(AgentTunnelConnection.LiveDnsCapability),
-                            FlowLatency = agent.HasCapability(AgentTunnelConnection.FlowLatencyCapability),
-                        },
-                    });
-                }
-                store.NoteLeasePushed(now);
-            }
+            KeepLease(store, agents, query.ViewerId, now);
             state = store.HasRates(now) ? LiveTrafficState.Live : LiveTrafficState.Starting;
             // The agent samples conntrack only while the site's Monitoring is on, so without it
             // Starting never ends. Checked only while no rates arrive, to keep the poll off the DB.
@@ -204,6 +195,42 @@ public sealed class LiveTrafficService : ILiveTrafficService
             store.SetTailnet(_tailscale.Get(slug, wantSnat: true), _tailscale.StatusFor(slug)?.Enabled ?? true);
 
         return store.BuildView(query, state);
+    }
+
+    /// <summary>Marks the viewer present, and grants or renews the agents' lease when it is due.</summary>
+    private static void KeepLease(LiveTrafficStore store, List<AgentTunnelConnection> agents, string viewerId, DateTime now)
+    {
+        if (!store.TouchViewer(viewerId, now)) return;
+        foreach (var agent in agents)
+        {
+            agent.TrySend(new ServerMessage
+            {
+                LiveTrafficConfig = new LiveTrafficConfig
+                {
+                    LeaseSeconds = (int)LiveTrafficStore.LeaseLength.TotalSeconds,
+                    MaxFlows = LeaseMaxFlows,
+                    Dns = agent.HasCapability(AgentTunnelConnection.LiveDnsCapability),
+                    FlowLatency = agent.HasCapability(AgentTunnelConnection.FlowLatencyCapability),
+                },
+            });
+        }
+        store.NoteLeasePushed(now);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<string, TunnelClientRates>?> GetTunnelRatesAsync(string viewerId, IReadOnlyCollection<string> addresses)
+    {
+        var slug = _site.Slug;
+        if (await _registry.IsTurnedOffAsync(_settings, slug)) return null;
+        var agents = _tunnels.GetForSite(slug).Where(c => c.HasCapability(AgentTunnelConnection.LiveTrafficCapability)).ToList();
+        if (agents.Count == 0) return null;
+
+        var store = _registry.GetFor(slug);
+        var now = DateTime.UtcNow;
+        KeepLease(store, agents, viewerId, now);
+        if (_tailscale != null)
+            store.SetTailnet(_tailscale.Get(slug, wantSnat: true), _tailscale.StatusFor(slug)?.Enabled ?? true);
+        return store.HasRates(now) ? store.TunnelRates(addresses) : null;
     }
 
     /// <inheritdoc />

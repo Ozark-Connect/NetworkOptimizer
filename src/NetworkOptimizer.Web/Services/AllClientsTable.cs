@@ -43,13 +43,17 @@ public static class AllClientsTable
     /// yet. A client listed under two addresses keeps its online entry.
     /// </summary>
     public static List<AllClientsRow> Build(IEnumerable<ClientDashboardService.SelectableClient> clients,
-        IReadOnlyDictionary<string, HogClient> live, ClientIconMap icons, Func<string, string?> vendorOf)
+        IReadOnlyDictionary<string, HogClient> live, ClientIconMap icons, Func<string, string?> vendorOf,
+        IReadOnlyDictionary<string, TunnelClientRates>? tunnels = null, string? gateway = null)
     {
         var rows = new Dictionary<string, AllClientsRow>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in clients.OrderByDescending(c => c.IsOnline))
+        var listed = clients.OrderByDescending(c => c.IsOnline).ToList();
+        foreach (var c in listed)
         {
             var mac = string.IsNullOrEmpty(c.Mac) ? null : ClientIconMap.NormalizeMac(c.Mac);
-            var now = c.IsOnline && mac != null ? live.GetValueOrDefault(mac) : null;
+            var now = !c.IsOnline ? null
+                : c.Vpn is { } vpn ? TunnelLive(vpn, tunnels?.GetValueOrDefault(c.Ip), tunnels != null, gateway, listed)
+                : mac != null ? live.GetValueOrDefault(mac) : null;
             rows.TryAdd(mac ?? c.Ip, new AllClientsRow(mac, c.Ip, c.Name, c.IsWired && c.Vpn == null, c.IsOnline, icons.CategoryFor(mac),
                 mac == null ? null : vendorOf(mac), now, c.Vpn, c.VpnProtocol));
         }
@@ -60,31 +64,52 @@ public static class AllClientsTable
     }
 
     /// <summary>
+    /// A tunnel client's rates and what it comes through. Its own VPN and Teleport clients end at the Gateway, which
+    /// sees all their flows: none is idle. A Tailscale device with none is unknown, since its traffic may be relayed.
+    /// </summary>
+    private static HogClient? TunnelLive(HopType vpn, TunnelClientRates? rates, bool ratesArrive, string? gateway,
+        List<ClientDashboardService.SelectableClient> clients)
+    {
+        if (vpn == HopType.Tailscale)
+            return rates == null ? null : Live(clients.FirstOrDefault(c => c.Ip == rates.ViaIp)?.Name ?? rates.Via, rates.ViaIp);
+        if (ratesArrive) rates ??= new TunnelClientRates(0, 0, 0, 0);
+        return rates == null && gateway == null ? null : Live(gateway, null);
+
+        HogClient Live(string? via, string? viaIp) => new()
+        {
+            ViaDevice = via, ViaDeviceIp = viaIp,
+            DownBps = rates?.DownBps, UpBps = rates?.UpBps, WanDownBps = rates?.WanDownBps, WanUpBps = rates?.WanUpBps,
+        };
+    }
+
+    /// <summary>
     /// What a column's editor offers: each value with how many clients carry it under every other filter, this column's
     /// own set aside so a second value can be added. A value the other filters leave nobody with is Hidden.
     /// </summary>
     public static List<LiveFacetValue> Facets(IReadOnlyList<AllClientsRow> rows, bool? wired, string? search,
-        IReadOnlyCollection<AllClientsFilter> filters, AllClientsField field)
+        IReadOnlyCollection<AllClientsFilter> filters, AllClientsField field, bool? online = null)
     {
         var others = filters.Where(f => f.Field != field).ToList();
         return LiveTrafficStore.WithHidden(
-            LiveTrafficStore.CountFacets(Filter(rows, wired, search, others).Select(r => FilterValueOf(r, field))),
+            LiveTrafficStore.CountFacets(Filter(rows, wired, search, others, online).Select(r => FilterValueOf(r, field))),
             rows.Select(r => FilterValueOf(r, field)));
     }
 
     /// <summary>
-    /// The rows a picked connection, the search, and the picked values leave. A connection no client has any more
+    /// The rows a picked connection, online or offline, the search, and the picked values leave. A connection no client has any more
     /// filters nothing: its control would no longer show it. Picked values show as chips and always filter, values of
     /// one column adding up.
     /// </summary>
     public static List<AllClientsRow> Filter(IReadOnlyList<AllClientsRow> rows, bool? wired, string? search,
-        IReadOnlyCollection<AllClientsFilter>? filters = null)
+        IReadOnlyCollection<AllClientsFilter>? filters = null, bool? online = null)
     {
         wired = EffectiveWired(rows, wired);
+        online = EffectiveOnline(rows, online);
         var query = string.IsNullOrWhiteSpace(search) ? null : new ClientSearch(search);
         var words = (search ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Select(w => new ClientSearch(w)).ToList();
         return rows.Where(r => (wired == null || (wired.Value ? r.IsWired : r.IsWifi))
+            && (online == null || r.IsOnline == online)
             && (query == null || Matches(r, query) || words.All(w => Matches(r, w)))
             && (filters == null || Passes(r, filters))).ToList();
     }
@@ -107,6 +132,9 @@ public static class AllClientsTable
 
     public static bool? EffectiveWired(IEnumerable<AllClientsRow> rows, bool? picked) =>
         picked != null && rows.Any(r => picked.Value ? r.IsWired : r.IsWifi) ? picked : null;
+
+    public static bool? EffectiveOnline(IEnumerable<AllClientsRow> rows, bool? picked) =>
+        picked != null && rows.Any(r => r.IsOnline == picked) ? picked : null;
 
     private static bool Matches(AllClientsRow r, ClientSearch query) =>
         query.Matches(r.Name, r.Mac, r.Vendor, r.Ip, r.TypeName,

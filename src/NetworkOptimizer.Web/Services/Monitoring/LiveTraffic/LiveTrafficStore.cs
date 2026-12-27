@@ -781,6 +781,78 @@ public sealed class LiveTrafficStore
             return ActiveRows(DateTime.UtcNow).Where(r => r.TailnetEndpointPeer != null || r.TailnetRole != null).ToList();
     }
 
+    /// <summary>The tailnet device whose WireGuard endpoint the flow goes to, or null.</summary>
+    private TailnetPeer? EndpointPeer(LiveFlow f, string proto, bool wireGuard) =>
+        proto == "udp" && _tailnet.Peer(f.RemoteIp) == null
+            ? _tailnet.PeerAtEndpoint(f.RemoteIp, f.RemotePort, addressAlone: wireGuard) : null;
+
+    /// <summary>
+    /// What each tunnel client is moving now, by the address it was asked for: a VPN server's client by its own
+    /// flows, a Tailscale device by its flows or by the WireGuard flows that carry them. An address no flow names
+    /// is left out: idle, or relayed over DERP, where the Gateway cannot tell whose traffic it is.
+    /// </summary>
+    public IReadOnlyDictionary<string, TunnelClientRates> TunnelRates(IReadOnlyCollection<string> addresses)
+    {
+        lock (_gate)
+        {
+            // A Tailscale device's flows may use any of its addresses; it is asked for by one.
+            var askedAs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var asked in addresses)
+            {
+                askedAs[asked] = asked;
+                foreach (var other in _tailnet.Peer(asked)?.Addresses ?? []) askedAs[other] = asked;
+            }
+
+            var own = new Dictionary<string, TunnelClientRates>(StringComparer.OrdinalIgnoreCase);
+            var carried = new Dictionary<string, TunnelClientRates>(StringComparer.OrdinalIgnoreCase);
+            // The router a device's own flows leave by, else the busiest one it holds a WireGuard flow with.
+            var routers = new Dictionary<string, (TailnetPeer Router, string Ip, bool Routed, long Bytes)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var s in _flows.Values)
+            {
+                var f = s.Last;
+                var proto = (f.Proto ?? "").ToLowerInvariant();
+                var routed = f.Gateway ? null : _tailnet.SnatSource(proto, f.ClientIp, f.ClientPort, f.RemoteIp, f.RemotePort);
+                if (!f.Gateway && askedAs.TryGetValue(routed ?? f.ClientIp, out var client))
+                {
+                    Add(own, client, s.DownBps, s.UpBps, wan: !f.Lan);
+                    if (routed != null) NoteRouter(client, f, routed: true);
+                }
+                // At the far end, the flow's client sends what the tunnel client downloads.
+                if (askedAs.TryGetValue(f.RemoteIp, out var far))
+                    Add(own, far, s.UpBps, s.DownBps, wan: false);
+                else if (EndpointPeer(f, proto, DomainAppCatalog.TailscaleApp(proto, f.ClientPort, f.RemotePort) != null) is { } peer
+                    && peer.Addresses.FirstOrDefault(askedAs.ContainsKey) is { } address)
+                {
+                    Add(carried, askedAs[address], s.UpBps, s.DownBps, wan: false);
+                    NoteRouter(askedAs[address], f, routed: false);
+                }
+            }
+
+            // Never the sum: the WireGuard flows carry the device's own flows, so adding them counts it twice.
+            foreach (var (client, tunnel) in carried)
+                own[client] = own.TryGetValue(client, out var inner)
+                    ? inner with { DownBps = Math.Max(inner.DownBps, tunnel.DownBps), UpBps = Math.Max(inner.UpBps, tunnel.UpBps) }
+                    : tunnel;
+            foreach (var (client, via) in routers)
+                own[client] = own[client] with { Via = via.Router.Name, ViaIp = via.Ip };
+            return own;
+
+            void NoteRouter(string client, LiveFlow f, bool routed)
+            {
+                if (_tailnet.RouterAtLanAddress(f.ClientIp) is not { } router) return;
+                var bytes = f.TotalDownBytes + f.TotalUpBytes;
+                if (!routers.TryGetValue(client, out var held) || (routed, bytes).CompareTo((held.Routed, held.Bytes)) > 0)
+                    routers[client] = (router, f.ClientIp, routed, bytes);
+            }
+        }
+
+        static void Add(Dictionary<string, TunnelClientRates> to, string client, double down, double up, bool wan)
+        {
+            var r = to.GetValueOrDefault(client) ?? new TunnelClientRates(0, 0, 0, 0);
+            to[client] = new(r.DownBps + down, r.UpBps + up, r.WanDownBps + (wan ? down : 0), r.WanUpBps + (wan ? up : 0));
+        }
+    }
+
     /// <summary>A device's endpoint flow carries its traffic only past this many bytes; probes stay far below.</summary>
     internal const long TailnetDirectMinBytes = 64 * 1024;
 
@@ -1085,8 +1157,7 @@ public sealed class LiveTrafficStore
         // A tailnet address at the far end, or, for WireGuard traffic between public endpoints, the peer
         // holding that endpoint: a direct path to it. The address alone matches only on Tailscale's port.
         var wireGuard = DomainAppCatalog.TailscaleApp(proto, f.ClientPort, f.RemotePort) != null;
-        var endpointPeer = peer == null && proto == "udp" && _tailnet.Peer(f.RemoteIp) == null
-            ? _tailnet.PeerAtEndpoint(f.RemoteIp, f.RemotePort, addressAlone: wireGuard) : null;
+        var endpointPeer = peer == null ? EndpointPeer(f, proto, wireGuard) : null;
         var tailnetPeer = peer == null ? _tailnet.Peer(f.RemoteIp) ?? endpointPeer : null;
         // A Tailscale relay server, named by its region from Tailscale's DERP map rather than its host's ASN.
         var derpRegion = peer == null && tailnetPeer == null ? _tailnet.DerpAt(f.RemoteIp) : null;

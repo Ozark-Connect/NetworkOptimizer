@@ -33660,7 +33660,8 @@ tr:hover .hop-loc-edit,
     top: -1.5px;
 }
 
-.all-clients-type-icon {
+.all-clients-type-icon,
+.all-clients-device-icon {
     flex: none;
     margin-right: 0.3rem;
 }
@@ -33872,6 +33873,10 @@ tr:hover .hop-loc-edit,
 
     .all-clients-picks {
         flex: 1 1 100%;
+    }
+
+    .all-clients-device-icon {
+        display: none;
     }
 
     .all-clients-table th,

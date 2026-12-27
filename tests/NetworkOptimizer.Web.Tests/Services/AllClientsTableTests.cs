@@ -5,6 +5,7 @@ using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ClientIcons;
 using NetworkOptimizer.Web.Services.Monitoring.BandwidthHogs;
+using NetworkOptimizer.Web.Services.Monitoring.LiveTraffic;
 using Xunit;
 using static NetworkOptimizer.Web.Services.ClientDashboardService;
 
@@ -158,6 +159,42 @@ public class AllClientsTableTests
         Assert.Equal(["Desk"], AllClientsTable.Filter(rows, wired: true, null).Select(r => r.Name));
         Assert.Equal(["Away"], AllClientsTable.Filter(rows, null, "vpn").Select(r => r.Name));
         Assert.DoesNotContain(AllClientsTable.Filter(rows, null, "wi-fi"), r => r.Name == "Away");
+    }
+
+    [Fact]
+    public void Filter_KeepsOnlineOrOffline_AndIgnoresAPickNobodyMatches()
+    {
+        var rows = new[] { Row("on"), Row("off", online: false) };
+
+        Assert.Equal(["on"], AllClientsTable.Filter(rows, null, null, online: true).Select(r => r.Name));
+        Assert.Equal(["off"], AllClientsTable.Filter(rows, null, null, online: false).Select(r => r.Name));
+        Assert.Equal(["on"], AllClientsTable.Filter([rows[0]], null, null, online: false).Select(r => r.Name));
+    }
+
+    [Theory]
+    [InlineData(HopType.Vpn, true, 0d)]
+    [InlineData(HopType.Tailscale, true, null)]
+    [InlineData(HopType.Vpn, false, null)]
+    public void ATunnelClientWithNoFlows_IsIdleOnlyWhereTheGatewaySeesThemAll(HopType kind, bool ratesArrive, double? down)
+    {
+        var tunnels = ratesArrive ? new Dictionary<string, TunnelClientRates>() : null;
+        var rows = AllClientsTable.Build([new("198.51.100.7", "Away", false, Vpn: kind)], new Dictionary<string, HogClient>(),
+            ClientIconMap.Empty, _ => null, tunnels);
+
+        Assert.Equal(down, rows.Single().Live?.DownBps);
+    }
+
+    [Fact]
+    public void ATunnelClient_ComesThroughTheGateway_OrTheExitNodeItUses()
+    {
+        var tunnels = new Dictionary<string, TunnelClientRates> { ["198.51.100.8"] = new(1, 1, 0, 0, "nas-tailnet", "192.0.2.14"), ["198.51.100.9"] = new(1, 1, 0, 0) };
+        var rows = AllClientsTable.Build([new("192.0.2.14", "NAS", true, Mac), new("198.51.100.7", "wireguard", false, Vpn: HopType.Vpn),
+            new("198.51.100.8", "phone", false, Vpn: HopType.Tailscale), new("198.51.100.9", "laptop", false, Vpn: HopType.Tailscale)],
+            new Dictionary<string, HogClient>(), ClientIconMap.Empty, _ => null, tunnels, "Gateway");
+
+        Assert.Equal("Gateway", rows.Single(r => r.Name == "wireguard").Live?.ViaDevice);
+        Assert.Equal("NAS", rows.Single(r => r.Name == "phone").Live?.ViaDevice);
+        Assert.Null(rows.Single(r => r.Name == "laptop").Live?.ViaDevice);
     }
 
     [Fact]

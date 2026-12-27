@@ -612,7 +612,7 @@ else
     {
         try
         {
-            (_selfGatewayMac, _selfGatewayWanIfNames) = await Hogs.ResolveEveryWanAsync(SelfWan);
+            (_selfGatewayMac, _selfGatewayWanIfNames, _) = await Hogs.ResolveEveryWanAsync(SelfWan);
         }
         catch (Exception ex)
         {

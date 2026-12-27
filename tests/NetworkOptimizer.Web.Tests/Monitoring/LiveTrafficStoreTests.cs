@@ -1913,6 +1913,33 @@ public class LiveTrafficStoreTests
     }
 
     [Fact]
+    public void TunnelRatesAreInTheTunnelClientsFrameAndNeverCountItsCarrierTwice()
+    {
+        var store = SeededStore();
+        store.SetTailnet(new TailnetSnapshot(
+            [
+                new TailnetPeer { Name = "phone", Addresses = ["100.100.1.2", "fd7a:115c:a1e0::2"], Endpoints = ["203.0.113.40:41641"] },
+                new TailnetPeer { Name = "relayed", Addresses = ["100.100.1.3"] },
+            ],
+            new TailnetPeer { Name = "nas", Addresses = ["100.100.1.1"], IsExitNode = true, LanAddresses = ["192.0.2.10"] },
+            [new TailnetSnatEntry("tcp", "100.100.1.2", 51515, "203.0.113.5", 443, "192.0.2.10", 50000)]), true);
+        store.Ingest(Batch(
+            // The exit node sends the phone 1.2 MB over WireGuard, 1 MB of it from this web server.
+            Flow("carrier", Nas, "192.0.2.10", "203.0.113.40", 41641, "eth4", 20_000, 1_200_000, proto: "udp"),
+            Flow("routed", Nas, "192.0.2.10", "203.0.113.5", 443, "eth4", 1_000_000, 10_000),
+            // A WireGuard server's client: browsing, and a LAN client copying to it.
+            Flow("wan", "", "198.51.100.9", "203.0.113.9", 443, "eth4", 400_000, 40_000),
+            Flow("lan", Laptop, "192.0.2.20", "198.51.100.9", 445, "", 1_000, 100_000, lan: true)));
+
+        var rates = store.TunnelRates(["100.100.1.2", "100.100.1.3", "198.51.100.9"]);
+        var perByte = rates["198.51.100.9"].WanDownBps / 400_000;
+
+        rates["100.100.1.2"].Should().Be(new TunnelClientRates(1_200_000 * perByte, 20_000 * perByte, 1_000_000 * perByte, 10_000 * perByte, "nas", "192.0.2.10"));
+        rates["198.51.100.9"].Should().Be(new TunnelClientRates(500_000 * perByte, 41_000 * perByte, 400_000 * perByte, 40_000 * perByte));
+        rates.Should().NotContainKey("100.100.1.3", "a device no flow names is unknown, not idle");
+    }
+
+    [Fact]
     public void TailscaleClientsAndDestinationsTakeTheirTailnetNames()
     {
         var store = SeededStore();

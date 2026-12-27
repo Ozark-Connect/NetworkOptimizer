@@ -78,6 +78,7 @@ public sealed record HogClient
 
     /// <summary>The access point or switch the client hangs off.</summary>
     public string? ViaDevice { get; init; }
+    public string? ViaDeviceIp { get; init; }
 
     /// <summary>The switch port of a wired client by number ("Port 7"), its name only when the number is not known.</summary>
     public string? ViaPort { get; init; }

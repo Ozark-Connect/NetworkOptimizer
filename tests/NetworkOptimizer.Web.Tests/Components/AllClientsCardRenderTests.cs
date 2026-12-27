@@ -35,8 +35,8 @@ public class AllClientsCardRenderTests
         Assert.Contains("Smart TV", html);
         Assert.Contains("Shares its switch port", html);
         // A wired client's port speed once, a Wi-Fi client's own rate each way.
-        Assert.Matches("""all-clients-link[^>]*>\s*10 Gbps\s*</td>""", html);
-        Assert.Matches("""all-clients-link(?:(?!</td>).)*2\.9 Gbps(?:(?!</td>).)*2\.2 Gbps""", html.ReplaceLineEndings(" "));
+        Assert.Matches("""all-clients-link[^>]*>\s*<span data-tooltip="Negotiated link speed"[^>]*>10 Gbps</span>\s*</td>""", html);
+        Assert.Matches("""all-clients-link(?:(?!</td>).)*to device(?:(?!</td>).)*2\.9 Gbps(?:(?!</td>).)*from device(?:(?!</td>).)*2\.2 Gbps""", html.ReplaceLineEndings(" "));
         Assert.Contains("Page 1 of 2", html);
         Assert.Contains(">30 days<", html);
         Assert.Matches("sort-asc[^>]*>Name<", html);
@@ -44,6 +44,18 @@ public class AllClientsCardRenderTests
         await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "printer" }, "aria-label", "Filter clients");
         Assert.Contains("client-offline", await renderer.HtmlAsync());
         await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "" }, "aria-label", "Filter clients");
+
+        // VPN clients come through the gateway; the Tailscale device through its exit node, by its client name and icon.
+        Assert.Matches("""all-clients-device-icon[^>]*>(?:<!--!-->)*<span class="filter-pill-text">Site Gateway""", html);
+        Assert.DoesNotContain("server-tailnet", html);
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Show offline clients");
+        html = await renderer.HtmlAsync();
+        Assert.Contains("Printer", html);
+        Assert.DoesNotContain("Office Laptop", html);
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Show online clients");
+        html = await renderer.HtmlAsync();
+        Assert.DoesNotContain("Printer", html);
 
         Assert.Contains("tailscale-icon", html);
         Assert.Contains("teleport-icon", html);
@@ -136,6 +148,7 @@ public class AllClientsCardRenderTests
         services.AddSingleton(Unused<ClientDashboardService>());
         services.AddSingleton(console ?? Unused<UniFiConnectionService>());
         services.AddSingleton(Unused<BandwidthHogsService>());
+        services.AddSingleton(Mock.Of<NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.ILiveTrafficService>());
         services.AddSingleton(Unused<LiveWanScope>());
         services.AddSingleton(Unused<MonitoringLiveStats>());
         return new InteractiveRenderer(services.BuildServiceProvider());
@@ -154,8 +167,14 @@ public class AllClientsCardRenderTests
         protected override void OnParametersSet()
         {
             Set("_live", Sample.Live);
-            Set("_icons", new ClientIconMap("main", Sample.Clients.Where(c => c.Mac != null).ToDictionary(c => c.Mac!, _ => "sample"), categoryByMac: Sample.Types));
+            Set("_icons", new ClientIconMap("main", Sample.Clients.Where(c => c.Mac != null).ToDictionary(c => c.Mac!, _ => "sample"), categoryByMac: Sample.Types, gatewayUrl: "/images/devices/ucg-fiber.png"));
+            Set("_gatewayName", "Site Gateway");
             Set("_clients", Sample.Clients);
+            Set("_tunnels", new Dictionary<string, NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.TunnelClientRates>
+            {
+                ["198.51.100.7"] = new(48_200_000, 3_100_000, 0, 0, "server-tailnet", "192.0.2.14"),
+                ["198.51.100.10"] = new(6_400_000, 420_000, 6_100_000, 400_000),
+            });
             Set("_loaded", true);
             Set("_liveRead", true);
             typeof(AllClientsCard).GetMethod("Rebuild", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(this, null);
