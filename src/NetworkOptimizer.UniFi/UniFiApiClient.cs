@@ -1883,6 +1883,26 @@ public partial class UniFiApiClient : IDisposable
     }
 
     /// <summary>
+    /// GET v2/api/site/{site}/vpn/users: the clients connected to this console's VPN servers now. UniFi Network 11
+    /// lists them only here; earlier versions put them in clients/active. Null when the list could not be read,
+    /// empty on a console without the endpoint.
+    /// </summary>
+    public async Task<List<UniFiClientDetailResponse>?> GetVpnUsersAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await EnsureAuthenticatedAsync(cancellationToken)) return null;
+
+        return await ExecuteRequestAsync<List<UniFiClientDetailResponse>?>(async () =>
+        {
+            var response = await _httpClient!.GetAsync(BuildV2ApiPath($"site/{_site}/vpn/users"), cancellationToken);
+            if (response.IsSuccessStatusCode)
+                return await response.Content.ReadFromJsonAsync<List<UniFiClientDetailResponse>>(cancellationToken: cancellationToken) ?? [];
+
+            _logger.LogDebug("VPN users not available: {StatusCode}", response.StatusCode);
+            return (int)response.StatusCode is >= 400 and < 500 ? [] : null;
+        });
+    }
+
+    /// <summary>
     /// GET v2/api/site/{site}/clients/history - Get client history (includes offline devices)
     /// </summary>
     /// <param name="withinHours">How far back to look (default 720 = 30 days)</param>

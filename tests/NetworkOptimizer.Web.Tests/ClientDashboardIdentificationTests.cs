@@ -355,6 +355,29 @@ public class ClientDashboardIdentificationTests
         Assert.DoesNotContain(await fixture.Service.GetSelectableClientsAsync(), c => c.Name == "Admin");
     }
 
+    [Fact]
+    public async Task AllClients_ListsVpnServerClientsTheConsoleKeepsOutOfItsActiveList()
+    {
+        using var fixture = new Fixture();
+        fixture.Ports.Setup(p => p.ListAsync()).ReturnsAsync([]);
+        fixture.Api.Stats.Add(new UniFiClientResponse { Mac = "aa:bb:cc:dd:ee:01", Ip = "192.0.2.20", Name = "Laptop" });
+        fixture.Api.Active.Add(new() { Mac = "", Ip = "198.51.100.8", DisplayName = "Phone", Type = "TELEPORT", Status = "online" });
+        fixture.Api.VpnUsers = [new() { Mac = "", Ip = "198.51.100.9", DisplayName = "Admin", Type = "VPN", Status = "online" }];
+        static string Tunnels(IEnumerable<ClientDashboardService.SelectableClient> clients) => string.Join(",", clients
+            .Where(c => c.Vpn != null).OrderBy(c => c.Name).Select(c => $"{c.Name}:{c.Vpn}:{(c.IsOnline ? "on" : "off")}"));
+
+        var clients = await fixture.Service.GetSelectableClientsAsync(everyClient: true);
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:on", Tunnels(clients));
+
+        // A console error says nothing about who left.
+        fixture.Api.VpnUsersStatus = HttpStatusCode.InternalServerError;
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:on", Tunnels(await fixture.Service.RefreshSelectableClientsAsync(clients, everyClient: true)));
+
+        // A console without the endpoint still lists its Teleport clients.
+        fixture.Api.VpnUsersStatus = HttpStatusCode.NotFound;
+        Assert.Equal("Phone:Teleport:on", Tunnels(await fixture.Service.GetSelectableClientsAsync(everyClient: true)));
+    }
+
     private static UniFiClientDetailResponse Detail(string mac, string? ip, string name,
         string? lastIp = null, bool wired = false) => new()
     {
@@ -415,6 +438,8 @@ public class ClientDashboardIdentificationTests
         public List<UniFiClientDetailResponse> History { get; } = new();
         public List<string> Requests { get; } = new();
         public bool ThrowActive { get; set; }
+        public List<UniFiClientDetailResponse> VpnUsers { get; set; } = new();
+        public HttpStatusCode VpnUsersStatus { get; set; } = HttpStatusCode.OK;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -429,6 +454,11 @@ public class ClientDashboardIdentificationTests
             {
                 if (ThrowActive) throw new InvalidOperationException("v2 unavailable");
                 body = Active;
+            }
+            else if (path == "/v2/api/site/default/vpn/users")
+            {
+                if (VpnUsersStatus != HttpStatusCode.OK) return Task.FromResult(new HttpResponseMessage(VpnUsersStatus));
+                body = VpnUsers;
             }
             else if (path.StartsWith("/v2/api/site/default/clients/history?withinHours=", StringComparison.Ordinal))
                 body = History;

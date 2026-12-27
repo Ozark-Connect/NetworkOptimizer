@@ -152,6 +152,10 @@
                                         <span class="band-badge hogs-port-badge" data-tooltip="@live.ViaPortName" data-tooltip-hover-only>@live.ViaPort</span>
                                     }
                                     @Pill(AllClientsField.Via, row)
+                                    @if (!string.IsNullOrEmpty(live?.Ssid))
+                                    {
+                                        <span class="all-clients-ssid" data-tooltip="SSID" data-tooltip-hover-only>@live.Ssid</span>
+                                    }
                                 </td>
                                 <td class="hide-mobile all-clients-network">@Pill(AllClientsField.Network, row)</td>
                                 <td class="hide-mobile">

@@ -304,14 +304,17 @@ public class ClientDashboardService
     }
 
     /// <summary>
-    /// Teleport and VPN server clients connected now, which only v2 clients/active lists; null when it could not be
-    /// read. Never through <see cref="ClientDisplayNameCache"/>: it keeps only clients with a MAC, and these have none.
+    /// Teleport and VPN server clients connected now; null when they could not be read. Both lists on purpose:
+    /// clients/active has Teleport, and VPN clients before Network 11, which moved those to vpn/users.
+    /// Never through <see cref="ClientDisplayNameCache"/>: it keeps only clients with a MAC, and these have none.
     /// </summary>
     private async Task<List<SelectableClient>?> GetOnlineVpnAsync()
     {
         try
         {
-            return (await _connectionService.Client!.GetActiveClientsAsync() ?? [])
+            var active = await _connectionService.Client!.GetActiveClientsAsync() ?? [];
+            if (await _connectionService.Client.GetVpnUsersAsync() is not { } vpnUsers) return null;
+            return active.Concat(vpnUsers)
                 .Where(c => VpnKind(c) != null && !string.IsNullOrEmpty(c.BestIp)
                     && !string.Equals(c.Status, "offline", StringComparison.OrdinalIgnoreCase))
                 .Select(c => new SelectableClient(c.BestIp!, ClientNames.For(c) ?? c.BestIp!, IsWired: false, Vpn: VpnKind(c)))
@@ -325,7 +328,7 @@ public class ClientDashboardService
         }
     }
 
-    [NetworkOptimizer.Core.VendorSpecific("UniFi", "v2 clients/active and history: type TELEPORT, and VPN for a VPN server's clients; neither has a mac")]
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "v2 clients/active, clients/history, and vpn/users: type TELEPORT, and VPN for a VPN server's clients; neither has a mac")]
     private static HopType? VpnKind(UniFiClientDetailResponse client) => client.Type?.ToUpperInvariant() switch
     {
         "TELEPORT" => HopType.Teleport,

@@ -1186,6 +1186,7 @@
                                             <th>@(_client?.IsWired == true ? "Switch / Gateway" : "AP")</th>
                                             @if (!(_client?.IsWired == true))
                                             {
+                                                <th>SSID</th>
                                                 <th>Band</th>
                                                 <th>Signal</th>
                                             }
@@ -1214,6 +1215,7 @@
                                                 </td>
                                                 @if (!(_client?.IsWired == true))
                                                 {
+                                                    <td>@(evt.WlanName ?? "—")</td>
                                                     <td>
                                                         @if (GetBandClass(evt.RadioBand) is { Length: > 0 } bandClass)
                                                         {

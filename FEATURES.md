@@ -413,8 +413,8 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Detects your own device, or pick any client from the client selector
 - **All Clients** - every client in one table, linked under the client selector and shown under **Select Your Device**
   - Teleport, VPN, and Tailscale clients included, with their own icon and type
-  - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, network, signal, and live **WAN** and **Total** rates, refreshed every 2 seconds
-  - Search by name, type, IP, MAC, vendor, network, AP, or switch; filter by Wi-Fi or Wired; sort by any column
+  - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, SSID, network, signal, and live **WAN** and **Total** rates, refreshed every 2 seconds
+  - Search by name, type, IP, MAC, vendor, network, SSID, AP, or switch; filter by Wi-Fi or Wired; sort by any column
   - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it
   - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client
   - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
@@ -439,7 +439,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - **Throughput** history from 1h to 30d: average, peak, WAN share, and speed test marks (InfluxDB), also while the client is offline
   - Under **Live Throughput**: the client's flows through the gateway, their rate, and busiest apps ([On-Site Agent](#on-site-agent))
 - **Signal** - noise, SNR, TX power, radio peers, read-only **Signal Map**, signal history (gaps while offline) and log with TX retries
-- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events, and trace changes
+- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events with their SSID, and trace changes
 - **Data / Apps** - WAN vs LAN + WAN totals, usage chart, and per-application breakdown
   - Rolled up hourly per client and per port, with a 30-day backfill on first run
   - **Live Traffic** - the client's flows right now, ranked by rate, sortable, filterable, with per-flow detail ([On-Site Agent](#on-site-agent))

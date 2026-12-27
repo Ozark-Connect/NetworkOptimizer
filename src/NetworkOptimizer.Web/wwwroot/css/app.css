@@ -33727,6 +33727,17 @@ tr:hover .hop-loc-edit,
     max-width: 11rem;
 }
 
+.all-clients-table .all-clients-ssid {
+    display: block;
+    width: fit-content;
+    max-width: 14rem;
+    margin-top: 0.15rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
 .all-clients-table .band-badge {
     vertical-align: middle;
     margin-right: 0.4rem;
@@ -33763,6 +33774,10 @@ tr:hover .hop-loc-edit,
 
     .all-clients-table .all-clients-via .lt-pill {
         max-width: 7.5rem;
+    }
+
+    .all-clients-table .all-clients-ssid {
+        max-width: 10rem;
     }
 }
 
