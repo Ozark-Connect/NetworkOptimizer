@@ -6827,6 +6827,13 @@ tr:hover .snmp-row-chevron {
     color: var(--text-secondary);
 }
 
+/* A <button> takes the browser's own font and line height otherwise, and its text sits high beside the <a> ones. */
+.pwa-banner .btn-pwa-action,
+.pwa-banner .btn-pwa-dismiss {
+    font-family: inherit;
+    line-height: inherit;
+}
+
 .pwa-banner .btn-pwa-action {
     background: rgba(71, 151, 255, 0.15);
     color: var(--info-color);
