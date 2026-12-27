@@ -298,24 +298,40 @@ public static class VlanPlacementChecker
             metadata["is_low_risk_device"] = isLowRisk.Value;
         }
 
-        // Add configurable settings link for device types that have user-configurable allowances
-        var settingsKey = detection.Category switch
+        if (GetConfigurableSetting(detection) is { } setting)
+        {
+            metadata["configurable_setting"] = setting;
+        }
+
+        return metadata;
+    }
+
+    /// <summary>
+    /// The setting that changes how the audit places this device: a device type's settings key, or a hint
+    /// sentence. Null when no setting does. It puts the settings gear on the finding.
+    /// </summary>
+    public static string? GetConfigurableSetting(DeviceDetectionResult detection)
+    {
+        // No hint for an NVR or a UniFi Protect camera: the vendor list never changes where those belong.
+        var isProtectOrNvr = detection.Metadata?.ContainsKey("is_nvr") == true
+            || detection.Metadata?.GetValueOrDefault("detection_method") as string == "unifi_protect_api";
+
+        return detection.Category switch
         {
             ClientDeviceCategory.StreamingDevice => "streaming-devices",
             ClientDeviceCategory.SmartTV => "smart-tvs",
             ClientDeviceCategory.SmartSpeaker => "media-players", // Smart speakers are media devices
             ClientDeviceCategory.MediaPlayer => "media-players",
             ClientDeviceCategory.Printer => "printers",
+            ClientDeviceCategory.Camera or ClientDeviceCategory.SecuritySystem when !isProtectOrNvr => CloudVendorHint,
             _ => null
         };
-
-        if (settingsKey != null)
-        {
-            metadata["configurable_setting"] = settingsKey;
-        }
-
-        return metadata;
     }
+
+    /// <summary>
+    /// The way out of a Security VLAN finding for a camera or security system that needs the internet.
+    /// </summary>
+    public const string CloudVendorHint = "If this vendor's devices need the internet, add the vendor under Cloud Camera and Security System Vendors.";
 
     /// <summary>
     /// Common hint text for VLAN recommendations when device may be misclassified.

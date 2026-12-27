@@ -263,6 +263,8 @@
                             var highestSeverity = issueTypeGroup.Key.Severity;
                             var highestSeverityCss = GetSeverityCssClass(highestSeverity);
                             var firstIssue = issueTypeGroup.First();
+                            // Not always the first: a UniFi Protect camera has no setting, another camera in its group can.
+                            var configurableIssue = issueTypeGroup.FirstOrDefault(i => !string.IsNullOrEmpty(i.ConfigurableSetting));
 
                             @if (isSingleItem)
                             {
@@ -381,17 +383,17 @@
                                         <div class="issue-type-body">
                                             <div class="issue-header">
                                                 <span class="issue-severity">@GetSeverityDisplayName(issueTypeGroup.Key.Severity) (@groupCount)</span>
-                                                @if (!string.IsNullOrEmpty(firstIssue.ConfigurableSetting))
+                                                @if (configurableIssue != null)
                                                 {
                                                     <span class="tooltip-wrapper">
                                                         <a href="/settings#security-audit" class="tooltip-icon issue-settings-icon" @onclick:stopPropagation="true">
                                                             <img src="/images/gear.svg" alt="" style="width:16px;height:16px;" />
                                                         </a>
                                                         <span class="tooltip-content">
-                                                            @if (firstIssue.IsSettingsHint)
+                                                            @if (configurableIssue.IsSettingsHint)
                                                             {
                                                                 <strong>Settings Hint</strong><br/>
-                                                                @firstIssue.ConfigurableSetting
+                                                                @configurableIssue.ConfigurableSetting
                                                             }
                                                             else
                                                             {
