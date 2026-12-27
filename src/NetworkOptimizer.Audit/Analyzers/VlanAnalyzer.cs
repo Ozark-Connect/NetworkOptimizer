@@ -134,6 +134,64 @@ public class VlanAnalyzer
     }
 
     /// <summary>
+    /// With no network known as Management, by its name or a set purpose, class the unfamiliar-named one that
+    /// holds the most switches and APs as Management. Run after <see cref="ApplyPurposeOverrides"/>, which wins.
+    /// </summary>
+    public void AssignManagementByDeviceLocation(List<NetworkInfo> networks, JsonElement deviceData)
+    {
+        if (networks.Any(n => n.Enabled && n.Purpose == NetworkPurpose.Management && !IsVlan1Guess(n)))
+            return;
+
+        // VLAN 1 breaks a tie. With no device location known, the VLAN 1 guess stands.
+        var home = SwitchAndApNetworks(deviceData, networks)
+            .GroupBy(n => n.Id)
+            .OrderByDescending(g => g.Count())
+            .ThenByDescending(g => g.First().VlanId == 1)
+            .ThenBy(g => g.First().VlanId)
+            .FirstOrDefault()?.First();
+        if (home == null)
+            return;
+
+        // A familiar name wins on purpose: every switch on a flat "Default" LAN does not make it a Management network.
+        // An isolated network's purpose is inferred from its flags alone, so its devices outweigh that.
+        var isManagement = !home.HasPurposeOverride && IsUnfamiliarName(home.Name)
+            && home.Purpose is NetworkPurpose.Unknown or NetworkPurpose.Management or NetworkPurpose.IoT or NetworkPurpose.Security;
+
+        for (var i = 0; i < networks.Count; i++)
+        {
+            var network = networks[i];
+            if (isManagement && network.Id == home.Id)
+            {
+                networks[i] = network.WithPurpose(NetworkPurpose.Management, hasPurposeOverride: false);
+                _logger.LogInformation("Network '{Name}' (VLAN {VlanId}) holds the most switches and APs - classifying as Management",
+                    network.Name, network.VlanId);
+            }
+            else if (IsVlan1Guess(network))
+            {
+                networks[i] = network.WithPurpose(NetworkPurpose.Unknown, hasPurposeOverride: false);
+                _logger.LogInformation("VLAN 1 '{Name}' does not hold the most switches and APs - not classifying as Management", network.Name);
+            }
+        }
+    }
+
+    /// <summary>Whether a network is classed as Management only for being VLAN 1 with an unfamiliar name.</summary>
+    private bool IsVlan1Guess(NetworkInfo network) =>
+        network.VlanId == 1 && network.Purpose == NetworkPurpose.Management && !network.HasPurposeOverride && IsUnfamiliarName(network.Name);
+
+    /// <summary>Whether no name pattern matches, so nothing about the name says what the network is for.</summary>
+    private bool IsUnfamiliarName(string name) => ClassifyNetwork(name) == NetworkPurpose.Unknown;
+
+    /// <summary>The enabled network each switch and AP has its address on, one entry per device.</summary>
+    private IEnumerable<NetworkInfo> SwitchAndApNetworks(JsonElement deviceData, List<NetworkInfo> networks)
+    {
+        var enabled = networks.Where(n => n.Enabled).ToList();
+        return deviceData.UnwrapDataArray()
+            .Where(IsSwitchOrAccessPoint)
+            .Select(d => d.GetStringOrNull("ip") is { Length: > 0 } ip ? FindNetworkByIp(ip, enabled) : null)
+            .OfType<NetworkInfo>();
+    }
+
+    /// <summary>
     /// Build a NetworkInfo from a UniFiNetworkConfig (rest/networkconf).
     /// Used to supplement gateway network_table with switch-routed networks.
     /// </summary>
@@ -1398,16 +1456,14 @@ public class VlanAnalyzer
     /// </summary>
     public List<AuditIssue> AnalyzeMissingManagementNetwork(JsonElement deviceData, List<NetworkInfo> networks, string gatewayName = "Gateway")
     {
-        // A VLAN 1 classed as Management only for want of a known name is the site's LAN, not a Management network.
+        // A site's only network is its LAN, whatever the audit classed it as: only a name or a set purpose makes it Management.
+        var hasOtherNetworks = networks.Count(n => n.Enabled) > 1;
         if (networks.Any(n => n.Enabled && n.Purpose == NetworkPurpose.Management
-                && (n.HasPurposeOverride || n.VlanId != 1 || IsManagementNetwork(n.Name))))
+                && (hasOtherNetworks || n.HasPurposeOverride || IsManagementNetwork(n.Name))))
             return [];
 
         // Never for a gateway on its own, its built-in AP included: it has nothing to move to another network.
-        var shared = deviceData.UnwrapDataArray()
-            .Where(IsSwitchOrAccessPoint)
-            .Select(d => d.GetStringOrNull("ip") is { Length: > 0 } ip ? FindNetworkByIp(ip, networks) : null)
-            .OfType<NetworkInfo>()
+        var shared = SwitchAndApNetworks(deviceData, networks)
             .GroupBy(n => n.Id)
             .OrderByDescending(g => g.Count())
             .FirstOrDefault()?.First();

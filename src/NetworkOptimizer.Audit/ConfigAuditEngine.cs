@@ -583,6 +583,7 @@ public class ConfigAuditEngine
 
         // Apply user purpose overrides
         _vlanAnalyzer.ApplyPurposeOverrides(ctx.Networks, ctx.NetworkPurposeOverrides);
+        _vlanAnalyzer.AssignManagementByDeviceLocation(ctx.Networks, ctx.DeviceData);
     }
 
     private void ExecutePhase2_ExtractSwitches(AuditContext ctx)

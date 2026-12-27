@@ -422,7 +422,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - The client selector lists the site's Tailscale devices; **Open in Live Traffic** shows a device's flows
   - A LAN client that is the tailnet's exit node or subnet router is labeled as one
 - Jump to the client on the Live View; its own Speed Map and Signal Map are built in
-- Rename a client and set or clear its **Fixed IP** in place
+- Rename a client and set or clear its **Fixed IP** in place; a lock in the field shows whether one is set
 - MLO links, AP Lock, channel, and width
 - **Roam** - **Change Band** or **Change AP** to move a client during a walk test ([AP Telemetry](#ap-telemetry))
   - On a gateway with built-in Wi-Fi: **Change AP** only, for 5 GHz non-MLO clients
@@ -716,6 +716,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Policies and port forwards that name a device's address when it has no fixed IP; the device links to [Client Performance](#client-performance), where you can set one
 - **VLAN Security** - IoT, printers, cameras, NVRs, and security systems on the wrong VLAN
   - **No Management Network** - recommends one on a site whose switches and APs share a network with other devices
+  - Finds the Management network by its name or the Purpose you set, otherwise by where most switches and APs are
   - An IoT device or printer on a Management, Management Access, or Server network is Critical, whatever Settings allows; on a Guest network it is Informational
   - Uses UniFi fingerprints, MAC OUI, port names, and UniFi Protect; checks wired, wireless, and offline clients
   - Cameras and security systems that need the internet (Ring, Nest, LiftMaster, Honeywell alarm panels, and more) go to an IoT VLAN, not a Security VLAN; add vendors in Settings
