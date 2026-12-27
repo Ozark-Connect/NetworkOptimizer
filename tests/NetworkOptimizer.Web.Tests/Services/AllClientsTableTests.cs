@@ -187,7 +187,7 @@ public class AllClientsTableTests
     [Fact]
     public void ATunnelClient_ComesThroughTheGateway_OrTheExitNodeItUses()
     {
-        var tunnels = new Dictionary<string, TunnelClientRates> { ["198.51.100.8"] = new(1, 1, 0, 0, "nas-tailnet", "192.0.2.14"), ["198.51.100.9"] = new(1, 1, 0, 0) };
+        var tunnels = new Dictionary<string, TunnelClientRates> { ["198.51.100.7"] = new(1, 1, null, null), ["198.51.100.8"] = new(1, 1, null, null, "nas-tailnet", "192.0.2.14"), ["198.51.100.9"] = new(1, 1, 0, 0) };
         var rows = AllClientsTable.Build([new("192.0.2.14", "NAS", true, Mac), new("198.51.100.7", "wireguard", false, Vpn: HopType.Vpn),
             new("198.51.100.8", "phone", false, Vpn: HopType.Tailscale), new("198.51.100.9", "laptop", false, Vpn: HopType.Tailscale)],
             new Dictionary<string, HogClient>(), ClientIconMap.Empty, _ => null, tunnels, "Gateway");
@@ -195,6 +195,8 @@ public class AllClientsTableTests
         Assert.Equal("Gateway", rows.Single(r => r.Name == "wireguard").Live?.ViaDevice);
         Assert.Equal("NAS", rows.Single(r => r.Name == "phone").Live?.ViaDevice);
         Assert.Null(rows.Single(r => r.Name == "laptop").Live?.ViaDevice);
+        Assert.Equal(0, rows.Single(r => r.Name == "wireguard").Live?.WanDownBps);
+        Assert.Null(rows.Single(r => r.Name == "phone").Live?.WanDownBps);
     }
 
     [Fact]

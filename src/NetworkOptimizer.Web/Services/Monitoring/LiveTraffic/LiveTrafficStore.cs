@@ -848,8 +848,8 @@ public sealed class LiveTrafficStore
 
         static void Add(Dictionary<string, TunnelClientRates> to, string client, double down, double up, bool wan)
         {
-            var r = to.GetValueOrDefault(client) ?? new TunnelClientRates(0, 0, 0, 0);
-            to[client] = new(r.DownBps + down, r.UpBps + up, r.WanDownBps + (wan ? down : 0), r.WanUpBps + (wan ? up : 0));
+            var r = to.GetValueOrDefault(client) ?? new TunnelClientRates(0, 0, null, null);
+            to[client] = new(r.DownBps + down, r.UpBps + up, wan ? (r.WanDownBps ?? 0) + down : r.WanDownBps, wan ? (r.WanUpBps ?? 0) + up : r.WanUpBps);
         }
     }
 

@@ -178,7 +178,7 @@ public class AllClientsCardRenderTests
             Set("_ownIp", "198.51.100.10");
             Set("_tunnels", new Dictionary<string, NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.TunnelClientRates>
             {
-                ["198.51.100.7"] = new(48_200_000, 3_100_000, 0, 0, "server-tailnet", "192.0.2.14"),
+                ["198.51.100.7"] = new(48_200_000, 3_100_000, null, null, "server-tailnet", "192.0.2.14"),
                 ["198.51.100.10"] = new(6_400_000, 420_000, 6_100_000, 400_000),
             });
             Set("_loaded", true);

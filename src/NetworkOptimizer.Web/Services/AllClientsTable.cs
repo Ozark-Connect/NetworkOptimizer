@@ -78,7 +78,11 @@ public static class AllClientsTable
         HogClient Live(string? via, string? viaIp) => new()
         {
             ViaDevice = via, ViaDeviceIp = viaIp,
-            DownBps = rates?.DownBps, UpBps = rates?.UpBps, WanDownBps = rates?.WanDownBps, WanUpBps = rates?.WanUpBps,
+            DownBps = rates?.DownBps, UpBps = rates?.UpBps,
+            // Only the Gateway's own clients are at zero without an internet flow. Never zero for a Tailscale device:
+            // its encrypted tunnel can hold internet traffic that no flow names.
+            WanDownBps = rates?.WanDownBps ?? (rates != null && vpn != HopType.Tailscale ? 0 : null),
+            WanUpBps = rates?.WanUpBps ?? (rates != null && vpn != HopType.Tailscale ? 0 : null),
         };
     }
 
