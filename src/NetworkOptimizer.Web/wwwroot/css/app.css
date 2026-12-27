@@ -613,6 +613,21 @@ body .leaflet-container:focus {
     }
 }
 
+/* The pages that grow to 1920px have no gutter until the window is wider still: the button stays in the header. */
+@media (min-width: 1780px) and (max-width: 2299px) {
+    .content:has(.live-traffic, #latency-charts-container, .all-clients-header) > .page-back-float {
+        display: none;
+    }
+
+    .content:has(.live-traffic, #latency-charts-container, .all-clients-header) .page-header .page-back-btn {
+        display: flex;
+    }
+
+    .content:has(.live-traffic, #latency-charts-container, .all-clients-header) :is(.page-header, .page-header > div):has(> .page-back-btn) {
+        padding-left: 44px;
+    }
+}
+
 .page-header-suffix {
     margin-left: 0.75rem;
     font-size: 1.1rem;
@@ -33655,6 +33670,12 @@ tr:hover .hop-loc-edit,
     height: 20px;
 }
 
+/* The All Clients page takes up to 1920px on a desktop, as Live Traffic does. Never Select Your Device, which has the
+   same card: that page would widen when the list loads. */
+.content:has(.all-clients-header) {
+    max-width: 1920px;
+}
+
 .all-clients-card .table-responsive {
     container-type: inline-size;
 }
@@ -33740,11 +33761,13 @@ tr:hover .hop-loc-edit,
     max-width: 11rem;
 }
 
+/* On the AP's line, never under it: the table scrolls sideways rather than growing a second line per row.
+   The margin holds the AP's Hide button, which shows on hover. */
 .all-clients-table .all-clients-ssid {
-    display: block;
-    width: fit-content;
+    display: inline-block;
     max-width: 14rem;
-    margin-top: 0.15rem;
+    margin-left: 1.4rem;
+    vertical-align: middle;
     overflow: hidden;
     text-overflow: ellipsis;
     font-size: 0.75rem;
@@ -33768,6 +33791,17 @@ tr:hover .hop-loc-edit,
 .all-clients-table td.speed-down,
 .all-clients-table td.speed-up {
     font-variant-numeric: tabular-nums;
+}
+
+/* Room to spare on a wide screen goes to the names cut short. */
+@container (min-width: 1500px) {
+    .all-clients-table .all-clients-name {
+        max-width: 22rem;
+    }
+
+    .all-clients-table .all-clients-via .lt-pill {
+        max-width: 18rem;
+    }
 }
 
 /* The page beside the sidebar on a laptop: Network gives its room to the rates. It is still searchable. */
