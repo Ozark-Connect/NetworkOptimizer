@@ -1,17 +1,16 @@
 @page "/client-dashboard/all"
 @attribute [Authorize(Policy = Policies.RequireViewer)]
-@using NetworkOptimizer.Web.Components.Shared.Monitoring
 
 <PageTitle>All Clients - Network Optimizer</PageTitle>
 
-<div class="page-header">
+<div class="page-header all-clients-header">
     <PageBackButton />
     <div>
         <h1>All Clients</h1>
         <p class="page-description">Every client on this site, with its live rates. Click one to open it in Client Performance.</p>
     </div>
     <div class="page-header-actions all-clients-actions">
-        <MonitoringJumpButton Icon="MonitoringJumpButton.JumpIcon.Locate" Tooltip="This device" Href="@ClientPerformanceDefaultView.OwnDeviceUrl" />
+        <ThisDeviceLink />
         <AuthorizeView Policy="@Policies.ManageSettings">
             <Authorized>@DefaultViewLink("/settings#client-performance")</Authorized>
             <NotAuthorized>@DefaultViewLink("/account/security#client-performance")</NotAuthorized>
@@ -25,6 +24,6 @@
 @code {
     private static RenderFragment DefaultViewLink(string href) => __builder =>
     {
-        <a href="@href" class="all-clients-default-view">Default View <img src="/images/gear.svg" alt="" width="16" height="16" /></a>
+        <a href="@href" class="all-clients-default-view"><span><span class="hide-mobile">Change </span>Default View</span> <img src="/images/gear.svg" alt="" width="16" height="16" /></a>
     };
 }

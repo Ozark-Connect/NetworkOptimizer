@@ -33496,6 +33496,53 @@ tr:hover .hop-loc-edit,
     margin-top: 1rem;
 }
 
+/* This device over Default View, in the space beside the title and description; one row under them on a phone. */
+.page-header-actions.all-clients-actions {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.4rem;
+}
+
+@media (min-width: 769px) {
+    .page-header.all-clients-header {
+        flex-wrap: nowrap;
+        align-items: flex-end;
+    }
+}
+
+@media (max-width: 768px) {
+    .page-header-actions.all-clients-actions {
+        flex: 1 1 100%;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        min-width: 0;
+        margin-top: 0.5rem;
+    }
+}
+
+.this-device-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: 18rem;
+    min-width: 0;
+    font-size: 0.875rem;
+}
+
+.this-device-link .line-icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+}
+
+.this-device-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .all-clients-default-view {
     display: inline-flex;
     align-items: center;

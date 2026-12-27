@@ -1524,8 +1524,6 @@
     // The one lookup of it, shared and kept until the circuit reconnects. A miss is kept too: off
     // site, every device pick waited out the agent's timeout again.
     private Task<string?>? _ownIpLookup;
-    // On site the agent answers well inside this, and the page waits on it.
-    private const int WhoamiTimeoutMs = 500;
     // Background retries hold nothing up, so a slow first TLS handshake gets longer.
     private const int WhoamiRetryTimeoutMs = 2000;
     private bool _isLogging; // true when actively persisting signal data
@@ -1928,6 +1926,9 @@
 
     private bool _lastBareLink;
 
+    /// <summary>Done once startup has said how this page learns whose device it shows, or the page closed.</summary>
+    private readonly TaskCompletionSource _startupIdentity = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>The nav item's link. One that names a client, a tab, a range, or this device is followed as it is.</summary>
     private bool IsBareLink =>
         string.IsNullOrEmpty(IpParam) && string.IsNullOrEmpty(MacParam) && string.IsNullOrEmpty(TabParam)
@@ -1938,6 +1939,7 @@
     {
         if (!await ClientPerformanceDefaultView.IsAllClientsAsync(JS, SiteContext)) return false;
         _leaving = true;
+        _startupIdentity.TrySetResult();
         // The query carries the site; replaced, so Back does not land here and leave again.
         NavigationManager.NavigateTo(ClientPerformanceDefaultView.AllClientsUrl + new Uri(NavigationManager.Uri).Query, replace: true);
         return true;
@@ -1946,6 +1948,8 @@
     protected override async Task OnInitializedAsync()
     {
         if (IsBareLink && await LeaveForAllClientsAsync()) return;
+        // Closed while the browser was asked: what is subscribed below would never be released.
+        if (_disposed) return;
 
         PtrState.RefreshCallback = () => LoadTabDataAsync();
         PtrState.NotifyStateChanged = StateHasChanged;
@@ -2002,6 +2006,7 @@
 
         // Identify client
         await IdentifyAndLoadAsync();
+        _startupIdentity.TrySetResult();
 
         // Steering availability is resolved after identity and refreshed by later client polls. On
         // your own device the first attempt always returns null: the browser has to report its own
@@ -2160,6 +2165,14 @@
         }
 
         if (!firstRender) return;
+
+        // The first render can come before startup asks for the viewer's address. Never skip this wait: the lookup
+        // below runs once, and the page would stay on its loading skeleton.
+        if (string.IsNullOrEmpty(IpParam) && string.IsNullOrEmpty(MacParam))
+        {
+            await _startupIdentity.Task;
+            if (_leaving || _disposed) return;
+        }
 
         _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _clientIcons = map; StateHasChanged(); }), Logger);
         _ = LoadLanLinksAsync();
@@ -2722,42 +2735,15 @@
         if (_ownIp != null)
             return _ownIp;
 
-        var lookup = _ownIpLookup ??= LookUpOwnIpAsync(WhoamiTimeoutMs);
+        var lookup = _ownIpLookup ??= LookUpOwnIpAsync(ViewerAddress.WhoamiTimeoutMs);
         var address = await lookup;
         // A reconnect while this waited started a newer lookup: the old route's answer is stale.
         if (lookup == _ownIpLookup) _ownIp ??= address;
         return address;
     }
 
-    private async Task<string?> LookUpOwnIpAsync(int whoamiTimeoutMs)
-    {
-        try
-        {
-            string? address;
-            if (SiteContext.IsDefault)
-            {
-                address = await JS.InvokeAsync<string?>("eval",
-                    "fetch('/api/client-dashboard/address').then(r => r.json()).then(j => j.address)");
-            }
-            else
-            {
-                var target = await SiteTarget.ResolveAsync();
-                if (!target.UsesAgent || !UrlSafety.IsSafeHttpUrl(target.BaseUrl)) return null;
-                address = await JS.InvokeAsync<string?>("eval",
-                    $"fetch('{target.BaseUrl}/netopt/whoami', {{signal: AbortSignal.timeout({whoamiTimeoutMs})}})" +
-                    ".then(r => r.json()).then(j => j.ip).catch(() => null)");
-            }
-
-            // A dual-stack listener reports ::ffff:a.b.c.d; unwrapped, it matches the console's client list.
-            return System.Net.IPAddress.TryParse(address, out _) ? NetworkUtilities.NormalizeToIPv4String(address) : null;
-        }
-        catch (Exception ex)
-        {
-            // No answer keeps the explicit address, which always works.
-            Logger.LogDebug(ex, "Own-address lookup failed");
-            return null;
-        }
-    }
+    private Task<string?> LookUpOwnIpAsync(int whoamiTimeoutMs) =>
+        ViewerAddress.LookUpAsync(JS, SiteContext, SiteTarget, Logger, whoamiTimeoutMs);
 
     /// <summary>
     /// A reconnect is the sign of a new address or route, so the viewer's own address is looked up
@@ -5030,6 +5016,7 @@
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        _startupIdentity.TrySetResult();
         ConnectionService.OnConnectionChanged -= OnConsoleConnectionChanged;
         CircuitReconnect.Reconnected -= OnCircuitReconnected;
         _pollTimer?.Dispose();

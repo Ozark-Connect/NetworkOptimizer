@@ -179,9 +179,9 @@
                 @if (pages > 1)
                 {
                     <div class="pagination">
-                        <button class="btn btn-sm btn-secondary" disabled="@(current <= 1)" @onclick="() => SetPageAsync(current - 1)"><AppIcon Name="chevron-left" /> Prev</button>
+                        <button class="btn btn-sm btn-secondary" disabled="@(current <= 1)" @onclick="() => _page = current - 1"><AppIcon Name="chevron-left" /> Prev</button>
                         <span class="pagination-info">Page @current of @pages (@shown.Count total)</span>
-                        <button class="btn btn-sm btn-secondary" disabled="@(current >= pages)" @onclick="() => SetPageAsync(current + 1)">Next <AppIcon Name="chevron-right" /></button>
+                        <button class="btn btn-sm btn-secondary" disabled="@(current >= pages)" @onclick="() => _page = current + 1">Next <AppIcon Name="chevron-right" /></button>
                     </div>
                 }
                 <div class="map-time-slider" data-tooltip="How far back to list offline clients" data-tooltip-hover-only>
@@ -243,7 +243,7 @@
     private bool _disposed;
     private bool _liveRead;
 
-    private sealed record ViewState(string? Search, bool? Wired, AllClientsSort Sort, bool Descending, int Page, List<AllClientsFilter>? Filters = null);
+    private sealed record ViewState(string? Search, bool? Wired, AllClientsSort Sort, bool Descending, List<AllClientsFilter>? Filters = null);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -441,12 +441,6 @@
         await RefreshAsync();
     }
 
-    private Task SetPageAsync(int page)
-    {
-        _page = page;
-        return SaveViewAsync();
-    }
-
     private Task ViewChangedAsync()
     {
         _page = 1;
@@ -454,7 +448,8 @@
         return SaveViewAsync();
     }
 
-    // This tab only, so Back from a client returns to the same search, sort, and page.
+    // This tab only, so Back from a client returns to the same search, filters, and sort. Never the page: the list has
+    // moved on by then, and a table opened again starts at its top.
     private string ViewKey => SiteContext.ScopeStorageKey("allClientsView");
 
     private async Task SaveViewAsync()
@@ -462,7 +457,7 @@
         try
         {
             await JS.InvokeVoidAsync("sessionStorage.setItem", ViewKey,
-                JsonSerializer.Serialize(new ViewState(_search, _wired, _sort, _descending, _page, _filters)));
+                JsonSerializer.Serialize(new ViewState(_search, _wired, _sort, _descending, _filters)));
         }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the view"); }
     }
@@ -473,7 +468,7 @@
         {
             var saved = await JS.InvokeAsync<string?>("sessionStorage.getItem", ViewKey);
             if (string.IsNullOrEmpty(saved) || JsonSerializer.Deserialize<ViewState>(saved) is not { } view) return;
-            (_search, _wired, _sort, _descending, _page, var filters) = view;
+            (_search, _wired, _sort, _descending, var filters) = view;
             _filters.Clear();
             _filters.AddRange(filters ?? []);
             Rebuild();
