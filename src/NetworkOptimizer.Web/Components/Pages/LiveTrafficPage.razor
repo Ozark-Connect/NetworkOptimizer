@@ -1318,7 +1318,7 @@
             }
             @if (HasFilters)
             {
-                <a href="" class="lt-clear" @onclick="ClearFilters" @onclick:preventDefault>Clear</a>
+                <ClearFiltersLink OnClear="ClearFilters" />
             }
             <FilterPresets Scope="live_traffic" Slots="5" Current="FilterQuery" OnLoad="LoadPresetAsync" Describe="DescribeFilters" ApplyActiveOnStart="!_linkHadFilters" />
             <div class="lt-right">

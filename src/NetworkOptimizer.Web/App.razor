@@ -155,6 +155,10 @@
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/chart-defaults.js")"></script>
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/page-load-overlay.js")"></script>
     <script src="_framework/blazor.web.js"></script>
+    <script>
+        // A redirect before the first render makes Blazor merge a fresh document over this one, <body> class included.
+        Blazor.addEventListener('enhancedload', applySideMenuMode);
+    </script>
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/scrollRestoration.js")"></script>
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/updateCheck.js")"></script>
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/steppedScaleBar.js")"></script>

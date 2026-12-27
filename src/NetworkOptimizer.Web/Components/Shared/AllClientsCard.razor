@@ -83,7 +83,7 @@
                 }
                 @if (_filters.Count > 0)
                 {
-                    <a href="" class="lt-clear" @onclick="ClearFiltersAsync" @onclick:preventDefault>Clear</a>
+                    <ClearFiltersLink OnClear="ClearFiltersAsync" />
                 }
             </div>
         }

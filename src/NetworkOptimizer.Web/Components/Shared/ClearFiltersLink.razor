@@ -1,0 +1,6 @@
+@* Ends a row of filter chips: removes them all. *@
+<a href="" class="lt-clear" @onclick="OnClear" @onclick:preventDefault><AppIcon Name="filter-clear" />Clear</a>
+
+@code {
+    [Parameter] public EventCallback OnClear { get; set; }
+}

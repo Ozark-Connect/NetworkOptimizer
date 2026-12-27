@@ -1929,6 +1929,8 @@
     /// <summary>Done once startup has said how this page learns whose device it shows, or the page closed.</summary>
     private readonly TaskCompletionSource _startupIdentity = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private readonly TaskCompletionSource _firstRender = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>The nav item's link. One that names a client, a tab, a range, or this device is followed as it is.</summary>
     private bool IsBareLink =>
         string.IsNullOrEmpty(IpParam) && string.IsNullOrEmpty(MacParam) && string.IsNullOrEmpty(TabParam)
@@ -1940,6 +1942,10 @@
         if (!await ClientPerformanceDefaultView.IsAllClientsAsync(JS, SiteContext)) return false;
         _leaving = true;
         _startupIdentity.TrySetResult();
+        // Never navigate before the first render: Blazor then fetches the whole document and merges it over this one,
+        // which drops what scripts put on <body>, such as kiosk mode.
+        await _firstRender.Task;
+        if (_disposed) return true;
         // The query carries the site; replaced, so Back does not land here and leave again.
         NavigationManager.NavigateTo(ClientPerformanceDefaultView.AllClientsUrl + new Uri(NavigationManager.Uri).Query, replace: true);
         return true;
@@ -2148,6 +2154,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        _firstRender.TrySetResult();
         if (_leaving) return;
         await EnsureLiveChartAsync();
         // Nothing shows it any more, or the client changed: the feed releases the agent's lease.
