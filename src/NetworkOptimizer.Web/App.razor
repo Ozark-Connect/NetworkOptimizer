@@ -1399,6 +1399,9 @@
             const STUCK_SPINNER_MS = 5000;       // Probe cadence while the spinner is up
             const STUCK_AFTER_MS = 10000;        // Blazor's own retries get this long before we step in
             const HEALTH_TIMEOUT_MS = 2000;      // Give the liveness probe this long to answer
+            const REJOIN_TIMEOUT_MS = 8000;      // Blazor.reconnect() has no timeout of its own
+            const MAX_REJOIN_FAILURES = 3;       // Rejoins that fail with the server answering, then reload
+            const RELOAD_RETRY_MS = 30000;       // A reload the OS dropped is asked for again
             const TOKEN_TIMEOUT_MS = 3000;       // Give the circuit token this long to answer
 
             // True when the circuit recorded at the drop answers with its own id.
@@ -1423,6 +1426,14 @@
                 console.info('[reconnect] reload: ' + reason);
                 reloading = true;
                 window.scrollRestoration.reload();
+                setTimeout(function () {
+                    reloading = false;
+                    if (dialogUp()) safeReload(reason + ' (again)');
+                }, RELOAD_RETRY_MS);
+            }
+
+            function dialogUp() {
+                return getComputedStyle(reconnectModal).display !== 'none';
             }
 
             // Stuck-spinner hatch: Blazor's retries back off to 30 s and can stall. Once the spinner has been up
@@ -1443,14 +1454,30 @@
 
             function startStuckSpinnerWatch() {
                 if (stuckSpinnerTimer) return;
+                let failures = 0;
+                let rejoining = false;
                 stuckSpinnerTimer = setInterval(async function () {
-                    if (!disconnectedAt || Date.now() - disconnectedAt < STUCK_AFTER_MS) return;
-                    if (!(await serverAlive())) { console.info('[reconnect] stuck spinner: server not answering'); return; }
-                    let rejoined = false;
-                    try { rejoined = await Blazor.reconnect(); } catch (err) { console.info('[reconnect] stuck spinner: Blazor.reconnect threw', err); return; }
-                    console.info('[reconnect] stuck spinner: Blazor.reconnect returned ' + rejoined);
-                    // Rejoined: the dialog hides and the observer checks the circuit.
-                    if (!rejoined) safeReload('stuck spinner rejoin refused');
+                    if (rejoining || !disconnectedAt || Date.now() - disconnectedAt < STUCK_AFTER_MS) return;
+                    const drop = disconnectedAt;
+                    rejoining = true;
+                    try {
+                        if (!(await serverAlive())) { console.info('[reconnect] stuck spinner: server not answering'); return; }
+                        if (disconnectedAt !== drop) return;
+                        let outcome;
+                        try {
+                            outcome = await Promise.race([
+                                Blazor.reconnect(),
+                                new Promise((_, reject) => setTimeout(() => reject(new Error('rejoin timeout')), REJOIN_TIMEOUT_MS))
+                            ]);
+                        } catch (err) { outcome = err; }
+                        console.info('[reconnect] stuck spinner: Blazor.reconnect gave ' + outcome);
+                        // Rejoined: the dialog hides and the observer checks the circuit.
+                        if (disconnectedAt !== drop || !dialogUp()) return;
+                        if (outcome === false) { safeReload('stuck spinner rejoin refused'); return; }
+                        // Never trust a true with the dialog still up: Blazor answers true for any open socket, even
+                        // one whose circuit never rejoined, and it does not retry again by itself.
+                        if (++failures >= MAX_REJOIN_FAILURES) safeReload('stuck spinner, ' + failures + ' rejoins failed');
+                    } finally { rejoining = false; }
                 }, STUCK_SPINNER_MS);
             }
 
