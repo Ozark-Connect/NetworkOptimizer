@@ -212,9 +212,9 @@ public class AllClientsTableTests
     }
 
     [Theory]
-    [InlineData(true, new[] { "busy", "idle", "unknown", "offline" })]
-    [InlineData(false, new[] { "idle", "busy", "unknown", "offline" })]
-    public void Sort_KeepsUnknownRatesThenOfflineLast_EitherWay(bool descending, string[] expected)
+    [InlineData(true, new[] { "busy", "idle", "offline", "unknown" })]
+    [InlineData(false, new[] { "idle", "busy", "offline", "unknown" })]
+    public void Sort_KeepsClientsWithNoRateLast_EitherWay(bool descending, string[] expected)
     {
         var rows = new[]
         {
@@ -223,6 +223,17 @@ public class AllClientsTableTests
         };
 
         Assert.Equal(expected, AllClientsTable.Sort(rows, AllClientsSort.WanDown, descending).Select(r => r.Name));
+    }
+
+    [Theory]
+    [InlineData(AllClientsSort.Name)]
+    [InlineData(AllClientsSort.Ip)]
+    public void Sort_FollowsTheColumn_WhetherAClientIsOnlineOrNot(AllClientsSort sort)
+    {
+        var rows = new[] { Row("c", "192.0.2.3"), Row("b", "192.0.2.2", online: false), Row("a", "192.0.2.1") };
+
+        Assert.Equal(["a", "b", "c"], AllClientsTable.Sort(rows, sort, false).Select(r => r.Name));
+        Assert.Equal(["c", "b", "a"], AllClientsTable.Sort(rows, sort, true).Select(r => r.Name));
     }
 
     [Fact]

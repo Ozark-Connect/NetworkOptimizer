@@ -117,13 +117,15 @@ public static class AllClientsTable
     /// <summary>Text columns start A to Z; signal, link speed, and rates start strongest or busiest first.</summary>
     public static bool StartsDescending(AllClientsSort sort) => sort >= AllClientsSort.Signal;
 
-    /// <summary>Sorted, with online clients first and a client with no value for the column after those with one, either way round.</summary>
+    /// <summary>
+    /// Sorted by the column alone, then by name. A client with no value for it comes last, either way round. Never
+    /// online first, as the client selector has it: the column would then run twice, once per group.
+    /// </summary>
     public static List<AllClientsRow> Sort(IEnumerable<AllClientsRow> rows, AllClientsSort sort, bool descending)
     {
-        var online = rows.OrderByDescending(r => r.IsOnline);
         IOrderedEnumerable<AllClientsRow> By<T>(Func<AllClientsRow, T?> value, IComparer<T?>? comparer = null)
         {
-            var known = online.ThenBy(r => value(r) is null);
+            var known = rows.OrderBy(r => value(r) is null);
             return descending ? known.ThenByDescending(value, comparer) : known.ThenBy(value, comparer);
         }
         var text = StringComparer.OrdinalIgnoreCase;
