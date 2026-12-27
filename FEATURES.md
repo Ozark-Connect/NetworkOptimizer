@@ -426,7 +426,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Wired clients: switch port, link speed, live throughput, and port errors and drops (SNMP)
 - VPN clients (Tailscale, Teleport, One-Click and remote-user VPN, site-to-site) get a simplified view with speed tests and path traces
   - A Tailscale client shows its tailnet name, OS, and owner (or tags), and whether it connects directly or through a DERP relay ([Tailscale](#settings))
-  - The client selector lists the site's Tailscale devices; **Open in Live Traffic** shows a device's flows
+  - The client selector lists the site's Tailscale devices, exit nodes left out; **Open in Live Traffic** shows a device's flows
   - A LAN client that is the tailnet's exit node or subnet router is labeled as one
 - Jump to the client on the Live View; its own Speed Map and Signal Map are built in
 - Rename a client and set or clear its **Fixed IP** in place; a lock in the field shows whether one is set

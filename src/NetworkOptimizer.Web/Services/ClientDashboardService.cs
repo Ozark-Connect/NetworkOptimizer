@@ -336,11 +336,11 @@ public class ClientDashboardService
     private async Task AddTailscaleAsync(List<SelectableClient> clients)
     {
         if (_tailscale == null) return;
-        try { AddTailscale(clients, (await _tailscale.GetReadyAsync(_siteContext.Slug)).Devices); }
+        try { AddTailscale(clients, (await _tailscale.GetReadyAsync(_siteContext.Slug)).Clients); }
         catch (Exception ex) { _logger.LogDebug(ex, "Tailscale devices unavailable for All Clients"); }
     }
 
-    /// <summary>Adds the tailnet's devices, as the client selector lists them: offline ones too, and none whose address is listed.</summary>
+    /// <summary>Adds the tailnet's client devices, as the client selector lists them: offline ones too, and none whose address is listed.</summary>
     internal static void AddTailscale(List<SelectableClient> clients, IEnumerable<Tailscale.TailnetPeer> peers)
     {
         var listed = clients.Select(c => c.Ip).ToHashSet(StringComparer.OrdinalIgnoreCase);

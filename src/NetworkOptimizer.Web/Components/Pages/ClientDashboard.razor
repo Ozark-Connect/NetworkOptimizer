@@ -2635,7 +2635,7 @@
     private IReadOnlyList<ClientSelector.Item> PickerItems() =>
         _pickerClients
             .Select(c => new ClientSelector.Item(c.Ip, c.Name, c.Mac, c.IsOnline, c.Ip, c.IsWired))
-            .Concat(_pickerTailnet.Devices
+            .Concat(_pickerTailnet.Clients
                 .Select(p => (Peer: p, Ip: p.ListedAddress))
                 .Where(x => x.Ip != null && !_pickerClients.Any(c => string.Equals(c.Ip, x.Ip, StringComparison.OrdinalIgnoreCase)))
                 .Select(x => new ClientSelector.Item(x.Ip!, x.Peer.Name, null, x.Peer.Online ?? false, x.Ip, Detail: $"Tailscale · {x.Ip}", Tailscale: true)))

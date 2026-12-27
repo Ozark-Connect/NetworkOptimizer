@@ -86,7 +86,7 @@ public sealed class TailnetSnapshot
     {
         Peers = peers;
         Self = self;
-        Devices = self == null ? peers : [.. peers, self with { Online = true }];
+        Clients = peers.Where(p => !p.IsExitNode).ToList();
         ReadAt = readAt;
         Connected = connected;
         _derp = derp;
@@ -151,10 +151,10 @@ public sealed class TailnetSnapshot
     public TailnetPeer? Self { get; }
 
     /// <summary>
-    /// Every device in the tailnet for a list of them. Never <see cref="Peers"/> there: a device is no longer a peer once
-    /// an On-Site Agent on it is read, and would leave the list. That read says it is online.
+    /// The devices a client list shows. Exit nodes and <see cref="Self"/> are left out on purpose: they carry the tailnet,
+    /// and nobody tests one as a client. Never <see cref="Peers"/> there: an exit node is one until its own agent is read.
     /// </summary>
-    public IReadOnlyList<TailnetPeer> Devices { get; }
+    public IReadOnlyList<TailnetPeer> Clients { get; }
 
     /// <summary>When the device list was last read, UTC; null for <see cref="Empty"/>.</summary>
     public DateTime? ReadAt { get; }

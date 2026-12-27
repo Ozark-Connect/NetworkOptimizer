@@ -47,6 +47,22 @@ public class TailnetSnapshotTests
     }
 
     [Fact]
+    public void An_exit_node_is_never_a_client_before_or_after_its_agent_is_read()
+    {
+        TailnetDevice[] devices = [Device("nas", "100.100.1.1", routes: ["0.0.0.0/0", "::/0"]), Device("laptop", "100.100.1.2")];
+        var local = new TailscaleLocalStatus("Running", Local("100.100.1.1"), []);
+
+        var before = TailnetSnapshot.Build(devices, null, null, Now);
+        var after = TailnetSnapshot.Build(devices, local, null, Now);
+
+        before.Clients.Select(c => c.Name).Should().Equal("laptop");
+        after.Clients.Select(c => c.Name).Should().Equal("laptop");
+        // Still known by its address: only the lists leave it out.
+        before.IsPeer("100.100.1.1").Should().BeTrue();
+        after.IsPeer("100.100.1.1").Should().BeTrue();
+    }
+
+    [Fact]
     public void The_local_node_is_self_not_a_peer()
     {
         var local = new TailscaleLocalStatus("Running", Local("100.100.1.1", addrs: ["192.168.1.10:41641"]), []);
@@ -55,8 +71,6 @@ public class TailnetSnapshotTests
 
         snapshot.Peers.Should().BeEmpty();
         snapshot.Self!.Name.Should().Be("nas");
-        // Still a device, and online: a list of them must not drop it when its agent answers.
-        snapshot.Devices.Should().ContainSingle(d => d.Name == "nas" && d.Online == true);
         snapshot.RouterAtLanAddress("192.168.1.10")!.RouterBadge.Should().Be("Tailscale exit node and subnet router");
     }
 
