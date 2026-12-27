@@ -242,11 +242,6 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
             ["live traffic", "turn off live traffic", "disable live traffic", "opt out", "privacy",
              "flows", "dns lookups", "conntrack", "per-flow", "what is stored", "gateway cpu"]),
 
-        Entry("monitoring", "Monitoring", "client-performance",
-            "Client Performance",
-            ["Default View", "All Clients"],
-            ["default view", "all clients", "this device", "client list", "default page", "start page"]),
-
         Entry("monitoring", "Monitoring", "custom-apps",
             "Custom Apps",
             ["Custom App Definitions", "Custom DPI", "DPI Definitions", "Custom Ports", "Port Naming", "Name This App"],
@@ -389,9 +384,9 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
 
         Entry("application", "Application", "ui-display",
             "UI / Display Settings",
-            ["display settings"],
+            ["display settings", "Client Performance Default View"],
             ["kiosk mode", "side menu", "hamburger", "full width", "mini display", "per device",
-             "collapse menu"], Reach.InstanceWide),
+             "collapse menu", "default view", "all clients", "this device", "client list", "default page", "start page"], Reach.InstanceWide),
 
         Entry("application", "Application", "map",
             "Satellite Imagery",

@@ -1,15 +1,14 @@
 @inject IJSRuntime JS
-@inject SiteContextService SiteContext
 
-@* This browser's Client Performance default for the site. In Settings - Monitoring, and on the account page for a user
-   who cannot open Settings; both write the same key. *@
+@* This browser's Client Performance default, for every site. In Settings - Application, and on the account page, which
+   every user and every site can open; both write the same key. *@
 <div class="form-group">
-    <label class="form-label" for="client-performance-view">Default View</label>
+    <label class="form-label" for="client-performance-view">@Label</label>
     <select id="client-performance-view" class="form-control" data-autosave value="@(_all ? "all" : "device")" @onchange="SaveAsync">
         <option value="device">This device</option>
         <option value="all">All Clients</option>
     </select>
-    <small class="form-help">What Client Performance opens to on this Site. This preference is saved per device (this browser only).</small>
+    <small class="form-help">What Client Performance opens to on every Site. This preference is saved per device (this browser only).</small>
     @if (_error != null)
     {
         <div class="alert alert-danger">@_error</div>
@@ -17,12 +16,15 @@
 </div>
 
 @code {
+    /// <summary>Names the feature where the card around it does not.</summary>
+    [Parameter] public string Label { get; set; } = "Default View";
+
     private bool _all;
     private string? _error;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender || !await ClientPerformanceDefaultView.IsAllClientsAsync(JS, SiteContext)) return;
+        if (!firstRender || !await ClientPerformanceDefaultView.IsAllClientsAsync(JS)) return;
         _all = true;
         StateHasChanged();
     }
@@ -32,7 +34,7 @@
         _all = e.Value?.ToString() == "all";
         try
         {
-            await ClientPerformanceDefaultView.SaveAsync(JS, SiteContext, _all);
+            await ClientPerformanceDefaultView.SaveAsync(JS, _all);
             _error = null;
         }
         catch (JSException ex) { _error = $"Failed to save: {ex.Message}"; }

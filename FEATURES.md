@@ -417,7 +417,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Search by name, type, IP, MAC, vendor, network, AP, or switch; filter by Wi-Fi or Wired; sort by any column
   - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it
   - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client
-  - **Default View** - open Client Performance to **This device** or **All Clients**, per browser and per site, in Settings - Monitoring - **Client Performance**
+  - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on
 - **Network Path** pings the client every 5 seconds while you watch, from the site's probe vantage, and records it for later diagnosis
   - A **No reply** from a phone or tablet says why: an iPhone or iPad answers only while unlocked

@@ -1939,7 +1939,7 @@
     /// <summary>Opens All Clients in this page's place when that is this browser's Default View.</summary>
     private async Task<bool> LeaveForAllClientsAsync()
     {
-        if (!await ClientPerformanceDefaultView.IsAllClientsAsync(JS, SiteContext)) return false;
+        if (!await ClientPerformanceDefaultView.IsAllClientsAsync(JS)) return false;
         _leaving = true;
         _startupIdentity.TrySetResult();
         // Never navigate before the first render: Blazor then fetches the whole document and merges it over this one,
