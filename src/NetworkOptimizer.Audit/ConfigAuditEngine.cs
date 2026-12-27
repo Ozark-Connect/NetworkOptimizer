@@ -960,7 +960,7 @@ public class ConfigAuditEngine
         if (isAllowedBySettings)
             metadata["allowed_by_settings"] = true;
 
-        if (Rules.VlanPlacementChecker.GetConfigurableSetting(detection) is { } setting)
+        if (Rules.VlanPlacementChecker.GetConfigurableSetting(detection, placement.IsOnInfrastructureNetwork) is { } setting)
             metadata["configurable_setting"] = setting;
 
         return new AuditIssue

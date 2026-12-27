@@ -142,7 +142,7 @@ public class WirelessIotVlanRuleTests
     }
 
     [Fact]
-    public void Evaluate_SmartThermostatOnGuestVlan_ReturnsIssue()
+    public void Evaluate_SmartThermostatOnGuestVlan_ReturnsInformationalIssue()
     {
         // Arrange
         var guestNetwork = new NetworkInfo { Id = "guest-net", Name = "Guest", VlanId = 50, Purpose = NetworkPurpose.Guest };
@@ -152,9 +152,9 @@ public class WirelessIotVlanRuleTests
         // Act
         var result = _rule.Evaluate(client, networks);
 
-        // Assert - SmartThermostat is low-risk (convenience device)
+        // Assert - guest clients are isolated
         result.Should().NotBeNull();
-        result!.Severity.Should().Be(AuditSeverity.Recommended);
+        result!.Severity.Should().Be(AuditSeverity.Informational);
     }
 
     #endregion
