@@ -581,9 +581,7 @@ public class ConfigAuditEngine
                 _logger.LogInformation("Added {Count} switch-routed networks from config (total: {Total})", added, ctx.Networks.Count);
         }
 
-        // Apply user purpose overrides
-        _vlanAnalyzer.ApplyPurposeOverrides(ctx.Networks, ctx.NetworkPurposeOverrides);
-        _vlanAnalyzer.AssignManagementByDeviceLocation(ctx.Networks, ctx.DeviceData);
+        _vlanAnalyzer.ResolvePurposes(ctx.Networks, ctx.NetworkPurposeOverrides, ctx.DeviceData);
     }
 
     private void ExecutePhase2_ExtractSwitches(AuditContext ctx)

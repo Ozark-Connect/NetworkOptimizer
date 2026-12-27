@@ -716,7 +716,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Policies and port forwards that name a device's address when it has no fixed IP; the device links to [Client Performance](#client-performance), where you can set one
 - **VLAN Security** - IoT, printers, cameras, NVRs, and security systems on the wrong VLAN
   - **No Management Network** - recommends one on a site whose switches and APs share a network with other devices
-  - Finds the Management network by its name or the Purpose you set, otherwise by where most switches and APs are
+  - Finds the Management network by its name or the Purpose you set, otherwise by where most switches and APs are; its isolation advice then warns against cutting off a network your personal devices use
   - An IoT device or printer on a Management, Management Access, or Server network is Critical, whatever Settings allows; on a Guest network it is Informational
   - Uses UniFi fingerprints, MAC OUI, port names, and UniFi Protect; checks wired, wireless, and offline clients
   - Cameras and security systems that need the internet (Ring, Nest, LiftMaster, Honeywell alarm panels, and more) go to an IoT VLAN, not a Security VLAN; add vendors in Settings

@@ -131,6 +131,30 @@ public class AuditAcknowledgementTests
         (await service.GetPastAuditAsync(99)).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(IssueTypes.MgmtNetworkNotIsolated, true, false)]
+    [InlineData(IssueTypes.MgmtNetworkNotIsolated, false, true)]
+    [InlineData(IssueTypes.IotNetworkNotIsolated, false, true)]
+    [InlineData(IssueTypes.MgmtNetworkHasInternet, false, false)] // never a zones finding
+    public async Task FixWithZones_IsNotOffered_ForAnInferredManagementNetwork(string type, bool inferred, bool offered)
+    {
+        var issue = Convert(await Start(), type, "A finding", inferred ? new() { [VlanAnalyzer.InferredPurposeKey] = true } : []);
+        // The page reads the latest audit back from storage after a restart.
+        var stored = System.Text.Json.JsonSerializer.Deserialize<AuditIssue>(System.Text.Json.JsonSerializer.Serialize(issue))!;
+
+        NetworkOptimizer.Web.Services.ChangeControl.ZoneSetup.OffersFix(issue).Should().Be(offered);
+        NetworkOptimizer.Web.Services.ChangeControl.ZoneSetup.OffersFix(stored).Should().Be(offered);
+    }
+
+    [Fact]
+    public async Task NoManagementNetwork_HasItsTitleAndCategory()
+    {
+        var issue = Convert(await Start(), IssueTypes.NoMgmtNetwork, "UniFi devices share Home with other devices", []);
+
+        issue.Title.Should().Be("No Management Network");
+        issue.Category.Should().Be("VLAN Security");
+    }
+
     private static NetworkOptimizer.Storage.Models.AuditResult Stored(int id, DateTime date, int score, params AuditIssue[] issues) => new()
     {
         Id = id, AuditDate = date, ComplianceScore = score,

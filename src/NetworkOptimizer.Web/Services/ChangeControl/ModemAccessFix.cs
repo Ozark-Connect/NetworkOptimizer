@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetworkOptimizer.Audit.Analyzers;
@@ -27,7 +28,8 @@ public static class ModemAccessFix
     /// <summary>What the site monitors and from where, as the audit reads it.</summary>
     public sealed record Equipment(IReadOnlyList<ModemManagementAddress> Modems, IReadOnlyList<ModemManagementAddress> UniFiModems,
         IReadOnlyList<ManagementHost> Hosts, Dictionary<string, string>? PurposeOverrides = null,
-        IReadOnlyList<UniFiFirewallGroup>? LiveGroups = null, IReadOnlyDictionary<string, KnownClient>? Clients = null);
+        IReadOnlyList<UniFiFirewallGroup>? LiveGroups = null, IReadOnlyDictionary<string, KnownClient>? Clients = null,
+        JsonElement Devices = default);
 
     /// <summary>The desired config and what Review Plan should say about it.</summary>
     public sealed record Result(ConfigState Desired, List<string> Notes);
@@ -134,7 +136,7 @@ public static class ModemAccessFix
     internal static List<ModemAccessAnalyzer.Exposure> Exposures(ConfigState state, IReadOnlyList<FirewallRule> rules, string external, Equipment equipment)
     {
         var networks = ZonePaths.Networks(state).Where(n => !string.IsNullOrEmpty(n.FirewallZoneId) && !Is(n.FirewallZoneId, external)).ToList();
-        new VlanAnalyzer(NullLogger<VlanAnalyzer>.Instance).ApplyPurposeOverrides(networks, equipment.PurposeOverrides);
+        new VlanAnalyzer(NullLogger<VlanAnalyzer>.Instance).ResolvePurposes(networks, equipment.PurposeOverrides, equipment.Devices);
         return ModemAccessAnalyzer.Exposures(new ModemAccessAnalyzer.Inputs
         {
             Rules = rules, Networks = networks, ExternalZoneId = external, Modems = equipment.Modems, UniFiModems = equipment.UniFiModems, ManagementHosts = equipment.Hosts,

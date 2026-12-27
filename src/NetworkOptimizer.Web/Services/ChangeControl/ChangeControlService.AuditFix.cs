@@ -97,7 +97,9 @@ public sealed partial class ChangeControlService
                 string.IsNullOrEmpty(overrides) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(overrides),
                 groupsDoc.RootElement.UnwrapDataArray().Select(g => g.Deserialize<UniFiFirewallGroup>()).OfType<UniFiFirewallGroup>().ToList(),
                 Audit.Models.KnownClient.Index(clientsDoc.RootElement.UnwrapDataArray().Select(c => c.Deserialize<UniFiClientResponse>()).OfType<UniFiClientResponse>(),
-                    historyDoc.RootElement.UnwrapDataArray().Select(c => c.Deserialize<UniFiClientDetailResponse>()).OfType<UniFiClientDetailResponse>()));
+                    historyDoc.RootElement.UnwrapDataArray().Select(c => c.Deserialize<UniFiClientDetailResponse>()).OfType<UniFiClientDetailResponse>()),
+                // Cloned: the document is disposed before the fix reads it.
+                doc.RootElement.Clone());
         }
         var fix = ModemAccessFix.Build(live, address, equipment)
             ?? throw new InvalidOperationException("Nothing to fix: no untrusted network can reach this address now. Run the audit again.");
