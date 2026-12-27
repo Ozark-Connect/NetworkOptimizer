@@ -160,6 +160,24 @@ public class AuditRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task GetPastAuditsAsync_ListsWholeAuditsBeforeTheLatest_NewestFirst()
+    {
+        var now = DateTime.UtcNow;
+        AuditResult Audit(string id, int daysAgo, string? json) => new()
+        {
+            DeviceId = id, DeviceName = "Audit", AuditDate = now.AddDays(-daysAgo), FindingsJson = json, ReportDataJson = json,
+            ComplianceScore = 80 + daysAgo, FailedChecks = daysAgo, WarningChecks = daysAgo + 1,
+        };
+        _context.AuditResults.AddRange(Audit("older", 2, "{}"), Audit("latest", 0, "{}"), Audit("trimmed", 3, null), Audit("newer", 1, "{}"));
+        await _context.SaveChangesAsync();
+
+        var past = await _repository.GetPastAuditsAsync();
+
+        past.Select(a => (a.Score, a.Critical, a.Recommended)).Should().Equal((81, 1, 2), (82, 2, 3));
+        past.Select(a => a.AuditDate).Should().BeInDescendingOrder();
+    }
+
+    [Fact]
     public async Task DeleteOldAuditsAsync_DeletesOldRecords()
     {
         _context.AuditResults.AddRange(

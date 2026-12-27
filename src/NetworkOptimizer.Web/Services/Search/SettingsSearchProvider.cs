@@ -279,7 +279,7 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
             "Security Audit",
             ["audit settings"],
             ["device placement", "allow device", "allow devices", "exclude device", "exclude devices",
-             "vlan", "main network", "corporate vlan", "apple tv", "homepod",
+             "vlan", "main network", "home network", "corporate vlan", "apple tv", "homepod",
              "roku", "fire tv", "chromecast", "smart tv", "media players", "printers",
              "cloud camera vendors", "security system vendors", "cloud cameras", "alarm panel",
              "unused port grace period", "named port grace period", "dnat dns coverage", "port 53 blocking",

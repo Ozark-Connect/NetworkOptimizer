@@ -2758,55 +2758,55 @@
         </div>
         <div class="card-body">
             <p class="section-description">
-                Configure how the security audit evaluates device placement on your network.
+                Configure how the security audit evaluates device placement. Main networks are the Home and Corporate ones in <a href="/audit#network-reference">Network Reference</a>.
             </p>
 
             <div class="form-group">
                 <label class="checkbox-label">
                     <input type="checkbox" @bind="allowAppleStreamingOnMainNetwork" />
-                    <span>Allow Apple streaming devices on main network</span>
+                    <span>Allow Apple streaming devices on main networks</span>
                 </label>
-                <small class="form-help">Apple TV and HomePod devices on main/corporate VLANs will show as Info instead of Warning</small>
+                <small class="form-help">Apple TV and HomePod devices on Home or Corporate networks will show as Info instead of Recommended</small>
             </div>
 
             <div class="form-group">
                 <label class="checkbox-label">
                     <input type="checkbox" @bind="allowAllStreamingOnMainNetwork" />
-                    <span>Allow all streaming devices on main network</span>
+                    <span>Allow all streaming devices on main networks</span>
                 </label>
-                <small class="form-help">Apple TV, Roku, Fire TV, Chromecast on main/corporate VLANs will show as Info instead of Warning</small>
+                <small class="form-help">Apple TV, Roku, Fire TV, Chromecast on Home or Corporate networks will show as Info instead of Recommended</small>
             </div>
 
             <div class="form-group">
                 <label class="checkbox-label">
                     <input type="checkbox" @bind="allowMediaPlayersOnMainNetwork" />
-                    <span>Allow all media players on main network</span>
+                    <span>Allow all media players on main networks</span>
                 </label>
-                <small class="form-help">AV receivers, soundbars, and media center devices on main/corporate VLANs will show as Info instead of Warning</small>
+                <small class="form-help">AV receivers, soundbars, and media center devices on Home or Corporate networks will show as Info instead of Recommended</small>
             </div>
 
             <div class="form-group">
                 <label class="checkbox-label">
                     <input type="checkbox" @bind="allowNameBrandTVsOnMainNetwork" />
-                    <span>Allow name-brand Smart TVs on main network</span>
+                    <span>Allow name-brand Smart TVs on main networks</span>
                 </label>
-                <small class="form-help">LG, Samsung, Sony TVs on main/corporate VLANs will show as Info instead of Warning</small>
+                <small class="form-help">LG, Samsung, Sony TVs on Home or Corporate networks will show as Info instead of Recommended</small>
             </div>
 
             <div class="form-group">
                 <label class="checkbox-label">
                     <input type="checkbox" @bind="allowAllTVsOnMainNetwork" />
-                    <span>Allow all Smart TVs on main network</span>
+                    <span>Allow all Smart TVs on main networks</span>
                 </label>
-                <small class="form-help">All Smart TVs on main/corporate VLANs will show as Info instead of Warning</small>
+                <small class="form-help">All Smart TVs on Home or Corporate networks will show as Info instead of Recommended</small>
             </div>
 
             <div class="form-group">
                 <label class="checkbox-label">
                     <input type="checkbox" @bind="allowPrintersOnMainNetwork" />
-                    <span>Allow printers on main network</span>
+                    <span>Allow printers on main networks</span>
                 </label>
-                <small class="form-help">When unchecked, printers on main/corporate VLANs will trigger recommendations to move them to a Printer or IoT VLAN</small>
+                <small class="form-help">When unchecked, printers on Home or Corporate networks will trigger recommendations to move them to a Printer or IoT VLAN</small>
             </div>
 
             <div class="form-group" style="margin-top: 1.5rem;">
