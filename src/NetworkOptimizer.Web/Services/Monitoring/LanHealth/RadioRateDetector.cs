@@ -20,6 +20,11 @@ public sealed record RadioFirmwareChange(string ApMac, DateTime At, string? From
 public sealed record RadioLowClient(string ClientMac, double Share, long RateKbps, long ReferenceKbps, int Samples);
 
 /// <summary>
+/// An open finding's uplink holding near its normal but not yet back to it: since when, and the latest hour's rate.
+/// </summary>
+public sealed record RadioUplinkHold(DateTime From, double Share, long Kbps, long NormalKbps);
+
+/// <summary>
 /// An AP radio sending well below its normal rate: its mesh uplink on that band below the uplink's own normal, or its
 /// clients below what they get at the same signal on the site's other radios. <see cref="ClearedAt"/> is null while
 /// it lasts.
@@ -29,7 +34,7 @@ public sealed record RadioRateFinding(
     double? UplinkShare, long? UplinkKbps, long? UplinkNormalKbps,
     IReadOnlyList<RadioLowClient> Clients, RadioFirmwareChange? FirmwareBefore,
     int? WidthBefore, int? WidthDuring, int? ChannelBefore, int? ChannelDuring,
-    IReadOnlyList<RadioBand>? UplinkPartnersAtNormal = null)
+    IReadOnlyList<RadioBand>? UplinkPartnersAtNormal = null, RadioUplinkHold? UplinkHold = null)
 {
     /// <summary>The mesh uplink on this band confirmed it, as opposed to the clients alone.</summary>
     public bool UplinkLow => UplinkShare != null;
@@ -73,6 +78,13 @@ public static class RadioRateDetector
 
     /// <summary>An uplink hour at or above this share of its normal is back to normal.</summary>
     public const double UplinkNormalShare = 0.8;
+
+    /// <summary>
+    /// Share of its normal, and hours in a row up to now, at which an open finding's text gives the drop an end. Text
+    /// only, on purpose: clearing here would split a swinging link into new findings and hide one stuck short of normal.
+    /// </summary>
+    public const double UplinkHoldShare = 0.7;
+    public const int UplinkHoldHours = 3;
 
     /// <summary>Low uplink hours a day needs to raise the finding.</summary>
     public const int UplinkMinLowHours = 3;
@@ -186,7 +198,9 @@ public static class RadioRateDetector
                 fw,
                 Mode(priorHours.Select(h => (int?)h.WidthMhz)), Mode(duringHours.Select(h => (int?)h.WidthMhz)),
                 Mode(priorHours.Select(h => h.Channel)), Mode(duringHours.Select(h => h.Channel)),
-                atNormal));
+                atNormal,
+                // Clients that confirmed it clear by their own rates, so the uplink alone cannot say the drop ended.
+                cleared == null && uplinkConfirmed && !clientsConfirmed ? HoldAfter(lastBad.Value, shares, now) : null));
         }
         return findings;
     }
@@ -217,6 +231,26 @@ public static class RadioRateDetector
             cleared = Max(cleared, backAt);
         }
         return cleared;
+    }
+
+    /// <summary>
+    /// The unbroken run of hours at <see cref="UplinkHoldShare"/> or better that reaches <paramref name="now"/>, once it
+    /// has <see cref="UplinkHoldHours"/>. Null when the latest hour is lower, missing, or old.
+    /// </summary>
+    private static RadioUplinkHold? HoldAfter(DateTime lastBad, List<UplinkShare> uplink, DateTime now)
+    {
+        // The hour now is in can have no sample yet, so the one before it still counts as the latest.
+        if (uplink.LastOrDefault() is not { } latest || now - latest.Hour >= TimeSpan.FromHours(2)) return null;
+        var from = latest.Hour.AddHours(1);
+        var held = 0;
+        for (var i = uplink.Count - 1; i >= 0; i--)
+        {
+            var s = uplink[i];
+            if (s.Hour <= lastBad || s.Share < UplinkHoldShare || s.Hour != from.AddHours(-1)) break;
+            from = s.Hour;
+            held++;
+        }
+        return held >= UplinkHoldHours ? new RadioUplinkHold(from, latest.Share, latest.Kbps, latest.NormalKbps) : null;
     }
 
     /// <summary>

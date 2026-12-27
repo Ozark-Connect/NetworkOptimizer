@@ -25,21 +25,25 @@ public static class RadioRateText
     public static string ClassFor(RadioRateFinding f, bool mlo) => !f.UplinkLow ? ApClass : mlo ? MloClass : MeshClass;
 
     /// <summary>
-    /// What the radio's rate did, one point per line (the cards show a list): the span it lasted or since when,
-    /// the backhaul and its partner links, the clients, and what changed before it started.
+    /// What the radio's rate did, one point per line (the cards show a list): the span it lasted (an open finding's too,
+    /// once its uplink holds near normal) or since when, the backhaul and its partner links, the clients, and what
+    /// changed before it started.
     /// </summary>
     public static string Body(RadioRateFinding f, FindingText text, DateTime now)
     {
         var band = f.Band.ToDisplayString();
         var lines = new List<string>
         {
-            f.ClearedAt is DateTime end
+            (f.ClearedAt ?? f.UplinkHold?.From) is DateTime end
                 ? $"Degraded: {text.Time(f.Start)} - {text.Time(end)} ({TimeFormatHelper.FormatDuration(end - f.Start)})"
                 : $"Degraded since {text.Time(f.Start)} ({TimeFormatHelper.FormatDuration(now - f.Start)})",
         };
         if (f.UplinkLow)
         {
-            lines.Add($"{(f.Band == RadioBand.Unknown ? "Mesh" : band + " mesh")}: {Mbps(f.UplinkKbps)}, {Pct(f.UplinkShare)} of normal {Mbps(f.UplinkNormalKbps)}");
+            var mesh = f.Band == RadioBand.Unknown ? "Mesh" : band + " mesh";
+            lines.Add($"{mesh}{(f.UplinkHold != null ? " low" : "")}: {Mbps(f.UplinkKbps)}, {Pct(f.UplinkShare)} of normal {Mbps(f.UplinkNormalKbps)}");
+            if (f.UplinkHold is { } hold)
+                lines.Add($"{mesh} now: {Mbps(hold.Kbps)}, {Pct(hold.Share)} of normal {Mbps(hold.NormalKbps)}");
             foreach (var held in f.UplinkPartnersAtNormal ?? [])
                 lines.Add($"{held.ToDisplayString()} mesh: normal");
         }
