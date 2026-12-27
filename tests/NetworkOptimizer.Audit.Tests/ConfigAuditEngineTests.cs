@@ -866,6 +866,46 @@ public class ConfigAuditEngineTests
         result.Issues.Should().Contain(i => i.Type == IssueTypes.MgmtNetworkNotIsolated && i.CurrentNetwork == "Example Annex");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAudit_DevicesOnAnInferredManagementNetwork_AreCriticalOnlyOnceItsPurposeIsSet(bool purposeSet)
+    {
+        const string deviceJson = """
+            [ { "type": "udm", "name": "Gateway", "ip": "192.0.2.1", "network_table": [
+                { "_id": "net-1", "name": "Example House", "vlan": 1, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "192.0.2.1/24" },
+                { "_id": "net-iot", "name": "IoT", "vlan": 20, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "198.51.100.1/24" }
+             ] }, { "type": "usw", "name": "Switch", "ip": "192.0.2.2" } ]
+            """;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        var result = await _engine.RunAuditAsync(new AuditRequest
+        {
+            DeviceDataJson = deviceJson,
+            Clients =
+            [
+                new() { Mac = "00:11:22:33:44:01", Name = "HP Printer", NetworkId = "net-1", ApMac = "aa:bb:cc:dd:ee:01", IsWired = false },
+                new() { Mac = "00:11:22:33:44:02", Name = "Roku", NetworkId = "net-1", ApMac = "aa:bb:cc:dd:ee:01", IsWired = false }
+            ],
+            ClientHistory =
+            [
+                new() { Id = "3", Mac = "00:11:22:33:44:03", DisplayName = "HP Printer", LastConnectionNetworkId = "net-1", LastSeen = now },
+                new() { Id = "4", Mac = "00:11:22:33:44:04", DisplayName = "Roku", LastConnectionNetworkId = "net-1", LastSeen = now }
+            ],
+            NetworkPurposeOverrides = purposeSet ? new() { ["net-1"] = "Management" } : null
+        });
+
+        // The audit does class it as Management either way.
+        result.Issues.Should().Contain(i => i.Type == IssueTypes.MgmtNetworkNotIsolated);
+        var placed = result.Issues.Where(i => i.RecommendedNetwork == "IoT").ToList();
+        placed.Should().HaveCount(4);
+        if (purposeSet)
+            placed.Should().OnlyContain(i => i.Severity == AuditSeverity.Critical && i.ScoreImpact == 10);
+        else
+            placed.Select(i => i.Severity).Should().BeEquivalentTo(
+                [AuditSeverity.Informational, AuditSeverity.Informational, AuditSeverity.Recommended, AuditSeverity.Recommended]);
+    }
+
     [Fact]
     public async Task RunAudit_RecentOfflineClient_GetsCriticalOrRecommended()
     {

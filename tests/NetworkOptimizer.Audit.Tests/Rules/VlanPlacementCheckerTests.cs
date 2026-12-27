@@ -32,7 +32,27 @@ public class VlanPlacementCheckerTests
     };
 
     private static NetworkInfo NetworkOf(NetworkPurpose purpose) =>
-        new() { Id = "test", Name = "Test", VlanId = 10, Purpose = purpose };
+        new() { Id = "test", Name = purpose == NetworkPurpose.Management ? "Mgmt" : "Test", VlanId = 10, Purpose = purpose };
+
+    [Theory]
+    [InlineData("Example House", false, false)] // inferred: it can be the main network
+    [InlineData("Example House", true, true)]   // set in Network Reference
+    [InlineData("Mgmt", false, true)]
+    public void ManagementNetwork_IsInfrastructure_OnlyByNameOrSetPurpose(string name, bool isOverride, bool infrastructure)
+    {
+        var network = new NetworkInfo { Id = "test", Name = name, VlanId = 1, Purpose = NetworkPurpose.Management, HasPurposeOverride = isOverride };
+        AuditSeverity Expected(AuditSeverity otherwise) => infrastructure ? AuditSeverity.Critical : otherwise;
+
+        var tv = VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, network, TestNetworks, 10, DeviceAllowanceSettings.Default, "LG");
+        tv.Severity.Should().Be(Expected(AuditSeverity.Recommended));
+        tv.ScoreImpact.Should().Be(infrastructure ? 10 : ScoreConstants.LowRiskIoTImpact);
+        VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, network, TestNetworks, 10, AllowEverything, "LG")
+            .Severity.Should().Be(Expected(AuditSeverity.Informational));
+        VlanPlacementChecker.CheckPrinterPlacement(network, TestNetworks, 10, AllowEverything)
+            .Severity.Should().Be(Expected(AuditSeverity.Informational));
+        VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartLock, network, TestNetworks, 10, AllowEverything, null)
+            .Severity.Should().Be(AuditSeverity.Critical);
+    }
 
     [Theory]
     [InlineData(NetworkPurpose.Management)]

@@ -1837,7 +1837,7 @@ public class VlanAnalyzerTests
     [InlineData("", false)]
     public void IsManagementNetwork_VariousInputs_ReturnsExpected(string? networkName, bool expected)
     {
-        var result = _analyzer.IsManagementNetwork(networkName);
+        var result = VlanAnalyzer.IsManagementNetwork(networkName);
         result.Should().Be(expected);
     }
 
