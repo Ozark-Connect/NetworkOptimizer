@@ -44,7 +44,7 @@ public class SiteSwitchService
     /// <param name="slug">Slug of the site to switch to.</param>
     /// <param name="targetUrl">
     /// Page to land on, defaulting to the current URL without its site-bound parameters
-    /// (<see cref="StripSiteBoundParams"/>). Any #fragment is preserved so
+    /// (<see cref="StripSiteBoundParams"/>). Any other #fragment is preserved so
     /// switching sites from an anchored spot (e.g. a highlighted setting) lands on the
     /// same spot on the new site; the changed ?site= query guarantees the full reload.
     /// </param>
@@ -132,6 +132,9 @@ public class SiteSwitchService
             url = SiteContextService.RemoveQueryParam(url, name);
         if (byValue != null)
             url = RemoveSiteBoundValues(url, byValue);
+        // The findings are the old site's, so the new site's audit opens at the top, on its score. #network-reference stays.
+        if (path.Equals("/audit", StringComparison.OrdinalIgnoreCase) && url.EndsWith("#issues-found", StringComparison.Ordinal))
+            url = url[..url.LastIndexOf('#')];
         return url;
     }
 
