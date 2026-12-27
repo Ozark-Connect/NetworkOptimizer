@@ -29789,6 +29789,11 @@ body:has(.top-bar-hidden) .btn-fit {
     justify-content: flex-end;
 }
 
+/* An odd text height rounds differently in an <a> and a <button>, and one label sits 1px off the rest. */
+.change-control .cc-item-actions .btn {
+    line-height: 20px;
+}
+
 .change-control .cc-site-chip {
     /* On phones the chip is inline-flex and stretches to the kind badge's height. */
     align-items: center;
