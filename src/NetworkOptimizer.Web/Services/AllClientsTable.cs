@@ -8,7 +8,7 @@ using NetworkOptimizer.Web.Services.Monitoring.LiveTraffic;
 namespace NetworkOptimizer.Web.Services;
 
 /// <summary>The All Clients table's sortable columns.</summary>
-public enum AllClientsSort { Name, Type, Ip, Via, Network, Signal, WanDown, WanUp, Down, Up }
+public enum AllClientsSort { Name, Type, Ip, Via, Network, Signal, WanDown, WanUp, Down, Up, LinkSpeed }
 
 /// <summary>The All Clients columns whose values filter on click.</summary>
 public enum AllClientsField { Type, Network, Via }
@@ -114,7 +114,7 @@ public static class AllClientsTable
             r.Live?.Network, r.Live?.Ssid, r.Live?.ViaDevice, r.Live?.ViaPort, r.Live?.ViaPortName,
             r.Live?.Band is { } band ? $"{band} GHz" : null);
 
-    /// <summary>Text columns start A to Z; signal and rates start strongest or busiest first.</summary>
+    /// <summary>Text columns start A to Z; signal, link speed, and rates start strongest or busiest first.</summary>
     public static bool StartsDescending(AllClientsSort sort) => sort >= AllClientsSort.Signal;
 
     /// <summary>Sorted, with online clients first and a client with no value for the column after those with one, either way round.</summary>
@@ -134,6 +134,7 @@ public static class AllClientsTable
             AllClientsSort.Via => By(r => r.Live?.ViaDevice, text),
             AllClientsSort.Network => By(r => r.Live?.Network, text),
             AllClientsSort.Signal => By(r => (double?)r.Live?.SignalDbm),
+            AllClientsSort.LinkSpeed => By(r => (double?)(r.Live?.LinkDownKbps ?? r.Live?.LinkUpKbps)),
             AllClientsSort.WanDown => By(r => r.Live?.WanDownBps),
             AllClientsSort.WanUp => By(r => r.Live?.WanUpBps),
             AllClientsSort.Down => By(r => r.Live?.DownBps),

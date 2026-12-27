@@ -68,6 +68,10 @@ public sealed record HogClient
     public string? Band { get; init; }
     public int? SignalDbm { get; init; }
 
+    /// <summary>The negotiated link speed in the client's frame: the switch port's both ways, or Wi-Fi's own for each.</summary>
+    public long? LinkDownKbps { get; init; }
+    public long? LinkUpKbps { get; init; }
+
     /// <summary>The UniFi Network the client is on.</summary>
     public string? Network { get; init; }
     public string? Ssid { get; init; }

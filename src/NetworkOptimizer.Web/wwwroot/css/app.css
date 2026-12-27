@@ -33793,6 +33793,17 @@ tr:hover .hop-loc-edit,
     font-variant-numeric: tabular-nums;
 }
 
+.all-clients-table .all-clients-link .lt-recent + .lt-recent {
+    margin-left: 0.5rem;
+}
+
+/* Link speed takes only room to spare: narrower, it would push the live rates out of view. */
+@container (max-width: 1549px) {
+    .all-clients-table .all-clients-link {
+        display: none;
+    }
+}
+
 /* Room to spare on a wide screen goes to the names cut short. */
 @container (min-width: 1500px) {
     .all-clients-table .all-clients-name {

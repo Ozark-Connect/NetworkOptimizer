@@ -501,13 +501,18 @@ public class BandwidthHogsService
                 var stats = liveClientStats.GetValueOrDefault(node.Id);
                 var (viaDevice, viaPort, viaPortName) = Via(node, nodeById);
                 if (stats?.ApNodeId != null && nodeById.TryGetValue(stats.ApNodeId, out var roamedTo)) viaDevice = roamedTo.Name;
+                var isWired = node.Kind == LanNodeKind.WiredClient;
+                var portKbps = (stats?.WiredLinkSpeedMbps ?? node.WiredLinkSpeedMbps) * 1000L;
                 clients[node.Mac] = new HogClient
                 {
                     Name = ResolveName(node.Name, snapshot, node.Mac),
                     Ip = node.Ip,
-                    IsWired = node.Kind == LanNodeKind.WiredClient,
+                    IsWired = isWired,
                     Band = stats?.Band ?? node.Band,
                     SignalDbm = stats?.SignalDbm ?? node.SignalDbm,
+                    // The AP's TX is the client's download.
+                    LinkDownKbps = isWired ? portKbps : stats?.PhyTxKbps ?? node.PhyTxKbps,
+                    LinkUpKbps = isWired ? portKbps : stats?.PhyRxKbps ?? node.PhyRxKbps,
                     Network = node.Network,
                     Ssid = node.Ssid,
                     ViaDevice = viaDevice,

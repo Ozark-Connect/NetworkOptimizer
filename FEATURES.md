@@ -413,7 +413,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Detects your own device, or pick any client from the client selector
 - **All Clients** - every client in one table, linked under the client selector and shown under **Select Your Device**
   - Teleport, Tailscale, and VPN server clients (WireGuard, OpenVPN, L2TP) included, each with its icon and type
-  - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, SSID, network, signal, and live **WAN** and **Total** rates, refreshed every 2 seconds
+  - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, SSID, network, signal, link speed, and live **WAN** and **Total** rates, refreshed every 2 seconds
   - Search by name, type, IP, MAC, vendor, network, SSID, AP, or switch; filter by Wi-Fi or Wired; sort by any column
   - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it
   - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client

@@ -226,9 +226,9 @@ public class AllClientsTableTests
     }
 
     [Fact]
-    public void StartsDescending_OnlyForSignalAndRates()
+    public void StartsDescending_OnlyForSignalLinkSpeedAndRates()
     {
-        Assert.Equal([AllClientsSort.Signal, AllClientsSort.WanDown, AllClientsSort.WanUp, AllClientsSort.Down, AllClientsSort.Up],
+        Assert.Equal([AllClientsSort.Signal, AllClientsSort.WanDown, AllClientsSort.WanUp, AllClientsSort.Down, AllClientsSort.Up, AllClientsSort.LinkSpeed],
             Enum.GetValues<AllClientsSort>().Where(AllClientsTable.StartsDescending));
     }
 

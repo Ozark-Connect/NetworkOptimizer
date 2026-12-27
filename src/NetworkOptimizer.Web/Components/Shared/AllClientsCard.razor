@@ -121,6 +121,7 @@
                             @Header(AllClientsSort.Via, "Via", "hide-mobile")
                             @Header(AllClientsSort.Network, "Network", "hide-mobile all-clients-network")
                             @Header(AllClientsSort.Signal, "Signal", "hide-mobile")
+                            @Header(AllClientsSort.LinkSpeed, "Link Speed", "hide-mobile all-clients-link")
                             @RateHeader(AllClientsSort.WanDown, "WAN", up: false)
                             @RateHeader(AllClientsSort.WanUp, "WAN", up: true)
                             @RateHeader(AllClientsSort.Down, "Total", up: false, TotalTooltip)
@@ -174,6 +175,7 @@
                                         <text>-</text>
                                     }
                                 </td>
+                                <td class="hide-mobile all-clients-link">@LinkSpeed(live)</td>
                                 @RateCell(live?.WanDownBps, up: false, null)
                                 @RateCell(live?.WanUpBps, up: true, null)
                                 @RateCell(live?.DownBps, up: false, shared)
@@ -521,6 +523,28 @@
         <th class="sortable all-clients-rate @SortClass(sort)" data-tooltip="@tooltip" data-tooltip-hover-only @onclick="() => SetSortAsync(sort)">
             <span class="lt-recent"><RecentArrow Up="up" /> @label</span>
         </th>
+    };
+
+    /// <summary>One speed for a wired client, whose port runs the same both ways; Wi-Fi negotiates each direction.</summary>
+    private static RenderFragment LinkSpeed(HogClient? live) => __builder =>
+    {
+        var down = live?.LinkDownKbps is > 0 and var d ? Speed(d) : null;
+        var up = live?.LinkUpKbps is > 0 and var u ? Speed(u) : null;
+        if (down == null && up == null)
+        {
+            <text>-</text>
+        }
+        else if (live!.IsWired)
+        {
+            @(down ?? up)
+        }
+        else
+        {
+            if (down != null) { <span class="lt-recent"><RecentArrow Up="false" /> @down</span> }
+            if (up != null) { <span class="lt-recent"><RecentArrow Up="true" /> @up</span> }
+        }
+
+        static string Speed(long kbps) => DisplayFormatters.FormatLinkSpeed((int)Math.Round(kbps / 1000.0));
     };
 
     /// <summary>A live rate; idle reads "0 bps", and "-" is a rate nothing can say.</summary>

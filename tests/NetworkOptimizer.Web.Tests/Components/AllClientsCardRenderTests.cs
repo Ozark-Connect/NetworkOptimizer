@@ -34,6 +34,9 @@ public class AllClientsCardRenderTests
         Assert.Contains("/client-dashboard?mac=aa%3Abb%3Acc%3Add%3Aee%3A01&amp;ip=192.0.2.11", html);
         Assert.Contains("Smart TV", html);
         Assert.Contains("Shares its switch port", html);
+        // A wired client's port speed once, a Wi-Fi client's own rate each way.
+        Assert.Matches("""all-clients-link[^>]*>\s*10 Gbps\s*</td>""", html);
+        Assert.Matches("""all-clients-link(?:(?!</td>).)*2\.9 Gbps(?:(?!</td>).)*2\.2 Gbps""", html.ReplaceLineEndings(" "));
         Assert.Contains("Page 1 of 2", html);
         Assert.Contains(">30 days<", html);
         Assert.Matches("sort-asc[^>]*>Name<", html);
@@ -170,11 +173,11 @@ public class AllClientsCardRenderTests
 
         static Sample()
         {
-            Add("Office Laptop", ClientDeviceCategory.Laptop, new() { Band = "6", SignalDbm = -48, Network = "Management", Ssid = "Office", ViaDevice = "Office AP", DownBps = 412_300_000, UpBps = 18_200_000, WanDownBps = 388_000_000, WanUpBps = 12_400_000 });
-            Add("Living Room TV", ClientDeviceCategory.SmartTV, new() { Band = "5", SignalDbm = -61, Network = "IoT", Ssid = "Home Devices", ViaDevice = "Living Room AP", DownBps = 24_800_000, UpBps = 310_000, WanDownBps = 24_600_000, WanUpBps = 290_000 });
-            Add("Doorbell", ClientDeviceCategory.Camera, new() { Band = "2.4", SignalDbm = -74, Network = "IoT", Ssid = "Home Devices", ViaDevice = "Living Room AP", DownBps = 42_000, UpBps = 2_100_000, WanDownBps = 0, WanUpBps = 0 });
-            Add("File Server", ClientDeviceCategory.NAS, new() { IsWired = true, ViaPort = "Port 26", ViaPortName = "SFP+ 2", ViaDevice = "Rack Switch Aggregation", Network = "Management", DownBps = 1_240_000_000, UpBps = 2_310_000_000, WanDownBps = 0, WanUpBps = 84_000 });
-            Add("Hypervisor Guest", ClientDeviceCategory.Server, new() { IsWired = true, ViaPort = "Port 7", ViaDevice = "Rack Switch Aggregation", Network = "Management", PortClientCount = 3, WanDownBps = 1_200_000, WanUpBps = 96_000 });
+            Add("Office Laptop", ClientDeviceCategory.Laptop, new() { Band = "6", SignalDbm = -48, LinkDownKbps = 2_882_400, LinkUpKbps = 2_161_800, Network = "Management", Ssid = "Office", ViaDevice = "Office AP", DownBps = 412_300_000, UpBps = 18_200_000, WanDownBps = 388_000_000, WanUpBps = 12_400_000 });
+            Add("Living Room TV", ClientDeviceCategory.SmartTV, new() { Band = "5", SignalDbm = -61, LinkDownKbps = 866_700, LinkUpKbps = 780_000, Network = "IoT", Ssid = "Home Devices", ViaDevice = "Living Room AP", DownBps = 24_800_000, UpBps = 310_000, WanDownBps = 24_600_000, WanUpBps = 290_000 });
+            Add("Doorbell", ClientDeviceCategory.Camera, new() { Band = "2.4", SignalDbm = -74, LinkDownKbps = 72_200, LinkUpKbps = 65_000, Network = "IoT", Ssid = "Home Devices", ViaDevice = "Living Room AP", DownBps = 42_000, UpBps = 2_100_000, WanDownBps = 0, WanUpBps = 0 });
+            Add("File Server", ClientDeviceCategory.NAS, new() { IsWired = true, ViaPort = "Port 26", ViaPortName = "SFP+ 2", LinkDownKbps = 10_000_000, LinkUpKbps = 10_000_000, ViaDevice = "Rack Switch Aggregation", Network = "Management", DownBps = 1_240_000_000, UpBps = 2_310_000_000, WanDownBps = 0, WanUpBps = 84_000 });
+            Add("Hypervisor Guest", ClientDeviceCategory.Server, new() { IsWired = true, ViaPort = "Port 7", LinkDownKbps = 2_500_000, LinkUpKbps = 2_500_000, ViaDevice = "Rack Switch Aggregation", Network = "Management", PortClientCount = 3, WanDownBps = 1_200_000, WanUpBps = 96_000 });
             Add("A Client With a Really Long Descriptive Name", ClientDeviceCategory.Unknown, new() { Band = "5", SignalDbm = -83, Network = "VPN", Ssid = "An SSID of Thirty-Two Characters", ViaDevice = "Office AP", DownBps = 0, UpBps = 0, WanDownBps = 0, WanUpBps = 0 });
             Add("Printer", ClientDeviceCategory.Printer, null, online: false);
             Clients.Add(new SelectableClient("198.51.100.7", "Backup Server", false, Vpn: HopType.Tailscale));
