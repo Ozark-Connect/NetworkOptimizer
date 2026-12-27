@@ -71,7 +71,7 @@ public static class RadioRateDetector
     public const int PersistenceDays = 3;
     public const int PersistenceLowDays = 2;
 
-    /// <summary>Days judged; covers the persistence window and the days a cleared finding stays listed.</summary>
+    /// <summary>Days clients are judged; covers the persistence window and the days a cleared finding stays listed.</summary>
     public const int EvaluatedDays = 10;
 
     /// <summary>How long a cleared finding stays listed.</summary>
@@ -100,6 +100,12 @@ public static class RadioRateDetector
     public const int UplinkNormalDays = 7;
     public const int UplinkMinNormalHours = 24;
 
+    /// <summary>How long a dropped uplink is judged against its normal before the drop; then its own rate is its normal.</summary>
+    public static readonly TimeSpan UplinkNormalHold = TimeSpan.FromDays(14);
+
+    /// <summary>Days the uplink is judged: a drop held that long, then the days its cleared finding stays listed.</summary>
+    private static readonly int UplinkEvaluatedDays = (int)(UplinkNormalHold + ResolvedRetention).TotalDays + 1;
+
     /// <summary>How long before a finding's start a firmware change is named as a possible cause.</summary>
     public static readonly TimeSpan FirmwareWindow = TimeSpan.FromDays(14);
 
@@ -110,14 +116,16 @@ public static class RadioRateDetector
 
     private sealed record RadioDay(DateTime Day, List<ClientDay> Compared, List<ClientDay> Low);
 
-    private sealed record UplinkShare(DateTime Hour, double Share, long Kbps, long NormalKbps);
+    /// <summary><paramref name="RecentShare"/> is against the last days' normal even while a drop holds the older one.</summary>
+    private sealed record UplinkShare(DateTime Hour, double Share, long Kbps, long NormalKbps, double? RecentShare);
 
     /// <summary>Every finding active at <paramref name="now"/> or cleared within <see cref="ResolvedRetention"/>.</summary>
     public static List<RadioRateFinding> Detect(
         IReadOnlyList<RadioClientHour> clientHours, IReadOnlyList<RadioUplinkHour> uplinkHours,
         IReadOnlyList<RadioFirmwareChange> firmware, DateTime now)
     {
-        var firstDay = now.Date.AddDays(-(EvaluatedDays - 1));
+        var firstClientDay = now.Date.AddDays(-(EvaluatedDays - 1));
+        var firstDay = now.Date.AddDays(-(UplinkEvaluatedDays - 1));
         var reference = new ReferenceIndex(clientHours);
         var findings = new List<RadioRateFinding>();
         var radios = clientHours.Select(h => (Ap: Norm(h.ApMac), h.Band))
@@ -127,14 +135,15 @@ public static class RadioRateDetector
         // its rate while it still receives at full rate.
         var allShares = uplinkHours.GroupBy(u => (Ap: Norm(u.ApMac), u.Band))
             .ToDictionary(g => g.Key, g => g.GroupBy(u => u.Receive).SelectMany(d => UplinkShares(d.OrderBy(u => u.Hour).ToList()))
-                .GroupBy(s => s.Hour).ToDictionary(h => h.Key, h => h.MinBy(s => s.Share)!));
+                .GroupBy(s => s.Hour).ToDictionary(h => h.Key, h => h.MinBy(s => s.Share)! with { RecentShare = h.Min(s => s.RecentShare) }));
         foreach (var (ap, band) in radios)
         {
             var radioHours = clientHours.Where(h => Norm(h.ApMac) == ap && h.Band == band).ToList();
             var partners = allShares.Where(kv => kv.Key.Ap == ap && kv.Key.Band != band).Select(kv => (kv.Key.Band, kv.Value)).ToList();
             // An MLO link low while its partner is low too is the backhaul as a whole (Mesh Signal Drop's case), not this radio.
-            bool PartnerHolds(DateTime hour) => partners.Where(p => p.Value.ContainsKey(hour)).ToList() is var at
-                && (at.Count == 0 || at.Any(p => p.Value[hour].Share >= UplinkNormalShare));
+            // By its recent rate on purpose: a partner stuck short after its own drop would otherwise hide this one for days.
+            bool PartnerHolds(DateTime hour) => partners.Select(p => p.Value.GetValueOrDefault(hour)?.RecentShare).OfType<double>().ToList() is var at
+                && (at.Count == 0 || at.Any(s => s >= UplinkNormalShare));
             var shares = (allShares.GetValueOrDefault((ap, band))?.Values ?? Enumerable.Empty<UplinkShare>())
                 .Where(s => s.Share >= UplinkLowShare || PartnerHolds(s.Hour)).OrderBy(s => s.Hour).ToList();
             var days = radioHours.GroupBy(h => h.Hour.Date)
@@ -148,23 +157,26 @@ public static class RadioRateDetector
             for (var day = firstDay; day <= now.Date; day = day.AddDays(1))
             {
                 var upLow = shares.Where(s => s.Hour.Date == day && s.Share < UplinkLowShare).ToList();
-                var clientDay = days.GetValueOrDefault(day);
+                var clientDay = day < firstClientDay ? null : days.GetValueOrDefault(day);
                 var i = clientDay == null ? -1 : compared.IndexOf(clientDay);
                 var window = i < 0 ? new List<RadioDay>() : compared.Skip(Math.Max(0, i - (PersistenceDays - 1))).Take(Math.Min(PersistenceDays, i + 1)).ToList();
                 var clientsLow = clientDay is { Low.Count: > 0 } && (clientDay.Low.Count >= 2 || window.Count(d => d.Low.Count > 0) >= PersistenceLowDays);
                 var uplinkLow = upLow.Count >= UplinkMinLowHours;
-                // A trip neither source confirms keeps an open finding open; on its own it raises nothing.
+                var firstLow = Min(upLow.Count > 0 ? upLow.Min(s => s.Hour) : null, clientDay?.Low.Select(c => (DateTime?)c.FirstHour).Min());
+                var clearedBefore = start != null && lastBad != null
+                    && ClearedAt(lastBad.Value, uplinkConfirmed ? shares : null, clientsConfirmed ? lastClientDay : null, compared) is DateTime over
+                    && over <= firstLow;
+                // A trip neither source confirms keeps an open finding open; on its own it raises nothing, and it never
+                // reopens one that already cleared.
                 if (!uplinkLow && !clientsLow)
                 {
-                    if (start != null && (upLow.Count > 0 || clientDay is { Low.Count: > 0 }))
+                    if (start != null && !clearedBefore && (upLow.Count > 0 || clientDay is { Low.Count: > 0 }))
                         lastBad = Max(lastBad, Max(upLow.Count > 0 ? upLow.Max(s => s.Hour) : null, clientDay?.Low.Select(c => (DateTime?)c.LastHour).Max()));
                     continue;
                 }
                 // A drop that came back to normal before this one began is over: this is a new finding, with its own start
                 // and firmware. Only the latest one per radio is kept.
-                if (start != null && lastBad != null
-                    && ClearedAt(lastBad.Value, uplinkConfirmed ? shares : null, clientsConfirmed ? lastClientDay : null, compared) is DateTime over
-                    && over <= Min(upLow.Count > 0 ? upLow.Min(s => s.Hour) : null, clientDay?.Low.Select(c => (DateTime?)c.FirstHour).Min()))
+                if (clearedBefore)
                 {
                     start = lastBad = lastUplinkDay = null;
                     uplinkConfirmed = clientsConfirmed = false;
@@ -270,23 +282,41 @@ public static class RadioRateDetector
     /// <summary>
     /// Each uplink hour's share of its normal: the median of the prior <see cref="UplinkNormalDays"/> days on the same
     /// channel and width (any, where the hour has none), once that normal has <see cref="UplinkMinNormalHours"/> hours.
-    /// Hours already judged low stay out of later normals, so a drop that lasts never becomes the normal it is judged by.
+    /// From a confirmed drop until an hour is back, the normal is the one before the drop, for up to <see cref="UplinkNormalHold"/>:
+    /// a link stuck short of it would otherwise become its own normal in days and read as recovered.
     /// </summary>
     private static List<UplinkShare> UplinkShares(List<RadioUplinkHour> hours)
     {
         var result = new List<UplinkShare>();
         var low = new HashSet<DateTime>();
+        var lowToday = new List<DateTime>();
+        (DateTime From, double Normal, RadioUplinkHour At)? drop = null;
         foreach (var h in hours)
         {
+            // Slower for good (a moved AP): from here its own rate is its normal, the low hours included.
+            if (drop is { } old && h.Hour - old.From >= UplinkNormalHold)
+            {
+                low.RemoveWhere(l => l >= old.From);
+                drop = null;
+            }
             var prior = hours.Where(p => p.Hour < h.Hour && p.Hour >= h.Hour.AddDays(-UplinkNormalDays) && !low.Contains(p.Hour)
                 && (h.Channel == null || p.Channel == h.Channel) && (h.WidthMhz == null || p.WidthMhz == h.WidthMhz))
                 .Select(p => (double)p.PeakKbps).OrderBy(v => v).ToList();
-            if (prior.Count < UplinkMinNormalHours) continue;
-            var normal = prior[prior.Count / 2];
-            if (normal <= 0) continue;
+            double? recent = prior.Count >= UplinkMinNormalHours && prior[prior.Count / 2] > 0 ? prior[prior.Count / 2] : null;
+            var held = drop is { } d && d.At.Channel == h.Channel && d.At.WidthMhz == h.WidthMhz ? d.Normal : (double?)null;
+            if ((held ?? recent) is not double normal) continue;
             var share = h.PeakKbps / normal;
-            if (share < UplinkLowShare) low.Add(h.Hour);
-            result.Add(new UplinkShare(h.Hour, share, h.PeakKbps, (long)normal));
+            var recentShare = h.PeakKbps / recent;
+            if (recentShare < UplinkLowShare) low.Add(h.Hour);
+            result.Add(new UplinkShare(h.Hour, share, h.PeakKbps, (long)normal, recentShare));
+
+            if (held != null && share >= UplinkNormalShare) drop = null;
+            else if (drop == null && share < UplinkLowShare)
+            {
+                lowToday.RemoveAll(l => l.Date != h.Hour.Date);
+                lowToday.Add(h.Hour);
+                if (lowToday.Count >= UplinkMinLowHours) drop = (lowToday[0], normal, h);
+            }
         }
         return result;
     }
