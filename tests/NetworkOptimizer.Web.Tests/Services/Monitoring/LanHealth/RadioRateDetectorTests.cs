@@ -111,6 +111,34 @@ public class RadioRateDetectorTests
     public void UplinkWithNoRecentHour_ClaimsNoRateNow() =>
         PartRecovered(_ => 3_300_000, now: Now.AddHours(2)).UplinkHold.Should().BeNull();
 
+    [Theory]
+    [InlineData(3_020_000, 14, false)] // just under 70%
+    [InlineData(3_030_000, 14, true)]  // just over
+    [InlineData(3_300_000, 18, true)]  // the third hour in a row
+    public void UplinkHold_StartsAt70PercentForThreeHours(long kbps, int from, bool held) =>
+        (PartRecovered(h => h.Hour >= from ? kbps : 2_500_000).UplinkHold != null).Should().Be(held);
+
+    [Fact]
+    public void UplinkHold_StartsOverAfterAnHourWithNoReading()
+    {
+        var gap = Now.Date.AddHours(16);
+        var uplink = Uplink(h => h < Now.Date.AddHours(9) ? null : h < Now.Date.AddHours(14) ? 1_600_000 : 3_300_000).Where(h => h.Hour != gap).ToList();
+        RadioRateDetector.Detect([], uplink, [], Now).Single().UplinkHold!.From.Should().Be(gap.AddHours(1));
+    }
+
+    [Fact]
+    public void ClearedFindingItsClientsConfirmed_EndsWhereTheyCameBack_NotWhereTheUplinkDid()
+    {
+        var low = Now.Date.AddDays(-1);
+        var uplink = Uplink(h => h >= low.AddHours(9) && h < low.AddHours(14) ? 1_600_000 : null);
+        var back = Now.Date.AddHours(11);
+        var clients = Reference(Phone).Concat(Reference(Laptop)).Concat(new[] { Phone, Laptop }.SelectMany(c => new[]
+            { Hour(low.AddHours(10), Ap, c, 1_185_000), Hour(back, Ap, c, 2_400_000) })).ToList();
+        var f = RadioRateDetector.Detect(clients, uplink, [], Now).Should().ContainSingle().Subject;
+        f.ClearedAt.Should().Be(back);
+        f.DropEndedAt.Should().Be(back);
+    }
+
     [Fact]
     public void ClientsThatConfirmedItToo_KeepItDegraded_WhileTheUplinkHoldsNearNormal()
     {

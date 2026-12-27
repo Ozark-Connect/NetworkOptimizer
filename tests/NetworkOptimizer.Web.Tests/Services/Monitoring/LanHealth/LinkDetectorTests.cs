@@ -440,6 +440,21 @@ public class LinkDetectorTests
     }
 
     [Fact]
+    public void RadioRate_HoldingShortOfNormal_StillWarnsAndScores()
+    {
+        var hours = (int)(T1 - T0).TotalHours;
+        var f = LanHealthDetectors.RadioRate(Ev(MeshLink(), s =>
+        {
+            s.MeshBaseline.AddRange(Enumerable.Range(1, 7 * 24).Select(i => new MeshReading(T0.AddHours(-i), -50, 866_000, 1, "p1")));
+            s.Mesh.AddRange(Enumerable.Range(0, hours).Select(i => new MeshReading(T0.AddHours(i), -50, i < 3 ? 300_000 : 650_000, 1, "p1")));
+        }), FindingText.Utc).Single();
+        f.Body.Should().Contain("mesh now: 650 Mbps, 75% of normal");
+        f.ClearedAt.Should().BeNull();
+        f.Severity.Should().Be(FindingSeverity.Warning, "the text gives the drop an end, but the link is still short of normal");
+        f.Points.Should().Be(15);
+    }
+
+    [Fact]
     public void RadioRate_ANewChannelOrWidthStartsANewNormal()
     {
         MloRate(MloEv(_ => Rates(2_161_800, 2_000_000, 160))).Should().BeEmpty("320 to 160 MHz has no normal yet");
