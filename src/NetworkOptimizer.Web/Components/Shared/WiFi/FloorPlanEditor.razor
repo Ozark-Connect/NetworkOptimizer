@@ -5036,14 +5036,14 @@
         await FitToAllContentAsync();
     }
 
-    /// <summary>Fits the map to every placed AP and building, and to the planned APs while they show.</summary>
+    /// <summary>Fits the map to every placed AP and building, and to the planned APs while they show, with room around them to plan in.</summary>
     private async Task FitToAllContentAsync()
     {
         var (swLat, swLng, neLat, neLng) = ComputeAllBuildingBounds();
         (double, double)[] buildings = swLat < double.MaxValue ? [(swLat, swLng), (neLat, neLng)] : [];
 
         if (MapBoundsHelper.ComputeAllContentBounds(FitApPoints(_apMarkers, _plannedAps, _showPlannedAps), buildings, []) is { } fit)
-            await JS.InvokeVoidAsync("fpEditor.fitAllContent", fit.SwLat, fit.SwLng, fit.NeLat, fit.NeLng);
+            await JS.InvokeVoidAsync("fpEditor.fitAllContent", fit.SwLat, fit.SwLng, fit.NeLat, fit.NeLng, _showPlannedAps);
     }
 
     /// <summary>The AP positions the fit frames. Planned APs count only while they show.</summary>

@@ -660,9 +660,13 @@ window.fpEditor = {
     },
 
     // The default view: everything on the map in frame. It stays the default until something else moves the map.
-    fitAllContent: function (swLat, swLng, neLat, neLng) {
+    // stepOut: one zoom-out step wider than the tightest fit.
+    fitAllContent: function (swLat, swLng, neLat, neLng, stepOut) {
+        var m = this._map;
+        if (!m) return;
         this.fitBounds(swLat, swLng, neLat, neLng);
-        this._viewIsDefault = !!this._map;
+        if (stepOut) m.setZoom(m.getZoom() - (m.getZoom() > 21 ? 0.5 : 1), { animate: false });
+        this._viewIsDefault = true;
     },
 
     viewIsDefault: function () { return !!this._viewIsDefault; },
