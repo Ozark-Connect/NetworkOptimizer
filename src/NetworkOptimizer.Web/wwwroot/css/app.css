@@ -28309,9 +28309,13 @@ body:has(.top-bar-hidden) .btn-fit {
         animation: lt-fpop-in 0.1s ease-out;
     }
 
-    /* Hidden until fixed-popover.js pins it, so it never flashes at its host's corner first; it fades in once pinned. */
+    /* Hidden until fixed-popover.js pins it, so it never flashes at its host's corner first; it fades in once pinned.
+       Fixed meanwhile too: absolute, it hangs below the card and gives the document a scrollbar for a moment. */
     .device-restart-pop:not([style*="fixed"]),
     .lt-fpop-pinned:not([style*="fixed"]) {
+        position: fixed;
+        top: 0;
+        left: 0;
         visibility: hidden;
         animation: none;
     }
