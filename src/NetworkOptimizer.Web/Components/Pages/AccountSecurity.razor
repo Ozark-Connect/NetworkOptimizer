@@ -46,6 +46,12 @@
             <PersonalTimeZoneField />
         </div>
     </div>
+    <div class="card" id="client-performance">
+        <div class="card-header"><span class="card-title">Client Performance</span></div>
+        <div class="card-body">
+            <ClientPerformanceViewField />
+        </div>
+    </div>
 }
 
 @* Only for an account that actually signs in with one. A passkey-only or federated account has
@@ -239,17 +245,6 @@
         }
     </div>
 </div>
-
-@* Below them on purpose: above, it would push the password and two-factor cards, and their messages, down the page. *@
-@if (!_passwordChangeRequired)
-{
-    <div class="card" id="client-performance">
-        <div class="card-header"><span class="card-title">Client Performance</span></div>
-        <div class="card-body">
-            <ClientPerformanceViewField />
-        </div>
-    </div>
-}
 
 <div class="card danger-zone">
     <div class="card-header"><span class="card-title">Sign out everywhere</span></div>
