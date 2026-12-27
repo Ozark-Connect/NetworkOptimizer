@@ -20,6 +20,8 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject ILogger<AllClientsCard> Logger
+@inject SiteSpeedTestTargetResolver SiteTarget
+@inject CircuitReconnectNotifier CircuitReconnect
 @inherits FilterPillBase
 @using Filters = NetworkOptimizer.Web.Services.ValueFilters<NetworkOptimizer.Web.Services.AllClientsField>
 @implements IDisposable
@@ -144,7 +146,7 @@
                     <tbody>
                         @foreach (var row in shown.Skip((current - 1) * PageSize).Take(PageSize))
                         {
-                            var href = ClientPerformanceLink.Href(row.Mac, row.Ip);
+                            var href = IsOwnDevice(row) ? ClientPerformanceDefaultView.OwnDeviceUrl : ClientPerformanceLink.Href(row.Mac, row.Ip);
                             var live = row.Live;
                             var shared = live is { PortClientCount: > 1 } ? "Shares its switch port with other clients, so its own rate is not known" : null;
                             <tr @key="row.Key" class="@(row.IsOnline ? null : "client-offline")" @onclick="() => Open(href)">
@@ -282,6 +284,8 @@
     {
         if (!firstRender) return;
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
+        CircuitReconnect.Reconnected += OnCircuitReconnected;
+        _ = LoadOwnIpAsync();
         await RestoreViewAsync();
         try { _window = TimeSliderStops.IndexOf(await UserPreferences.GetAsync(WindowKey), DefaultWindowHours); }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not read the time range"); }
@@ -294,6 +298,30 @@
             try { _ = InvokeAsync(RefreshAsync); }
             catch { /* circuit going away */ }
         }, null, RatesEvery, RatesEvery);
+    }
+
+    /// <summary>The viewer's own address, once their browser has said it.</summary>
+    private string? _ownIp;
+
+    /// <summary>
+    /// The viewer's own row opens the page as their device at once. By its address, the page would load, find that the
+    /// address is theirs, and load a second time. An offline LAN client may only have held the address before.
+    /// </summary>
+    private bool IsOwnDevice(AllClientsRow row) => _ownIp != null && row.Ip == _ownIp && (row.IsOnline || row.Vpn != null);
+
+    private async Task LoadOwnIpAsync()
+    {
+        // On Client Performance itself the own-device link is the page already open: it would do nothing.
+        if (new Uri(Nav.Uri).AbsolutePath != ClientPerformanceDefaultView.AllClientsUrl) return;
+        _ownIp = await ViewerAddress.LookUpAsync(JS, SiteContext, SiteTarget, Logger);
+        if (!_disposed) StateHasChanged();
+    }
+
+    // A new connection can mean a new address, and the old one may be another client's now.
+    private void OnCircuitReconnected()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(() => { _ownIp = null; return LoadOwnIpAsync(); });
     }
 
     // The list is due at once when the console connects, not at the next 15-second read.
@@ -632,6 +660,7 @@
     {
         _disposed = true;
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
+        CircuitReconnect.Reconnected -= OnCircuitReconnected;
         _timer?.Dispose();
         try { _ = LiveTraffic.ReleaseAsync(_viewerId); }
         catch { /* circuit going away */ }

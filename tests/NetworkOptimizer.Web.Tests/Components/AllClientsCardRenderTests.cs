@@ -32,6 +32,9 @@ public class AllClientsCardRenderTests
         await KeepAsync("card.html", html);
 
         Assert.Contains("/client-dashboard?mac=aa%3Abb%3Acc%3Add%3Aee%3A01&amp;ip=192.0.2.11", html);
+        // The viewer's own row opens the page as their device, never by an address the page would then reload to replace.
+        Assert.Matches("""href="/client-dashboard\?view=device"[^>]*>Away Phone<""", html);
+        Assert.Contains("ip=198.51.100.11", html);
         Assert.Contains("Smart TV", html);
         Assert.Contains("Shares its switch port", html);
         // A wired client's port speed once, a Wi-Fi client's own rate each way.
@@ -150,6 +153,8 @@ public class AllClientsCardRenderTests
         services.AddSingleton(Unused<BandwidthHogsService>());
         services.AddSingleton(Mock.Of<NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.ILiveTrafficService>());
         services.AddSingleton(Unused<LiveWanScope>());
+        services.AddSingleton(Unused<SiteSpeedTestTargetResolver>());
+        services.AddSingleton(new CircuitReconnectNotifier());
         services.AddSingleton(Unused<MonitoringLiveStats>());
         return new InteractiveRenderer(services.BuildServiceProvider());
     }
@@ -170,6 +175,7 @@ public class AllClientsCardRenderTests
             Set("_icons", new ClientIconMap("main", Sample.Clients.Where(c => c.Mac != null).ToDictionary(c => c.Mac!, _ => "sample"), categoryByMac: Sample.Types, gatewayUrl: "/images/devices/ucg-fiber.png"));
             Set("_gatewayName", "Site Gateway");
             Set("_clients", Sample.Clients);
+            Set("_ownIp", "198.51.100.10");
             Set("_tunnels", new Dictionary<string, NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.TunnelClientRates>
             {
                 ["198.51.100.7"] = new(48_200_000, 3_100_000, 0, 0, "server-tailnet", "192.0.2.14"),
