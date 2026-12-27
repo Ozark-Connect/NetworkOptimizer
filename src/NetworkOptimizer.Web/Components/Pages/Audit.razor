@@ -128,11 +128,6 @@
                 <div class="alert alert-danger" style="margin-top: 1rem;">@_pastError</div>
             }
 
-            @if (_pastNotice != null)
-            {
-                <div class="alert alert-info" style="margin: 1rem 0 0;">@_pastNotice</div>
-            }
-
             @if (isRunning)
             {
                 <div class="progress-container">
@@ -156,6 +151,19 @@
                 </div>
                 <div class="banner-actions">
                     <button type="button" class="btn-pwa-action" disabled="@_openingPast" @onclick="ShowLatestAsync">View Latest Audit</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (_linkedAuditGone)
+    {
+        <div class="connection-banner pwa-banner">
+            <div class="banner-content">
+                <span class="banner-icon" style="background: var(--info-color); color: white;"><AppIcon Name="clock" /></span>
+                <div class="banner-text">
+                    <strong style="color: var(--info-color);">This audit is no longer stored</strong>
+                    <span style="color: var(--text-secondary);">You are viewing the latest audit.</span>
                 </div>
             </div>
         </div>
@@ -1067,7 +1075,7 @@
     private NetworkOptimizer.Storage.Models.StoredAudit? _pastAudit;
     private bool _openingPast;
     private string? _pastError;
-    private string? _pastNotice;
+    private bool _linkedAuditGone;
 
     /// <summary>The stored audit a link opens, by ID.</summary>
     [SupplyParameterFromQuery(Name = "audit")]
@@ -1191,8 +1199,8 @@
         {
             var stored = await AuditService.GetStoredAuditsAsync();
             var (past, gone) = LinkedAudit(stored, id);
-            if (gone) _pastNotice = "This audit is no longer stored. You are viewing the latest audit.";
-            else if (past != null) await OpenPastAuditAsync(past);
+            _linkedAuditGone = gone;
+            if (past != null) await OpenPastAuditAsync(past);
         }
         catch (Exception ex)
         {
@@ -1229,7 +1237,7 @@
         if (_openingPast || isRunning) return;
         _openingPast = true;
         _pastError = null;
-        _pastNotice = null;
+        _linkedAuditGone = false;
         try
         {
             if (!await load()) _pastError = "This audit could not be loaded.";
@@ -1336,7 +1344,7 @@
             ShowResult(result, await AuditService.GetActiveIssuesAsync(), await AuditService.GetDismissedIssuesAsync());
             _pastAudit = null;
             _pastError = null;
-            _pastNotice = null;
+            _linkedAuditGone = false;
             _allowGuestPublicDns = await AuditService.GetAllowGuestPublicDnsAsync();
 
             lastAuditTime = DisplayTime.Now.ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture);
