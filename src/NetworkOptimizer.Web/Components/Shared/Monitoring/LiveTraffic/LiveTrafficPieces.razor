@@ -1,4 +1,5 @@
 @* The pieces every Live Traffic row is built from. Rows inherit this; it draws nothing itself. *@
+@inherits FilterPillBase
 @code {
     [Inject] protected SiteContextService SiteContext { get; set; } = default!;
     [Inject] protected IDisplayTimeZone DisplayTime { get; set; } = default!;
@@ -21,26 +22,10 @@
             <a class="filter-pill @(sub ? "is-sub" : null) @cls" href="@linkFor(field, value)" @onclick:stopPropagation>@text</a>
             return;
         }
-        var active = Ctx.IsKept(field, value);
-        <span class="lt-pill">
-            @* Blurred on pointer up so a click leaves nothing focused in a list that redraws under it. *@
-            <button type="button" class="filter-pill @(sub ? "is-sub" : null) @cls @(active ? "active" : null)" aria-pressed="@(active ? "true" : "false")"
-                    onpointerup="this.blur()"
-                    @onclick="e => Ctx.Toggle?.Invoke(e, field, value) ?? Task.CompletedTask" @onclick:stopPropagation>
-                <span class="filter-pill-text">@text</span>
-                @if (active)
-                {
-                    <span class="filter-pill-x" aria-hidden="true">&times;</span>
-                }
-            </button>
-            @if (!active && Ctx.Exclude is { } exclude)
-            {
-                <button type="button" class="lt-pill-hide" aria-label="@($"Hide {LiveTrafficDisplay.FieldLabel(field)} {text}")"
-                        @onclick="() => exclude(new LiveTrafficFilter(field, value, Exclude: true))" @onclick:stopPropagation>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><line x1="5.6" y1="5.6" x2="18.4" y2="18.4" /></svg>
-                </button>
-            }
-        </span>
+        @PillButton(text, LiveTrafficDisplay.FieldLabel(field), Ctx.IsKept(field, value),
+            e => Ctx.Toggle?.Invoke(e, field, value) ?? Task.CompletedTask,
+            Ctx.Exclude is { } exclude ? () => exclude(new LiveTrafficFilter(field, value, Exclude: true)) : null,
+            sub ? $"is-sub {cls}" : cls)
     };
 
     /// <summary>The line under a destination: protocol and port pills, then the service when the App column does not already say it.</summary>

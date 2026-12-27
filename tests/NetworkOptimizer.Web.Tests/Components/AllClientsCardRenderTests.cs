@@ -51,6 +51,31 @@ public class AllClientsCardRenderTests
         Assert.Contains("No clients match.", await renderer.HtmlAsync());
     }
 
+    [Fact]
+    public async Task Values_FilterOnClick_HideOnRequest_AndClear()
+    {
+        await using var renderer = Create();
+        await renderer.RenderAsync<SampleCard>(new());
+
+        // The first pill is the first row's Via; its type is unknown and draws no pill.
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "class", "filter-pill  ");
+        var html = await renderer.HtmlAsync();
+        Assert.Matches("""lt-chip ?">\s*Via\s*<b>Office AP</b>""", html);
+        Assert.DoesNotContain("Living Room TV", html);
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Hide Network IoT");
+        html = await renderer.HtmlAsync();
+        await KeepAsync("chips.html", html);
+        Assert.Matches("""is-exclude">\s*Not Network\s*<b>IoT</b>""", html);
+        Assert.Contains("Office Laptop", html);
+        Assert.DoesNotContain("Sensor 01", html);
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "class", "lt-clear");
+        html = await renderer.HtmlAsync();
+        Assert.DoesNotContain("lt-chip", html);
+        Assert.Contains("Living Room TV", html);
+    }
+
     private static async Task KeepAsync(string file, string html)
     {
         if (Environment.GetEnvironmentVariable("ALL_CLIENTS_RENDER_DIR") is { Length: > 0 } dir)
@@ -93,6 +118,7 @@ public class AllClientsCardRenderTests
             Set("_icons", new ClientIconMap("main", Sample.Clients.ToDictionary(c => c.Mac!, _ => "sample"), categoryByMac: Sample.Types));
             Set("_clients", Sample.Clients);
             Set("_loaded", true);
+            Set("_liveRead", true);
             typeof(AllClientsCard).GetMethod("Rebuild", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(this, null);
         }
 

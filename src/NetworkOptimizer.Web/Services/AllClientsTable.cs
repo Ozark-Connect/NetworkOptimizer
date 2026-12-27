@@ -8,6 +8,12 @@ namespace NetworkOptimizer.Web.Services;
 /// <summary>The All Clients table's sortable columns.</summary>
 public enum AllClientsSort { Name, Type, Ip, Via, Network, Signal, WanDown, WanUp, Down, Up }
 
+/// <summary>The All Clients columns whose values filter on click.</summary>
+public enum AllClientsField { Type, Network, Via }
+
+/// <summary>One picked value: keep only matching clients, or with <see cref="Exclude"/>, drop them.</summary>
+public sealed record AllClientsFilter(AllClientsField Field, string Value, bool Exclude = false);
+
 /// <summary>One client in the All Clients table. <see cref="Live"/> is null while it is offline or not on the map yet.</summary>
 public sealed record AllClientsRow(string? Mac, string? Ip, string Name, bool IsWired, bool IsOnline,
     ClientDeviceCategory Type, string? Vendor, HogClient? Live)
@@ -51,10 +57,12 @@ public static class AllClientsTable
             .ToList();
 
     /// <summary>
-    /// The rows a picked connection, a picked type, and the search leave. A pick no client has any more filters
-    /// nothing, so a refresh never strands the table on an empty list.
+    /// The rows a picked connection, a picked type, the search, and the picked values leave. A connection or type no
+    /// client has any more filters nothing: its control would no longer show it. Picked values show as chips and
+    /// always filter, values of one column adding up.
     /// </summary>
-    public static List<AllClientsRow> Filter(IReadOnlyList<AllClientsRow> rows, bool? wired, ClientDeviceCategory? type, string? search)
+    public static List<AllClientsRow> Filter(IReadOnlyList<AllClientsRow> rows, bool? wired, ClientDeviceCategory? type, string? search,
+        IReadOnlyCollection<AllClientsFilter>? filters = null)
     {
         wired = EffectiveWired(rows, wired);
         type = EffectiveType(rows, type);
@@ -62,8 +70,21 @@ public static class AllClientsTable
         var words = (search ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Select(w => new ClientSearch(w)).ToList();
         return rows.Where(r => (wired == null || r.IsWired == wired) && (type == null || r.Type == type)
-            && (query == null || Matches(r, query) || words.All(w => Matches(r, w)))).ToList();
+            && (query == null || Matches(r, query) || words.All(w => Matches(r, w)))
+            && (filters == null || Passes(r, filters))).ToList();
     }
+
+    /// <summary>The client's value in a column that filters, null when it has none.</summary>
+    public static string? ValueOf(AllClientsRow r, AllClientsField field) => field switch
+    {
+        AllClientsField.Type => r.TypeName,
+        AllClientsField.Network => r.Live?.Network,
+        _ => r.Live?.ViaDevice,
+    };
+
+    private static bool Passes(AllClientsRow r, IReadOnlyCollection<AllClientsFilter> filters) =>
+        filters.GroupBy(f => (f.Field, f.Exclude)).All(g =>
+            g.Any(f => string.Equals(f.Value, ValueOf(r, f.Field), StringComparison.OrdinalIgnoreCase)) != g.Key.Exclude);
 
     public static bool? EffectiveWired(IEnumerable<AllClientsRow> rows, bool? picked) =>
         picked != null && rows.Any(r => r.IsWired == picked) ? picked : null;

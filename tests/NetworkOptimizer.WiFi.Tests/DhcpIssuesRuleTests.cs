@@ -41,6 +41,7 @@ public class DhcpIssuesRuleTests
 
         issue.Should().NotBeNull();
         issue!.AffectedClientMac.Should().Be("aa:bb:cc:dd:ee:01");
+        issue.AffectedLinks.Should().ContainSingle().Which.Url.Should().StartWith("./client-dashboard?mac=aa%3Abb%3Acc%3Add%3Aee%3A01");
     }
 
     [Fact]

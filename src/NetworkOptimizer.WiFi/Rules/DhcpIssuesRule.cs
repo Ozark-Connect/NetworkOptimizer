@@ -67,7 +67,7 @@ public class DhcpIssuesRule : IWiFiOptimizerRule
                 "In UniFi Network: Settings > Networks > (Network) > DHCP Range.",
             ScoreImpact = -10,
             ShowOnOverview = false
-        }.WithLinks(clientsWithoutIp.Take(5).Select(c => new IssueLink(c.Name, IssueLinks.Client(c.Mac)))
+        }.WithLinks(clientsWithoutIp.Take(5).Select(c => new IssueLink(c.Name, IssueLinks.ClientPerformance(c.Mac)))
             .Concat(clientsWithoutIp.Count > 5
                 ? new[] { new IssueLink($"+{clientsWithoutIp.Count - 5} more", IssueLinks.Clients()) }
                 : Array.Empty<IssueLink>()));

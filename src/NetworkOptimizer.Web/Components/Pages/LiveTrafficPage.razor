@@ -1275,10 +1275,7 @@
             </span>
             @if (_historyMode && (_from != null || _to != null))
             {
-                <span class="lt-chip">
-                    Time <b>@WindowLabel</b>
-                    <span class="lt-x" role="button" aria-label="Clear the time window" @onclick="ClearWindow"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg></span>
-                </span>
+                @Chip("Time", [WindowLabel], false, "Clear the time window", ClearWindow)
             }
             @foreach (var group in ChipGroups())
             {
@@ -1327,7 +1324,7 @@
                         {
                             <span class="lt-chip-or">+@(values.Count - ChipValuesShown)</span>
                         }
-                        <span class="lt-x" role="button" aria-label="Remove filter" @onclick="() => RemoveChip(key)" @onclick:stopPropagation><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg></span>
+                        @ChipRemove("Remove filter", () => RemoveChip(key))
                     </span>
                     @if (_editor == key && !_editorAtAdd)
                     {

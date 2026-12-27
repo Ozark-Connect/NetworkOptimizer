@@ -16,6 +16,7 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject ILogger<AllClientsCard> Logger
+@inherits FilterPillBase
 @implements IDisposable
 
 @{
@@ -69,7 +70,19 @@
         }
     </div>
     <div class="card-body" @onpointerenter="_hold.PointerIn" @onpointerleave="_hold.PointerOut" @ontouchstart="_hold.Touched">
-        @if (!_loaded)
+        @if (_filters.Count > 0)
+        {
+            <div class="lt-filterbar">
+                @foreach (var group in _filters.GroupBy(f => (f.Field, f.Exclude)))
+                {
+                    var key = group.Key;
+                    @Chip(key.Field.ToString(), group.Select(f => f.Value).ToList(), key.Exclude, "Remove filter", () => RemoveFiltersAsync(key.Field, key.Exclude))
+                }
+                <a href="" class="lt-clear" @onclick="ClearFiltersAsync" @onclick:preventDefault>Clear</a>
+            </div>
+        }
+        @* A picked network or AP matches nobody until the first live read. *@
+        @if (!_loaded || (!_liveRead && _filters.Count > 0))
         {
             <div class="loading-state">
                 <span class="spinner-sm"></span>
@@ -98,8 +111,8 @@
                             @Header(AllClientsSort.Signal, "Signal", "hide-mobile")
                             @RateHeader(AllClientsSort.WanDown, "WAN", up: false)
                             @RateHeader(AllClientsSort.WanUp, "WAN", up: true)
-                            @RateHeader(AllClientsSort.Down, "LAN\u00a0+ WAN", up: false)
-                            @RateHeader(AllClientsSort.Up, "LAN\u00a0+ WAN", up: true)
+                            @RateHeader(AllClientsSort.Down, "Total", up: false, TotalTooltip)
+                            @RateHeader(AllClientsSort.Up, "Total", up: true, TotalTooltip)
                         </tr>
                     </thead>
                     <tbody>
@@ -114,7 +127,7 @@
                                     <ClientIcon Url="@_icons.UrlFor(row.Mac)" Size="20" Class="client-icon-inline" />
                                     <a href="@href" @onclick:stopPropagation>@row.Name</a>
                                 </td>
-                                <td class="hide-mobile">@(row.TypeName ?? "-")</td>
+                                <td class="hide-mobile">@Pill(AllClientsField.Type, row)</td>
                                 <td class="hide-mobile">@if (!string.IsNullOrEmpty(row.Ip)) { <code>@row.Ip</code> } else { <text>-</text> }</td>
                                 <td class="hide-mobile all-clients-via">
                                     @if (live?.Band != null)
@@ -125,9 +138,9 @@
                                     {
                                         <span class="band-badge hogs-port-badge" data-tooltip="@live.ViaPortName" data-tooltip-hover-only>@live.ViaPort</span>
                                     }
-                                    @(live?.ViaDevice ?? "-")
+                                    @Pill(AllClientsField.Via, row)
                                 </td>
-                                <td class="hide-mobile all-clients-network">@(string.IsNullOrEmpty(live?.Network) ? "-" : live.Network)</td>
+                                <td class="hide-mobile all-clients-network">@Pill(AllClientsField.Network, row)</td>
                                 <td class="hide-mobile">
                                     @if (live?.SignalDbm is { } dbm)
                                     {
@@ -194,7 +207,9 @@
 
     private string? _search;
     private bool? _wired;
+    /// <summary>The one type kept, which the type list shows. Every other picked value is in <see cref="_filters"/>.</summary>
     private ClientDeviceCategory? _type;
+    private readonly List<AllClientsFilter> _filters = new();
     private AllClientsSort _sort = AllClientsSort.Name;
     private bool _descending;
     private int _page = 1;
@@ -204,8 +219,9 @@
     private DateTime _rosterAt = DateTime.MinValue;
     private int _refreshing;
     private bool _disposed;
+    private bool _liveRead;
 
-    private sealed record ViewState(string? Search, bool? Wired, ClientDeviceCategory? Type, AllClientsSort Sort, bool Descending, int Page);
+    private sealed record ViewState(string? Search, bool? Wired, ClientDeviceCategory? Type, AllClientsSort Sort, bool Descending, int Page, List<AllClientsFilter>? Filters = null);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -249,6 +265,7 @@
         }
         finally
         {
+            _liveRead = true;
             Interlocked.Exchange(ref _refreshing, 0);
         }
         if (_disposed) return;
@@ -287,8 +304,8 @@
     private void Rebuild()
     {
         _rows = AllClientsTable.Build(_clients, _live, _icons, OuiDatabase.GetVendor);
-        var sorted = AllClientsTable.Sort(AllClientsTable.Filter(_rows, _wired, _type, _search), _sort, _descending);
-        _shown = _hold.Apply(sorted, r => r.Key, $"{_sort}|{_descending}|{_wired}|{_type}|{_search}");
+        var sorted = AllClientsTable.Sort(AllClientsTable.Filter(_rows, _wired, _type, _search, _filters), _sort, _descending);
+        _shown = _hold.Apply(sorted, r => r.Key, $"{_sort}|{_descending}|{_wired}|{_type}|{_search}|{string.Join(",", _filters)}");
     }
 
     private void Open(string? href)
@@ -321,6 +338,55 @@
     private Task SetTypeAsync(string? type)
     {
         _type = Enum.TryParse<ClientDeviceCategory>(type, out var picked) ? picked : null;
+        // Picking a type that was hidden shows it again.
+        if (_type != null) _filters.RemoveAll(f => IsFor(f, AllClientsField.Type, picked.GetDisplayName()));
+        return ViewChangedAsync();
+    }
+
+    /// <summary>The row's value in a column, filtering on click as a Live Traffic value does; "-" with none.</summary>
+    private RenderFragment Pill(AllClientsField field, AllClientsRow row) => __builder =>
+    {
+        if (AllClientsTable.ValueOf(row, field) is not { Length: > 0 } value)
+        {
+            <text>-</text>
+            return;
+        }
+        var kept = field == AllClientsField.Type ? _type == row.Type : _filters.Any(f => !f.Exclude && IsFor(f, field, value));
+        @PillButton(value, field.ToString(), kept,
+            e => e.AltKey ? HideAsync(field, value) : ToggleAsync(field, value, row.Type, kept),
+            () => HideAsync(field, value))
+    };
+
+    private static bool IsFor(AllClientsFilter f, AllClientsField field, string value) =>
+        f.Field == field && string.Equals(f.Value, value, StringComparison.OrdinalIgnoreCase);
+
+    private Task ToggleAsync(AllClientsField field, string value, ClientDeviceCategory type, bool kept)
+    {
+        if (field == AllClientsField.Type) _type = kept ? null : type;
+        else if (_filters.RemoveAll(f => !f.Exclude && IsFor(f, field, value)) == 0) _filters.Add(new(field, value));
+        return ViewChangedAsync();
+    }
+
+    private Task HideAsync(AllClientsField field, string value)
+    {
+        if (field == AllClientsField.Type && string.Equals(_type?.GetDisplayName(), value, StringComparison.OrdinalIgnoreCase)) _type = null;
+        _filters.RemoveAll(f => IsFor(f, field, value));
+        _filters.Add(new(field, value, Exclude: true));
+        return ViewChangedAsync();
+    }
+
+    private Task RemoveFiltersAsync(AllClientsField field, bool exclude)
+    {
+        _filters.RemoveAll(f => f.Field == field && f.Exclude == exclude);
+        return ViewChangedAsync();
+    }
+
+    private Task ClearFiltersAsync()
+    {
+        _filters.Clear();
+        _type = null;
+        _wired = null;
+        _search = null;
         return ViewChangedAsync();
     }
 
@@ -355,7 +421,7 @@
         try
         {
             await JS.InvokeVoidAsync("sessionStorage.setItem", ViewKey,
-                JsonSerializer.Serialize(new ViewState(_search, _wired, _type, _sort, _descending, _page)));
+                JsonSerializer.Serialize(new ViewState(_search, _wired, _type, _sort, _descending, _page, _filters)));
         }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the view"); }
     }
@@ -366,7 +432,9 @@
         {
             var saved = await JS.InvokeAsync<string?>("sessionStorage.getItem", ViewKey);
             if (string.IsNullOrEmpty(saved) || JsonSerializer.Deserialize<ViewState>(saved) is not { } view) return;
-            (_search, _wired, _type, _sort, _descending, _page) = view;
+            (_search, _wired, _type, _sort, _descending, _page, var filters) = view;
+            _filters.Clear();
+            _filters.AddRange(filters ?? []);
             Rebuild();
         }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not restore the view"); }
@@ -379,9 +447,11 @@
         <th class="sortable @css @SortClass(sort)" @onclick="() => SetSortAsync(sort)">@label</th>
     };
 
-    private RenderFragment RateHeader(AllClientsSort sort, string label, bool up) => __builder =>
+    private const string TotalTooltip = "LAN + WAN traffic combined";
+
+    private RenderFragment RateHeader(AllClientsSort sort, string label, bool up, string? tooltip = null) => __builder =>
     {
-        <th class="sortable all-clients-rate @SortClass(sort)" @onclick="() => SetSortAsync(sort)">
+        <th class="sortable all-clients-rate @SortClass(sort)" data-tooltip="@tooltip" data-tooltip-hover-only @onclick="() => SetSortAsync(sort)">
             <span class="lt-recent">@label <RecentArrow Up="up" /></span>
         </th>
     };

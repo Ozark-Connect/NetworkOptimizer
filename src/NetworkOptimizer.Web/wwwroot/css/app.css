@@ -13656,7 +13656,7 @@ h4 > .tooltip-icon-sm {
 }
 
 /* The glyph is an SVG chevron drawn through a mask, so it takes the color it is given:
-   muted at rest, the app blue on the active column. */
+   muted at rest, the accent orange on the active column. Never blue: that is the download arrow beside it. */
 .data-table th.sortable::after,
 .results-table th.sortable::after {
     content: '';
@@ -13673,26 +13673,26 @@ h4 > .tooltip-icon-sm {
 
 .data-table th.sortable.sort-asc::after,
 .results-table th.sortable.sort-asc::after {
-    background-color: var(--primary-color);
+    background-color: var(--accent-color);
     -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M2 7.5 5 4.5 8 7.5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M2 7.5 5 4.5 8 7.5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 .data-table th.sortable.sort-desc::after,
 .results-table th.sortable.sort-desc::after {
-    background-color: var(--primary-color);
+    background-color: var(--accent-color);
     -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M2 4.5 5 7.5 8 4.5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M2 4.5 5 7.5 8 4.5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-/* The sortable header's chevron for a sort control that is not a header (a mobile sort button), in its text color. */
+/* The sortable header's chevron for a sort control that is not a header (a mobile sort button). */
 .sort-chevron {
     display: inline-block;
     width: 10px;
     height: 12px;
     margin-left: 0.3rem;
     vertical-align: -1px;
-    background-color: currentColor;
+    background-color: var(--accent-color);
 }
 
 .sort-chevron.sort-asc {
@@ -27062,7 +27062,7 @@ body:has(.top-bar-hidden) .btn-fit {
 
 /* ============================================
    Live Traffic (Monitoring - Live View card + /monitoring/live-traffic).
-   lt- classes are this feature's own; nothing else uses the prefix.
+   lt- classes are this feature's own, except the search box, pills, and chips (FilterPillBase), which All Clients shares.
    ============================================ */
 
 /* On a phone the header controls wrap under the description: even space above and below them. */
@@ -33530,8 +33530,7 @@ tr:hover .hop-loc-edit,
     white-space: nowrap;
 }
 
-.all-clients-table .all-clients-name,
-.all-clients-table .all-clients-via {
+.all-clients-table .all-clients-name {
     max-width: 14rem;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -33549,23 +33548,39 @@ tr:hover .hop-loc-edit,
     margin-right: 0.5rem;
 }
 
+/* Hide sits past the pill instead of beside it: in a table sized by its contents it would widen the column on hover. */
+.all-clients-table .lt-pill {
+    position: relative;
+}
+
+.all-clients-table .lt-pill-hide {
+    position: absolute;
+    left: 100%;
+    top: calc(50% - 9px);
+}
+
+/* The pill cuts a long device name short, so the cell must not: it would cut Hide off too. */
+.all-clients-table .all-clients-via {
+    max-width: none;
+    overflow: visible;
+}
+
+.all-clients-table .all-clients-via .lt-pill {
+    max-width: 11rem;
+}
+
 .all-clients-table .band-badge {
+    vertical-align: middle;
     margin-right: 0.4rem;
 }
 
-/* The heading wraps to two lines, so four rate columns cost no more width than the rates in them. */
 .all-clients-table th.all-clients-rate {
     width: 5.5rem;
     padding-right: 1.25rem;
-    white-space: normal;
 }
 
 .all-clients-table th.all-clients-rate::after {
     right: 0.35rem;
-}
-
-.all-clients-table .all-clients-rate .lt-recent {
-    white-space: normal;
 }
 
 .all-clients-table td.speed-down,
@@ -33579,9 +33594,17 @@ tr:hover .hop-loc-edit,
         display: none;
     }
 
-    .all-clients-table .all-clients-name,
-    .all-clients-table .all-clients-via {
-        max-width: 11.5rem;
+    .all-clients-table .all-clients-name {
+        max-width: 10.25rem;
+    }
+
+    .all-clients-table .filter-pill {
+        padding: 0.1rem 0.3rem;
+        font-size: 0.75rem;
+    }
+
+    .all-clients-table .all-clients-via .lt-pill {
+        max-width: 7.5rem;
     }
 }
 

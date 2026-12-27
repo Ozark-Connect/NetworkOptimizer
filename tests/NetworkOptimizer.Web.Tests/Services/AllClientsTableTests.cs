@@ -65,6 +65,26 @@ public class AllClientsTableTests
         Assert.Equal(expected, TimeSliderStops.All[TimeSliderStops.IndexOf(saved, 720)].label);
 
     [Fact]
+    public void Filter_KeepsAnyPickedValueOfAColumn_AndDropsHiddenOnes()
+    {
+        var rows = new[]
+        {
+            Row("a", type: ClientDeviceCategory.Camera, live: new HogClient { Network = "IoT", ViaDevice = "Office AP" }),
+            Row("b", type: ClientDeviceCategory.Laptop, live: new HogClient { Network = "Management", ViaDevice = "Office AP" }),
+            Row("c", type: ClientDeviceCategory.Laptop, live: new HogClient { Network = "VPN", ViaDevice = "Yard AP" }),
+            Row("offline", online: false),
+        };
+        string Names(params AllClientsFilter[] filters) =>
+            string.Join(",", AllClientsTable.Filter(rows, null, null, null, filters).Select(r => r.Name));
+
+        Assert.Equal("a,b", Names(new(AllClientsField.Network, "iot"), new(AllClientsField.Network, "Management")));
+        Assert.Equal("b", Names(new(AllClientsField.Via, "Office AP"), new(AllClientsField.Network, "Management")));
+        Assert.Equal("c,offline", Names(new AllClientsFilter(AllClientsField.Via, "Office AP", Exclude: true)));
+        Assert.Equal("b,c,offline", Names(new AllClientsFilter(AllClientsField.Type, ClientDeviceCategory.Camera.GetDisplayName(), Exclude: true)));
+        Assert.Equal("", Names(new AllClientsFilter(AllClientsField.Network, "Renamed since")));
+    }
+
+    [Fact]
     public void Filter_FindsAWiredClientByPortNumberOrPortName()
     {
         var rows = new[] { Row("Desk", wired: true, live: new HogClient { ViaPort = "Port 7", ViaPortName = "Studio Drop" }), Row("Other") };

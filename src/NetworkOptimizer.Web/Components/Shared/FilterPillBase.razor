@@ -1,0 +1,53 @@
+@* The filter pill and filter chip a table's values are filtered with: Live Traffic and All Clients inherit this, so
+   the two read and behave the same. Fragments, not components: a Live table draws about a thousand pills. *@
+@code {
+    /// <summary>
+    /// A value that filters on click, with an x while it is kept and, when <paramref name="hide"/> is given, a hide
+    /// button beside it on hover or focus.
+    /// No data-tooltip here: each one would be a Tippy instance.
+    /// </summary>
+    protected RenderFragment PillButton(string text, string fieldLabel, bool active, Func<MouseEventArgs, Task> toggle,
+        Func<Task>? hide, string? cls = null) => __builder =>
+    {
+        <span class="lt-pill">
+            @* Blurred on pointer up so a click leaves nothing focused in a list that redraws under it. *@
+            <button type="button" class="filter-pill @cls @(active ? "active" : null)" aria-pressed="@(active ? "true" : "false")"
+                    onpointerup="this.blur()" @onclick="toggle" @onclick:stopPropagation>
+                <span class="filter-pill-text">@text</span>
+                @if (active)
+                {
+                    <span class="filter-pill-x" aria-hidden="true">&times;</span>
+                }
+            </button>
+            @if (!active && hide != null)
+            {
+                <button type="button" class="lt-pill-hide" aria-label="@($"Hide {fieldLabel} {text}")" @onclick="hide" @onclick:stopPropagation>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><line x1="5.6" y1="5.6" x2="18.4" y2="18.4" /></svg>
+                </button>
+            }
+        </span>
+    };
+
+    /// <summary>The x that takes a chip away.</summary>
+    protected RenderFragment ChipRemove(string label, Func<Task> remove) => __builder =>
+    {
+        <span class="lt-x" role="button" aria-label="@label" @onclick="remove" @onclick:stopPropagation><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg></span>
+    };
+
+    /// <summary>A filter in effect that only shows and is removed; Live Traffic's own field chips also open an editor.</summary>
+    protected RenderFragment Chip(string label, IReadOnlyList<string> values, bool exclude, string removeLabel, Func<Task> remove) => __builder =>
+    {
+        <span class="lt-chip @(exclude ? "is-exclude" : null)">
+            @(exclude ? $"Not {label}" : label)
+            @for (var i = 0; i < values.Count; i++)
+            {
+                if (i > 0)
+                {
+                    <span class="lt-chip-or">or</span>
+                }
+                <b>@values[i]</b>
+            }
+            @ChipRemove(removeLabel, remove)
+        </span>
+    };
+}

@@ -1115,7 +1115,7 @@
                     {
                         <div class="card trace-card">
                             <h3>Network Path</h3>
-                            <SpeedTestDetails PathAnalysis="_latestPoll.PathAnalysis" PathOnly="true"
+                            <SpeedTestDetails PathAnalysis="_latestPoll.PathAnalysis" PathOnly="true" HideClientDashboardLink="true"
                                               Perspective="SpeedPerspective.Device"
                                               LiveWifi="@ClientWifiLink.FromClient(_client)"
                                               ClientSignalDbm="@(_client?.SignalDbm)" ClientRadio="@(_client?.Band)">
@@ -1299,7 +1299,7 @@
                                                 <tr class="result-details-row">
                                                     <td colspan="4">
                                                         <div class="result-details">
-                                                            <SpeedTestDetails PathAnalysis="trace.PathAnalysis" PathOnly="true" />
+                                                            <SpeedTestDetails PathAnalysis="trace.PathAnalysis" PathOnly="true" HideClientDashboardLink="true" />
                                                         </div>
                                                     </td>
                                                 </tr>
