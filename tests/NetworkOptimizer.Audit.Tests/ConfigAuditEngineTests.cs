@@ -1321,7 +1321,11 @@ public class ConfigAuditEngineTests
             allowanceSettings: new DeviceAllowanceSettings { CloudSecurityVendors = added ? ["Lorex"] : [] },
             protectCameras: null);
 
-        result.Issues.Should().ContainSingle(i => i.Type == type).Which.RecommendedNetwork.Should().Be(network);
+        var issue = result.Issues.Should().ContainSingle(i => i.Type == type).Which;
+        issue.RecommendedNetwork.Should().Be(network);
+        // The gear points at the vendor setting only while adding the vendor would change the finding.
+        (issue.Metadata!.GetValueOrDefault("configurable_setting") as string)
+            .Should().Be(added ? null : Audit.Rules.VlanPlacementChecker.CloudVendorHint);
     }
 
     [Fact]

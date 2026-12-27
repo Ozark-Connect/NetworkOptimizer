@@ -711,5 +711,23 @@ public class VlanPlacementCheckerTests
         metadata["current_network_purpose"].Should().Be("Unknown");
     }
 
+    [Theory]
+    [InlineData(ClientDeviceCategory.Camera, null, VlanPlacementChecker.CloudVendorHint)]
+    [InlineData(ClientDeviceCategory.SecuritySystem, null, VlanPlacementChecker.CloudVendorHint)]
+    [InlineData(ClientDeviceCategory.Camera, "is_nvr", null)]
+    [InlineData(ClientDeviceCategory.Camera, "detection_method", null)]
+    [InlineData(ClientDeviceCategory.CloudCamera, null, null)]
+    [InlineData(ClientDeviceCategory.Printer, null, "printers")]
+    public void GetConfigurableSetting_NamesTheSettingThatMovesTheDevice(ClientDeviceCategory category, string? key, string? expected)
+    {
+        var detection = new DeviceDetectionResult
+        {
+            Category = category,
+            Metadata = key == null ? new() : new() { [key] = key == "is_nvr" ? true : "unifi_protect_api" }
+        };
+
+        VlanPlacementChecker.GetConfigurableSetting(detection).Should().Be(expected);
+    }
+
     #endregion
 }
