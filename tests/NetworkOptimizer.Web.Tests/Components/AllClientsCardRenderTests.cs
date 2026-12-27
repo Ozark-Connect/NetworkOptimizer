@@ -162,6 +162,8 @@ public class AllClientsCardRenderTests
             Clients.Add(new SelectableClient("198.51.100.7", "Backup Server", false, Vpn: HopType.Tailscale));
             Clients.Add(new SelectableClient("198.51.100.8", "Away Laptop", false, Vpn: HopType.Teleport));
             Clients.Add(new SelectableClient("198.51.100.9", "Admin Tunnel", false, Vpn: HopType.Vpn));
+            Clients.Add(new SelectableClient("198.51.100.10", "Away Phone", false, Vpn: HopType.Vpn, VpnProtocol: "WireGuard"));
+            Clients.Add(new SelectableClient("198.51.100.11", "Away Tablet", false, Vpn: HopType.Vpn, VpnProtocol: "OpenVPN"));
             for (var i = 0; i < 22; i++)
                 Add($"Sensor {i + 1:00}", ClientDeviceCategory.IoTGeneric, new() { Band = "2.4", SignalDbm = -55 - i, Network = "IoT", Ssid = "Home Devices", ViaDevice = "Office AP", DownBps = 900 * i, UpBps = 400 * i, WanDownBps = 0, WanUpBps = 0 });
         }

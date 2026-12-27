@@ -161,6 +161,16 @@ public class AllClientsTableTests
     }
 
     [Fact]
+    public void AVpnServerClient_IsTypedByItsProtocol_AndStillFoundAsVpn()
+    {
+        var rows = Build([new("198.51.100.7", "Away", false, Vpn: HopType.Vpn, VpnProtocol: "WireGuard")]);
+
+        Assert.Equal("WireGuard", rows.Single().TypeName);
+        Assert.Single(AllClientsTable.Filter(rows, null, "vpn"));
+        Assert.Single(AllClientsTable.Filter(rows, null, null, [new(AllClientsField.Type, "WireGuard")]));
+    }
+
+    [Fact]
     public void AddTailscale_ListsOfflineDevicesByIPv4_AndSkipsAListedAddress()
     {
         var clients = new List<SelectableClient> { new("192.0.2.10", "Laptop", false, Mac) };

@@ -18,7 +18,7 @@ public sealed record AllClientsFilter(AllClientsField Field, string Value, bool 
 
 /// <summary>One client in the All Clients table. <see cref="Live"/> is null while it is offline or not on the map yet.</summary>
 public sealed record AllClientsRow(string? Mac, string? Ip, string Name, bool IsWired, bool IsOnline,
-    ClientDeviceCategory Type, string? Vendor, HogClient? Live, HopType? Vpn = null)
+    ClientDeviceCategory Type, string? Vendor, HogClient? Live, HopType? Vpn = null, string? VpnProtocol = null)
 {
     public string Key => Mac ?? Ip ?? Name;
 
@@ -30,7 +30,7 @@ public sealed record AllClientsRow(string? Mac, string? Ip, string Name, bool Is
     {
         HopType.Tailscale => "Tailscale",
         HopType.Teleport => "Teleport",
-        HopType.Vpn => "VPN",
+        HopType.Vpn => VpnProtocol ?? "VPN",
         _ => Type == ClientDeviceCategory.Unknown ? null : Type.GetDisplayName(),
     };
 }
@@ -51,7 +51,7 @@ public static class AllClientsTable
             var mac = string.IsNullOrEmpty(c.Mac) ? null : ClientIconMap.NormalizeMac(c.Mac);
             var now = c.IsOnline && mac != null ? live.GetValueOrDefault(mac) : null;
             rows.TryAdd(mac ?? c.Ip, new AllClientsRow(mac, c.Ip, c.Name, c.IsWired && c.Vpn == null, c.IsOnline, icons.CategoryFor(mac),
-                mac == null ? null : vendorOf(mac), now, c.Vpn));
+                mac == null ? null : vendorOf(mac), now, c.Vpn, c.VpnProtocol));
         }
         foreach (var (mac, now) in live)
             if (string.IsNullOrEmpty(now.Ip))

@@ -44,6 +44,11 @@ public class UniFiClientDetailResponse
     [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Type { get; set; }  // "WIRED", "WIRELESS", "TELEPORT"
 
+    /// <summary>The VPN server a client of type VPN is on: "wireguard-server", "openvpn-server", "l2tp-server", "pptp-server".</summary>
+    [JsonPropertyName("vpn_type")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? VpnType { get; set; }
+
     [JsonPropertyName("status")]
     [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Status { get; set; }  // "online", "offline"

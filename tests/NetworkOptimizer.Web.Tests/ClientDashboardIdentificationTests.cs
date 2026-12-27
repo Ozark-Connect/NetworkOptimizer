@@ -362,12 +362,14 @@ public class ClientDashboardIdentificationTests
         fixture.Ports.Setup(p => p.ListAsync()).ReturnsAsync([]);
         fixture.Api.Stats.Add(new UniFiClientResponse { Mac = "aa:bb:cc:dd:ee:01", Ip = "192.0.2.20", Name = "Laptop" });
         fixture.Api.Active.Add(new() { Mac = "", Ip = "198.51.100.8", DisplayName = "Phone", Type = "TELEPORT", Status = "online" });
-        fixture.Api.VpnUsers = [new() { Mac = "", Ip = "198.51.100.9", DisplayName = "Admin", Type = "VPN", Status = "online" }];
+        fixture.Api.VpnUsers = [new() { Mac = "", Ip = "198.51.100.9", DisplayName = "Admin", Type = "VPN", VpnType = "wireguard-server", Status = "online" }];
         static string Tunnels(IEnumerable<ClientDashboardService.SelectableClient> clients) => string.Join(",", clients
             .Where(c => c.Vpn != null).OrderBy(c => c.Name).Select(c => $"{c.Name}:{c.Vpn}:{(c.IsOnline ? "on" : "off")}"));
 
         var clients = await fixture.Service.GetSelectableClientsAsync(everyClient: true);
         Assert.Equal("Admin:Vpn:on,Phone:Teleport:on", Tunnels(clients));
+
+        Assert.Equal("WireGuard", clients.Single(c => c.Name == "Admin").VpnProtocol);
 
         // A console error says nothing about who left.
         fixture.Api.VpnUsersStatus = HttpStatusCode.InternalServerError;

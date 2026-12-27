@@ -132,7 +132,7 @@
                                     <span class="status-dot @(row.IsOnline ? "online" : "offline")" data-tooltip="@(row.IsOnline ? "Online" : "Offline")" data-tooltip-hover-only></span>
                                     @if (row.Vpn is { } vpn)
                                     {
-                                        <span class="all-clients-vpn-icon"><VpnIcon Type="vpn" Size="16" /></span>
+                                        <span class="all-clients-vpn-icon"><VpnIcon Type="vpn" Protocol="@row.VpnProtocol" Size="16" /></span>
                                     }
                                     else
                                     {
@@ -424,6 +424,7 @@
     {
         "Tailscale" => @<VpnIcon Type="HopType.Tailscale" Size="12" Class="all-clients-type-icon" />,
         "Teleport" => @<VpnIcon Type="HopType.Teleport" Size="14" Class="all-clients-type-icon" />,
+        "WireGuard" or "OpenVPN" => @<VpnIcon Type="HopType.Vpn" Protocol="@value" Class="all-clients-type-icon" />,
         _ => null,
     };
 

@@ -125,9 +125,11 @@ public class ClientDashboardService
 
     /// <summary>
     /// A device choice for the Client Performance page's manual picker. <paramref name="Vpn"/> is set for a client that
-    /// arrives over a tunnel, which has no MAC and is neither wired nor on Wi-Fi.
+    /// arrives over a tunnel, which has no MAC and is neither wired nor on Wi-Fi; <paramref name="VpnProtocol"/> names
+    /// the protocol of a VPN server client, as UniFi writes it, when it is known.
     /// </summary>
-    public sealed record SelectableClient(string Ip, string Name, bool IsWired, string? Mac = null, bool IsOnline = true, HopType? Vpn = null);
+    public sealed record SelectableClient(string Ip, string Name, bool IsWired, string? Mac = null, bool IsOnline = true, HopType? Vpn = null,
+        string? VpnProtocol = null);
 
     /// <summary>
     /// This site's online clients as picker choices for the Client Performance page. Used on
@@ -162,7 +164,8 @@ public class ClientDashboardService
                         h.IsWired,
                         h.Mac,
                         IsOnline: h.Mac != null && byPort.Contains(h.Mac),
-                        Vpn: VpnKind(h)));
+                        Vpn: VpnKind(h),
+                        VpnProtocol: VpnProtocolName(h)));
                 }
             }
             catch (Exception ex)
@@ -317,7 +320,7 @@ public class ClientDashboardService
             return active.Concat(vpnUsers)
                 .Where(c => VpnKind(c) != null && !string.IsNullOrEmpty(c.BestIp)
                     && !string.Equals(c.Status, "offline", StringComparison.OrdinalIgnoreCase))
-                .Select(c => new SelectableClient(c.BestIp!, ClientNames.For(c) ?? c.BestIp!, IsWired: false, Vpn: VpnKind(c)))
+                .Select(c => new SelectableClient(c.BestIp!, ClientNames.For(c) ?? c.BestIp!, IsWired: false, Vpn: VpnKind(c), VpnProtocol: VpnProtocolName(c)))
                 .DistinctBy(c => c.Ip)
                 .ToList();
         }
@@ -333,6 +336,16 @@ public class ClientDashboardService
     {
         "TELEPORT" => HopType.Teleport,
         "VPN" => HopType.Vpn,
+        _ => null,
+    };
+
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "vpn_type of a VPN server's client")]
+    private static string? VpnProtocolName(UniFiClientDetailResponse client) => client.VpnType?.ToLowerInvariant() switch
+    {
+        "wireguard-server" => "WireGuard",
+        "openvpn-server" => "OpenVPN",
+        "l2tp-server" => "L2TP",
+        "pptp-server" => "PPTP",
         _ => null,
     };
 

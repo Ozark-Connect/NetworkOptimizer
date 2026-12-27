@@ -8726,6 +8726,19 @@ a.path-hop.hop-clickable:hover {
     object-fit: contain;
 }
 
+.vpn-protocol-icon {
+    display: inline-flex;
+    font-size: 24px;
+}
+
+.vpn-protocol-icon.all-clients-type-icon {
+    font-size: 12px;
+}
+
+.all-clients-vpn-icon .vpn-protocol-icon {
+    font-size: 16px;
+}
+
 .path-analysis .path-hop.hop-teleport {
     background: rgba(168, 85, 247, 0.15);
     border-color: rgba(168, 85, 247, 0.3);
@@ -33779,6 +33792,11 @@ tr:hover .hop-loc-edit,
     .all-clients-table .all-clients-ssid {
         max-width: 10rem;
     }
+
+    /* The same mark is beside the name. */
+    .all-clients-table .all-clients-type-icon {
+        display: none;
+    }
 }
 
 /* Name and all four rates on a phone, with as little sideways scroll as they allow. */
@@ -33801,6 +33819,10 @@ tr:hover .hop-loc-edit,
     .all-clients-vpn-icon svg {
         width: 13px;
         height: 13px;
+    }
+
+    .all-clients-vpn-icon .vpn-protocol-icon {
+        font-size: 13px;
     }
 
     .all-clients-picks {
