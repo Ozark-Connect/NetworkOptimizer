@@ -7,13 +7,13 @@
     /// No data-tooltip here: each one would be a Tippy instance.
     /// </summary>
     protected RenderFragment PillButton(string text, string fieldLabel, bool active, Func<MouseEventArgs, Task> toggle,
-        Func<Task>? hide, string? cls = null) => __builder =>
+        Func<Task>? hide, string? cls = null, RenderFragment? icon = null) => __builder =>
     {
         <span class="lt-pill">
             @* Blurred on pointer up so a click leaves nothing focused in a list that redraws under it. *@
             <button type="button" class="filter-pill @cls @(active ? "active" : null)" aria-pressed="@(active ? "true" : "false")"
                     onpointerup="this.blur()" @onclick="toggle" @onclick:stopPropagation>
-                <span class="filter-pill-text">@text</span>
+                @icon<span class="filter-pill-text">@text</span>
                 @if (active)
                 {
                     <span class="filter-pill-x" aria-hidden="true">&times;</span>

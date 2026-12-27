@@ -55,6 +55,8 @@ public class TailnetSnapshotTests
 
         snapshot.Peers.Should().BeEmpty();
         snapshot.Self!.Name.Should().Be("nas");
+        // Still a device, and online: a list of them must not drop it when its agent answers.
+        snapshot.Devices.Should().ContainSingle(d => d.Name == "nas" && d.Online == true);
         snapshot.RouterAtLanAddress("192.168.1.10")!.RouterBadge.Should().Be("Tailscale exit node and subnet router");
     }
 

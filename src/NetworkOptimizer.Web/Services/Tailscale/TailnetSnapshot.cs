@@ -86,6 +86,7 @@ public sealed class TailnetSnapshot
     {
         Peers = peers;
         Self = self;
+        Devices = self == null ? peers : [.. peers, self with { Online = true }];
         ReadAt = readAt;
         Connected = connected;
         _derp = derp;
@@ -148,6 +149,12 @@ public sealed class TailnetSnapshot
 
     /// <summary>The node whose local status was read, when one was.</summary>
     public TailnetPeer? Self { get; }
+
+    /// <summary>
+    /// Every device in the tailnet for a list of them. Never <see cref="Peers"/> there: a device is no longer a peer once
+    /// an On-Site Agent on it is read, and would leave the list. That read says it is online.
+    /// </summary>
+    public IReadOnlyList<TailnetPeer> Devices { get; }
 
     /// <summary>When the device list was last read, UTC; null for <see cref="Empty"/>.</summary>
     public DateTime? ReadAt { get; }

@@ -336,7 +336,7 @@ public class ClientDashboardService
     private async Task AddTailscaleAsync(List<SelectableClient> clients)
     {
         if (_tailscale == null) return;
-        try { AddTailscale(clients, (await _tailscale.GetReadyAsync(_siteContext.Slug)).Peers); }
+        try { AddTailscale(clients, (await _tailscale.GetReadyAsync(_siteContext.Slug)).Devices); }
         catch (Exception ex) { _logger.LogDebug(ex, "Tailscale devices unavailable for All Clients"); }
     }
 

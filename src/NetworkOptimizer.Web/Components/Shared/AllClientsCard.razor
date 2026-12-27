@@ -1,6 +1,7 @@
 @using System.Text.Json
 @using NetworkOptimizer.Core.Enums
 @using NetworkOptimizer.Core.Helpers
+@using NetworkOptimizer.UniFi.Models
 @using NetworkOptimizer.WiFi.Helpers
 @using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic
 @using NetworkOptimizer.Web.Services.ClientIcons
@@ -195,7 +196,7 @@
     @* Outside the header: its container query would make it, not the screen, what the phone's bottom sheet is placed in. *@
     @if (_editor is { } open && _editorAnchor != null)
     {
-        <FilterChipEditor @key="_editorAnchor" Label="@FieldLabel(open.Field)" AnchorId="@_editorAnchor" AllowTyped="false" Exclude="open.Exclude"
+        <FilterChipEditor @key="_editorAnchor" Label="@FieldLabel(open.Field)" AnchorId="@_editorAnchor" AllowTyped="false" Icon="v => TypeIcon(open.Field, v)" Exclude="open.Exclude"
                           Selected="Filters.Selected(_filters, open.Field, open.Exclude)"
                           Facets="AllClientsTable.Facets(_rows, _wired, _search, _filters, open.Field)" Loading="!_loaded || !_liveRead"
                           OnToggle="v => EditAsync(() => Filters.Toggle(_filters, new AllClientsFilter(open.Field, v, open.Exclude)))"
@@ -411,7 +412,15 @@
         var kept = _filters.Any(f => !f.Exclude && f.Field == field && Filters.Same(f.Value, value));
         @PillButton(value, FieldLabel(field), kept,
             e => e.AltKey ? HideAsync(field, value) : EditAsync(() => Filters.Toggle(_filters, new AllClientsFilter(field, value))),
-            () => HideAsync(field, value))
+            () => HideAsync(field, value), icon: TypeIcon(field, value))
+    };
+
+    /// <summary>The mark of a type that is a tunnel with a logo of its own.</summary>
+    private static RenderFragment? TypeIcon(AllClientsField field, string value) => field != AllClientsField.Type ? null : value switch
+    {
+        "Tailscale" => @<VpnIcon Type="HopType.Tailscale" Size="12" Class="all-clients-type-icon" />,
+        "Teleport" => @<VpnIcon Type="HopType.Teleport" Size="14" Class="all-clients-type-icon" />,
+        _ => null,
     };
 
     private Task HideAsync(AllClientsField field, string value) =>

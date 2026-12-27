@@ -41,7 +41,7 @@
             <label @key="item.Value" class="lt-fpop-item @(index == _highlight ? "is-active" : null) @(item.Rank > 0 ? "is-idle" : null)"
                    role="option" aria-selected="@(on ? "true" : "false")" @onmouseenter="() => _highlight = index">
                 <input type="checkbox" checked="@on" @onchange="() => OnToggle.InvokeAsync(item.Value)" />
-                <span class="lt-fpop-name">@(item.Typed ? $"Add \"{item.Value}\"" : item.Value)@if (!item.Typed && Detail?.Invoke(item.Value) is { } service)
+                <span class="lt-fpop-name">@if (!item.Typed) { @Icon?.Invoke(item.Value) }@(item.Typed ? $"Add \"{item.Value}\"" : item.Value)@if (!item.Typed && Detail?.Invoke(item.Value) is { } service)
                     {
                         <span class="lt-fpop-service">@service</span>
                     }</span>
@@ -72,6 +72,8 @@
     [Parameter] public Func<int, string?>? Section { get; set; }
     /// <summary>A muted note beside a value, searched with it: a port's service name.</summary>
     [Parameter] public Func<string, string?>? Detail { get; set; }
+    /// <summary>A mark before a value; null for one that has none.</summary>
+    [Parameter] public Func<string, RenderFragment?>? Icon { get; set; }
     /// <summary>Offers a typed value nothing matches. Off where only the listed values can match a row.</summary>
     [Parameter] public bool AllowTyped { get; set; } = true;
     /// <summary>

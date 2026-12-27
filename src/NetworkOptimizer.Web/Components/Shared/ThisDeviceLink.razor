@@ -7,7 +7,7 @@
 
 @* The viewer's own device in Client Performance, by its name once the site has said which client it is. *@
 <a href="@ClientPerformanceDefaultView.OwnDeviceUrl" class="this-device-link" aria-label="@(_name == null ? null : $"This device: {_name}")"
-   data-tooltip="@(_name == null ? null : "This device")" data-tooltip-hover-only>
+   data-tooltip="View the current device" data-tooltip-hover-only>
     <AppIcon Name="locate" /><span class="this-device-name">@(_name ?? "This device")</span>
 </a>
 

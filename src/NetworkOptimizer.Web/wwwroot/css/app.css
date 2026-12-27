@@ -33535,7 +33535,14 @@ tr:hover .hop-loc-edit,
     font-size: 0.875rem;
 }
 
+.this-device-link,
+.this-device-link:hover {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
 .this-device-link .line-icon {
+    color: var(--primary-hover);
     flex: none;
     width: 18px;
     height: 18px;
@@ -33588,6 +33595,11 @@ tr:hover .hop-loc-edit,
     vertical-align: middle;
     position: relative;
     top: -1.5px;
+}
+
+.all-clients-type-icon {
+    flex: none;
+    margin-right: 0.3rem;
 }
 
 .all-clients-vpn-icon .vpn-shield-icon {
