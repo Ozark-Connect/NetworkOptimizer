@@ -34,7 +34,14 @@ else
                                 </span>
                             </td>
                             <td style="text-align:right">
-                                @line.Title
+                                @if (Detail.AuditLinks.TryGetValue(line, out var auditUrl))
+                                {
+                                    <a class="btn-link" href="@SiteContextService.WithSiteParam(auditUrl, Detail.Row.SiteSlug)">@line.Title</a>
+                                }
+                                else
+                                {
+                                    @line.Title
+                                }
                                 @if (line.Device is { Length: > 0 } device)
                                 {
                                     <br /><span class="cc-audit-device">@device</span>

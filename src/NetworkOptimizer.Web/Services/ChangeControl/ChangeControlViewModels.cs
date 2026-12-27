@@ -73,6 +73,8 @@ public sealed class ChangeDetailView
     public ChangeRowView Row { get; init; } = new();
     public List<ChangeObjectView> Objects { get; init; } = [];
     public List<ImpactLine> Impact { get; init; } = [];
+    /// <summary>The Security Audit page on the audit that shows each impact line; a line no stored audit shows has none.</summary>
+    public IReadOnlyDictionary<ImpactLine, string> AuditLinks { get; init; } = new Dictionary<ImpactLine, string>();
     public List<IncidentView> IncidentsAfter { get; init; } = [];
     public List<MetricDelta> BeforeAfter { get; init; } = [];
     /// <summary>The admin who made the change, or null when it was not a person.</summary>
@@ -102,6 +104,8 @@ public sealed class SnapshotRowView
     public int ChangedObjects { get; init; }
     public int? IssueCount { get; init; }
     public int RegressionCount { get; init; }
+    /// <summary>The stored audit that ran on this snapshot's config, or null.</summary>
+    public int? AuditId { get; init; }
     public bool Pinned { get; init; }
     public bool IsBaseline { get; init; }
     public string? PinReason { get; init; }
@@ -114,6 +118,8 @@ public sealed class SnapshotListView
     public int Count { get; init; }
     public long StoredBytes { get; init; }
     public int? LiveIssueCount { get; init; }
+    /// <summary>The newest stored audit, when it ran on the live config.</summary>
+    public int? LiveAuditId { get; init; }
     public ChangeControlSettings Settings { get; init; } = new();
 }
 
@@ -146,6 +152,8 @@ public sealed class PlanView
     public PlanDocument Doc { get; init; } = new();
     public PlanAcknowledgements Acks { get; init; } = new();
     public PlanResult? Result { get; init; }
+    /// <summary>The first stored audit after the apply, while the plan stands.</summary>
+    public StoredAudit? AuditAfter { get; init; }
     public string SiteName { get; init; } = "";
     public string SiteDetail { get; init; } = "";
     public bool ApprovalsOn { get; init; }

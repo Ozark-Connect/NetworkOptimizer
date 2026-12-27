@@ -40,6 +40,8 @@ public sealed class AttentionItem
     public int? PlanId { get; init; }
     public int? FromSnapshotId { get; init; }
     public int? ToSnapshotId { get; init; }
+    /// <summary>The Security Audit page on the audit that shows the regression, or null when none is stored.</summary>
+    public string? AuditUrl { get; init; }
     public DateTime At { get; init; }
 
     /// <summary>Stable key for Dismiss: "regression:{audit issue key}" or "plan:{id}". Null when it cannot be dismissed.</summary>
@@ -277,6 +279,7 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
                     PlanId = item.PlanId,
                     FromSnapshotId = item.FromSnapshotId,
                     ToSnapshotId = item.ToSnapshotId,
+                    AuditUrl = item.AuditUrl,
                     At = item.At,
                     Key = item.Key,
                     DismissedBy = d.DismissedBy,
@@ -284,7 +287,9 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
                 }
                 : item);
 
-            foreach (var (ch, lines, key) in OpenRegressions(changes.Where(c => c.OccurredAt > now.AddDays(-7)), snapshots))
+            var regressions = OpenRegressions(changes.Where(c => c.OccurredAt > now.AddDays(-7)), snapshots).ToList();
+            var auditUrls = await AuditUrlsAsync(site.Slug, regressions.Select(r => (r.Change, r.Lines)).ToList(), cancellationToken);
+            foreach (var (ch, lines, key) in regressions)
             {
                 var upgrade = ch.ActorKind == ConfigChangeActorKind.LikelyUniFi && ChangeDescriber.IsUpgradeSummary(ch.Summary);
                 Add(new AttentionItem
@@ -296,6 +301,7 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
                     ChangeId = ch.Id,
                     FromSnapshotId = upgrade ? ch.PreviousSnapshotId : null,
                     ToSnapshotId = upgrade ? ch.SnapshotId : null,
+                    AuditUrl = upgrade ? null : auditUrls.GetValueOrDefault(ch.Id),
                     Title = upgrade ? $"{lines.Count} regression{(lines.Count == 1 ? "" : "s")} from the Network app upgrade" : string.Join("; ", lines.Select(l => l.Title)),
                     Detail = upgrade ? ch.Summary : $"{ch.Summary}. {ChangeControlService.Who(ch)}.",
                     Key = key,
@@ -391,6 +397,35 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
         view.Attention.Sort((a, b) => order[a.Kind] != order[b.Kind] ? order[a.Kind].CompareTo(order[b.Kind]) : b.At.CompareTo(a.At));
         view.Upgrades.Sort((a, b) => b.At.CompareTo(a.At));
         return view;
+    }
+
+    /// <summary>The audit that shows each change's first regression, by change ID. A failed lookup leaves the links out.</summary>
+    private async Task<Dictionary<int, string>> AuditUrlsAsync(string slug, List<(ConfigChange Change, List<ImpactLine> Lines)> regressions, CancellationToken ct)
+    {
+        if (regressions.Count == 0) return [];
+        try
+        {
+            return await StoredAuditFinder.UseAsync(_scopes, slug, audits => FirstAuditUrlsAsync(audits, regressions, ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not find the stored Security Audits to link to on {Site}", slug);
+            return [];
+        }
+    }
+
+    internal static async Task<Dictionary<int, string>> FirstAuditUrlsAsync(StoredAuditFinder audits,
+        IEnumerable<(ConfigChange Change, List<ImpactLine> Lines)> regressions, CancellationToken ct)
+    {
+        var urls = new Dictionary<int, string>();
+        foreach (var (change, lines) in regressions)
+            foreach (var line in lines)
+                if (await audits.LinkAsync(line, change.OccurredAt, ct) is { } url)
+                {
+                    urls[change.Id] = url;
+                    break;
+                }
+        return urls;
     }
 
     /// <summary>Collections an upgrade empties on purpose (Network 11 dropped WLAN groups), and churn: not worth an item.</summary>

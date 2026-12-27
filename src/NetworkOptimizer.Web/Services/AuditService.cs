@@ -773,7 +773,8 @@ public partial class AuditService : IAuditScanService
         };
     }
 
-    private async Task PersistAuditResultAsync(AuditResult result, bool isScheduled = false)
+    /// <summary>Stores the audit. Returns its ID, or null when it could not be stored.</summary>
+    private async Task<int?> PersistAuditResultAsync(AuditResult result, bool isScheduled = false)
     {
         try
         {
@@ -825,10 +826,12 @@ public partial class AuditService : IAuditScanService
                 _logger.LogError(pdfEx, "Failed to generate PDF for audit {AuditId}", auditId);
                 // Don't fail the whole persist operation if PDF generation fails
             }
+            return auditId;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to persist audit result to database");
+            return null;
         }
     }
 
@@ -847,10 +850,11 @@ public partial class AuditService : IAuditScanService
         }
     }
 
+    /// <param name="auditId">The stored audit these alerts open; null opens the latest.</param>
     /// <param name="alertedKeys">Findings a Change Control alert already reported; left out of these alerts.</param>
     /// <param name="incidentKey">The change's incident, which these alerts join. What they add beyond the change alert is
     /// delivered (<see cref="AlertEvent.AlwaysDeliver"/>); the completed event is recorded there without a delivery of its own.</param>
-    private async Task PublishAuditAlertsAsync(AuditResult result, bool isScheduled = false, IReadOnlySet<string>? alertedKeys = null,
+    internal async Task PublishAuditAlertsAsync(AuditResult result, int? auditId, bool isScheduled = false, IReadOnlySet<string>? alertedKeys = null,
         string? incidentKey = null)
     {
         if (_alertEventBus == null) return;
@@ -861,6 +865,7 @@ public partial class AuditService : IAuditScanService
             await EnsureDismissedIssuesLoadedAsync();
             var activeIssues = result.Issues.Where(i => !IsIssueDismissed(i)).ToList();
             var addsToChange = incidentKey != null;
+            var auditUrl = AuditUrl(auditId);
             // Exclude system-level issues (e.g., fingerprint DB unavailable) from severity counts
             // so they don't inflate audit.completed severity or trigger critical_findings alerts
             var activeCritical = activeIssues.Count(i => i.Severity == Audit.Models.AuditSeverity.Critical && i.Category != "System");
@@ -876,7 +881,7 @@ public partial class AuditService : IAuditScanService
                 Title = $"Security audit completed - Score: {result.Score}",
                 Message = $"{activeCritical} critical, {activeWarning} recommended findings",
                 MetricValue = result.Score,
-                SourceUrl = "/audit",
+                SourceUrl = auditUrl,
                 Context = new Dictionary<string, string>
                 {
                     ["criticalCount"] = activeCritical.ToString(),
@@ -895,7 +900,7 @@ public partial class AuditService : IAuditScanService
                 {
                     try
                     {
-                        await PublishNewFindingAlertsAsync(result, history[1]);
+                        await PublishNewFindingAlertsAsync(result, history[1], auditUrl);
                     }
                     catch (Exception newFindingsEx)
                     {
@@ -921,7 +926,7 @@ public partial class AuditService : IAuditScanService
                         Message = $"Security audit score decreased from {previousScore.Value} to {result.Score}",
                         MetricValue = result.Score,
                         ThresholdValue = previousScore.Value,
-                        SourceUrl = "/audit",
+                        SourceUrl = auditUrl,
                         Context = new Dictionary<string, string>
                         {
                             ["previousScore"] = previousScore.Value.ToString(),
@@ -952,7 +957,7 @@ public partial class AuditService : IAuditScanService
                     Title = $"{alertableCritical.Count} critical security findings detected",
                     Message = string.Join("; ", alertableCritical.Take(5).Select(i => i.Title)),
                     MetricValue = alertableCritical.Count,
-                    SourceUrl = "/audit",
+                    SourceUrl = auditUrl,
                     Context = new Dictionary<string, string>
                     {
                         ["score"] = result.Score.ToString()
@@ -967,6 +972,8 @@ public partial class AuditService : IAuditScanService
             _logger.LogDebug(ex, "Failed to publish audit alert events");
         }
     }
+
+    private static string AuditUrl(int? auditId) => auditId is { } id ? ChangeControl.StoredAuditFinder.Url(id) : "/audit";
 
     /// <summary>Active critical findings, System ones aside, that no change alert in <paramref name="alertedKeys"/> reported.</summary>
     internal static List<AuditIssue> AlertableCriticals(IEnumerable<AuditIssue> activeIssues, IReadOnlySet<string>? alertedKeys) =>
@@ -995,7 +1002,7 @@ public partial class AuditService : IAuditScanService
     /// Publish audit.new_info_findings (Info) and audit.new_recommendations (Warning) when a scheduled run
     /// has more active findings at that severity than the audit before it.
     /// </summary>
-    private async Task PublishNewFindingAlertsAsync(AuditResult result, StorageAuditResult previousAudit)
+    private async Task PublishNewFindingAlertsAsync(AuditResult result, StorageAuditResult previousAudit, string auditUrl)
     {
         if (_alertEventBus == null || string.IsNullOrEmpty(previousAudit.FindingsJson))
             return;
@@ -1023,7 +1030,7 @@ public partial class AuditService : IAuditScanService
                 Message = AuditFindingDelta.BuildMessage(delta),
                 MetricValue = delta.CurrentCount,
                 ThresholdValue = delta.PreviousCount,
-                SourceUrl = "/audit",
+                SourceUrl = auditUrl,
                 Context = new Dictionary<string, string>
                 {
                     ["previousCount"] = delta.PreviousCount.ToString(),
@@ -2047,13 +2054,13 @@ public partial class AuditService : IAuditScanService
             LastAuditTimeCached = DateTime.UtcNow;
 
             // Persist to database
-            await PersistAuditResultAsync(webResult, options.IsScheduled);
+            var auditId = await PersistAuditResultAsync(webResult, options.IsScheduled);
 
             _logger.LogInformation("Audit complete: Score={Score}, Critical={Critical}, Recommended={Recommended}",
                 webResult.Score, webResult.CriticalCount, webResult.WarningCount);
 
             // Publish alert events for audit results
-            await PublishAuditAlertsAsync(webResult, options.IsScheduled, options.AlertedFindingKeys, options.IncidentKey);
+            await PublishAuditAlertsAsync(webResult, auditId, options.IsScheduled, options.AlertedFindingKeys, options.IncidentKey);
 
             // After the alerts: they compare against the previous audit's findings.
             await TrimOldAuditsAsync();

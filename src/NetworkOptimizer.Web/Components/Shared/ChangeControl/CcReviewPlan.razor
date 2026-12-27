@@ -529,6 +529,10 @@ else
             </div>
             <div class="card-body">
                 <div class="cc-kv"><span>Writes applied</span><span>@_view.Result.Operations.Count(o => o.Outcome == "Applied") of @_view.Result.Operations.Count</span></div>
+                @if (_view.AuditAfter is { } audit)
+                {
+                    <div class="cc-kv"><span>Security Audit</span><a class="btn-link" href="@SiteContextService.WithSiteParam(StoredAuditFinder.Url(audit.Id), SiteCtx.Slug)">score @audit.Score</a></div>
+                }
                 @foreach (var o in _view.Result.Operations.Where(o => o.Outcome != "Applied" || o.Message != null))
                 {
                     <div class="cc-kv"><span>@(_view.Doc.Operations.FirstOrDefault(d => d.Key == o.Key) is { } written ? DisplayObjectName(written) : o.Key.Split(':').ElementAtOrDefault(2))</span><span class="@(o.Outcome == "Error" ? "danger-text" : o.Outcome == "Partial" ? "warning-text" : "")">@o.Outcome@(o.Message != null ? $": {o.Message}" : "")</span></div>
@@ -743,16 +747,21 @@ else
         // Disposed while the load awaited: a timer started now would never be stopped.
         if (_disposed) return;
 
-        // A plan that is applying or watching changes on its own; keep the page current.
+        // A plan that is applying or watching changes on its own, and the audit after an apply lands about a minute later.
         _refresh = new Timer(_ => InvokeAsync(async () =>
         {
-            if (_view?.Plan.Status is ConfigPlanStatus.Applying or ConfigPlanStatus.Watching)
+            if (_view?.Plan.Status is ConfigPlanStatus.Applying or ConfigPlanStatus.Watching || AuditPending(_view, DateTime.UtcNow))
             {
                 await LoadAsync();
                 StateHasChanged();
             }
         }), null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
     }
+
+    /// <summary>Whether the audit an apply starts may still be running. It stops waiting after 5 minutes: an audit can be skipped or fail.</summary>
+    internal static bool AuditPending(PlanView? view, DateTime nowUtc) =>
+        view is { AuditAfter: null, Plan: { Status: ConfigPlanStatus.Applied, CompletedAt: { } done } }
+        && nowUtc - done < TimeSpan.FromMinutes(5) && ImpactAnalyzer.Triggers(view.Doc.Collections);
 
     private async Task LoadAsync(bool keepAcks = false)
     {
@@ -858,7 +867,7 @@ else
         if (_view == null) return;
         _view = new PlanView
         {
-            Plan = _view.Plan, Doc = _view.Doc, Acks = _acks, Result = _view.Result, SiteName = _view.SiteName, SiteDetail = _view.SiteDetail,
+            Plan = _view.Plan, Doc = _view.Doc, Acks = _acks, Result = _view.Result, AuditAfter = _view.AuditAfter, SiteName = _view.SiteName, SiteDetail = _view.SiteDetail,
             ApprovalsOn = _view.ApprovalsOn, ApprovalRequired = _view.ApprovalRequired, CallerIsSiteAdmin = _view.CallerIsSiteAdmin,
             Remaining = PlanReadiness.Remaining(_view.Doc, _acks, _view.CallerIsSiteAdmin), ConfirmationText = _view.ConfirmationText,
             WatchMinutes = _view.WatchMinutes, DeviceCount = _view.DeviceCount, QuietestHourSuggestion = _view.QuietestHourSuggestion,

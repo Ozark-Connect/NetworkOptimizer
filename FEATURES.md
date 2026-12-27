@@ -484,6 +484,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Zone and switch port updates UniFi makes on its own after a network change are credited to that change
   - Site Health lane, and stat lanes on the same time axis (InfluxDB): primary WAN latency and loss, WAN throughput, gateway CPU, Wi-Fi clients by band, and Wi-Fi PHY rate per band
   - Each change shows the fields that moved, Site Health and the Security Audit before and after, and incidents that followed
+  - A new or fixed issue opens the Security Audit that shows it, as do **View Audit** in **Needs Attention** and the score on an applied plan
   - Alert when Site Health falls after a change
   - **Roll Back** one change
 - Review Plan, and on desktop Snapshots, Edit, Migrate / Restore, and Changes with one site chosen, show whether the site's gateway is provisioning or ready
@@ -491,6 +492,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Taken on every change, daily, before every apply, Firmware Rollout, and Network app upgrade
   - **Compare** any two snapshots or one against live; **Download YAML**; **Pin**; **Roll Back** to a snapshot
   - Floating Compare on desktop while two are selected
+  - The issue count opens the Security Audit closest to the snapshot that ran on the same config
   - Baseline and **Drift from Baseline**, with **Return to Baseline** and **Accept as Baseline**
   - **Templates** - save collections from one site, apply them to others, or use one as the Baseline
     - Pare a template down to the fields to set; networks, zones, and groups it references match at each site by name, VLAN ID, or key
@@ -643,6 +645,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - **Position** snaps the plan's outline to the drawn walls while moving or resizing (Ctrl or Cmd held places it freely)
     - **Mirror** flips an underlay left to right for a plan printed or drawn reversed; the outline fit tries the mirrored plan too and picks it only when it fits clearly better
     - Map toolbox with an underlay selected: **Position Underlay**, then Done (or Escape) steps out one level at a time: **Done Positioning**, **Done with Underlay**, **Done Editing**; a click off the underlay deselects it, and Delete asks to delete it
+  - Fit frames every placed AP and building, and planned APs while they show
   - Heatmap adjusted by real client signal measurements
   - Walls and doors from a material list (drywall to metal), drawn with snapping
     - Map toolbox: Pan, Select, Draw Layout, Undo, and AP and planned AP placement, with a Done button at the bottom that finishes one step at a time (Finish Shape, Done Drawing, Done, Done Editing)
@@ -749,6 +752,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - Threat-aware check for actively targeted port forwards
 - **Acknowledge** false positives; override a network's **Purpose**, including marking your Management Access network
 - **Past audits** - open an earlier audit's results and PDF, searchable by date
+  - Security Audit alerts open the audit that raised them
 - **Network Reference**, **DNS Security** table, **Hardening Measures in Place**, **Switch & Port Details**, wireless clients by AP
 - **Download PDF** report
   - Each audit keeps its findings and PDF for the **Data Retention** set in Settings (90 days by default); the latest audit always keeps them

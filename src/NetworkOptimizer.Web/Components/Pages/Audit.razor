@@ -128,6 +128,11 @@
                 <div class="alert alert-danger" style="margin-top: 1rem;">@_pastError</div>
             }
 
+            @if (_pastNotice != null)
+            {
+                <div class="alert alert-info" style="margin-top: 1rem;">@_pastNotice</div>
+            }
+
             @if (isRunning)
             {
                 <div class="progress-container">
@@ -1062,6 +1067,11 @@
     private NetworkOptimizer.Storage.Models.StoredAudit? _pastAudit;
     private bool _openingPast;
     private string? _pastError;
+    private string? _pastNotice;
+
+    /// <summary>The stored audit a link opens, by ID.</summary>
+    [SupplyParameterFromQuery(Name = "audit")]
+    public string? AuditParam { get; set; }
 
     /// <summary>The finding to open and ring, by <see cref="Services.AuditService.GetFindingId"/>.</summary>
     [SupplyParameterFromQuery(Name = "finding")]
@@ -1138,7 +1148,11 @@
         await ConnectionService.WaitForConnectionAsync();
 
         // Load previous audit results from database/cache
-        if (await LoadLatestAsync()) ResolveLinkTarget();
+        if (await LoadLatestAsync())
+        {
+            await OpenLinkedAuditAsync();
+            ResolveLinkTarget();
+        }
 
         // Load network purpose overrides
         _purposeOverrides = await AuditService.GetNetworkPurposeOverridesAsync();
@@ -1169,6 +1183,31 @@
         hasResults = true;
     }
 
+    /// <summary>Opens the audit a link names. The latest keeps its actions; one no longer stored leaves the latest on the page and says so.</summary>
+    private async Task OpenLinkedAuditAsync()
+    {
+        if (!int.TryParse(AuditParam, out var id)) return;
+        try
+        {
+            var stored = await AuditService.GetStoredAuditsAsync();
+            var (past, gone) = LinkedAudit(stored, id);
+            if (gone) _pastNotice = "This audit is no longer stored. You are viewing the latest audit.";
+            else if (past != null) await OpenPastAuditAsync(past);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Could not open the linked audit {Audit}", id);
+            _pastError = "This audit could not be loaded.";
+        }
+    }
+
+    /// <summary>The past audit a link opens, null when it is the latest, or gone when it is no longer stored.</summary>
+    internal static (NetworkOptimizer.Storage.Models.StoredAudit? Past, bool Gone) LinkedAudit(List<NetworkOptimizer.Storage.Models.StoredAudit> newestFirst, int id)
+    {
+        var index = newestFirst.FindIndex(a => a.Id == id);
+        return (index > 0 ? newestFirst[index] : null, index < 0);
+    }
+
     private Task OpenPastAuditAsync(NetworkOptimizer.Storage.Models.StoredAudit audit) => SwitchAuditAsync(async () =>
     {
         if (await AuditService.GetPastAuditAsync(audit.Id) is not { } past) return false;
@@ -1190,6 +1229,7 @@
         if (_openingPast || isRunning) return;
         _openingPast = true;
         _pastError = null;
+        _pastNotice = null;
         try
         {
             if (!await load()) _pastError = "This audit could not be loaded.";
@@ -1296,6 +1336,7 @@
             ShowResult(result, await AuditService.GetActiveIssuesAsync(), await AuditService.GetDismissedIssuesAsync());
             _pastAudit = null;
             _pastError = null;
+            _pastNotice = null;
             _allowGuestPublicDns = await AuditService.GetAllowGuestPublicDnsAsync();
 
             lastAuditTime = DisplayTime.Now.ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture);

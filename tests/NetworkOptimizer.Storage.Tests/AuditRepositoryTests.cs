@@ -178,6 +178,17 @@ public class AuditRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task GetAuditFindingsAsync_ReadsOneAuditsFindings()
+    {
+        var audit = new AuditResult { DeviceId = "a", DeviceName = "Audit", FindingsJson = "[1]", ReportDataJson = "{}" };
+        _context.AuditResults.AddRange(audit, new AuditResult { DeviceId = "b", DeviceName = "Audit", FindingsJson = "[2]" });
+        await _context.SaveChangesAsync();
+
+        (await _repository.GetAuditFindingsAsync(audit.Id)).Should().Be("[1]");
+        (await _repository.GetAuditFindingsAsync(999)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task DeleteOldAuditsAsync_DeletesOldRecords()
     {
         _context.AuditResults.AddRange(

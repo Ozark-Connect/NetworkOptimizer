@@ -244,6 +244,32 @@ public sealed partial class ChangeControlService : IChangeControlService
         IsWan = s.IsWan,
     };
 
+    /// <summary>
+    /// Looks up a stored audit to link to. A failure is logged and gives <paramref name="none"/>: the page is worth
+    /// showing without its links.
+    /// </summary>
+    private async Task<T> FindAuditAsync<T>(Func<StoredAuditFinder, Task<T>> work, T none)
+    {
+        try
+        {
+            return await StoredAuditFinder.UseAsync(_scopes, _site.Slug, work);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not find the stored Security Audit to link to on {Site}", _site.Slug);
+            return none;
+        }
+    }
+
+    /// <summary>The audit that shows each impact line of a change.</summary>
+    internal static async Task<Dictionary<ImpactLine, string>> AuditLinksAsync(StoredAuditFinder audits, IEnumerable<ImpactLine> impact, DateTime changedAt, CancellationToken ct)
+    {
+        var links = new Dictionary<ImpactLine, string>();
+        foreach (var line in impact)
+            if (await audits.LinkAsync(line, changedAt, ct) is { } url) links[line] = url;
+        return links;
+    }
+
     public async Task<ChangeDetailView?> GetChangeDetailAsync(int changeId, CancellationToken cancellationToken = default)
     {
         var name = await SiteNameAsync(cancellationToken);
@@ -269,6 +295,8 @@ public sealed partial class ChangeControlService : IChangeControlService
             Row = Row(l.change, _site.Slug, name, LinkedAfter(l.change, l.incidents), l.rollbacks, appliers: appliers),
             Objects = l.objects.Select(ObjectView).ToList(),
             Impact = impact,
+            AuditLinks = impact.Count == 0 ? new Dictionary<ImpactLine, string>()
+                : await FindAuditAsync(a => AuditLinksAsync(a, impact, l.change.OccurredAt, cancellationToken), []),
             IncidentsAfter = l.incidents.Select(Incident).ToList(),
             BeforeAfter = metrics,
             MadeBy = person && !string.IsNullOrEmpty(l.change.ActorName) ? l.change.ActorName : null,
@@ -472,6 +500,14 @@ public sealed partial class ChangeControlService : IChangeControlService
         return await Repo.UseAsync(async (r, c) =>
         {
             var snaps = await r.GetSnapshotsAsync(limit: 1000, cancellationToken: c);
+            var changes = await r.GetConfigChangeTimesAsync(c);
+            var (audits, liveAudit) = await FindAuditAsync(async a =>
+            {
+                var bySnapshot = new Dictionary<int, int>();
+                foreach (var s in snaps.Where(s => s.AuditIssueCount != null))
+                    if (await a.OnConfigAsync(s.TakenAt, s.Id, changes, c) is { } audit) bySnapshot[s.Id] = audit.Id;
+                return (bySnapshot, (await a.OnConfigAsync(DateTime.UtcNow, null, changes, c))?.Id);
+            }, ([], null));
             var (count, _) = await r.GetSnapshotTotalsAsync(c);
             var settings = await r.GetSettingsAsync(c);
             var stored = _registry.BlobBytes(_site.Slug);
@@ -492,12 +528,13 @@ public sealed partial class ChangeControlService : IChangeControlService
                     ChangedObjects = s.ChangedObjectCount,
                     IssueCount = s.AuditIssueCount,
                     RegressionCount = s.AuditRegressionCount,
+                    AuditId = audits.TryGetValue(s.Id, out var auditId) ? auditId : null,
                     Pinned = s.Pinned,
                     IsBaseline = s.IsBaseline,
                     PinReason = s.PinReason,
                 };
             }).ToList();
-            return new SnapshotListView { Rows = rows, Count = count, StoredBytes = stored, Settings = settings, LiveIssueCount = rows.FirstOrDefault(r => r.IssueCount != null)?.IssueCount };
+            return new SnapshotListView { Rows = rows, Count = count, StoredBytes = stored, Settings = settings, LiveIssueCount = rows.FirstOrDefault(r => r.IssueCount != null)?.IssueCount, LiveAuditId = liveAudit };
         }, cancellationToken);
     }
 
@@ -895,6 +932,9 @@ public sealed partial class ChangeControlService : IChangeControlService
             Doc = doc,
             Acks = acks,
             Result = string.IsNullOrEmpty(plan.ResultJson) ? null : JsonSerializer.Deserialize<PlanResult>(plan.ResultJson),
+            // Never for a reverted or failed plan: its completion time is the revert's, and the audit after that shows the old config.
+            AuditAfter = plan is { Status: ConfigPlanStatus.Applied or ConfigPlanStatus.Watching, CompletedAt: { } appliedAt }
+                ? await FindAuditAsync(a => a.FirstAfterAsync(appliedAt, cancellationToken), null) : null,
             SiteName = await SiteNameAsync(cancellationToken),
             SiteDetail = connection.IsViaAgent ? "On-Site Agent" : "direct",
             ApprovalsOn = settings.ApprovalsEnabled,

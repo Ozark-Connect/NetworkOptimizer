@@ -80,6 +80,9 @@ public interface IChangeControlRepository
     /// <summary>Changes newest first in a range.</summary>
     Task<List<ConfigChange>> GetChangesAsync(DateTime fromUtc, DateTime toUtc, int limit = 1000, CancellationToken cancellationToken = default);
 
+    /// <summary>When every config change happened, oldest first. Firmware and Network app upgrades are left out.</summary>
+    Task<List<ConfigChangeTime>> GetConfigChangeTimesAsync(CancellationToken cancellationToken = default);
+
     /// <summary>The objects of the given changes.</summary>
     Task<List<ConfigChangeObject>> GetChangeObjectsAsync(IReadOnlyCollection<int> changeIds, CancellationToken cancellationToken = default);
 

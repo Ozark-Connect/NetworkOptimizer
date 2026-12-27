@@ -13,6 +13,7 @@ public interface IAuditRepository
     Task<AuditResult?> GetLatestAuditResultAsync(CancellationToken cancellationToken = default);
     Task<List<AuditResult>> GetAuditHistoryAsync(string? deviceId = null, int limit = 100, CancellationToken cancellationToken = default);
     Task<List<StoredAudit>> GetStoredAuditsAsync(CancellationToken cancellationToken = default);
+    Task<string?> GetAuditFindingsAsync(int auditId, CancellationToken cancellationToken = default);
     Task<int> GetAuditCountAsync(CancellationToken cancellationToken = default);
     Task<int> GetManualAuditCountAsync(CancellationToken cancellationToken = default);
     Task<int> GetScheduledAuditCountAsync(CancellationToken cancellationToken = default);

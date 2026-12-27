@@ -39,6 +39,7 @@ public class SiteSwitchUrlTests
     [InlineData("/alerts?tab=active&alert=12", "/alerts?tab=active")]
     [InlineData("/alerts?tab=rules&rule=42", "/alerts?tab=rules")]
     [InlineData("/audit?finding=0123456789abcdef", "/audit")]
+    [InlineData("/audit?audit=42&finding=0123456789abcdef", "/audit")]
     // Issues Found goes with its findings; Network Reference is a place every site has.
     [InlineData("/audit#issues-found", "/audit")]
     [InlineData("/audit?site=branch-office#issues-found", "/audit?site=branch-office")]

@@ -147,6 +147,29 @@ public class AuditRepository : IAuditRepository
     }
 
     /// <summary>
+    /// Reads one audit's stored findings, without its report data.
+    /// </summary>
+    /// <param name="auditId">The audit ID.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The findings JSON, or null when the audit or its findings are gone.</returns>
+    public async Task<string?> GetAuditFindingsAsync(int auditId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await _context.AuditResults
+                .AsNoTracking()
+                .Where(a => a.Id == auditId)
+                .Select(a => a.FindingsJson)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to read the findings of audit {AuditId}", auditId);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Gets the total count of audit results.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
