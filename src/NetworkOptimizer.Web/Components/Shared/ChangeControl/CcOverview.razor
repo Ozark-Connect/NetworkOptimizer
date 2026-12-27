@@ -115,6 +115,10 @@ else
                                 <button class="btn btn-secondary" @onclick="() => Navigator.ChangeAsync(item.SiteSlug, item.ChangeId!.Value)">View Change</button>
                                 break;
                             case "Regression":
+                                @if (item.AuditUrl != null)
+                                {
+                                    <a class="btn btn-secondary" href="@SiteContextService.WithSiteParam(item.AuditUrl, item.SiteSlug)">View Audit</a>
+                                }
                                 <button class="btn btn-secondary" @onclick="() => Navigator.ChangeAsync(item.SiteSlug, item.ChangeId!.Value)">View Change</button>
                                 <SiteOperatorOnly><button class="btn btn-primary" @onclick="() => Navigator.RollBackChangeAsync(item.SiteSlug, item.ChangeId!.Value)">Roll Back</button></SiteOperatorOnly>
                                 break;

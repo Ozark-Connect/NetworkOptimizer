@@ -30191,7 +30191,12 @@ body:has(.top-bar-hidden) .btn-fit {
 .change-control .cc-field-table .old { color: var(--danger-color); }
 .change-control .cc-field-table .new { color: var(--success-color); }
 .change-control .cc-field-table .label { color: var(--text-secondary); width: 50%; }
-.change-control .cc-field-table .btn-link { font-size: inherit; }
+.change-control .cc-field-table .btn-link,
+.change-control .cc-kv .btn-link { font-size: inherit; }
+
+/* A count that opens its audit, told apart from the plain counts around it. */
+.change-control a.status-badge { text-decoration: underline; }
+.change-control a.status-badge:hover { color: var(--text-primary); }
 
 .change-control .cc-inset {
     background: var(--bg-inset);

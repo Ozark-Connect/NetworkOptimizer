@@ -64,7 +64,7 @@
                 <label class="cc-snap-card">
                     <input type="checkbox" checked="@_selected.Contains(Now)" @onchange="() => ToggleSelect(Now)" />
                     <div>
-                        <div class="cc-change-card-head"><b>Now</b><span>@IssueBadge(_list.LiveIssueCount, 0)</span></div>
+                        <div class="cc-change-card-head"><b>Now</b><span>@IssueBadge(_list.LiveIssueCount, 0, _list.LiveAuditId)</span></div>
                         <div class="cc-item-detail">Live config</div>
                     </div>
                 </label>
@@ -77,7 +77,7 @@
                     <label class="cc-snap-card">
                         <input type="checkbox" checked="@_selected.Contains(s.Id)" @onchange="() => ToggleSelect(s.Id)" />
                         <div>
-                            <div class="cc-change-card-head"><b>@CcFormat.Time(DisplayTime, s.TakenAt)</b><span>@IssueBadge(s.IssueCount, s.RegressionCount)</span></div>
+                            <div class="cc-change-card-head"><b>@CcFormat.Time(DisplayTime, s.TakenAt)</b><span>@IssueBadge(s.IssueCount, s.RegressionCount, s.AuditId)</span></div>
                             <div class="cc-item-detail">
                                 @if (!string.IsNullOrEmpty(s.TriggerDot)) { <span class="cc-dot @s.TriggerDot"></span> }
                                 @s.Trigger@(s.ChangedObjects > 0 ? $", {CcFormat.Plural(s.ChangedObjects, "object", "objects")}" : "")
@@ -125,7 +125,7 @@
                         <td class="col-time">Now</td>
                         <td>Live config</td>
                         <td class="hide-mobile">-</td>
-                        <td>@IssueBadge(_list.LiveIssueCount, 0)</td>
+                        <td>@IssueBadge(_list.LiveIssueCount, 0, _list.LiveAuditId)</td>
                         <td class="hide-mobile cc-snap-tags-col"></td>
                         <td class="hide-mobile">
                             <div class="cc-row-actions cc-live-actions">
@@ -161,7 +161,7 @@
                                 }
                             </td>
                             <td class="hide-mobile">@(s.ChangedObjects == 0 ? "-" : CcFormat.Plural(s.ChangedObjects, "object", "objects"))</td>
-                            <td>@IssueBadge(s.IssueCount, s.RegressionCount)</td>
+                            <td>@IssueBadge(s.IssueCount, s.RegressionCount, s.AuditId)</td>
                             <td class="hide-mobile cc-snap-tags-col">
                                 <span class="cc-tags">
                                     @if (s.IsBaseline) { <span class="status-badge status-connected">Baseline</span> }
@@ -412,15 +412,21 @@ else if (_compare != null)
         : (_list?.Rows ?? []).Where(r => r.Trigger.Contains(_search, StringComparison.OrdinalIgnoreCase)
             || (r.PinReason ?? "").Contains(_search, StringComparison.OrdinalIgnoreCase));
 
-    private static RenderFragment IssueBadge(int? count, int added) => __builder =>
+    private RenderFragment IssueBadge(int? count, int added, int? auditId) => __builder =>
     {
+        var css = $"status-badge {(added > 0 ? "status-error" : "badge-muted")}";
+        var text = count == null ? "" : CcFormat.Plural(count.Value, "issue", "issues") + (added > 0 ? $", +{added}" : "");
         if (count == null)
         {
             <span class="muted-text">-</span>
         }
+        else if (auditId is { } audit)
+        {
+            <a class="@css" href="@SiteContextService.WithSiteParam(StoredAuditFinder.Url(audit), SiteCtx.Slug)" data-tooltip="View Audit">@text</a>
+        }
         else
         {
-            <span class="status-badge @(added > 0 ? "status-error" : "badge-muted")">@CcFormat.Plural(count.Value, "issue", "issues")@(added > 0 ? $", +{added}" : "")</span>
+            <span class="@css">@text</span>
         }
     };
 

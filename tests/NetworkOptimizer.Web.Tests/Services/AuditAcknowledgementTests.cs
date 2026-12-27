@@ -20,6 +20,7 @@ public class AuditAcknowledgementTests
 {
     private readonly List<string> _rows = [];
     private readonly List<NetworkOptimizer.Storage.Models.AuditResult> _audits = [];
+    private readonly CapturingBus _bus = new();
 
     /// <summary>A service that has loaded the stored rows, as after a restart.</summary>
     private async Task<AuditService> Start()
@@ -35,9 +36,11 @@ public class AuditAcknowledgementTests
             .ReturnsAsync((int id, CancellationToken _) => _audits.SingleOrDefault(a => a.Id == id));
         repository.Setup(r => r.GetLatestAuditResultAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _audits.MaxBy(a => a.AuditDate));
+        repository.Setup(r => r.GetAuditHistoryAsync(It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _audits.OrderByDescending(a => a.AuditDate).ToList());
         var site = new SiteContextService(new HttpContextAccessor(), new SiteDatabasePaths(Path.Combine(Path.GetTempPath(), "ack.db")));
         var service = new AuditService(NullLogger<AuditService>.Instance, null!, null!, repository.Object, null!, null!, null!,
-            new MemoryCache(new MemoryCacheOptions()), null!, site, null!);
+            new MemoryCache(new MemoryCacheOptions()), null!, site, null!, _bus);
         await service.GetActiveIssuesAsync();
         return service;
     }
@@ -117,6 +120,33 @@ public class AuditAcknowledgementTests
         past.Value.Acknowledged.Should().ContainSingle(i => i.Description == hidden.Description);
         service.LastAuditResult!.Score.Should().Be(95);
         service.GetActiveIssues().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(2, "/audit?audit=2")]
+    [InlineData(null, "/audit")] // could not be stored: the latest is the closest there is
+    public async Task EveryAuditAlert_OpensTheAuditThatRaisedIt(int? auditId, string expected)
+    {
+        var service = await Start();
+        AuditIssue Finding(string text, AuditSeverity severity)
+        {
+            var issue = Convert(service, IssueTypes.IncompleteBlock, text, []);
+            issue.Severity = severity;
+            return issue;
+        }
+        var result = new NetworkOptimizer.Web.Services.AuditResult
+        {
+            Score = 60,
+            Issues = [Finding("A", AuditSeverity.Critical), Finding("B", AuditSeverity.Recommended), Finding("C", AuditSeverity.Informational)],
+        };
+        _audits.Add(Stored(1, DateTime.UtcNow.AddDays(-1), 95));
+        _audits.Add(Stored(2, DateTime.UtcNow, 60, [.. result.Issues]));
+
+        await service.PublishAuditAlertsAsync(result, auditId, isScheduled: true);
+
+        _bus.Published.Select(e => e.EventType).Should().BeEquivalentTo(
+            "audit.completed", "audit.score_dropped", "audit.critical_findings", "audit.new_recommendations", "audit.new_info_findings");
+        _bus.Published.Should().OnlyContain(e => e.SourceUrl == expected);
     }
 
     [Fact]

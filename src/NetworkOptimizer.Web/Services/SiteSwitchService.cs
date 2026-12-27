@@ -82,7 +82,7 @@ public class SiteSwitchService
         ["/wifi-optimizer"] = ["client", "ap", "edge"],
         ["/client-dashboard"] = ["ip", "mac"],
         ["/alerts"] = ["alert", "rule"],
-        ["/audit"] = ["finding"],
+        ["/audit"] = ["finding", "audit"],
         ["/speedtest"] = ["result"],
         ["/wan-speedtest"] = ["result"],
         ["/client-speedtest"] = ["result"],
