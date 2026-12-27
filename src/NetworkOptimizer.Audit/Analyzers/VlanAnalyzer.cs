@@ -1394,6 +1394,55 @@ public class VlanAnalyzer
     }
 
     /// <summary>
+    /// Recommend a Management network on a site that has none and has a switch or AP to put on it.
+    /// </summary>
+    public List<AuditIssue> AnalyzeMissingManagementNetwork(JsonElement deviceData, List<NetworkInfo> networks, string gatewayName = "Gateway")
+    {
+        // A VLAN 1 classed as Management only for want of a known name is the site's LAN, not a Management network.
+        if (networks.Any(n => n.Enabled && n.Purpose == NetworkPurpose.Management
+                && (n.HasPurposeOverride || n.VlanId != 1 || IsManagementNetwork(n.Name))))
+            return [];
+
+        // Never for a gateway on its own, its built-in AP included: it has nothing to move to another network.
+        var shared = deviceData.UnwrapDataArray()
+            .Where(IsSwitchOrAccessPoint)
+            .Select(d => d.GetStringOrNull("ip") is { Length: > 0 } ip ? FindNetworkByIp(ip, networks) : null)
+            .OfType<NetworkInfo>()
+            .GroupBy(n => n.Id)
+            .OrderByDescending(g => g.Count())
+            .FirstOrDefault()?.First();
+        if (shared == null)
+            return [];
+
+        return
+        [
+            new AuditIssue
+            {
+                Type = IssueTypes.NoMgmtNetwork,
+                Severity = AuditSeverity.Recommended,
+                Message = $"UniFi devices share {shared.Name} with other devices",
+                DeviceName = gatewayName,
+                CurrentNetwork = shared.Name,
+                CurrentVlan = shared.VlanId,
+                Metadata = new Dictionary<string, object>
+                {
+                    { "network", shared.Name },
+                    { "vlan", shared.VlanId }
+                },
+                RuleId = "MGMT-NET-001",
+                ScoreImpact = Scoring.ScoreConstants.RecommendedImpact,
+                RecommendedAction = "Create a Management network and move your switches and APs to it. If incorrect, set a different Purpose for the network in Network Reference below."
+            }
+        ];
+    }
+
+    private static bool IsSwitchOrAccessPoint(JsonElement device) =>
+        device.GetStringOrNull("type") is { Length: > 0 } type
+        && NetworkOptimizer.UniFi.UniFiProductDatabase.ClassifyDeviceType(type, device.GetStringOrNull("model"),
+            device.GetStringOrNull("shortname"), device.GetStringOrNull("device_mode_override"))
+            is Core.Enums.DeviceType.Switch or Core.Enums.DeviceType.AccessPoint;
+
+    /// <summary>
     /// Find which network an IP address belongs to based on subnet matching.
     /// </summary>
     private NetworkInfo? FindNetworkByIp(string ip, List<NetworkInfo> networks)

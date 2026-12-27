@@ -996,6 +996,7 @@ public class ConfigAuditEngine
         ctx.AllIssues.AddRange(gatewayIssues);
         ctx.AllIssues.AddRange(mgmtDhcpIssues);
         ctx.AllIssues.AddRange(infraVlanIssues);
+        ctx.AllIssues.AddRange(_vlanAnalyzer.AnalyzeMissingManagementNetwork(ctx.DeviceData, ctx.Networks, gatewayName));
 
         _logger.LogInformation("Found {DnsIssues} DNS issues, {GatewayIssues} gateway issues, {MgmtIssues} management VLAN issues, {InfraIssues} infrastructure VLAN issues",
             dnsIssues.Count, gatewayIssues.Count, mgmtDhcpIssues.Count, infraVlanIssues.Count);
@@ -1041,6 +1042,13 @@ public class ConfigAuditEngine
         // 1. network_isolation_enabled=true in network config
         // 2. Firewall rule blocking network -> other internal networks
         var networkIsolationIssues = _vlanAnalyzer.AnalyzeNetworkIsolation(ctx.Networks, gatewayName, firewallRules, ctx.ZoneLookup);
+        // A site's only network has no other to be isolated from, and blocking its internet takes the site offline.
+        // AnalyzeMissingManagementNetwork covers that site.
+        if (ctx.Networks.Count(n => n.Enabled) == 1)
+        {
+            networkIsolationIssues.RemoveAll(i => i.Type == IssueTypes.MgmtNetworkNotIsolated);
+            internetAccessIssues.RemoveAll(i => i.Type == IssueTypes.MgmtNetworkHasInternet);
+        }
 
         var wanExposureIssues = WanGatewayExposureAnalyzer.Analyze(firewallRules, ctx.ExternalZoneId,
             ctx.ZoneLookup?.GetZoneByKey(FirewallZoneKeys.Gateway)?.Id,

@@ -826,6 +826,29 @@ public class ConfigAuditEngineTests
         issue.ScoreImpact.Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAudit_UnfamiliarVlan1Name_ManagementFindingsNeedASecondNetwork(bool hasSecondNetwork)
+    {
+        var second = hasSecondNetwork
+            ? """, { "_id": "net-iot", "name": "IoT", "vlan": 20, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "198.51.100.1/24" }"""
+            : "";
+        var deviceJson = """
+            [ { "type": "udm", "name": "Gateway", "ip": "192.0.2.1", "network_table": [
+                { "_id": "net-1", "name": "Example House", "vlan": 1, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "192.0.2.1/24" }
+            """ + second + """
+             ] }, { "type": "usw", "name": "Switch", "ip": "192.0.2.2" } ]
+            """;
+
+        var result = await _engine.RunAuditAsync(deviceJson, clients: null, clientHistory: null, fingerprintDb: null,
+            settingsData: null, firewallRules: null, allowanceSettings: null, protectCameras: null);
+
+        result.Issues.Should().ContainSingle(i => i.Type == IssueTypes.NoMgmtNetwork);
+        result.Issues.Any(i => i.Type == IssueTypes.MgmtNetworkNotIsolated).Should().Be(hasSecondNetwork);
+        result.Issues.Any(i => i.Type == IssueTypes.MgmtNetworkHasInternet).Should().Be(hasSecondNetwork);
+    }
+
     [Fact]
     public async Task RunAudit_RecentOfflineClient_GetsCriticalOrRecommended()
     {
