@@ -716,6 +716,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Policies and port forwards that name a device's address when it has no fixed IP; the device links to [Client Performance](#client-performance), where you can set one
 - **VLAN Security** - IoT, printers, cameras, NVRs, and security systems on the wrong VLAN
   - Uses UniFi fingerprints, MAC OUI, port names, and UniFi Protect; checks wired, wireless, and offline clients
+  - Cameras and security systems that need the internet (Ring, Nest, LiftMaster, Honeywell alarm panels, and more) go to an IoT VLAN, not a Security VLAN; add vendors in Settings
   - Covers zone-based firewalls, L3 switch-routed VLANs, and IPv4 and IPv6 separately
   - Networks that should be isolated or have no internet; management devices without fixed IPs
   - **Fix with zones** on isolation findings opens Set Up Zones in [Change Control](#change-control)

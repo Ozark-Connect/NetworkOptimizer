@@ -131,6 +131,7 @@ public partial class AuditService
             AllowAllTVsOnMainNetwork = options.AllowAllTVsOnMainNetwork,
             AllowMediaPlayersOnMainNetwork = options.AllowMediaPlayersOnMainNetwork,
             AllowPrintersOnMainNetwork = options.AllowPrintersOnMainNetwork,
+            CloudSecurityVendors = options.CloudSecurityVendors,
         };
 
         async Task<AuditResult> Run(AuditConfigInputs config)

@@ -377,7 +377,8 @@ public class ConfigAuditEngine
             _loggerFactory.CreateLogger<DeviceTypeDetectionService>(),
             request.FingerprintDb,
             _ieeeOuiDb,
-            _loggerFactory);
+            _loggerFactory,
+            request.AllowanceSettings?.CloudSecurityVendors);
 
         // Set UniFi Protect cameras (highest priority detection)
         if (request.ProtectCameras != null && request.ProtectCameras.Count > 0)

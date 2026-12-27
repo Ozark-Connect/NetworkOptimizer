@@ -1967,6 +1967,73 @@ public class DeviceTypeDetectionServiceTests
         result.RecommendedNetwork.Should().Be(NetworkPurpose.Security);
     }
 
+    /// <summary>UniFi's own fingerprint entries: vendor names as the catalog spells them.</summary>
+    private static UniFiFingerprintDatabase VendorCatalog() => new()
+    {
+        VendorIds = new() { ["402"] = "LiftMaster", ["337"] = "HoneyWell", ["900"] = "Lorex" }
+    };
+
+    [Theory]
+    [InlineData(402, 57, ClientDeviceCategory.CloudCamera, NetworkPurpose.IoT)]          // LiftMaster camera
+    [InlineData(337, 60, ClientDeviceCategory.CloudSecuritySystem, NetworkPurpose.IoT)]  // Honeywell alarm panel
+    [InlineData(337, 57, ClientDeviceCategory.Camera, NetworkPurpose.Security)]          // Honeywell IP camera: local
+    [InlineData(900, 57, ClientDeviceCategory.Camera, NetworkPurpose.Security)]          // not a cloud vendor until added
+    public void DetectDeviceType_FingerprintVendor_PicksCloudOrLocal(
+        int vendorId, int devCat, ClientDeviceCategory expected, NetworkPurpose network)
+    {
+        var service = new DeviceTypeDetectionService(fingerprintDb: VendorCatalog());
+
+        var result = service.DetectDeviceType(new UniFiClientResponse
+        {
+            Mac = "aa:bb:cc:dd:ee:ff", Name = "Front", DevCat = devCat, DevVendor = vendorId
+        });
+
+        result.Category.Should().Be(expected);
+        result.RecommendedNetwork.Should().Be(network);
+    }
+
+    [Theory]
+    [InlineData(57, ClientDeviceCategory.CloudCamera)]
+    [InlineData(60, ClientDeviceCategory.CloudSecuritySystem)]
+    public void DetectDeviceType_VendorTheSiteAdded_IsCloud(int devCat, ClientDeviceCategory expected)
+    {
+        var service = new DeviceTypeDetectionService(fingerprintDb: VendorCatalog(), cloudSecurityVendors: ["Lorex"]);
+
+        var result = service.DetectDeviceType(new UniFiClientResponse
+        {
+            Mac = "aa:bb:cc:dd:ee:ff", Name = "Front", DevCat = devCat, DevVendor = 900
+        });
+
+        result.Category.Should().Be(expected);
+        result.RecommendedNetwork.Should().Be(NetworkPurpose.IoT);
+    }
+
+    [Fact]
+    public void DetectFromMac_HistoryNameOnly_VendorTheSiteAdded_IsCloud()
+    {
+        var service = new DeviceTypeDetectionService(cloudSecurityVendors: ["Lorex"]);
+        service.SetClientHistory([new() { Mac = "aa:bb:cc:dd:ee:ff", Name = "Alarm Panel", Oui = "Lorex Technology Inc." }]);
+
+        service.DetectFromMac("aa:bb:cc:dd:ee:ff").Category.Should().Be(ClientDeviceCategory.CloudSecuritySystem);
+    }
+
+    [Fact]
+    public void DetectFromMac_OuiOnly_VendorTheSiteAdded_IsCloud()
+    {
+        new DeviceTypeDetectionService().DetectFromMac("EC:71:DB:11:22:33").Category.Should().Be(ClientDeviceCategory.Camera);
+        new DeviceTypeDetectionService(cloudSecurityVendors: ["Reolink"]).DetectFromMac("EC:71:DB:11:22:33")
+            .Category.Should().Be(ClientDeviceCategory.CloudCamera);
+    }
+
+    [Theory]
+    [InlineData("Lorex Technology Inc.", "Lorex", true)]
+    [InlineData("LOREX", "lorex", true)]
+    [InlineData("Florex Labs", "Lorex", false)]
+    [InlineData("Acme (US)", "Acme (US)", true)]   // ends in a symbol, where \b does not match
+    [InlineData("Lorex", " ", false)]
+    public void CloudSecurityVendors_IsAdded_MatchesWholeWords(string vendor, string added, bool expected) =>
+        CloudSecurityVendors.IsAdded(vendor, [added]).Should().Be(expected);
+
     [Theory]
     [InlineData("Springfield Security")]  // Contains "ring" as substring
     [InlineData("Honest Labs")]           // Contains "nest" as substring
@@ -2015,6 +2082,8 @@ public class DeviceTypeDetectionServiceTests
     [InlineData("TP-Link")]
     [InlineData("Canary")]
     [InlineData("Furbo")]
+    [InlineData("LiftMaster")]
+    [InlineData("The Chamberlain Group, Inc")]
     public void DetectDeviceType_ActualCloudVendor_BecomesCloudCamera(string oui)
     {
         // Arrange - Actual cloud camera vendor OUI

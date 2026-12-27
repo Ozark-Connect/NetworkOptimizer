@@ -39,6 +39,12 @@ public class DeviceAllowanceSettings
     public bool AllowPrintersOnMainNetwork { get; set; } = true;
 
     /// <summary>
+    /// Vendors the site adds to the built-in cloud list (<see cref="Services.CloudSecurityVendors"/>). Their cameras
+    /// and security systems need the internet, so they belong on an IoT VLAN, not a Security VLAN.
+    /// </summary>
+    public IReadOnlyList<string> CloudSecurityVendors { get; set; } = [];
+
+    /// <summary>
     /// Check if a streaming device should be allowed on main network based on vendor.
     /// </summary>
     public bool IsStreamingDeviceAllowed(string? vendor)
