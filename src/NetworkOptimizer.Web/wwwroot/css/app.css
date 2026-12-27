@@ -28168,8 +28168,16 @@ body:has(.top-bar-hidden) .btn-fit {
     color: var(--text-secondary);
 }
 
+/* The filter editor: room for both bulk links and Done on one line. */
+@media (min-width: 769px) {
+    .lt-fpop:has(.lt-fpop-bulk) {
+        width: 320px;
+    }
+}
+
 .lt-fpop-bulk {
     display: inline-flex;
+    white-space: nowrap;
     align-items: center;
     gap: 0.4rem;
 }
@@ -28582,7 +28590,8 @@ body:has(.top-bar-hidden) .btn-fit {
     stroke-linecap: round;
 }
 
-.lt-clear {
+.lt-clear,
+.lt-fpop-clear {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
@@ -28590,10 +28599,27 @@ body:has(.top-bar-hidden) .btn-fit {
     color: var(--text-secondary);
 }
 
-.lt-clear .line-icon {
+.lt-clear .line-icon,
+.lt-fpop-clear .line-icon {
     width: 15px;
     height: 15px;
     stroke-width: 1.9;
+}
+
+@media (max-width: 768px) {
+    .lt-clear-text {
+        display: none;
+    }
+
+    /* Alone, the icon is the whole tap target. */
+    .lt-clear:has(.lt-clear-text) {
+        padding: 0.4rem;
+    }
+
+    .lt-clear:has(.lt-clear-text) .line-icon {
+        width: 18px;
+        height: 18px;
+    }
 }
 
 /* FilterPresets: a save button and its slots, compact enough to sit beside filter chips. */

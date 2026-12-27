@@ -58,7 +58,7 @@
             @if (ToClear().Count > 0)
             {
                 <span class="lt-fpop-bulk-sep">&middot;</span>
-                <a href="" @onclick="ClearAsync" @onclick:preventDefault>@(_search.Trim().Length > 0 ? "Clear shown" : "Clear")</a>
+                <a href="" class="lt-fpop-clear" @onclick="ClearAsync" @onclick:preventDefault><AppIcon Name="filter-clear" />@(_search.Trim().Length > 0 ? "Clear shown" : "Clear")</a>
             }
         </span>
         <button type="button" class="btn btn-primary btn-sm" @onclick="CloseAsync">Done</button>
