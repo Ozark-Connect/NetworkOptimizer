@@ -1,3 +1,4 @@
+using NetworkOptimizer.Audit.Analyzers;
 using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Audit.Scoring;
 using NetworkOptimizer.Core.Enums;
@@ -28,10 +29,12 @@ public static class VlanPlacementChecker
     /// <summary>
     /// Whether a network carries infrastructure: Management, Management Access, or Server. An IoT device or printer
     /// there is Critical, and no Settings allowance applies. Never on a site with one network: there is nowhere to
-    /// move the device, and the audit may class that LAN as Management only because its name is unfamiliar.
+    /// move the device. Never on a Management network the audit inferred: it can be the main network, where the
+    /// allowances are meant to apply.
     /// </summary>
     public static bool IsInfrastructureNetwork(NetworkInfo? network, List<NetworkInfo> allNetworks) =>
         network?.Purpose is NetworkPurpose.Management or NetworkPurpose.ManagementAccess or NetworkPurpose.Server
+        && !VlanAnalyzer.IsInferredManagement(network)
         && allNetworks.Count(n => n.Enabled) > 1;
 
     /// <summary>

@@ -196,7 +196,7 @@ public class VlanAnalyzer
     /// Whether the audit worked out that a network is Management, with no recognized name or set purpose to say so.
     /// It can also be the site's main network, so its findings must not steer someone into cutting it off.
     /// </summary>
-    public bool IsInferredManagement(NetworkInfo network) =>
+    public static bool IsInferredManagement(NetworkInfo network) =>
         network.Purpose == NetworkPurpose.Management && !network.HasPurposeOverride && !IsManagementNetwork(network.Name);
 
     /// <summary>Metadata key set on a finding about a network <see cref="IsInferredManagement"/> matches.</summary>
@@ -819,7 +819,7 @@ public class VlanAnalyzer
     /// <summary>
     /// Check if a network name suggests management usage
     /// </summary>
-    public bool IsManagementNetwork(string? networkName)
+    public static bool IsManagementNetwork(string? networkName)
     {
         if (string.IsNullOrEmpty(networkName))
             return false;
