@@ -158,6 +158,42 @@ public class RadioRateDetectorTests
 
     [Theory]
     [InlineData(3)]
+    [InlineData(6)]
+    [InlineData(8)]
+    [InlineData(11)]
+    public void BothBandsLowForDays_IsNeitherBandsOwnDrop(int daysAgo)
+    {
+        var moved = Now.Date.AddDays(-daysAgo).AddHours(9);
+        var uplink = Uplink(_ => null, days: 25).Select(u => u.Hour < moved ? u : u with { PeakKbps = (long)(u.PeakKbps * 0.45) }).ToList();
+        RadioRateDetector.Detect([], uplink, [], Now).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(100, 1)] // one hour while it is stuck
+    [InlineData(0, 3)]   // the hours that confirm the drop
+    public void UplinkStuckShortOfNormal_StaysOpen_WhenHoursNameNoChannel(int from, int hours)
+    {
+        var drop = Now.Date.AddDays(-6).AddHours(9);
+        var uplink = Uplink(h => h < drop ? null : h < drop.AddHours(5) ? 1_600_000 : 3_300_000, days: 25)
+            .Select(u => u.Band == Six && u.Hour >= drop.AddHours(from) && u.Hour < drop.AddHours(from + hours) ? u with { Channel = null } : u).ToList();
+        RadioRateDetector.Detect([], uplink, [], Now).Should().ContainSingle().Which.ClearedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public void ADropOnANewChannel_IsHeldToo_WhileOneOnTheOldChannelNeverCameBack()
+    {
+        var first = Now.Date.AddDays(-12).AddHours(9);
+        var moved = first.AddDays(3);
+        var second = Now.Date.AddDays(-5).AddHours(9);
+        var uplink = Uplink(h => h < first || h >= moved && h < second ? null : h < first.AddHours(5) || h >= second && h < second.AddHours(5) ? 1_600_000 : 3_300_000, days: 25)
+            .Select(u => u.Band == Six && u.Hour >= moved ? u with { Channel = 37 } : u).ToList();
+        var f = RadioRateDetector.Detect([], uplink, [], Now).Should().ContainSingle().Subject;
+        f.Start.Should().Be(second);
+        f.ClearedAt.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(3)]
     [InlineData(16)]
     public void OneLowHourAfterAFindingCleared_DoesNotReopenIt(int daysAgo)
     {
