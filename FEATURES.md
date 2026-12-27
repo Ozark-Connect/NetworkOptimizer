@@ -69,7 +69,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - Personal use keeps its three free sites beside a license key, so a key covers only the sites past the third (assign each site in Licensing **Site Coverage**)
 - License checks never downgrade a license on failure; a restricted site pauses until relicensed
 - Buy a license from the free-tier notices; a subscription key gets **Manage billing** in Licensing and on its grace banner
-- Agent management - rename in place, status, version, **Upgrade** commands, **Run It for Me** gateway upgrade, enrollment tokens
+- Agent management - rename in place, status, version, **Upgrade** commands, **Run It for Me** gateway install and upgrade (Gateway SSH), enrollment tokens
 - Per site: Automatic Blocking mode, blocked-source count, and [cross-site blocking](#automatic-blocking) with **Turn On Recommended for All Sites**
 - [Trusted Sources](#trusted-sources) - every site's WAN addresses as UniFi Network Lists, so sites admit each other and no one else
 
