@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 39;
+    public const int Version = 40;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -393,8 +393,9 @@ public sealed class LanHealthEngine
         var hours = topology.Links
             .Select(l => LanHealthEvidenceBuilder.BuildHour(l, inputs, topology.DownstreamToLink, topology.SubtreeAps, Version))
             .ToList();
-        // First: it can move errors out of a drop into their own Error burst, which the load read then times.
+        // First: both can move errors out of a drop into their own Error burst, which the load read then times.
         await AttachDropStepsAsync(hour, to, topology, hours, ct);
+        await SplitDropErrorsAsync(hour, to, topology, explain, hours, ct);
         await AttachBurstLoadAsync(hour, to, topology, hours, ct);
         var rows = hours.Select(h => h.Row).ToList();
         await MarkMeshSignalBasisAsync(hour, to, topology, rows, rebootsTask.Result, ct);
@@ -428,6 +429,32 @@ public sealed class LanHealthEngine
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogDebug(ex, "LAN Health: drop times on {Device} failed", device.Key);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Moves receive errors that came apart from a timed drop into their own Error burst (<see cref="LanHealthDropErrors"/>).
+    /// Reads those links' own ports only, up to <see cref="LanHealthBurstLoad.MaxLinksPerHour"/> links an hour; past it, or
+    /// when a read fails, the errors stay on the drop.
+    /// </summary>
+    private async Task SplitDropErrorsAsync(DateTime hour, DateTime to, Topology topology, List<ExplainWindow> explain,
+        List<LanHealthEvidenceBuilder.LinkHour> hours, CancellationToken ct)
+    {
+        var influx = _influx();
+        foreach (var h in hours.Where(h => LanHealthDropErrors.Hosts(h.Evidence.Link, h.Incidents).Count > 0).Take(LanHealthBurstLoad.MaxLinksPerHour))
+        {
+            var link = h.Evidence.Link;
+            try
+            {
+                var samples = await ReadEndsAsync(influx, link, hour, to, LanHealthEvidenceBuilder.ReceiveErrorFields, topology.NameMap, ct);
+                if (!LanHealthDropErrors.Split(link, h.Incidents, samples, explain, topology.NameMap, hour, to)) continue;
+                h.Row.ErrorBursts = h.Incidents.Where(i => !i.IsExplained && i.Kind == IncidentKind.ErrorBurst).Sum(i => i.Count);
+                h.Row.IncidentsJson = LanHealthEvidenceBuilder.StoredIncidents(h.Incidents);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogDebug(ex, "LAN Health: error times around a drop on {Link} failed", link.Id);
             }
         }
     }

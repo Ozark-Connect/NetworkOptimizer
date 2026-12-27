@@ -154,7 +154,7 @@ public static class LanHealthRestarts
     }
 
     /// <summary>The readings that rose in the hour, from the one series among <paramref name="fields"/> that rose the most: two sources count the same event.</summary>
-    private static List<LanHealthBurstLoad.Rise> Rises(LanHealthEvidenceBuilder.EndSeries up, string[] fields, DateTime from, DateTime to)
+    internal static List<LanHealthBurstLoad.Rise> Rises(LanHealthEvidenceBuilder.EndSeries up, string[] fields, DateTime from, DateTime to)
     {
         List<LanHealthBurstLoad.Rise> best = [];
         foreach (var g in up.Rows.Where(r => fields.Contains(r.Field) && r.Last != null && r.WindowStart >= from && r.WindowStart < to)

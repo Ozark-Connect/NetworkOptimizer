@@ -9,7 +9,8 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 /// time is the most precise source's time.</item>
 /// <item>A down with an up within <see cref="DropMaxDown"/> is a drop; a down with no up is an outage the
 /// device-offline path owns.</item>
-/// <item>Error and discard bursts within <see cref="ErrorAttachWindow"/> after a drop attach to it.</item>
+/// <item>Error and discard bursts within <see cref="ErrorAttachWindow"/> after a drop attach to it.
+/// An hourly count overlaps every drop in its hour; <see cref="LanHealthDropErrors"/> then takes out what came at another time.</item>
 /// <item>Explain windows (an admin change, a reboot, a device state, a Firmware Rollout wave, a sleeping
 /// client) mark an incident explained.</item>
 /// <item>Counter resets are never error bursts (the caller turns decreases into <see cref="LinkEventType.CounterReset"/>).</item>
