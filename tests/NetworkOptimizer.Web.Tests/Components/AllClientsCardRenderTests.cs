@@ -99,7 +99,24 @@ public class AllClientsCardRenderTests
             await File.WriteAllTextAsync(Path.Combine(dir, file), html);
     }
 
-    private static InteractiveRenderer Create()
+    [Theory]
+    [InlineData(false, "Loading clients...")]
+    [InlineData(true, null)]
+    public async Task WithNoConsoleYet_NeverSaysThereAreNoClients(bool initialized, string? shown)
+    {
+        var console = Unused<UniFiConnectionService>();
+        typeof(UniFiConnectionService).GetProperty(nameof(UniFiConnectionService.IsInitialized))!.SetValue(console, initialized);
+        await using var renderer = Create(console);
+
+        await renderer.RenderAsync<AllClientsCard>(new());
+        var html = await renderer.HtmlAsync();
+
+        Assert.DoesNotContain("No clients found", html);
+        if (shown != null) Assert.Contains(shown, html);
+        else Assert.DoesNotContain("all-clients-card", html);
+    }
+
+    private static InteractiveRenderer Create(UniFiConnectionService? console = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -114,6 +131,7 @@ public class AllClientsCardRenderTests
         services.AddSingleton<NavigationManager>(new Navigation());
         // Used only once the page is live, which this renderer never is.
         services.AddSingleton(Unused<ClientDashboardService>());
+        services.AddSingleton(console ?? Unused<UniFiConnectionService>());
         services.AddSingleton(Unused<BandwidthHogsService>());
         services.AddSingleton(Unused<LiveWanScope>());
         services.AddSingleton(Unused<MonitoringLiveStats>());

@@ -8,6 +8,7 @@
 @using NetworkOptimizer.Web.Services.Monitoring.BandwidthHogs
 @using NetworkOptimizer.Web.Services.Monitoring.LiveTraffic
 @inject ClientDashboardService DashboardService
+@inject UniFiConnectionService ConnectionService
 @inject BandwidthHogsService Hogs
 @inject NetworkOptimizer.Web.Services.Monitoring.LiveWanScope Wans
 @inject MonitoringLiveStats LiveStats
@@ -27,6 +28,11 @@
     var shown = _shown;
     var pages = Math.Max(1, (shown.Count + PageSize - 1) / PageSize);
     var current = Math.Clamp(_page, 1, pages);
+}
+@* With no console and nobody to list, ConsoleConnectionBanner above says why: "No clients found" would be wrong. *@
+@if (rows.Count == 0 && (ConnectionService.HasNoConsole || (ConnectionService.IsInitialized && !ConnectionService.IsConnected)))
+{
+    return;
 }
 <div class="card all-clients-card">
     <div class="card-header device-status-header">
@@ -253,6 +259,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
+        ConnectionService.OnConnectionChanged += OnConnectionChanged;
         await RestoreViewAsync();
         try { _window = TimeSliderStops.IndexOf(await UserPreferences.GetAsync(WindowKey), DefaultWindowHours); }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not read the time range"); }
@@ -265,6 +272,14 @@
             try { _ = InvokeAsync(RefreshAsync); }
             catch { /* circuit going away */ }
         }, null, RatesEvery, RatesEvery);
+    }
+
+    // The list is due at once when the console connects, not at the next 15-second read.
+    private void OnConnectionChanged()
+    {
+        if (_disposed) return;
+        _rosterAt = DateTime.MinValue;
+        _ = InvokeAsync(StateHasChanged);
     }
 
     private async Task RefreshAsync()
@@ -305,12 +320,14 @@
     {
         // A picked window reads the departed clients in it once; after that only who is online is renewed.
         var window = _window;
+        var connected = ConnectionService.IsConnected;
         var clients = _listedWindow == window
             ? await DashboardService.RefreshSelectableClientsAsync(_clients, everyClient: true)
             : await DashboardService.GetSelectableClientsAsync(everyClient: true, TimeSliderStops.All[window].hours);
         // An empty answer is a console that did not reply: the list in hand stays, and the next pass asks again.
         if (clients.Count > 0) (_clients, _listedWindow) = (clients, window);
-        _loaded = true;
+        // Nobody listed means something only from a connected console.
+        _loaded |= connected || clients.Count > 0;
         // The slider moved while this was read.
         if (_window != window) _rosterAt = DateTime.MinValue;
         Rebuild();
@@ -531,6 +548,7 @@
     public void Dispose()
     {
         _disposed = true;
+        ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         _timer?.Dispose();
     }
 }
