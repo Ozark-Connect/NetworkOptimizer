@@ -725,12 +725,7 @@
 
     // Time slider
     private int _sliderValue = 6;
-    private static readonly (int hours, string label)[] TimeBreakpoints = new[]
-    {
-        (1, "1 hr"), (4, "4 hrs"), (24, "24 hrs"), (72, "3 days"),
-        (168, "1 week"), (336, "2 weeks"), (720, "30 days"),
-        (2160, "90 days"), (4320, "6 months"), (8760, "1 year"), (0, "All time")
-    };
+    private static readonly (int hours, string label)[] TimeBreakpoints = TimeSliderStops.All;
     private const int MaxChartPoints = 20;
 
     private static readonly string[] SeriesColors = ChartPalette.Colors;

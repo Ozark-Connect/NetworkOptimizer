@@ -414,7 +414,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **All Clients** - every client in one table, linked under the client selector and shown under **Select Your Device**
   - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, network, signal, and live **WAN** and **LAN + WAN** rates, refreshed every 2 seconds
   - Search by name, type, IP, MAC, vendor, network, AP, or switch; filter by type, Wi-Fi, or Wired; sort by any column
-  - Clients seen in the last 48 hours stay listed as offline; a row opens the client
+  - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on
 - **Network Path** pings the client every 5 seconds while you watch, from the site's probe vantage, and records it for later diagnosis
   - A **No reply** from a phone or tablet says why: an iPhone or iPad answers only while unlocked

@@ -697,6 +697,8 @@
         }
         // The app's link-out mark, as on the speed test result rows.
         var tipLinkIcon = ' <svg class="tip-link-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
+        // ClientPerformanceIcon.razor's image, for a card's link that opens Client Performance.
+        var tipClientIcon = ' <img class="tip-link-icon" src="/icons/client-performance.svg" width="14" height="14" alt="">';
         // The same mark for JS-built links elsewhere (Port Statistics), so there is one drawing.
         window.noLinkOutIcon = function (cls) { return tipLinkIcon.trim().replace('tip-link-icon', cls || 'tip-link-icon'); };
         // A Client's Client Performance page, as ClientPerformanceLink.Href builds it: by MAC where known, with
@@ -710,7 +712,7 @@
             return '/client-dashboard?' + parts.join('&');
         };
         function tipLink(href, text) {
-            return '<a href="' + escapeHtml(href) + '">' + escapeHtml(text) + tipLinkIcon + '</a>';
+            return '<a href="' + escapeHtml(href) + '">' + escapeHtml(text) + (href.indexOf('/client-dashboard') === 0 ? tipClientIcon : tipLinkIcon) + '</a>';
         }
         // A copy button for an address or domain on a card; the delegated handler below does the copy.
         var tipCopyIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';

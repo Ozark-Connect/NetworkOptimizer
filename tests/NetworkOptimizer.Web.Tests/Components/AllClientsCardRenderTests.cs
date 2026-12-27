@@ -26,7 +26,7 @@ public class AllClientsCardRenderTests
     public async Task Card_LinksRowsShowsRatesAndSorts()
     {
         await using var renderer = Create();
-        await renderer.RenderAsync<SampleCard>(new() { ["Clients"] = Sample.Clients, ["Title"] = "All Clients" });
+        await renderer.RenderAsync<SampleCard>(new() { ["Title"] = "All Clients" });
         var html = await renderer.HtmlAsync();
         await KeepAsync("card.html", html);
 
@@ -34,6 +34,7 @@ public class AllClientsCardRenderTests
         Assert.Contains("Smart TV", html);
         Assert.Contains("Shares its switch port", html);
         Assert.Contains("Page 1 of 2", html);
+        Assert.Contains(">30 days<", html);
         Assert.Matches("sort-asc[^>]*>Name<", html);
 
         await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "printer" }, "aria-label", "Filter clients");
@@ -65,6 +66,7 @@ public class AllClientsCardRenderTests
         services.AddSingleton(site);
         services.AddSingleton(Mock.Of<IJSRuntime>());
         services.AddSingleton(Mock.Of<IClientIcons>());
+        services.AddSingleton(Mock.Of<NetworkOptimizer.Web.Services.Identity.IUserPreferences>());
         services.AddSingleton(Mock.Of<IIeeeOuiDatabase>());
         services.AddSingleton<NavigationManager>(new Navigation());
         // Used only once the page is live, which this renderer never is.
@@ -89,7 +91,9 @@ public class AllClientsCardRenderTests
         {
             Set("_live", Sample.Live);
             Set("_icons", new ClientIconMap("main", Sample.Clients.ToDictionary(c => c.Mac!, _ => "sample"), categoryByMac: Sample.Types));
-            base.OnParametersSet();
+            Set("_clients", Sample.Clients);
+            Set("_loaded", true);
+            typeof(AllClientsCard).GetMethod("Rebuild", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(this, null);
         }
 
         private void Set(string field, object value) =>
@@ -107,7 +111,7 @@ public class AllClientsCardRenderTests
             Add("Office Laptop", ClientDeviceCategory.Laptop, new() { Band = "6", SignalDbm = -48, Network = "Management", ViaDevice = "Office AP", DownBps = 412_300_000, UpBps = 18_200_000, WanDownBps = 388_000_000, WanUpBps = 12_400_000 });
             Add("Living Room TV", ClientDeviceCategory.SmartTV, new() { Band = "5", SignalDbm = -61, Network = "IoT", ViaDevice = "Living Room AP", DownBps = 24_800_000, UpBps = 310_000, WanDownBps = 24_600_000, WanUpBps = 290_000 });
             Add("Doorbell", ClientDeviceCategory.Camera, new() { Band = "2.4", SignalDbm = -74, Network = "IoT", ViaDevice = "Living Room AP", DownBps = 42_000, UpBps = 2_100_000, WanDownBps = 0, WanUpBps = 0 });
-            Add("File Server", ClientDeviceCategory.NAS, new() { IsWired = true, ViaPort = "SFP+ 2", ViaDevice = "Rack Switch Aggregation", Network = "Management", DownBps = 1_240_000_000, UpBps = 2_310_000_000, WanDownBps = 0, WanUpBps = 84_000 });
+            Add("File Server", ClientDeviceCategory.NAS, new() { IsWired = true, ViaPort = "Port 26", ViaPortName = "SFP+ 2", ViaDevice = "Rack Switch Aggregation", Network = "Management", DownBps = 1_240_000_000, UpBps = 2_310_000_000, WanDownBps = 0, WanUpBps = 84_000 });
             Add("Hypervisor Guest", ClientDeviceCategory.Server, new() { IsWired = true, ViaPort = "Port 7", ViaDevice = "Rack Switch Aggregation", Network = "Management", PortClientCount = 3, WanDownBps = 1_200_000, WanUpBps = 96_000 });
             Add("A Client With a Really Long Descriptive Name", ClientDeviceCategory.Unknown, new() { Band = "5", SignalDbm = -83, Network = "VPN", ViaDevice = "Office AP", DownBps = 0, UpBps = 0, WanDownBps = 0, WanUpBps = 0 });
             Add("Printer", ClientDeviceCategory.Printer, null, online: false);

@@ -50,6 +50,38 @@ public class AllClientsTableTests
         Assert.Null(Assert.Single(rows).Live);
     }
 
+    [Theory]
+    [InlineData(false, "192.0.2.10")]
+    [InlineData(true, Mac)]
+    public void ListKey_IsTheAddressInAPicker_AndTheClientInAllClients(bool everyClient, string expected) =>
+        Assert.Equal(expected, ListKey("192.0.2.10", Mac, everyClient));
+
+    [Theory]
+    [InlineData("168", "1 week")]
+    [InlineData("0", "All time")]
+    [InlineData("5", "30 days")]
+    [InlineData(null, "30 days")]
+    public void TimeSlider_RestoresASavedStop_ElseTheDefault(string? saved, string expected) =>
+        Assert.Equal(expected, TimeSliderStops.All[TimeSliderStops.IndexOf(saved, 720)].label);
+
+    [Fact]
+    public void Filter_FindsAWiredClientByPortNumberOrPortName()
+    {
+        var rows = new[] { Row("Desk", wired: true, live: new HogClient { ViaPort = "Port 7", ViaPortName = "Studio Drop" }), Row("Other") };
+
+        Assert.Equal("Desk", Assert.Single(AllClientsTable.Filter(rows, null, null, "port 7")).Name);
+        Assert.Equal("Desk", Assert.Single(AllClientsTable.Filter(rows, null, null, "studio")).Name);
+    }
+
+    [Theory]
+    [InlineData(7, "Studio Drop", "Port 7", "Studio Drop")]
+    [InlineData(7, "Port 7", "Port 7", null)]
+    [InlineData(7, null, "Port 7", null)]
+    [InlineData(null, "Studio Drop", "Studio Drop", null)]
+    [InlineData(null, " ", null, null)]
+    public void PortLabel_NamesThePortByNumber(int? number, string? name, string? port, string? portName) =>
+        Assert.Equal((port, portName), BandwidthHogsService.PortLabel(number, name));
+
     [Fact]
     public void Filter_CombinesConnectionTypeAndSearch()
     {

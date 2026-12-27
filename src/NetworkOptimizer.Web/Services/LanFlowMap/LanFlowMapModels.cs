@@ -221,6 +221,11 @@ public class LanNode
     /// without the user having to cross-reference the topology.</summary>
     public string? SwitchPortName { get; set; }
 
+    /// <summary>For wired clients: the port's number on the parent switch. Server-side only, for lists that name
+    /// the port by number.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? SwitchPort { get; set; }
+
     /// <summary>For wired clients: the parent switch port's negotiated link speed
     /// in Mbps. Surfaces as "1000 Mbps" / "2.5 Gbps" in the tooltip.</summary>
     public int? WiredLinkSpeedMbps { get; set; }

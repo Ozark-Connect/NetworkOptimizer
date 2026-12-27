@@ -1468,6 +1468,12 @@ a.speed-test-row-link:hover {
     vertical-align: middle;
 }
 
+/* The nav icon beside a link's text: centered on it, and never squeezed by a flex row. */
+.client-performance-icon {
+    flex: none;
+    vertical-align: middle;
+}
+
 /* Before a client name in a table cell or a heading. vertical-align: middle centers on the
    x-height, which reads low beside capitalized names; 1.5px up matches the Tailscale mark. */
 .client-icon-inline {
@@ -29116,6 +29122,7 @@ body:has(.top-bar-hidden) .btn-fit {
 /* A heading with Open in Client Performance at its right; the button's negative margins keep the row as
    tall as its neighbors' bare headings. */
 .lt-detail-head {
+    container-type: inline-size;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -29124,6 +29131,19 @@ body:has(.top-bar-hidden) .btn-fit {
 
 .lt-detail-head .monitoring-jump-btn {
     margin: -0.4rem -0.35rem -0.4rem 0;
+}
+
+/* The icon says Client Performance beside it where the column has room, and stands alone where it does not. */
+.lt-detail-head .lt-client-performance {
+    gap: 0.35rem;
+    font-size: 0.8rem;
+    white-space: nowrap;
+}
+
+@container (max-width: 245px) {
+    .lt-detail-head .lt-client-performance span {
+        display: none;
+    }
 }
 
 .lt-kv {
@@ -33398,6 +33418,67 @@ tr:hover .hop-loc-edit,
     }
 }
 
+/* The compact time slider: under a map, and beside All Clients' pager. */
+.map-time-slider {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.map-time-slider input[type="range"] {
+    width: 140px;
+    height: 4px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: var(--primary-hover);
+    border-radius: 2px;
+    cursor: pointer;
+}
+
+.map-time-slider input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    background: #fff;
+    border-radius: 50%;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.map-time-slider input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    background: #fff;
+    border-radius: 50%;
+    cursor: pointer;
+    border: none;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.map-time-slider .time-label {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    min-width: 60px;
+}
+
+@media (max-width: 768px) {
+    .map-time-slider input[type="range"] {
+        width: 200px;
+        height: 8px;
+    }
+
+    .map-time-slider input[type="range"]::-webkit-slider-thumb {
+        width: 20px;
+        height: 20px;
+    }
+
+    .map-time-slider input[type="range"]::-moz-range-thumb {
+        width: 20px;
+        height: 20px;
+    }
+}
+
 /* Client Performance: every client in one table, on its own page and under Select Your Device. */
 .client-picker-card + .all-clients-card {
     margin-top: 1rem;
@@ -33405,6 +33486,37 @@ tr:hover .hop-loc-edit,
 
 .all-clients-card .table-responsive {
     container-type: inline-size;
+}
+
+/* The pager stays centered under the table, with the time slider at the right edge. */
+.all-clients-footer {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1rem;
+}
+
+.all-clients-footer .pagination {
+    grid-column: 2;
+    margin-top: 0;
+}
+
+.all-clients-footer .map-time-slider {
+    grid-column: 3;
+    justify-self: end;
+}
+
+@media (max-width: 768px) {
+    .all-clients-footer {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .all-clients-footer .pagination,
+    .all-clients-footer .map-time-slider {
+        grid-column: 1;
+        justify-self: center;
+    }
 }
 
 .all-clients-table tbody tr {

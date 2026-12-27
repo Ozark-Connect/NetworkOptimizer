@@ -22,9 +22,8 @@ public sealed record AllClientsRow(string? Mac, string? Ip, string Name, bool Is
 public static class AllClientsTable
 {
     /// <summary>
-    /// One row per client: the client selector's list, plus clients only the LAN map has, which are those with no
-    /// address yet. The selector lists by address, so a client whose address changed is in it twice: its online
-    /// entry is the one kept.
+    /// One row per client: the console's list, plus clients only the LAN map has, which are those with no address
+    /// yet. A client listed under two addresses keeps its online entry.
     /// </summary>
     public static List<AllClientsRow> Build(IEnumerable<ClientDashboardService.SelectableClient> clients,
         IReadOnlyDictionary<string, HogClient> live, ClientIconMap icons, Func<string, string?> vendorOf)
@@ -74,7 +73,7 @@ public static class AllClientsTable
 
     private static bool Matches(AllClientsRow r, ClientSearch query) =>
         query.Matches(r.Name, r.Mac, r.Vendor, r.Ip, r.TypeName, r.IsWired ? "Wired" : "Wi-Fi", r.IsWired ? null : "Wireless WiFi",
-            r.Live?.Network, r.Live?.Ssid, r.Live?.ViaDevice, r.Live?.ViaPort,
+            r.Live?.Network, r.Live?.Ssid, r.Live?.ViaDevice, r.Live?.ViaPort, r.Live?.ViaPortName,
             r.Live?.Band is { } band ? $"{band} GHz" : null);
 
     /// <summary>Text columns start A to Z; signal and rates start strongest or busiest first.</summary>

@@ -12,6 +12,7 @@
 @inject IClientIcons ClientIcons
 @inject NetworkOptimizer.Audit.Services.IIeeeOuiDatabase OuiDatabase
 @inject SiteContextService SiteContext
+@inject NetworkOptimizer.Web.Services.Identity.IUserPreferences UserPreferences
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject ILogger<AllClientsCard> Logger
@@ -122,7 +123,7 @@
                                     }
                                     else if (live?.ViaPort != null)
                                     {
-                                        <span class="band-badge hogs-port-badge">@live.ViaPort</span>
+                                        <span class="band-badge hogs-port-badge" data-tooltip="@live.ViaPortName" data-tooltip-hover-only>@live.ViaPort</span>
                                     }
                                     @(live?.ViaDevice ?? "-")
                                 </td>
@@ -146,22 +147,29 @@
                     </tbody>
                 </table>
             </div>
-            @if (pages > 1)
-            {
-                <div class="pagination">
-                    <button class="btn btn-sm btn-secondary" disabled="@(current <= 1)" @onclick="() => SetPageAsync(current - 1)"><AppIcon Name="chevron-left" /> Prev</button>
-                    <span class="pagination-info">Page @current of @pages (@shown.Count total)</span>
-                    <button class="btn btn-sm btn-secondary" disabled="@(current >= pages)" @onclick="() => SetPageAsync(current + 1)">Next <AppIcon Name="chevron-right" /></button>
+        }
+        @if (_loaded)
+        {
+            <div class="all-clients-footer">
+                @if (pages > 1)
+                {
+                    <div class="pagination">
+                        <button class="btn btn-sm btn-secondary" disabled="@(current <= 1)" @onclick="() => SetPageAsync(current - 1)"><AppIcon Name="chevron-left" /> Prev</button>
+                        <span class="pagination-info">Page @current of @pages (@shown.Count total)</span>
+                        <button class="btn btn-sm btn-secondary" disabled="@(current >= pages)" @onclick="() => SetPageAsync(current + 1)">Next <AppIcon Name="chevron-right" /></button>
+                    </div>
+                }
+                <div class="map-time-slider" data-tooltip="How far back to list offline clients" data-tooltip-hover-only>
+                    <input type="range" min="0" max="@(TimeSliderStops.All.Length - 1)" step="1" aria-label="How far back to list offline clients"
+                           @bind="_window" @bind:after="WindowChangedAsync" />
+                    <span class="time-label">@TimeSliderStops.All[_window].label</span>
                 </div>
-            }
+            </div>
         }
     </div>
 </div>
 
 @code {
-    /// <summary>The clients to list, for a host that already keeps the list current; null and the card reads its own.</summary>
-    [Parameter] public IReadOnlyList<ClientDashboardService.SelectableClient>? Clients { get; set; }
-
     /// <summary>The card's title; null where the page's own heading names the table.</summary>
     [Parameter] public string? Title { get; set; }
 
@@ -169,12 +177,18 @@
     private static readonly TimeSpan RatesEvery = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RosterEvery = TimeSpan.FromSeconds(15);
 
-    private List<ClientDashboardService.SelectableClient> _own = new();
+    private List<ClientDashboardService.SelectableClient> _clients = new();
     private IReadOnlyDictionary<string, HogClient> _live = new Dictionary<string, HogClient>();
     private ClientIconMap _icons = ClientIconMap.Empty;
     private List<AllClientsRow> _rows = new();
     private List<AllClientsRow> _shown = new();
     private bool _loaded;
+
+    private const string WindowKey = "all_clients.offline_hours";
+    private const int DefaultWindowHours = 720;
+    private int _window = TimeSliderStops.IndexOf(null, DefaultWindowHours);
+    private int? _listedWindow;
+
     private string? _gatewayMac;
     private List<string> _wanIfNames = new();
 
@@ -193,17 +207,12 @@
 
     private sealed record ViewState(string? Search, bool? Wired, ClientDeviceCategory? Type, AllClientsSort Sort, bool Descending, int Page);
 
-    protected override void OnParametersSet()
-    {
-        if (Clients == null) return;
-        _loaded = true;
-        Rebuild();
-    }
-
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
         await RestoreViewAsync();
+        try { _window = TimeSliderStops.IndexOf(await UserPreferences.GetAsync(WindowKey), DefaultWindowHours); }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not read the time range"); }
         await RefreshAsync();
         // Checked after the awaits: a timer armed on a card already disposed would poll forever.
         if (_disposed) return;
@@ -250,20 +259,22 @@
     /// <summary>Who is on the site, their icons and types, and the WANs their rates are read against.</summary>
     private async Task RefreshRosterAsync()
     {
-        if (Clients == null)
-        {
-            // The first read carries two days of departed clients; later ones only renew who is online.
-            _own = _own.Count == 0
-                ? await DashboardService.GetSelectableClientsAsync()
-                : await DashboardService.RefreshSelectableClientsAsync(_own);
-            _loaded = true;
-            Rebuild();
-        }
+        // A picked window reads the departed clients in it once; after that only who is online is renewed.
+        var window = _window;
+        var clients = _listedWindow == window
+            ? await DashboardService.RefreshSelectableClientsAsync(_clients, everyClient: true)
+            : await DashboardService.GetSelectableClientsAsync(everyClient: true, TimeSliderStops.All[window].hours);
+        // An empty answer is a console that did not reply: the list in hand stays, and the next pass asks again.
+        if (clients.Count > 0) (_clients, _listedWindow) = (clients, window);
+        _loaded = true;
+        // The slider moved while this was read.
+        if (_window != window) _rosterAt = DateTime.MinValue;
+        Rebuild();
         try
         {
             _icons = await ClientIcons.GetMapAsync();
             // Asked until answered, and only of a console that has answered for its clients.
-            if ((_gatewayMac == null || !Wans.Loaded) && (Clients ?? _own).Count > 0)
+            if ((_gatewayMac == null || !Wans.Loaded) && _clients.Count > 0)
                 (_gatewayMac, _wanIfNames) = await Hogs.ResolveEveryWanAsync(Wans);
         }
         catch (Exception ex)
@@ -275,7 +286,7 @@
 
     private void Rebuild()
     {
-        _rows = AllClientsTable.Build(Clients ?? _own, _live, _icons, OuiDatabase.GetVendor);
+        _rows = AllClientsTable.Build(_clients, _live, _icons, OuiDatabase.GetVendor);
         var sorted = AllClientsTable.Sort(AllClientsTable.Filter(_rows, _wired, _type, _search), _sort, _descending);
         _shown = _hold.Apply(sorted, r => r.Key, $"{_sort}|{_descending}|{_wired}|{_type}|{_search}");
     }
@@ -311,6 +322,16 @@
     {
         _type = Enum.TryParse<ClientDeviceCategory>(type, out var picked) ? picked : null;
         return ViewChangedAsync();
+    }
+
+    private async Task WindowChangedAsync()
+    {
+        _rosterAt = DateTime.MinValue;
+        await ViewChangedAsync();
+        try { await UserPreferences.SetAsync(WindowKey, TimeSliderStops.All[_window].hours.ToString()); }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the time range"); }
+        // Skipped when a refresh is running; the next one is two seconds away.
+        await RefreshAsync();
     }
 
     private Task SetPageAsync(int page)

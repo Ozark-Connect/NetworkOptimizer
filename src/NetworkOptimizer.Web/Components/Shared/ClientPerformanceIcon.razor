@@ -1,0 +1,10 @@
+@* Client Performance's nav icon, for a link that opens it: the same mark wherever the page is reached from. *@
+<img src="/icons/client-performance.svg" class="client-performance-icon @Class" width="@Size" height="@Size" alt="" />
+
+@code {
+    /// <summary>Width and height in pixels.</summary>
+    [Parameter] public int Size { get; set; } = 16;
+
+    /// <summary>Extra classes for the image.</summary>
+    [Parameter] public string? Class { get; set; }
+}

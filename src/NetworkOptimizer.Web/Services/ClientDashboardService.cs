@@ -131,8 +131,10 @@ public class ClientDashboardService
     /// managed (non-default) sites when the viewer's LAN address can't be discovered - the
     /// browser reaches this central server over the WAN, and the on-site agent's whoami probe
     /// may be unavailable (agent offline, or its certificate untrusted by the browser).
+    /// <paramref name="everyClient"/> is All Clients' list, one entry per client; <paramref name="offlineHours"/> is
+    /// how far back it takes departed clients, 0 for as far as the console remembers.
     /// </summary>
-    public async Task<List<SelectableClient>> GetSelectableClientsAsync()
+    public async Task<List<SelectableClient>> GetSelectableClientsAsync(bool everyClient = false, int offlineHours = 48)
     {
         if (!_connectionService.IsConnected || _connectionService.Client == null)
             return new List<SelectableClient>();
@@ -141,15 +143,15 @@ public class ClientDashboardService
             var online = await GetOnlineSelectableAsync();
 
             // Two days of departed clients too, so a device that dropped yesterday is still pickable.
-            // Not Client Stats' thirty days: in a picker that is noise.
-            var seen = new HashSet<string>(online.Select(c => c.Ip), StringComparer.OrdinalIgnoreCase);
+            // Not Client Stats' thirty days: in a picker that is noise. All Clients has its own time slider.
+            var seen = new HashSet<string>(online.Select(c => ListKey(c.Ip, c.Mac, everyClient)), StringComparer.OrdinalIgnoreCase);
             try
             {
-                var history = await _connectionService.Client.GetClientHistoryAsync(withinHours: 48);
+                var history = await _connectionService.Client.GetClientHistoryAsync(withinHours: offlineHours == 0 ? AllHistoryHours : offlineHours);
                 var byPort = await PresentByPortMacsAsync();
                 foreach (var h in history ?? new List<UniFiClientDetailResponse>())
                 {
-                    if (string.IsNullOrEmpty(h.BestIp) || !seen.Add(h.BestIp)) continue;
+                    if (string.IsNullOrEmpty(h.BestIp) || !seen.Add(ListKey(h.BestIp, h.Mac, everyClient))) continue;
                     online.Add(new SelectableClient(
                         h.BestIp!,
                         ClientNames.For(h) ?? h.BestIp!,
@@ -174,12 +176,12 @@ public class ClientDashboardService
 
     /// <summary>
     /// Re-reads the connected clients and merges them over a list already in hand, so an open
-    /// picker's online dots keep up with the network. The 48-hour history is deliberately not
+    /// picker's online dots keep up with the network. The history is deliberately not
     /// re-fetched: the departed clients it supplies are already in <paramref name="known"/>, and
     /// this runs on a timer for as long as the page is open. Returns <paramref name="known"/>
     /// unchanged when the console has nothing to say, rather than emptying the list under the user.
     /// </summary>
-    public async Task<List<SelectableClient>> RefreshSelectableClientsAsync(IReadOnlyList<SelectableClient> known)
+    public async Task<List<SelectableClient>> RefreshSelectableClientsAsync(IReadOnlyList<SelectableClient> known, bool everyClient = false)
     {
         var fallback = known.ToList();
         if (!_connectionService.IsConnected || _connectionService.Client == null)
@@ -190,11 +192,11 @@ public class ClientDashboardService
             if (online.Count == 0)
                 return fallback;
 
-            var seen = new HashSet<string>(online.Select(c => c.Ip), StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(online.Select(c => ListKey(c.Ip, c.Mac, everyClient)), StringComparer.OrdinalIgnoreCase);
             var byPort = await PresentByPortMacsAsync();
             foreach (var k in known)
             {
-                if (seen.Add(k.Ip))
+                if (seen.Add(ListKey(k.Ip, k.Mac, everyClient)))
                     online.Add(k with { IsOnline = k.Mac != null && byPort.Contains(k.Mac) });
             }
 
@@ -206,6 +208,16 @@ public class ClientDashboardService
             return fallback;
         }
     }
+
+    /// <summary>Ten years: older than any console's client history, which has no way to ask for all of it.</summary>
+    private const int AllHistoryHours = 87_600;
+
+    /// <summary>
+    /// What makes two entries the same choice. A picker chooses an address; All Clients lists clients, where an
+    /// address since leased to another client must not hide the one that had it.
+    /// </summary>
+    internal static string ListKey(string ip, string? mac, bool everyClient) =>
+        everyClient && !string.IsNullOrEmpty(mac) ? mac : ip;
 
     /// <summary>
     /// The console drops a wired client while its port stays up. Its own last placement plus the

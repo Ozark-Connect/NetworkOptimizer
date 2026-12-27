@@ -15,8 +15,11 @@ public sealed record HogRow
     /// <summary>The access point or switch the client hangs off.</summary>
     public string? ViaDevice { get; init; }
 
-    /// <summary>The switch port label for a wired client ("Port 7").</summary>
+    /// <summary>The switch port of a wired client by number ("Port 7"), its name only when the number is not known.</summary>
     public string? ViaPort { get; init; }
+
+    /// <summary>The port's own name ("Studio Drop"); null when it only repeats <see cref="ViaPort"/>.</summary>
+    public string? ViaPortName { get; init; }
 
     /// <summary>Everything through the client's radio or port, in the client's frame.</summary>
     public double DownBps { get; init; }
@@ -72,8 +75,11 @@ public sealed record HogClient
     /// <summary>The access point or switch the client hangs off.</summary>
     public string? ViaDevice { get; init; }
 
-    /// <summary>The switch port label for a wired client ("Port 7").</summary>
+    /// <summary>The switch port of a wired client by number ("Port 7"), its name only when the number is not known.</summary>
     public string? ViaPort { get; init; }
+
+    /// <summary>The port's own name ("Studio Drop"); null when it only repeats <see cref="ViaPort"/>.</summary>
+    public string? ViaPortName { get; init; }
 
     /// <summary>Above one, the client shares its switch port, whose rate is every client's together: its own is null.</summary>
     public int PortClientCount { get; init; }

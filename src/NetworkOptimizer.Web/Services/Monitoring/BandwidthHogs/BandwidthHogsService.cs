@@ -430,7 +430,7 @@ public class BandwidthHogsService
         for (var i = 0; i < measured.Count; i++)
         {
             var m = measured[i];
-            var (viaDevice, viaPort) = Via(m.Node, nodeById);
+            var (viaDevice, viaPort, viaPortName) = Via(m.Node, nodeById);
             var isHub = m.Node.Kind == LanNodeKind.VirtualHub;
             var members = isHub && membersByHub.TryGetValue(m.Node.Id, out var hubMembers) ? hubMembers : null;
             // Measured WAN is per MAC, so the WAN view lists each interface; the port row stays for LAN + WAN.
@@ -444,6 +444,7 @@ public class BandwidthHogsService
                 Band = m.Node.Band,
                 ViaDevice = viaDevice,
                 ViaPort = isHub ? null : viaPort,
+                ViaPortName = isHub ? null : viaPortName,
                 PortClientCount = members?.Count ?? 0,
                 SplitForWan = splitForWan,
                 DownBps = m.Down,
@@ -454,7 +455,7 @@ public class BandwidthHogsService
             if (!splitForWan) continue;
             foreach (var member in members!)
             {
-                var (memberVia, memberPort) = Via(member, nodeById);
+                var (memberVia, memberPort, memberPortName) = Via(member, nodeById);
                 var (down, up) = memberWan.GetValueOrDefault(member.Mac!);
                 rows.Add(new HogRow
                 {
@@ -464,6 +465,7 @@ public class BandwidthHogsService
                     IsWired = true,
                     ViaDevice = memberVia,
                     ViaPort = memberPort,
+                    ViaPortName = memberPortName,
                     WanOnly = true,
                     WanDownBps = down,
                     WanUpBps = up,
@@ -497,7 +499,7 @@ public class BandwidthHogsService
                     wan = (wanDownBps == null ? null : split.Down, wanUpBps == null ? null : split.Up);
                 }
                 var stats = liveClientStats.GetValueOrDefault(node.Id);
-                var (viaDevice, viaPort) = Via(node, nodeById);
+                var (viaDevice, viaPort, viaPortName) = Via(node, nodeById);
                 if (stats?.ApNodeId != null && nodeById.TryGetValue(stats.ApNodeId, out var roamedTo)) viaDevice = roamedTo.Name;
                 clients[node.Mac] = new HogClient
                 {
@@ -510,6 +512,7 @@ public class BandwidthHogsService
                     Ssid = node.Ssid,
                     ViaDevice = viaDevice,
                     ViaPort = viaPort,
+                    ViaPortName = viaPortName,
                     PortClientCount = sharedBy,
                     DownBps = rate == null ? null : Math.Max(0, rate.DownstreamBps),
                     UpBps = rate == null ? null : Math.Max(0, rate.UpstreamBps),
@@ -826,7 +829,7 @@ public class BandwidthHogsService
             snapshot?.RecentClientNames.TryGetValue(mac, out name);
             return new HogRow { ClientMac = mac, Name = name };
         }
-        var (viaDevice, viaPort) = Via(node, nodeById);
+        var (viaDevice, viaPort, viaPortName) = Via(node, nodeById);
         return new HogRow
         {
             ClientMac = mac,
@@ -836,6 +839,7 @@ public class BandwidthHogsService
             Band = node.Band,
             ViaDevice = viaDevice,
             ViaPort = viaPort,
+            ViaPortName = viaPortName,
         };
     }
 
@@ -847,14 +851,28 @@ public class BandwidthHogsService
         return recent;
     }
 
-    private static (string? Device, string? Port) Via(LanNode node, Dictionary<string, LanNode> nodeById)
+    private static (string? Device, string? Port, string? PortName) Via(LanNode node, Dictionary<string, LanNode> nodeById)
     {
         var parentId = node.ParentId;
         // A virtual hub is a port with several MACs on it; the switch behind it is what to name.
         if (parentId != null && nodeById.TryGetValue(parentId, out var parent) && parent.Kind == LanNodeKind.VirtualHub)
             parentId = parent.ParentId;
         var device = parentId != null && nodeById.TryGetValue(parentId, out var dev) ? dev.Name : null;
-        return (device, node.Kind == LanNodeKind.WiredClient ? node.SwitchPortName : null);
+        if (node.Kind != LanNodeKind.WiredClient) return (device, null, null);
+        var (port, portName) = PortLabel(node.SwitchPort, node.SwitchPortName);
+        return (device, port, portName);
+    }
+
+    /// <summary>
+    /// A port by its number, since a site's hundreds of port names say nothing about which port is meant, and
+    /// its name apart when it has one of its own.
+    /// </summary>
+    internal static (string? Port, string? Name) PortLabel(int? number, string? name)
+    {
+        name = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        if (number is not > 0) return (name, null);
+        var port = $"Port {number}";
+        return (port, string.Equals(port, name, StringComparison.OrdinalIgnoreCase) ? null : name);
     }
 
     /// <summary>
