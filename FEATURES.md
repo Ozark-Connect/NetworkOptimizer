@@ -645,7 +645,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - **Position** snaps the plan's outline to the drawn walls while moving or resizing (Ctrl or Cmd held places it freely)
     - **Mirror** flips an underlay left to right for a plan printed or drawn reversed; the outline fit tries the mirrored plan too and picks it only when it fits clearly better
     - Map toolbox with an underlay selected: **Position Underlay**, then Done (or Escape) steps out one level at a time: **Done Positioning**, **Done with Underlay**, **Done Editing**; a click off the underlay deselects it, and Delete asks to delete it
-  - Fit frames every placed AP and building, and planned APs while they show
+  - Fit frames every placed AP and building, and planned APs while they show; showing Planned APs refits a map you have not moved
   - Heatmap adjusted by real client signal measurements
   - Walls and doors from a material list (drywall to metal), drawn with snapping
     - Map toolbox: Pan, Select, Draw Layout, Undo, and AP and planned AP placement, with a Done button at the bottom that finishes one step at a time (Finish Shape, Done Drawing, Done, Done Editing)

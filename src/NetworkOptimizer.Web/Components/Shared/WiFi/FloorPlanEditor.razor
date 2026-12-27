@@ -4263,6 +4263,8 @@
         _showPlannedAps = !_showPlannedAps;
         await JS.InvokeVoidAsync("fpEditor.setExcludePlannedAps", !_showPlannedAps);
         await UpdateApMarkers();
+        // Planned APs can sit outside the default view. Never refit a view the user chose.
+        if (_showPlannedAps && await JS.InvokeAsync<bool>("fpEditor.viewIsDefault")) await FitMapToContent();
         if (_showHeatmap) await ComputeHeatmap();
     }
 
@@ -5041,7 +5043,7 @@
         (double, double)[] buildings = swLat < double.MaxValue ? [(swLat, swLng), (neLat, neLng)] : [];
 
         if (MapBoundsHelper.ComputeAllContentBounds(FitApPoints(_apMarkers, _plannedAps, _showPlannedAps), buildings, []) is { } fit)
-            await JS.InvokeVoidAsync("fpEditor.fitBounds", fit.SwLat, fit.SwLng, fit.NeLat, fit.NeLng);
+            await JS.InvokeVoidAsync("fpEditor.fitAllContent", fit.SwLat, fit.SwLng, fit.NeLat, fit.NeLng);
     }
 
     /// <summary>The AP positions the fit frames. Planned APs count only while they show.</summary>
