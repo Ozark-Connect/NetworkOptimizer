@@ -630,8 +630,8 @@ public partial class AuditService : IAuditScanService
         }
     }
 
-    /// <summary>The audits before the latest that can still be opened, newest first.</summary>
-    public Task<List<StoredAudit>> GetPastAuditsAsync() => _auditRepository.GetPastAuditsAsync();
+    /// <summary>The audits that can still be opened, newest first, the latest included.</summary>
+    public Task<List<StoredAudit>> GetStoredAuditsAsync() => _auditRepository.GetStoredAuditsAsync();
 
     /// <summary>
     /// A stored audit with its issues split by today's acknowledgements, or null when its findings are gone.

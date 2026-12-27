@@ -123,11 +123,11 @@ public class AuditRepository : IAuditRepository
     }
 
     /// <summary>
-    /// Lists the audits before the latest that still hold their findings and report data, newest first.
+    /// Lists the audits that still hold their findings and report data, newest first.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Date, score, and issue counts only, never the stored JSON.</returns>
-    public async Task<List<StoredAudit>> GetPastAuditsAsync(CancellationToken cancellationToken = default)
+    public async Task<List<StoredAudit>> GetStoredAuditsAsync(CancellationToken cancellationToken = default)
     {
         try
         {
@@ -136,13 +136,12 @@ public class AuditRepository : IAuditRepository
                 .AsNoTracking()
                 .Where(a => a.FindingsJson != null && a.ReportDataJson != null)
                 .OrderByDescending(a => a.AuditDate)
-                .Skip(1)
                 .Select(a => new StoredAudit(a.Id, a.AuditDate, (int)a.ComplianceScore, a.FailedChecks, a.WarningChecks))
                 .ToListAsync(cancellationToken);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to list past audits");
+            _logger.LogError(ex, "Failed to list stored audits");
             throw;
         }
     }
