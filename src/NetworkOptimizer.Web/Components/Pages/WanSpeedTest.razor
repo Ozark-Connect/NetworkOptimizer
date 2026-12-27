@@ -11,6 +11,7 @@
 @using NetworkOptimizer.UniFi
 @using NetworkOptimizer.Core.Helpers
 @using NetworkOptimizer.Web.Services.Monitoring.IspHealth
+@using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic
 @inject IUwnSpeedTestService WanSpeedTestService
 @inject IGatewayWanSpeedTestService GatewayWanTestService
 @inject ISqmService SqmService
@@ -526,7 +527,7 @@
                                 <th>Test Server</th>
                                 <th class="hide-mobile">
                                     <span class="tooltip-wrapper tooltip-bottom">
-                                        ↓ Mbps
+                                        <span class="lt-recent"><RecentArrow /> Mbps</span>
                                         <span class="tooltip-icon">?</span>
                                         <span class="tooltip-content">
                                             <strong>Download</strong><br />
@@ -536,7 +537,7 @@
                                 </th>
                                 <th class="hide-mobile">
                                     <span class="tooltip-wrapper tooltip-bottom">
-                                        ↑ Mbps
+                                        <span class="lt-recent"><RecentArrow Up="true" /> Mbps</span>
                                         <span class="tooltip-icon">?</span>
                                         <span class="tooltip-content">
                                             <strong>Upload</strong><br />
@@ -594,12 +595,12 @@
                                         var truncated = TruncateServerList(fullName);
                                     }
                                     <td data-tooltip="@(truncated != fullName ? fullName : null)" data-tooltip-hover-only>@truncated</td>
-                                    <td class="hide-mobile">@(result.Success ? result.DownloadMbps.ToString("F1") : "-")</td>
-                                    <td class="hide-mobile">@(result.Success ? result.UploadMbps.ToString("F1") : "-")</td>
+                                    <td class="hide-mobile @(result.Success ? "speed-down" : null)">@(result.Success ? result.DownloadMbps.ToString("F1") : "-")</td>
+                                    <td class="hide-mobile @(result.Success ? "speed-up" : null)">@(result.Success ? result.UploadMbps.ToString("F1") : "-")</td>
                                     <td class="show-mobile">
                                         @if (result.Success)
                                         {
-                                            <span>↓@DisplayFormatters.FormatMbpsCompact(result.DownloadMbps) ↑@DisplayFormatters.FormatMbpsCompact(result.UploadMbps)</span>
+                                            <span class="speed-down">↓@DisplayFormatters.FormatMbpsCompact(result.DownloadMbps)</span> <span class="speed-up">↑@DisplayFormatters.FormatMbpsCompact(result.UploadMbps)</span>
                                         }
                                         else
                                         {

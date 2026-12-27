@@ -123,8 +123,11 @@ public class ClientDashboardService
     /// <summary>Context for the database holding this instance's site data.</summary>
     private NetworkOptimizerDbContext CreateSiteDb() => _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
 
-    /// <summary>A device choice for the Client Performance page's manual picker.</summary>
-    public sealed record SelectableClient(string Ip, string Name, bool IsWired, string? Mac = null, bool IsOnline = true);
+    /// <summary>
+    /// A device choice for the Client Performance page's manual picker. <paramref name="Vpn"/> is set for a client that
+    /// arrives over a tunnel, which has no MAC and is neither wired nor on Wi-Fi.
+    /// </summary>
+    public sealed record SelectableClient(string Ip, string Name, bool IsWired, string? Mac = null, bool IsOnline = true, HopType? Vpn = null);
 
     /// <summary>
     /// This site's online clients as picker choices for the Client Performance page. Used on
@@ -141,6 +144,7 @@ public class ClientDashboardService
         try
         {
             var online = await GetOnlineSelectableAsync();
+            if (everyClient) online.AddRange(await GetOnlineVpnAsync() ?? []);
 
             // Two days of departed clients too, so a device that dropped yesterday is still pickable.
             // Not Client Stats' thirty days: in a picker that is noise. All Clients has its own time slider.
@@ -157,13 +161,15 @@ public class ClientDashboardService
                         ClientNames.For(h) ?? h.BestIp!,
                         h.IsWired,
                         h.Mac,
-                        IsOnline: h.Mac != null && byPort.Contains(h.Mac)));
+                        IsOnline: h.Mac != null && byPort.Contains(h.Mac),
+                        Vpn: VpnKind(h)));
                 }
             }
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Client history unavailable for the picker; showing connected clients only");
             }
+            if (everyClient) await AddTailscaleAsync(online);
 
             return SortSelectable(online);
         }
@@ -192,13 +198,20 @@ public class ClientDashboardService
             if (online.Count == 0)
                 return fallback;
 
+            var vpn = everyClient ? await GetOnlineVpnAsync() : null;
+            online.AddRange(vpn ?? []);
+
             var seen = new HashSet<string>(online.Select(c => ListKey(c.Ip, c.Mac, everyClient)), StringComparer.OrdinalIgnoreCase);
             var byPort = await PresentByPortMacsAsync();
-            foreach (var k in known)
+            // Tailscale devices come from the tailnet each time, so one removed there leaves the list.
+            foreach (var k in known.Where(k => k.Vpn != HopType.Tailscale))
             {
-                if (seen.Add(ListKey(k.Ip, k.Mac, everyClient)))
-                    online.Add(k with { IsOnline = k.Mac != null && byPort.Contains(k.Mac) });
+                if (!seen.Add(ListKey(k.Ip, k.Mac, everyClient))) continue;
+                // A failed VPN read says nothing about who left.
+                var keep = everyClient && k.Vpn != null && vpn == null;
+                online.Add(keep ? k : k with { IsOnline = k.Mac != null && byPort.Contains(k.Mac) });
             }
+            if (everyClient) await AddTailscaleAsync(online);
 
             return SortSelectable(online);
         }
@@ -288,6 +301,52 @@ public class ClientDashboardService
                 c.Mac,
                 IsOnline: !(c.IsWired && linkDown.Contains(c.Mac))))
             .ToList();
+    }
+
+    /// <summary>
+    /// Teleport and VPN server clients connected now, which only v2 clients/active lists; null when it could not be
+    /// read. Never through <see cref="ClientDisplayNameCache"/>: it keeps only clients with a MAC, and these have none.
+    /// </summary>
+    private async Task<List<SelectableClient>?> GetOnlineVpnAsync()
+    {
+        try
+        {
+            return (await _connectionService.Client!.GetActiveClientsAsync() ?? [])
+                .Where(c => VpnKind(c) != null && !string.IsNullOrEmpty(c.BestIp)
+                    && !string.Equals(c.Status, "offline", StringComparison.OrdinalIgnoreCase))
+                .Select(c => new SelectableClient(c.BestIp!, ClientNames.For(c) ?? c.BestIp!, IsWired: false, Vpn: VpnKind(c)))
+                .DistinctBy(c => c.Ip)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Active VPN clients unavailable for All Clients");
+            return null;
+        }
+    }
+
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "v2 clients/active and history: type TELEPORT, and VPN for a VPN server's clients; neither has a mac")]
+    private static HopType? VpnKind(UniFiClientDetailResponse client) => client.Type?.ToUpperInvariant() switch
+    {
+        "TELEPORT" => HopType.Teleport,
+        "VPN" => HopType.Vpn,
+        _ => null,
+    };
+
+    private async Task AddTailscaleAsync(List<SelectableClient> clients)
+    {
+        if (_tailscale == null) return;
+        try { AddTailscale(clients, (await _tailscale.GetReadyAsync(_siteContext.Slug)).Peers); }
+        catch (Exception ex) { _logger.LogDebug(ex, "Tailscale devices unavailable for All Clients"); }
+    }
+
+    /// <summary>Adds the tailnet's devices, as the client selector lists them: offline ones too, and none whose address is listed.</summary>
+    internal static void AddTailscale(List<SelectableClient> clients, IEnumerable<Tailscale.TailnetPeer> peers)
+    {
+        var listed = clients.Select(c => c.Ip).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var peer in peers)
+            if (peer.ListedAddress is { } ip && listed.Add(ip))
+                clients.Add(new SelectableClient(ip, peer.Name, IsWired: false, IsOnline: peer.Online ?? false, Vpn: HopType.Tailscale));
     }
 
     /// <summary>

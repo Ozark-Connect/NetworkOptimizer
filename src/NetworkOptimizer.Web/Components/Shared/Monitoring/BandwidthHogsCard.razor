@@ -197,8 +197,8 @@ else
                             {
                                 <th class="hogs-col-via hide-mobile">Via</th>
                             }
-                            <th class="hogs-col-rate sortable @SortClass(SortColumn.Download)" @onclick="() => ToggleSort(SortColumn.Download)">Download</th>
-                            <th class="hogs-col-rate sortable @SortClass(SortColumn.Upload)" @onclick="() => ToggleSort(SortColumn.Upload)">Upload</th>
+                            <th class="hogs-col-rate sortable @SortClass(SortColumn.Download)" @onclick="() => ToggleSort(SortColumn.Download)"><span class="lt-recent"><RecentArrow /> Download</span></th>
+                            <th class="hogs-col-rate sortable @SortClass(SortColumn.Upload)" @onclick="() => ToggleSort(SortColumn.Upload)"><span class="lt-recent"><RecentArrow Up="true" /> Upload</span></th>
                             <th class="hogs-col-share"><span data-tooltip="@ShareTooltip">Share</span></th>
                         </tr>
                     </thead>
@@ -481,7 +481,7 @@ else
                     {
                         <th>App and Route</th>
                     }
-                    <th>Download</th><th>Upload</th><th>Started</th>
+                    <th><span class="lt-recent"><RecentArrow /> Download</span></th><th><span class="lt-recent"><RecentArrow Up="true" /> Upload</span></th><th>Started</th>
                 </tr>
             </thead>
             <tbody>
@@ -538,8 +538,8 @@ else
                         <th class="hogs-rank hogs-col-rank hide-mobile">#</th>
                         <th class="hogs-col-client">@_by</th>
                         <th class="hogs-col-via hide-mobile">Flows</th>
-                        <th class="hogs-col-rate sortable sort-desc">Download</th>
-                        <th class="hogs-col-rate">Upload</th>
+                        <th class="hogs-col-rate sortable sort-desc"><span class="lt-recent"><RecentArrow /> Download</span></th>
+                        <th class="hogs-col-rate"><span class="lt-recent"><RecentArrow Up="true" /> Upload</span></th>
                         <th class="hogs-col-share">Share</th>
                     </tr>
                 </thead>

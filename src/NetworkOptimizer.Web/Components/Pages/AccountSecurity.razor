@@ -46,6 +46,17 @@
             <PersonalTimeZoneField />
         </div>
     </div>
+    @* Settings has this for everyone who can open it. *@
+    <AuthorizeView Policy="@Policies.ManageSettings">
+        <NotAuthorized>
+            <div class="card" id="client-performance">
+                <div class="card-header"><span class="card-title">Client Performance</span></div>
+                <div class="card-body">
+                    <ClientPerformanceViewField />
+                </div>
+            </div>
+        </NotAuthorized>
+    </AuthorizeView>
 }
 
 @* Only for an account that actually signs in with one. A passkey-only or federated account has

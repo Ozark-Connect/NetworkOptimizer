@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components.Web;
 using NetworkOptimizer.Core.Enums;
+using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ClientIcons;
@@ -75,7 +76,7 @@ public class AllClientsTableTests
             Row("offline", online: false),
         };
         string Names(params AllClientsFilter[] filters) =>
-            string.Join(",", AllClientsTable.Filter(rows, null, null, null, filters).Select(r => r.Name));
+            string.Join(",", AllClientsTable.Filter(rows, null, null, filters).Select(r => r.Name));
 
         Assert.Equal("a,b", Names(new(AllClientsField.Network, "iot"), new(AllClientsField.Network, "Management")));
         Assert.Equal("b", Names(new(AllClientsField.Via, "Office AP"), new(AllClientsField.Network, "Management")));
@@ -89,8 +90,8 @@ public class AllClientsTableTests
     {
         var rows = new[] { Row("Desk", wired: true, live: new HogClient { ViaPort = "Port 7", ViaPortName = "Studio Drop" }), Row("Other") };
 
-        Assert.Equal("Desk", Assert.Single(AllClientsTable.Filter(rows, null, null, "port 7")).Name);
-        Assert.Equal("Desk", Assert.Single(AllClientsTable.Filter(rows, null, null, "studio")).Name);
+        Assert.Equal("Desk", Assert.Single(AllClientsTable.Filter(rows, null, "port 7")).Name);
+        Assert.Equal("Desk", Assert.Single(AllClientsTable.Filter(rows, null, "studio")).Name);
     }
 
     [Theory]
@@ -112,27 +113,84 @@ public class AllClientsTableTests
             Row("Office Laptop", type: ClientDeviceCategory.Laptop, live: new HogClient { Network = "Management", Band = "5" }),
         };
 
-        Assert.Equal(["Yard Camera"], AllClientsTable.Filter(rows, false, ClientDeviceCategory.Camera, null).Select(r => r.Name));
-        Assert.Equal(["Office Laptop"], AllClientsTable.Filter(rows, null, null, "management laptop").Select(r => r.Name));
-        Assert.Equal(["Office Laptop"], AllClientsTable.Filter(rows, null, null, "5 GHz").Select(r => r.Name));
-        Assert.Equal(["Office Camera"], AllClientsTable.Filter(rows, null, null, "wired").Select(r => r.Name));
+        Assert.Equal(["Yard Camera"], AllClientsTable.Filter(rows, false, null, [new(AllClientsField.Type, "Camera")]).Select(r => r.Name));
+        Assert.Equal(["Office Laptop"], AllClientsTable.Filter(rows, null, "management laptop").Select(r => r.Name));
+        Assert.Equal(["Office Laptop"], AllClientsTable.Filter(rows, null, "5 GHz").Select(r => r.Name));
+        Assert.Equal(["Office Camera"], AllClientsTable.Filter(rows, null, "wired").Select(r => r.Name));
     }
 
     [Fact]
-    public void Filter_IgnoresAPickNoClientHas()
+    public void Filter_IgnoresAConnectionNoClientHas()
     {
         var rows = new[] { Row("Laptop", type: ClientDeviceCategory.Laptop) };
 
-        Assert.Single(AllClientsTable.Filter(rows, wired: true, ClientDeviceCategory.Camera, null));
+        Assert.Single(AllClientsTable.Filter(rows, wired: true, null));
     }
 
     [Fact]
-    public void PresentTypes_ListsByNameWithUnknownLast()
+    public void Facets_CountUnderTheOtherFilters_AndKeepHiddenValues()
     {
-        var types = AllClientsTable.PresentTypes(
-            [Row("a"), Row("b", type: ClientDeviceCategory.Printer), Row("c", type: ClientDeviceCategory.Laptop), Row("d", type: ClientDeviceCategory.Laptop)]);
+        var rows = new[]
+        {
+            Row("a", type: ClientDeviceCategory.Laptop, live: new HogClient { ViaDevice = "Office AP" }),
+            Row("b", type: ClientDeviceCategory.Laptop, live: new HogClient { ViaDevice = "Yard AP" }),
+            Row("c", live: new HogClient { ViaDevice = "Office AP" }),
+            Row("d", type: ClientDeviceCategory.Printer, live: new HogClient { ViaDevice = "Yard AP" }),
+        };
+        AllClientsFilter[] filters = [new(AllClientsField.Via, "Office AP"), new(AllClientsField.Type, "Laptop")];
 
-        Assert.Equal([(ClientDeviceCategory.Laptop, 2), (ClientDeviceCategory.Printer, 1), (ClientDeviceCategory.Unknown, 1)], types);
+        Assert.Equal([("Laptop", 1, 0), ("Unknown", 1, 0), ("Printer", 0, 1)],
+            AllClientsTable.Facets(rows, null, null, filters, AllClientsField.Type).Select(f => (f.Value, f.Count, f.Rank)));
+        Assert.Equal(["c"], AllClientsTable.Filter(rows, null, null, [new(AllClientsField.Type, "Unknown")]).Select(r => r.Name));
+    }
+
+    [Theory]
+    [InlineData(HopType.Tailscale, "Tailscale")]
+    [InlineData(HopType.Teleport, "Teleport")]
+    [InlineData(HopType.Vpn, "VPN")]
+    public void ATunnelClient_ShowsItsKind_AndIsNeitherWiredNorWifi(HopType kind, string type)
+    {
+        var rows = Build([new("192.0.2.10", "Laptop", false, Mac), new("192.0.2.11", "Desk", true, "00:11:22:33:44:55"),
+            new("198.51.100.7", "Away", true, Vpn: kind)]);
+
+        Assert.Equal(type, rows.Single(r => r.Name == "Away").TypeName);
+        Assert.Equal(["Laptop"], AllClientsTable.Filter(rows, wired: false, null).Select(r => r.Name));
+        Assert.Equal(["Desk"], AllClientsTable.Filter(rows, wired: true, null).Select(r => r.Name));
+        Assert.Equal(["Away"], AllClientsTable.Filter(rows, null, "vpn").Select(r => r.Name));
+        Assert.DoesNotContain(AllClientsTable.Filter(rows, null, "wi-fi"), r => r.Name == "Away");
+    }
+
+    [Fact]
+    public void AddTailscale_ListsOfflineDevicesByIPv4_AndSkipsAListedAddress()
+    {
+        var clients = new List<SelectableClient> { new("192.0.2.10", "Laptop", false, Mac) };
+
+        AddTailscale(clients,
+        [
+            new() { Name = "listed", Addresses = ["192.0.2.10"] },
+            new() { Name = "server", Addresses = ["2001:db8::7", "198.51.100.7"], Online = true },
+            new() { Name = "phone", Addresses = ["198.51.100.8"] },
+            new() { Name = "no address" },
+        ]);
+
+        Assert.Equal([("server", "198.51.100.7", true), ("phone", "198.51.100.8", false)],
+            clients.Where(c => c.Vpn == HopType.Tailscale).Select(c => (c.Name, c.Ip, c.IsOnline)));
+    }
+
+    [Fact]
+    public void ValueFilters_KeepAValueInOneKind_AndMoveAChipAcross()
+    {
+        var filters = new List<AllClientsFilter> { new(AllClientsField.Type, "Laptop"), new(AllClientsField.Type, "Printer", true), new(AllClientsField.Network, "IoT") };
+
+        ValueFilters<AllClientsField>.Toggle(filters, new AllClientsFilter(AllClientsField.Type, "printer"));
+        Assert.Equal(["Laptop", "printer"], ValueFilters<AllClientsField>.Selected(filters, AllClientsField.Type, false).Order());
+
+        ValueFilters<AllClientsField>.SwitchKind(filters, AllClientsField.Type, true, (f, v, ex) => new AllClientsFilter(f, v, ex));
+        Assert.Empty(ValueFilters<AllClientsField>.Selected(filters, AllClientsField.Type, false));
+
+        ValueFilters<AllClientsField>.Toggle(filters, new AllClientsFilter(AllClientsField.Type, "LAPTOP", true));
+        ValueFilters<AllClientsField>.Clear(filters, AllClientsField.Type, true, ["Printer"]);
+        Assert.Equal([new(AllClientsField.Network, "IoT")], filters);
     }
 
     [Fact]

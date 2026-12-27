@@ -28,6 +28,24 @@ public static class LiveTrafficDisplay
         _ => "Resolver",
     };
 
+    /// <summary>
+    /// A filter editor's quiet sections (<see cref="LiveFacetValue.Rank"/>), which mean different things by field:
+    /// idle and offline clients, recent and custom apps, unused routes. Null for the ones every editor shares.
+    /// </summary>
+    public static string? FacetSectionLabel(LiveTrafficField field, int rank) => (rank, field) switch
+    {
+        (2, LiveTrafficField.App) => "Seen in the last 10 minutes",
+        (3, LiveTrafficField.App) => "Custom Apps",
+        (2, LiveTrafficField.Route) => "Not in use now",
+        (2, LiveTrafficField.Port) => "Well-known ports, no traffic now",
+        (2, _) => "No traffic now",
+        _ => null,
+    };
+
+    /// <summary>A port's service name ("HTTPS" beside 443), shown and searched with the number; null for any other field.</summary>
+    public static string? FacetDetail(LiveTrafficField field, string value) =>
+        field == LiveTrafficField.Port && int.TryParse(value, out var port) ? NetworkUtilities.GetPortServiceName(port) : null;
+
     /// <summary>A wired client's "Office Switch · # 10" spelled out ("Office Switch, Port 10"); null for anything else.</summary>
     public static string? ViaTooltip(string? via)
     {

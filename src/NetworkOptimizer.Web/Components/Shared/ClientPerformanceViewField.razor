@@ -1,0 +1,40 @@
+@inject IJSRuntime JS
+@inject SiteContextService SiteContext
+
+@* This browser's Client Performance default for the site. In Settings - Monitoring, and on the account page for a user
+   who cannot open Settings; both write the same key. *@
+<div class="form-group">
+    <label class="form-label" for="client-performance-view">Default View</label>
+    <select id="client-performance-view" class="form-control" data-autosave value="@(_all ? "all" : "device")" @onchange="SaveAsync">
+        <option value="device">This device</option>
+        <option value="all">All Clients</option>
+    </select>
+    <small class="form-help">What Client Performance opens to on this Site. This preference is saved per device (this browser only).</small>
+    @if (_error != null)
+    {
+        <div class="alert alert-danger">@_error</div>
+    }
+</div>
+
+@code {
+    private bool _all;
+    private string? _error;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !await ClientPerformanceDefaultView.IsAllClientsAsync(JS, SiteContext)) return;
+        _all = true;
+        StateHasChanged();
+    }
+
+    private async Task SaveAsync(ChangeEventArgs e)
+    {
+        _all = e.Value?.ToString() == "all";
+        try
+        {
+            await ClientPerformanceDefaultView.SaveAsync(JS, SiteContext, _all);
+            _error = null;
+        }
+        catch (JSException ex) { _error = $"Failed to save: {ex.Message}"; }
+    }
+}

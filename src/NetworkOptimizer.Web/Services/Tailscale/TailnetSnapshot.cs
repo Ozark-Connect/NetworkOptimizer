@@ -16,6 +16,9 @@ public sealed record TailnetPeer
     /// <summary>The owner's login name; null for a tagged device.</summary>
     public string? User { get; init; }
     public IReadOnlyList<string> Addresses { get; init; } = [];
+
+    /// <summary>The address a client list shows and opens it by: IPv4 when it has one.</summary>
+    public string? ListedAddress => Addresses.FirstOrDefault(a => !a.Contains(':')) ?? Addresses.FirstOrDefault();
     public IReadOnlyList<string> Tags { get; init; } = [];
 
     /// <summary>Whether the device serves as an exit node (a default route).</summary>

@@ -1,14 +1,13 @@
-@* A Live Traffic filter chip's editor: every value of one field as a checklist, with how many rows carry
+@* A filter chip's editor (Live Traffic, All Clients): every value of one field as a checklist, with how many rows carry
    it under the other filters. Ticking applies at once; Done, Esc, or a click outside closes it. A
    bottom sheet on a phone (app.css). *@
 @using NetworkOptimizer.Web.Services.Monitoring.LiveTraffic
-@using NetworkOptimizer.Core.Helpers
 @inject IJSRuntime JS
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
 @implements IAsyncDisposable
 
 <div class="lt-fpop-backdrop" @onclick="CloseAsync"></div>
-<div @ref="_pop" class="lt-fpop lt-fpop-animated" role="dialog" aria-label="@($"Filter by {Label}")" @onkeydown="OnKeyAsync">
+<div @ref="_pop" class="lt-fpop lt-fpop-animated @(AnchorId != null ? "lt-fpop-pinned" : null)" role="dialog" aria-label="@($"Filter by {Label}")" @onkeydown="OnKeyAsync">
     <div class="lt-fpop-grab" aria-hidden="true"></div>
     <div class="lt-fpop-head">
         <span class="lt-fpop-title">@Label</span>
@@ -17,7 +16,7 @@
             <button type="button" class="time-btn @(Exclude ? "active" : null)" @onclick="() => OnSetExclude.InvokeAsync(true)">Exclude</button>
         </div>
     </div>
-    <input @ref="_input" class="form-control lt-fpop-search" placeholder="@($"Search or type a {Label.ToLowerInvariant()}")"
+    <input @ref="_input" class="form-control lt-fpop-search" placeholder="@(AllowTyped ? $"Search or type a {Label.ToLowerInvariant()}" : "Search")" aria-label="@($"Search {Label}")"
            @bind="_search" @bind:event="oninput" @bind:after="SearchChanged" />
     <div class="lt-fpop-list" role="listbox" aria-multiselectable="true">
         @{ var items = Items(); var section = 0; }
@@ -42,7 +41,7 @@
             <label @key="item.Value" class="lt-fpop-item @(index == _highlight ? "is-active" : null) @(item.Rank > 0 ? "is-idle" : null)"
                    role="option" aria-selected="@(on ? "true" : "false")" @onmouseenter="() => _highlight = index">
                 <input type="checkbox" checked="@on" @onchange="() => OnToggle.InvokeAsync(item.Value)" />
-                <span class="lt-fpop-name">@(item.Typed ? $"Add \"{item.Value}\"" : item.Value)@if (!item.Typed && ServiceOf(item.Value) is { } service)
+                <span class="lt-fpop-name">@(item.Typed ? $"Add \"{item.Value}\"" : item.Value)@if (!item.Typed && Detail?.Invoke(item.Value) is { } service)
                     {
                         <span class="lt-fpop-service">@service</span>
                     }</span>
@@ -67,7 +66,19 @@
 </div>
 
 @code {
-    [Parameter, EditorRequired] public LiveTrafficField Field { get; set; }
+    /// <summary>The field's on-screen name.</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    /// <summary>A quiet section's heading by <see cref="LiveFacetValue.Rank"/>; null uses the shared one.</summary>
+    [Parameter] public Func<int, string?>? Section { get; set; }
+    /// <summary>A muted note beside a value, searched with it: a port's service name.</summary>
+    [Parameter] public Func<string, string?>? Detail { get; set; }
+    /// <summary>Offers a typed value nothing matches. Off where only the listed values can match a row.</summary>
+    [Parameter] public bool AllowTyped { get; set; } = true;
+    /// <summary>
+    /// The id of the control to pin to. Needed inside a card, which clips what hangs out of it; null hangs the
+    /// editor under its parent.
+    /// </summary>
+    [Parameter] public string? AnchorId { get; set; }
     [Parameter] public bool Exclude { get; set; }
     /// <summary>The values this chip holds now.</summary>
     [Parameter] public IReadOnlySet<string> Selected { get; set; } = new HashSet<string>();
@@ -85,26 +96,10 @@
     /// <summary>The keyboard's row: none until typing or an arrow, as the app's other filterable lists.</summary>
     private int _highlight = -1;
 
-    private string Label => LiveTrafficDisplay.FieldLabel(Field);
-
     /// <summary>Rank is the section (<see cref="LiveFacetValue.Rank"/>): 0 has a count, the rest are muted under a label.</summary>
     private sealed record Item(string Value, int Count, int Rank, bool Typed);
 
-    /// <summary>A port's service name ("HTTPS" beside 443), shown and searched with the number; null for any other field.</summary>
-    private string? ServiceOf(string value) =>
-        Field == LiveTrafficField.Port && int.TryParse(value, out var port) ? NetworkUtilities.GetPortServiceName(port) : null;
-
-    /// <summary>The quiet sections mean different things by field: idle and offline clients, recent and custom apps, unused routes.</summary>
-    private string SectionLabel(int rank) => (rank, Field) switch
-    {
-        (1, _) => "Hidden by other filters",
-        (2, LiveTrafficField.App) => "Seen in the last 10 minutes",
-        (3, LiveTrafficField.App) => "Custom Apps",
-        (2, LiveTrafficField.Route) => "Not in use now",
-        (2, LiveTrafficField.Port) => "Well-known ports, no traffic now",
-        (2, _) => "No traffic now",
-        _ => "Offline",
-    };
+    private string SectionLabel(int rank) => Section?.Invoke(rank) ?? (rank == 1 ? "Hidden by other filters" : "Offline");
 
     /// <summary>Fixed while the editor is open, so a tick or a refresh never moves a row under the pointer.</summary>
     private readonly FacetRowOrder _order = new();
@@ -116,11 +111,11 @@
         var now = Facets.GroupBy(f => f.Value, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         var items = _order.Arrange(Selected, Facets)
             .Where(v => q.Length == 0 || v.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || ServiceOf(v)?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                || Detail?.Invoke(v)?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
             // A row keeps its section while the editor is open, so a refresh never moves it between them.
             .Select(v => new Item(v, now.TryGetValue(v, out var f) ? f.Count : 0, _order.RankOf(v), false))
             .ToList();
-        if (q.Length > 0 && !items.Any(i => i.Value.Equals(q, StringComparison.OrdinalIgnoreCase)))
+        if (AllowTyped && q.Length > 0 && !items.Any(i => i.Value.Equals(q, StringComparison.OrdinalIgnoreCase)))
             items.Insert(0, new Item(q, 0, 0, Typed: true));
         return items;
     }
@@ -132,16 +127,27 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
-        try { await _input.FocusAsync(); }
-        catch (Exception) { /* the editor closed before it drew */ }
+        // Pinned first: a pinned editor is hidden until placed, and a hidden field cannot take the focus.
+        if (AnchorId == null) await FocusSearchAsync();
         try
         {
             _module = await JS.InvokeAsync<IJSObjectReference>(
                 "import", FileVersionProvider.AddFileVersionToPath("", "/js/fixed-popover.js"));
+            if (AnchorId != null)
+            {
+                await _module.InvokeVoidAsync("place", _pop, AnchorId);
+                await FocusSearchAsync();
+            }
             // Animates the height as the values load and as the search narrows them.
             await _module.InvokeVoidAsync("watch", _pop);
         }
         catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or InvalidOperationException) { }
+    }
+
+    private async Task FocusSearchAsync()
+    {
+        try { await _input.FocusAsync(); }
+        catch (Exception) { /* the editor closed before it drew */ }
     }
 
     public async ValueTask DisposeAsync()

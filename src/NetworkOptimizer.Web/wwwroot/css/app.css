@@ -4662,7 +4662,8 @@ a.btn-lg {
     box-shadow: 0 0 0 3px rgba(5, 89, 201, 0.2);
 }
 
-select.form-control {
+select.form-control,
+.form-control.all-clients-pick {
     padding-right: 2.5rem;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
@@ -28010,7 +28011,7 @@ body:has(.top-bar-hidden) .btn-fit {
     display: inline-flex;
 }
 
-.live-traffic .lt-chip[role="button"] {
+.lt-chip[role="button"] {
     cursor: pointer;
 }
 
@@ -28309,7 +28310,8 @@ body:has(.top-bar-hidden) .btn-fit {
     }
 
     /* Hidden until fixed-popover.js pins it, so it never flashes at its host's corner first; it fades in once pinned. */
-    .device-restart-pop:not([style*="fixed"]) {
+    .device-restart-pop:not([style*="fixed"]),
+    .lt-fpop-pinned:not([style*="fixed"]) {
         visibility: hidden;
         animation: none;
     }
@@ -29140,9 +29142,19 @@ body:has(.top-bar-hidden) .btn-fit {
     white-space: nowrap;
 }
 
+/* Its tooltip repeats the name beside it, so it shows only where the icon stands alone. */
+.lt-detail-head .lt-client-performance-icon {
+    display: inline-flex;
+    pointer-events: none;
+}
+
 @container (max-width: 245px) {
-    .lt-detail-head .lt-client-performance span {
+    .lt-detail-head .lt-client-performance-name {
         display: none;
+    }
+
+    .lt-detail-head .lt-client-performance-icon {
+        pointer-events: auto;
     }
 }
 
@@ -33484,6 +33496,54 @@ tr:hover .hop-loc-edit,
     margin-top: 1rem;
 }
 
+.all-clients-default-view {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+}
+
+/* Type and Network Device: buttons that read as the page's dropdowns, level with the search beside them. */
+.all-clients-picks {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 0.5rem;
+}
+
+.form-control.all-clients-pick {
+    width: auto;
+    flex: 1 0 auto;
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.form-control.all-clients-pick.is-active {
+    background-color: var(--selected-bg);
+    border-color: var(--selected-edge);
+}
+
+/* A tunnel's mark, in a client icon's box so the names line up. */
+.all-clients-vpn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin-right: 0.4rem;
+    vertical-align: middle;
+    position: relative;
+    top: -1.5px;
+}
+
+.all-clients-vpn-icon .vpn-shield-icon {
+    width: 20px;
+    height: 20px;
+}
+
 .all-clients-card .table-responsive {
     container-type: inline-size;
 }
@@ -33618,9 +33678,20 @@ tr:hover .hop-loc-edit,
         max-width: 7.5rem;
     }
 
-    .all-clients-table .all-clients-name .client-icon {
+    .all-clients-table .all-clients-name .client-icon,
+    .all-clients-vpn-icon,
+    .all-clients-vpn-icon .vpn-shield-icon {
         width: 16px;
         height: 16px;
+    }
+
+    .all-clients-vpn-icon svg {
+        width: 13px;
+        height: 13px;
+    }
+
+    .all-clients-picks {
+        flex: 1 1 100%;
     }
 
     .all-clients-table th,

@@ -9,6 +9,7 @@ using Moq;
 using NetworkOptimizer.Audit.Services;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Storage.Services;
+using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Components.Shared;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ClientIcons;
@@ -41,7 +42,23 @@ public class AllClientsCardRenderTests
         Assert.Contains("client-offline", await renderer.HtmlAsync());
         await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "" }, "aria-label", "Filter clients");
 
-        await renderer.RaiseAsync("onchange", new ChangeEventArgs { Value = nameof(ClientDeviceCategory.SmartTV) }, "aria-label", "Device type");
+        Assert.Contains("tailscale-icon", html);
+        Assert.Contains("teleport-icon", html);
+        Assert.Contains("vpn-shield-icon", html);
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "id", "all-clients-pick-Via");
+        html = await renderer.HtmlAsync();
+        await KeepAsync("device.html", html);
+        Assert.Contains("""aria-label="Filter by Network Device""" + "\"", html);
+        Assert.Contains("Rack Switch Aggregation", html);
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "class", "lt-fpop-backdrop");
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "id", "all-clients-pick-Type");
+        await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "smart tv" }, "aria-label", "Search Type");
+        await renderer.RaiseAsync("onchange", new ChangeEventArgs { Value = true }, "type", "checkbox");
+        await KeepAsync("type.html", await renderer.HtmlAsync());
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "class", "lt-fpop-backdrop");
+        Assert.DoesNotContain("lt-fpop", await renderer.HtmlAsync());
         html = await renderer.HtmlAsync();
         await KeepAsync("filtered.html", html);
         Assert.Contains("Living Room TV", html);
@@ -60,13 +77,13 @@ public class AllClientsCardRenderTests
         // The first pill is the first row's Via; its type is unknown and draws no pill.
         await renderer.RaiseAsync("onclick", new MouseEventArgs(), "class", "filter-pill  ");
         var html = await renderer.HtmlAsync();
-        Assert.Matches("""lt-chip ?">\s*Via\s*<b>Office AP</b>""", html);
+        Assert.Matches("""lt-chip[^>]*>\s*Network Device\s*<b>Office AP</b>""", html);
         Assert.DoesNotContain("Living Room TV", html);
 
         await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Hide Network IoT");
         html = await renderer.HtmlAsync();
         await KeepAsync("chips.html", html);
-        Assert.Matches("""is-exclude">\s*Not Network\s*<b>IoT</b>""", html);
+        Assert.Matches("""is-exclude[^>]*>\s*Not Network\s*<b>IoT</b>""", html);
         Assert.Contains("Office Laptop", html);
         Assert.DoesNotContain("Sensor 01", html);
 
@@ -91,6 +108,7 @@ public class AllClientsCardRenderTests
         services.AddSingleton(site);
         services.AddSingleton(Mock.Of<IJSRuntime>());
         services.AddSingleton(Mock.Of<IClientIcons>());
+        services.AddSingleton(Mock.Of<Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider>());
         services.AddSingleton(Mock.Of<NetworkOptimizer.Web.Services.Identity.IUserPreferences>());
         services.AddSingleton(Mock.Of<IIeeeOuiDatabase>());
         services.AddSingleton<NavigationManager>(new Navigation());
@@ -115,7 +133,7 @@ public class AllClientsCardRenderTests
         protected override void OnParametersSet()
         {
             Set("_live", Sample.Live);
-            Set("_icons", new ClientIconMap("main", Sample.Clients.ToDictionary(c => c.Mac!, _ => "sample"), categoryByMac: Sample.Types));
+            Set("_icons", new ClientIconMap("main", Sample.Clients.Where(c => c.Mac != null).ToDictionary(c => c.Mac!, _ => "sample"), categoryByMac: Sample.Types));
             Set("_clients", Sample.Clients);
             Set("_loaded", true);
             Set("_liveRead", true);
@@ -141,6 +159,9 @@ public class AllClientsCardRenderTests
             Add("Hypervisor Guest", ClientDeviceCategory.Server, new() { IsWired = true, ViaPort = "Port 7", ViaDevice = "Rack Switch Aggregation", Network = "Management", PortClientCount = 3, WanDownBps = 1_200_000, WanUpBps = 96_000 });
             Add("A Client With a Really Long Descriptive Name", ClientDeviceCategory.Unknown, new() { Band = "5", SignalDbm = -83, Network = "VPN", ViaDevice = "Office AP", DownBps = 0, UpBps = 0, WanDownBps = 0, WanUpBps = 0 });
             Add("Printer", ClientDeviceCategory.Printer, null, online: false);
+            Clients.Add(new SelectableClient("198.51.100.7", "Backup Server", false, Vpn: HopType.Tailscale));
+            Clients.Add(new SelectableClient("198.51.100.8", "Away Laptop", false, Vpn: HopType.Teleport));
+            Clients.Add(new SelectableClient("198.51.100.9", "Admin Tunnel", false, Vpn: HopType.Vpn));
             for (var i = 0; i < 22; i++)
                 Add($"Sensor {i + 1:00}", ClientDeviceCategory.IoTGeneric, new() { Band = "2.4", SignalDbm = -55 - i, Network = "IoT", ViaDevice = "Office AP", DownBps = 900 * i, UpBps = 400 * i, WanDownBps = 0, WanUpBps = 0 });
         }

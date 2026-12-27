@@ -170,7 +170,7 @@
                             @if (LiveFlowSorts.DescendingOnly(col))
                             {
                                 <button class="time-btn @(active ? "active" : "")" @onclick="() => SetSortAsync(col)">
-                                    <span class="lt-recent">@label <RecentArrow Up="@(col == LiveFlowSort.RecentUp)" /></span>@if (active) { <span class="sort-chevron sort-desc"></span> }
+                                    <span class="lt-recent"><RecentArrow Up="@(col == LiveFlowSort.RecentUp)" /> @label</span>@if (active) { <span class="sort-chevron sort-desc"></span> }
                                 </button>
                             }
                             else
@@ -303,7 +303,7 @@
         <th class="sortable @(Feed.Sort == col ? (Feed.Descending ? "sort-desc" : "sort-asc") : null)" @onclick="() => SetSortAsync(col)">
             @if (col is LiveFlowSort.Download or LiveFlowSort.Upload)
             {
-                <span class="lt-recent">@label <RecentArrow Up="@(col == LiveFlowSort.Upload)" /></span>
+                <span class="lt-recent"><RecentArrow Up="@(col == LiveFlowSort.Upload)" /> @label</span>
             }
             else
             {
@@ -317,7 +317,7 @@
     {
         var up = col == LiveFlowSort.RecentUp;
         <th class="sortable @(Feed.Sort == col ? "sort-desc" : null)" data-tooltip="@RecentArrow.Tooltip(up)" data-tooltip-hover-only @onclick="() => SetSortAsync(col)">
-            <span class="lt-recent">Recent <RecentArrow Up="up" /></span>
+            <span class="lt-recent"><RecentArrow Up="up" /> Recent</span>
         </th>
     };
 

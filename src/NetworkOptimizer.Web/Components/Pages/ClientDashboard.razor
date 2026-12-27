@@ -802,8 +802,8 @@
                                     <thead>
                                         <tr>
                                             <th>Time</th>
-                                            <th class="hide-mobile">Download</th>
-                                            <th class="hide-mobile">Upload</th>
+                                            <th class="hide-mobile"><span class="lt-recent"><RecentArrow /> Download</span></th>
+                                            <th class="hide-mobile"><span class="lt-recent"><RecentArrow Up="true" /> Upload</span></th>
                                             <th class="show-mobile">Result</th>
                                             @if (!HidesApRates)
                                             {
@@ -1442,8 +1442,8 @@
                                             <tr>
                                                 <th class="sortable @AppSortClass("app")" @onclick='() => ToggleAppSort("app")'>Application</th>
                                                 <th class="sortable hide-mobile @AppSortClass("category")" @onclick='() => ToggleAppSort("category")'>Category</th>
-                                                <th class="sortable @AppSortClass("download")" @onclick='() => ToggleAppSort("download")'>Download</th>
-                                                <th class="sortable @AppSortClass("upload")" @onclick='() => ToggleAppSort("upload")'>Upload</th>
+                                                <th class="sortable @AppSortClass("download")" @onclick='() => ToggleAppSort("download")'><span class="lt-recent"><RecentArrow /> Download</span></th>
+                                                <th class="sortable @AppSortClass("upload")" @onclick='() => ToggleAppSort("upload")'><span class="lt-recent"><RecentArrow Up="true" /> Upload</span></th>
                                                 <th class="sortable hide-mobile @AppSortClass("share")" @onclick='() => ToggleAppSort("share")'>Share</th>
                                             </tr>
                                         </thead>
@@ -1901,6 +1901,10 @@
         if (_ipParamSeen && (!string.Equals(IpParam, _lastIpParam, StringComparison.Ordinal)
                 || !string.Equals(MacParam, _lastMacParam, StringComparison.OrdinalIgnoreCase)))
             _ = ReloadForClientChangeAsync();
+        // The nav item clicked while this page is open: same component, so it is not initialized again.
+        else if (_ipParamSeen && IsBareLink && !_lastBareLink)
+            _ = LeaveForAllClientsAsync();
+        _lastBareLink = IsBareLink;
         _lastIpParam = IpParam;
         _lastMacParam = MacParam;
         _ipParamSeen = true;
@@ -1916,8 +1920,33 @@
         catch (JSDisconnectedException) { }
     }
 
+    [SupplyParameterFromQuery(Name = "view")]
+    public string? ViewParam { get; set; }
+
+    /// <summary>On the way to All Clients: nothing here starts.</summary>
+    private bool _leaving;
+
+    private bool _lastBareLink;
+
+    /// <summary>The nav item's link. One that names a client, a tab, a range, or this device is followed as it is.</summary>
+    private bool IsBareLink =>
+        string.IsNullOrEmpty(IpParam) && string.IsNullOrEmpty(MacParam) && string.IsNullOrEmpty(TabParam)
+        && string.IsNullOrEmpty(RangeParam) && string.IsNullOrEmpty(ViewParam);
+
+    /// <summary>Opens All Clients in this page's place when that is this browser's Default View.</summary>
+    private async Task<bool> LeaveForAllClientsAsync()
+    {
+        if (!await ClientPerformanceDefaultView.IsAllClientsAsync(JS, SiteContext)) return false;
+        _leaving = true;
+        // The query carries the site; replaced, so Back does not land here and leave again.
+        NavigationManager.NavigateTo(ClientPerformanceDefaultView.AllClientsUrl + new Uri(NavigationManager.Uri).Query, replace: true);
+        return true;
+    }
+
     protected override async Task OnInitializedAsync()
     {
+        if (IsBareLink && await LeaveForAllClientsAsync()) return;
+
         PtrState.RefreshCallback = () => LoadTabDataAsync();
         PtrState.NotifyStateChanged = StateHasChanged;
         ConnectionService.OnConnectionChanged += OnConsoleConnectionChanged;
@@ -2114,6 +2143,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_leaving) return;
         await EnsureLiveChartAsync();
         // Nothing shows it any more, or the client changed: the feed releases the agent's lease.
         if (_liveFeed != null && (!LiveFeedWanted || _client?.Mac != _liveFeed.ClientMac))
@@ -2148,10 +2178,10 @@
             && NetworkOptimizer.Web.Services.CableModemProviders.Uci.UciInformService.NormalizeMac(MacParam) == null
             && await IsOwnAddressAsync(NetworkUtilities.NormalizeToIPv4String(IpParam)!))
         {
-            var target = "/client-dashboard";
-            if (_activeTab != "speed") target += "?tab=" + _activeTab;
+            var target = ClientPerformanceDefaultView.OwnDeviceUrl;
+            if (_activeTab != "speed") target += "&tab=" + _activeTab;
             if (!string.IsNullOrEmpty(RangeParam))
-                target += (target.Contains('?') ? "&" : "?") + "range=" + Uri.EscapeDataString(RangeParam);
+                target += "&range=" + Uri.EscapeDataString(RangeParam);
             // Replaces the ?ip= entry: kept, Back would land on it and it would redirect forward again.
             await FullLoadAsync(target, replace: true);
             return;
@@ -2540,7 +2570,7 @@
 
     private async Task ViewOwnDeviceAsync()
     {
-        var target = _activeTab == "speed" ? "/client-dashboard" : $"/client-dashboard?tab={_activeTab}";
+        var target = ClientPerformanceDefaultView.OwnDeviceUrl + (_activeTab == "speed" ? "" : $"&tab={_activeTab}");
         await FullLoadAsync(target, replace: false);
     }
 
@@ -2586,7 +2616,7 @@
         _pickerClients
             .Select(c => new ClientSelector.Item(c.Ip, c.Name, c.Mac, c.IsOnline, c.Ip, c.IsWired))
             .Concat(_pickerTailnet.Peers
-                .Select(p => (Peer: p, Ip: p.Addresses.FirstOrDefault(a => !a.Contains(':')) ?? p.Addresses.FirstOrDefault()))
+                .Select(p => (Peer: p, Ip: p.ListedAddress))
                 .Where(x => x.Ip != null && !_pickerClients.Any(c => string.Equals(c.Ip, x.Ip, StringComparison.OrdinalIgnoreCase)))
                 .Select(x => new ClientSelector.Item(x.Ip!, x.Peer.Name, null, x.Peer.Online ?? false, x.Ip, Detail: $"Tailscale · {x.Ip}", Tailscale: true)))
             .ToList();
@@ -2669,11 +2699,11 @@
         catch { /* remembering is best-effort */ }
         Logger.LogDebug("Client identity (site {Site}): device picked manually ({Ip})", SiteContext.Slug, _pickerSelection);
         var target = await IsOwnAddressAsync(_pickerSelection)
-            ? "/client-dashboard"
+            ? ClientPerformanceDefaultView.OwnDeviceUrl
             : $"/client-dashboard?ip={Uri.EscapeDataString(_pickerSelection)}";
         // Stay on the tab being compared across clients.
         if (_activeTab != "speed")
-            target += (target.Contains('?') ? "&" : "?") + "tab=" + _activeTab;
+            target += "&tab=" + _activeTab;
         await FullLoadAsync(target, replace: false);
     }
 

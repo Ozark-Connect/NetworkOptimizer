@@ -7,7 +7,7 @@
     {
       "id": "all-clients",
       "level": "major",
-      "url": "/client-dashboard",
+      "url": "/client-dashboard?view=device",
       "selector": "[data-tour=\"all-clients\"]",
       "title": "All Clients",
       "listLabel": "See every client's live LAN and WAN rates in one table",

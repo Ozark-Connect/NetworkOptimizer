@@ -2464,6 +2464,21 @@
         </div>
     </div>
 
+    <!-- Client Performance -->
+    <div class="card settings-tab-monitoring" id="client-performance">
+        <div class="card-header">
+            <div class="card-header-left">
+                <h2 class="card-title">Client Performance</h2>
+                <a href="/client-dashboard" class="settings-title-link" data-tooltip="Open Client Performance">
+                    <LinkOutIcon Size="14" />
+                </a>
+            </div>
+        </div>
+        <div class="card-body">
+            <ClientPerformanceViewField />
+        </div>
+    </div>
+
     <!-- AP Telemetry -->
     <ApTelemetryPanel Class="settings-tab-aptelemetry" Active="@(_activeTab == "aptelemetry")"
                       OnConfigureDeviceSsh="GoToDeviceSshSettingsAsync" />
@@ -4828,6 +4843,7 @@
         ["starlink"] = "monitoring",
         ["live-traffic"] = "monitoring",
         ["custom-apps"] = "monitoring",
+        ["client-performance"] = "monitoring",
         ["ap-telemetry"] = "aptelemetry",
         ["speed-test-settings"] = "speedtests",
         ["external-speedtest-settings"] = "speedtests",

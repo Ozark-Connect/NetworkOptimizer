@@ -6,15 +6,18 @@ const placed = new Map();
 
 /**
  * @param {HTMLElement} pop
- * @param {HTMLElement} anchor
+ * @param {HTMLElement|string} anchor the element, or its id
  * @param {{ above?: boolean }} [opts] above: open over the button (it sits at the bottom of its
  *   card), dropping below only when the space above is too short.
  */
 export function place(pop, anchor, opts) {
     unplace(pop);
+    if (typeof anchor === 'string') anchor = document.getElementById(anchor);
     if (!pop || !anchor) return;
     const above = !!(opts && opts.above);
     const update = () => {
+        // A redraw took the button away: the popover stays where it is.
+        if (!anchor.isConnected) return;
         if (window.matchMedia('(max-width: 768px)').matches) {
             pop.style.position = pop.style.top = pop.style.left = '';
             delete pop.dataset.placedAbove;

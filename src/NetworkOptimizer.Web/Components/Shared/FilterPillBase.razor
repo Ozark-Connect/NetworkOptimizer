@@ -34,20 +34,46 @@
         <span class="lt-x" role="button" aria-label="@label" @onclick="remove" @onclick:stopPropagation><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg></span>
     };
 
-    /// <summary>A filter in effect that only shows and is removed; Live Traffic's own field chips also open an editor.</summary>
+    /// <summary>Values a chip names before "+N".</summary>
+    protected const int ChipValuesShown = 3;
+
+    /// <summary>A filter in effect that only shows and is removed.</summary>
     protected RenderFragment Chip(string label, IReadOnlyList<string> values, bool exclude, string removeLabel, Func<Task> remove) => __builder =>
     {
-        <span class="lt-chip @(exclude ? "is-exclude" : null)">
-            @(exclude ? $"Not {label}" : label)
-            @for (var i = 0; i < values.Count; i++)
+        <span class="lt-chip @(exclude ? "is-exclude" : null)">@ChipBody(label, values, exclude, removeLabel, remove)</span>
+    };
+
+    /// <summary>A filter chip that opens its editor. Live Traffic draws its own, which also carry hover cards.</summary>
+    protected RenderFragment EditableChip(string id, string label, IReadOnlyList<string> values, bool exclude, bool isOpen,
+        Action open, string removeLabel, Func<Task> remove) => __builder =>
+    {
+        <span id="@id" class="lt-chip @(exclude ? "is-exclude" : null) @(isOpen ? "is-open" : null)" role="button" tabindex="0"
+              aria-label="@($"Edit the {label} filter")" @onclick="open"
+              @onkeydown="e => ChipKeyAsync(e, open, remove)">@ChipBody(label, values, exclude, removeLabel, remove)</span>
+    };
+
+    private static Task ChipKeyAsync(KeyboardEventArgs e, Action open, Func<Task> remove)
+    {
+        if (e.Key is "Delete" or "Backspace") return remove();
+        if (e.Key is "Enter" or " ") open();
+        return Task.CompletedTask;
+    }
+
+    private RenderFragment ChipBody(string label, IReadOnlyList<string> values, bool exclude, string removeLabel, Func<Task> remove) => __builder =>
+    {
+        @(exclude ? $"Not {label}" : label)
+        @for (var i = 0; i < Math.Min(values.Count, ChipValuesShown); i++)
+        {
+            if (i > 0)
             {
-                if (i > 0)
-                {
-                    <span class="lt-chip-or">or</span>
-                }
-                <b>@values[i]</b>
+                <span class="lt-chip-or">or</span>
             }
-            @ChipRemove(removeLabel, remove)
-        </span>
+            <b>@values[i]</b>
+        }
+        @if (values.Count > ChipValuesShown)
+        {
+            <span class="lt-chip-or">+@(values.Count - ChipValuesShown)</span>
+        }
+        @ChipRemove(removeLabel, remove)
     };
 }

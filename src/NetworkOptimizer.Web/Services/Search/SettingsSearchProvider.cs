@@ -242,6 +242,11 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
             ["live traffic", "turn off live traffic", "disable live traffic", "opt out", "privacy",
              "flows", "dns lookups", "conntrack", "per-flow", "what is stored", "gateway cpu"]),
 
+        Entry("monitoring", "Monitoring", "client-performance",
+            "Client Performance",
+            ["Default View", "All Clients"],
+            ["default view", "all clients", "this device", "client list", "default page", "start page"]),
+
         Entry("monitoring", "Monitoring", "custom-apps",
             "Custom Apps",
             ["Custom App Definitions", "Custom DPI", "DPI Definitions", "Custom Ports", "Port Naming", "Name This App"],

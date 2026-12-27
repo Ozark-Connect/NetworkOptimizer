@@ -328,6 +328,33 @@ public class ClientDashboardIdentificationTests
         Assert.Contains(fixture.Api.Requests, p => p.Contains("/wifiman/", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task AllClients_ListsTunnelClientsAsOnline_AndKeepsThemWhenTheyCannotBeRead()
+    {
+        using var fixture = new Fixture();
+        fixture.Ports.Setup(p => p.ListAsync()).ReturnsAsync([]);
+        fixture.Api.Stats.Add(new UniFiClientResponse { Mac = "aa:bb:cc:dd:ee:01", Ip = "192.0.2.20", Name = "Laptop" });
+        fixture.Api.Active.Add(new() { Mac = "", Ip = "198.51.100.8", DisplayName = "Phone", Type = "TELEPORT", Status = "online" });
+        fixture.Api.Active.Add(new() { Mac = "", Ip = "198.51.100.9", DisplayName = "Admin", Type = "VPN", Status = "online" });
+        fixture.Api.History.Add(new() { Mac = "", Ip = "198.51.100.8", DisplayName = "Phone", Type = "TELEPORT", Status = "offline" });
+        fixture.Api.History.Add(new() { Mac = "", Ip = "198.51.100.10", DisplayName = "Tablet", Type = "TELEPORT", Status = "offline" });
+        static string Tunnels(IEnumerable<ClientDashboardService.SelectableClient> clients) => string.Join(",", clients
+            .Where(c => c.Vpn != null).OrderBy(c => c.Name).Select(c => $"{c.Name}:{c.Vpn}:{(c.IsOnline ? "on" : "off")}"));
+
+        var clients = await fixture.Service.GetSelectableClientsAsync(everyClient: true);
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:on,Tablet:Teleport:off", Tunnels(clients));
+
+        fixture.Api.ThrowActive = true;
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:on,Tablet:Teleport:off", Tunnels(await fixture.Service.RefreshSelectableClientsAsync(clients, everyClient: true)));
+
+        fixture.Api.ThrowActive = false;
+        fixture.Api.Active.RemoveAt(0);
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:off,Tablet:Teleport:off", Tunnels(await fixture.Service.RefreshSelectableClientsAsync(clients, everyClient: true)));
+
+        // The selector's own list is unchanged by any of this.
+        Assert.DoesNotContain(await fixture.Service.GetSelectableClientsAsync(), c => c.Name == "Admin");
+    }
+
     private static UniFiClientDetailResponse Detail(string mac, string? ip, string name,
         string? lastIp = null, bool wired = false) => new()
     {

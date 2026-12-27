@@ -1,7 +1,9 @@
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Core.Helpers;
+using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Services.ClientIcons;
 using NetworkOptimizer.Web.Services.Monitoring.BandwidthHogs;
+using NetworkOptimizer.Web.Services.Monitoring.LiveTraffic;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -12,16 +14,25 @@ public enum AllClientsSort { Name, Type, Ip, Via, Network, Signal, WanDown, WanU
 public enum AllClientsField { Type, Network, Via }
 
 /// <summary>One picked value: keep only matching clients, or with <see cref="Exclude"/>, drop them.</summary>
-public sealed record AllClientsFilter(AllClientsField Field, string Value, bool Exclude = false);
+public sealed record AllClientsFilter(AllClientsField Field, string Value, bool Exclude = false) : IValueFilter<AllClientsField>;
 
 /// <summary>One client in the All Clients table. <see cref="Live"/> is null while it is offline or not on the map yet.</summary>
 public sealed record AllClientsRow(string? Mac, string? Ip, string Name, bool IsWired, bool IsOnline,
-    ClientDeviceCategory Type, string? Vendor, HogClient? Live)
+    ClientDeviceCategory Type, string? Vendor, HogClient? Live, HopType? Vpn = null)
 {
     public string Key => Mac ?? Ip ?? Name;
 
-    /// <summary>The device type as shown, null when nothing says what the client is.</summary>
-    public string? TypeName => Type == ClientDeviceCategory.Unknown ? null : Type.GetDisplayName();
+    /// <summary>Neither wired nor over a tunnel.</summary>
+    public bool IsWifi => !IsWired && Vpn == null;
+
+    /// <summary>The type as shown, null when nothing says what the client is. A tunnel's kind is all that is known of its client.</summary>
+    public string? TypeName => Vpn switch
+    {
+        HopType.Tailscale => "Tailscale",
+        HopType.Teleport => "Teleport",
+        HopType.Vpn => "VPN",
+        _ => Type == ClientDeviceCategory.Unknown ? null : Type.GetDisplayName(),
+    };
 }
 
 /// <summary>The All Clients table's rows, filters, and order.</summary>
@@ -39,8 +50,8 @@ public static class AllClientsTable
         {
             var mac = string.IsNullOrEmpty(c.Mac) ? null : ClientIconMap.NormalizeMac(c.Mac);
             var now = c.IsOnline && mac != null ? live.GetValueOrDefault(mac) : null;
-            rows.TryAdd(mac ?? c.Ip, new AllClientsRow(mac, c.Ip, c.Name, c.IsWired, c.IsOnline, icons.CategoryFor(mac),
-                mac == null ? null : vendorOf(mac), now));
+            rows.TryAdd(mac ?? c.Ip, new AllClientsRow(mac, c.Ip, c.Name, c.IsWired && c.Vpn == null, c.IsOnline, icons.CategoryFor(mac),
+                mac == null ? null : vendorOf(mac), now, c.Vpn));
         }
         foreach (var (mac, now) in live)
             if (string.IsNullOrEmpty(now.Ip))
@@ -48,28 +59,32 @@ public static class AllClientsTable
         return rows.Values.ToList();
     }
 
-    /// <summary>The device types present, by name with Unknown last, each with its count.</summary>
-    public static List<(ClientDeviceCategory Type, int Count)> PresentTypes(IEnumerable<AllClientsRow> rows) =>
-        rows.GroupBy(r => r.Type)
-            .Select(g => (Type: g.Key, Count: g.Count()))
-            .OrderBy(t => t.Type == ClientDeviceCategory.Unknown)
-            .ThenBy(t => t.Type.GetDisplayName(), StringComparer.OrdinalIgnoreCase)
-            .ToList();
+    /// <summary>
+    /// What a column's editor offers: each value with how many clients carry it under every other filter, this column's
+    /// own set aside so a second value can be added. A value the other filters leave nobody with is Hidden.
+    /// </summary>
+    public static List<LiveFacetValue> Facets(IReadOnlyList<AllClientsRow> rows, bool? wired, string? search,
+        IReadOnlyCollection<AllClientsFilter> filters, AllClientsField field)
+    {
+        var others = filters.Where(f => f.Field != field).ToList();
+        return LiveTrafficStore.WithHidden(
+            LiveTrafficStore.CountFacets(Filter(rows, wired, search, others).Select(r => FilterValueOf(r, field))),
+            rows.Select(r => FilterValueOf(r, field)));
+    }
 
     /// <summary>
-    /// The rows a picked connection, a picked type, the search, and the picked values leave. A connection or type no
-    /// client has any more filters nothing: its control would no longer show it. Picked values show as chips and
-    /// always filter, values of one column adding up.
+    /// The rows a picked connection, the search, and the picked values leave. A connection no client has any more
+    /// filters nothing: its control would no longer show it. Picked values show as chips and always filter, values of
+    /// one column adding up.
     /// </summary>
-    public static List<AllClientsRow> Filter(IReadOnlyList<AllClientsRow> rows, bool? wired, ClientDeviceCategory? type, string? search,
+    public static List<AllClientsRow> Filter(IReadOnlyList<AllClientsRow> rows, bool? wired, string? search,
         IReadOnlyCollection<AllClientsFilter>? filters = null)
     {
         wired = EffectiveWired(rows, wired);
-        type = EffectiveType(rows, type);
         var query = string.IsNullOrWhiteSpace(search) ? null : new ClientSearch(search);
         var words = (search ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Select(w => new ClientSearch(w)).ToList();
-        return rows.Where(r => (wired == null || r.IsWired == wired) && (type == null || r.Type == type)
+        return rows.Where(r => (wired == null || (wired.Value ? r.IsWired : r.IsWifi))
             && (query == null || Matches(r, query) || words.All(w => Matches(r, w)))
             && (filters == null || Passes(r, filters))).ToList();
     }
@@ -82,18 +97,20 @@ public static class AllClientsTable
         _ => r.Live?.ViaDevice,
     };
 
+    /// <summary>As <see cref="ValueOf"/>, with a name for a client of no known type, so those can be picked too.</summary>
+    private static string? FilterValueOf(AllClientsRow r, AllClientsField field) =>
+        ValueOf(r, field) ?? (field == AllClientsField.Type ? ClientDeviceCategory.Unknown.GetDisplayName() : null);
+
     private static bool Passes(AllClientsRow r, IReadOnlyCollection<AllClientsFilter> filters) =>
         filters.GroupBy(f => (f.Field, f.Exclude)).All(g =>
-            g.Any(f => string.Equals(f.Value, ValueOf(r, f.Field), StringComparison.OrdinalIgnoreCase)) != g.Key.Exclude);
+            g.Any(f => string.Equals(f.Value, FilterValueOf(r, f.Field), StringComparison.OrdinalIgnoreCase)) != g.Key.Exclude);
 
     public static bool? EffectiveWired(IEnumerable<AllClientsRow> rows, bool? picked) =>
-        picked != null && rows.Any(r => r.IsWired == picked) ? picked : null;
-
-    public static ClientDeviceCategory? EffectiveType(IEnumerable<AllClientsRow> rows, ClientDeviceCategory? picked) =>
-        picked != null && rows.Any(r => r.Type == picked) ? picked : null;
+        picked != null && rows.Any(r => picked.Value ? r.IsWired : r.IsWifi) ? picked : null;
 
     private static bool Matches(AllClientsRow r, ClientSearch query) =>
-        query.Matches(r.Name, r.Mac, r.Vendor, r.Ip, r.TypeName, r.IsWired ? "Wired" : "Wi-Fi", r.IsWired ? null : "Wireless WiFi",
+        query.Matches(r.Name, r.Mac, r.Vendor, r.Ip, r.TypeName,
+            r.Vpn != null ? "VPN" : r.IsWired ? "Wired" : "Wi-Fi", r.IsWifi ? "Wireless WiFi" : null,
             r.Live?.Network, r.Live?.Ssid, r.Live?.ViaDevice, r.Live?.ViaPort, r.Live?.ViaPortName,
             r.Live?.Band is { } band ? $"{band} GHz" : null);
 

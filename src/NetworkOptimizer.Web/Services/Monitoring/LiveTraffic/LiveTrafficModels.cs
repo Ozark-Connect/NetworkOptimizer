@@ -4,7 +4,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LiveTraffic;
 public enum LiveTrafficField { Client, Destination, App, Route, Resolver, Protocol, Port, Action }
 
 /// <summary>One filter chip: keep only matching rows, or with <see cref="Exclude"/>, drop them.</summary>
-public sealed record LiveTrafficFilter(LiveTrafficField Field, string Value, bool Exclude = false);
+public sealed record LiveTrafficFilter(LiveTrafficField Field, string Value, bool Exclude = false) : IValueFilter<LiveTrafficField>;
 
 /// <summary>
 /// One client, for a page that is about that client (Client Performance). A row is the client's when
