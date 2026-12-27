@@ -612,12 +612,7 @@ else
     {
         try
         {
-            await SelfWan.LoadAsync();
-            await SelfWan.SelectAllAsync(persist: false);
-            var devices = await ConnectionService.GetDiscoveredDevicesAsync();
-            var gw = NetworkOptimizer.UniFi.UniFiDiscovery.SiteGateway(devices);
-            _selfGatewayMac = gw?.Mac?.Replace("-", ":").ToLowerInvariant();
-            _selfGatewayWanIfNames = gw?.WanInterfaceNames ?? new();
+            (_selfGatewayMac, _selfGatewayWanIfNames) = await Hogs.ResolveEveryWanAsync(SelfWan);
         }
         catch (Exception ex)
         {

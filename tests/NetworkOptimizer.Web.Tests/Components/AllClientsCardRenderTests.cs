@@ -1,0 +1,126 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.JSInterop;
+using Moq;
+using NetworkOptimizer.Audit.Services;
+using NetworkOptimizer.Core.Enums;
+using NetworkOptimizer.Storage.Services;
+using NetworkOptimizer.Web.Components.Shared;
+using NetworkOptimizer.Web.Services;
+using NetworkOptimizer.Web.Services.ClientIcons;
+using NetworkOptimizer.Web.Services.Monitoring;
+using NetworkOptimizer.Web.Services.Monitoring.BandwidthHogs;
+using Xunit;
+using static NetworkOptimizer.Web.Services.ClientDashboardService;
+
+namespace NetworkOptimizer.Web.Tests.Components;
+
+/// <summary>The All Clients card's real markup. Set ALL_CLIENTS_RENDER_DIR to keep the HTML for screenshots.</summary>
+public class AllClientsCardRenderTests
+{
+    [Fact]
+    public async Task Card_LinksRowsShowsRatesAndSorts()
+    {
+        await using var renderer = Create();
+        await renderer.RenderAsync<SampleCard>(new() { ["Clients"] = Sample.Clients, ["Title"] = "All Clients" });
+        var html = await renderer.HtmlAsync();
+        await KeepAsync("card.html", html);
+
+        Assert.Contains("/client-dashboard?mac=aa%3Abb%3Acc%3Add%3Aee%3A01&amp;ip=192.0.2.11", html);
+        Assert.Contains("Smart TV", html);
+        Assert.Contains("Shares its switch port", html);
+        Assert.Contains("Page 1 of 2", html);
+        Assert.Matches("sort-asc[^>]*>Name<", html);
+
+        await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "printer" }, "aria-label", "Filter clients");
+        Assert.Contains("client-offline", await renderer.HtmlAsync());
+        await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "" }, "aria-label", "Filter clients");
+
+        await renderer.RaiseAsync("onchange", new ChangeEventArgs { Value = nameof(ClientDeviceCategory.SmartTV) }, "aria-label", "Device type");
+        html = await renderer.HtmlAsync();
+        await KeepAsync("filtered.html", html);
+        Assert.Contains("Living Room TV", html);
+        Assert.DoesNotContain("Office Laptop", html);
+
+        await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "nothing like it" }, "aria-label", "Filter clients");
+        Assert.Contains("No clients match.", await renderer.HtmlAsync());
+    }
+
+    private static async Task KeepAsync(string file, string html)
+    {
+        if (Environment.GetEnvironmentVariable("ALL_CLIENTS_RENDER_DIR") is { Length: > 0 } dir)
+            await File.WriteAllTextAsync(Path.Combine(dir, file), html);
+    }
+
+    private static InteractiveRenderer Create()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var site = new SiteContextService(new HttpContextAccessor(), new SiteDatabasePaths(Path.Combine(Path.GetTempPath(), "ac.db")));
+        site.OverrideSite("main");
+        services.AddSingleton(site);
+        services.AddSingleton(Mock.Of<IJSRuntime>());
+        services.AddSingleton(Mock.Of<IClientIcons>());
+        services.AddSingleton(Mock.Of<IIeeeOuiDatabase>());
+        services.AddSingleton<NavigationManager>(new Navigation());
+        // Used only once the page is live, which this renderer never is.
+        services.AddSingleton(Unused<ClientDashboardService>());
+        services.AddSingleton(Unused<BandwidthHogsService>());
+        services.AddSingleton(Unused<LiveWanScope>());
+        services.AddSingleton(Unused<MonitoringLiveStats>());
+        return new InteractiveRenderer(services.BuildServiceProvider());
+    }
+
+    private static T Unused<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+
+    private sealed class Navigation : NavigationManager
+    {
+        public Navigation() => Initialize("http://localhost/", "http://localhost/client-dashboard/all");
+    }
+
+    /// <summary>The card with rates and types in hand, as after its first refresh.</summary>
+    private sealed class SampleCard : AllClientsCard
+    {
+        protected override void OnParametersSet()
+        {
+            Set("_live", Sample.Live);
+            Set("_icons", new ClientIconMap("main", Sample.Clients.ToDictionary(c => c.Mac!, _ => "sample"), categoryByMac: Sample.Types));
+            base.OnParametersSet();
+        }
+
+        private void Set(string field, object value) =>
+            typeof(AllClientsCard).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(this, value);
+    }
+
+    private static class Sample
+    {
+        public static readonly List<SelectableClient> Clients = new();
+        public static readonly Dictionary<string, HogClient> Live = new();
+        public static readonly Dictionary<string, ClientDeviceCategory> Types = new();
+
+        static Sample()
+        {
+            Add("Office Laptop", ClientDeviceCategory.Laptop, new() { Band = "6", SignalDbm = -48, Network = "Management", ViaDevice = "Office AP", DownBps = 412_300_000, UpBps = 18_200_000, WanDownBps = 388_000_000, WanUpBps = 12_400_000 });
+            Add("Living Room TV", ClientDeviceCategory.SmartTV, new() { Band = "5", SignalDbm = -61, Network = "IoT", ViaDevice = "Living Room AP", DownBps = 24_800_000, UpBps = 310_000, WanDownBps = 24_600_000, WanUpBps = 290_000 });
+            Add("Doorbell", ClientDeviceCategory.Camera, new() { Band = "2.4", SignalDbm = -74, Network = "IoT", ViaDevice = "Living Room AP", DownBps = 42_000, UpBps = 2_100_000, WanDownBps = 0, WanUpBps = 0 });
+            Add("File Server", ClientDeviceCategory.NAS, new() { IsWired = true, ViaPort = "SFP+ 2", ViaDevice = "Rack Switch Aggregation", Network = "Management", DownBps = 1_240_000_000, UpBps = 2_310_000_000, WanDownBps = 0, WanUpBps = 84_000 });
+            Add("Hypervisor Guest", ClientDeviceCategory.Server, new() { IsWired = true, ViaPort = "Port 7", ViaDevice = "Rack Switch Aggregation", Network = "Management", PortClientCount = 3, WanDownBps = 1_200_000, WanUpBps = 96_000 });
+            Add("A Client With a Really Long Descriptive Name", ClientDeviceCategory.Unknown, new() { Band = "5", SignalDbm = -83, Network = "VPN", ViaDevice = "Office AP", DownBps = 0, UpBps = 0, WanDownBps = 0, WanUpBps = 0 });
+            Add("Printer", ClientDeviceCategory.Printer, null, online: false);
+            for (var i = 0; i < 22; i++)
+                Add($"Sensor {i + 1:00}", ClientDeviceCategory.IoTGeneric, new() { Band = "2.4", SignalDbm = -55 - i, Network = "IoT", ViaDevice = "Office AP", DownBps = 900 * i, UpBps = 400 * i, WanDownBps = 0, WanUpBps = 0 });
+        }
+
+        private static void Add(string name, ClientDeviceCategory type, HogClient? live, bool online = true)
+        {
+            var mac = $"aa:bb:cc:dd:ee:{Clients.Count + 1:x2}";
+            Clients.Add(new SelectableClient($"192.0.2.{Clients.Count + 11}", name, live?.IsWired ?? true, mac, online));
+            if (live != null) Live[mac] = live;
+            if (type != ClientDeviceCategory.Unknown) Types[mac] = type;
+        }
+    }
+}

@@ -61,17 +61,20 @@
         </div>
         @if (!_showClientPicker && _pickerClients.Count > 0)
         {
-            <div class="header-picker-row">
-                @if (CanJumpToOwnDevice)
-                {
-                    <MonitoringJumpButton Icon="MonitoringJumpButton.JumpIcon.Locate"
-                                          Tooltip="This device"
-                                          OnClick="ViewOwnDeviceAsync" />
-                }
-                <ClientSelector Items="PickerItems()"
-                                SelectedKey="@_clientIp"
-                                PersistKey="@SearchHandoffKey"
-                                SelectedKeyChanged="ViewClientByIpAsync" />
+            <div class="header-picker">
+                <div class="header-picker-row">
+                    @if (CanJumpToOwnDevice)
+                    {
+                        <MonitoringJumpButton Icon="MonitoringJumpButton.JumpIcon.Locate"
+                                              Tooltip="This device"
+                                              OnClick="ViewOwnDeviceAsync" />
+                    }
+                    <ClientSelector Items="PickerItems()"
+                                    SelectedKey="@_clientIp"
+                                    PersistKey="@SearchHandoffKey"
+                                    SelectedKeyChanged="ViewClientByIpAsync" />
+                </div>
+                <a href="/client-dashboard/all" class="all-clients-link" data-tour="all-clients">All Clients</a>
             </div>
         }
     </div>
@@ -184,6 +187,10 @@
                 }
             </div>
         </div>
+        @if (_pickerClients.Count > 0)
+        {
+            <AllClientsCard Clients="_pickerClients" Title="All Clients" />
+        }
     }
     else if (_client == null)
     {
@@ -5043,12 +5050,21 @@
         min-width: 0;
     }
 
+    .client-dashboard-header .header-picker {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 0.4rem;
+        margin-left: auto;
+        place-self: flex-end;
+    }
     .client-dashboard-header .header-picker-row {
         display: flex;
         align-items: flex-end;
         gap: 0.35rem;
-        margin-left: auto;
-        place-self: flex-end;
+    }
+    .client-dashboard-header .all-clients-link {
+        font-size: 0.8125rem;
     }
     .client-dashboard-header .header-picker-row .monitoring-jump-btn {
         margin-bottom: 0.3rem;
@@ -5060,6 +5076,7 @@
     }
 
     @@media (max-width: 768px) {
+        .client-dashboard-header .header-picker,
         .client-dashboard-header .header-picker-row {
             width: 100%;
         }

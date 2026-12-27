@@ -51,6 +51,42 @@ public sealed record HogRow
     public string DisplayName => !string.IsNullOrWhiteSpace(Name) ? Name! : Ip ?? ClientMac;
 }
 
+/// <summary>
+/// One connected client as the LAN map has it now, moving traffic or not, for the All Clients table.
+/// A null rate is not known, which is not the same as idle.
+/// </summary>
+public sealed record HogClient
+{
+    public string? Name { get; init; }
+    public string? Ip { get; init; }
+    public bool IsWired { get; init; }
+
+    /// <summary>"2.4" / "5" / "6" for a wireless client.</summary>
+    public string? Band { get; init; }
+    public int? SignalDbm { get; init; }
+
+    /// <summary>The UniFi Network the client is on.</summary>
+    public string? Network { get; init; }
+    public string? Ssid { get; init; }
+
+    /// <summary>The access point or switch the client hangs off.</summary>
+    public string? ViaDevice { get; init; }
+
+    /// <summary>The switch port label for a wired client ("Port 7").</summary>
+    public string? ViaPort { get; init; }
+
+    /// <summary>Above one, the client shares its switch port, whose rate is every client's together: its own is null.</summary>
+    public int PortClientCount { get; init; }
+
+    /// <summary>Everything through the client's radio or port, in the client's frame.</summary>
+    public double? DownBps { get; init; }
+    public double? UpBps { get; init; }
+
+    /// <summary>The part that left through the WAN: measured on the Gateway where it is covered, else the split.</summary>
+    public double? WanDownBps { get; init; }
+    public double? WanUpBps { get; init; }
+}
+
 /// <summary>The list for one instant or one window, before the card picks a view and takes ten.</summary>
 public sealed record HogsResult
 {
@@ -61,6 +97,9 @@ public sealed record HogsResult
     /// holds just the ones with a rate, so the card pads to this to hold a steady height.
     /// </summary>
     public int ClientCount { get; init; }
+
+    /// <summary>Every client on the map by MAC, idle ones included. Live throughput only: empty at a playhead.</summary>
+    public IReadOnlyDictionary<string, HogClient> Clients { get; init; } = new Dictionary<string, HogClient>();
 
     /// <summary>The selected WAN(s)' rate at the instant; null when nothing could say.</summary>
     public double? WanDownBps { get; init; }

@@ -2414,6 +2414,7 @@ a.stat-card-link:active {
 #device-status,
 #device-health-charts-container > .card-header,
 #alert-rules-card > .card-header,
+.all-clients-card > .card-header,
 .sites-filter-bar {
     container-type: inline-size;
 }
@@ -33394,5 +33395,108 @@ tr:hover .hop-loc-edit,
 
     .path-map-sheet .pm-card {
         width: auto;
+    }
+}
+
+/* Client Performance: every client in one table, on its own page and under Select Your Device. */
+.client-picker-card + .all-clients-card {
+    margin-top: 1rem;
+}
+
+.all-clients-card .table-responsive {
+    container-type: inline-size;
+}
+
+.all-clients-table tbody tr {
+    cursor: pointer;
+}
+
+.all-clients-table th,
+.all-clients-table td {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+    white-space: nowrap;
+}
+
+.all-clients-table .all-clients-name,
+.all-clients-table .all-clients-via {
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.all-clients-table .all-clients-name a {
+    color: var(--text-primary);
+}
+
+.all-clients-table .all-clients-name a:hover {
+    color: var(--primary-color);
+}
+
+.all-clients-table .all-clients-name .status-dot {
+    margin-right: 0.5rem;
+}
+
+.all-clients-table .band-badge {
+    margin-right: 0.4rem;
+}
+
+/* The heading wraps to two lines, so four rate columns cost no more width than the rates in them. */
+.all-clients-table th.all-clients-rate {
+    width: 5.5rem;
+    padding-right: 1.25rem;
+    white-space: normal;
+}
+
+.all-clients-table th.all-clients-rate::after {
+    right: 0.35rem;
+}
+
+.all-clients-table .all-clients-rate .lt-recent {
+    white-space: normal;
+}
+
+.all-clients-table td.speed-down,
+.all-clients-table td.speed-up {
+    font-variant-numeric: tabular-nums;
+}
+
+/* The page beside the sidebar on a laptop: Network gives its room to the rates. It is still searchable. */
+@container (max-width: 1080px) {
+    .all-clients-table .all-clients-network {
+        display: none;
+    }
+
+    .all-clients-table .all-clients-name,
+    .all-clients-table .all-clients-via {
+        max-width: 11.5rem;
+    }
+}
+
+/* Name and all four rates on a phone, with as little sideways scroll as they allow. */
+@media (max-width: 768px) {
+    .data-table.all-clients-table {
+        min-width: 0;
+    }
+
+    .all-clients-table .all-clients-name {
+        max-width: 7.5rem;
+    }
+
+    .all-clients-table .all-clients-name .client-icon {
+        width: 16px;
+        height: 16px;
+    }
+
+    .all-clients-table th,
+    .all-clients-table td {
+        padding-left: 0.3rem;
+        padding-right: 0.3rem;
+        font-size: 0.75rem;
+    }
+
+    .all-clients-table th.all-clients-rate {
+        width: auto;
+        padding-right: 1rem;
     }
 }

@@ -159,12 +159,14 @@ public class BandwidthHogsService
         List<LanNode> nodes;
         List<LanLink> links;
         IReadOnlyDictionary<string, LinkLiveRates> rates;
+        IReadOnlyDictionary<string, NodeClientStats>? liveClientStats = null;
         if (at == null)
         {
             var live = await _map.GetLiveUpdateAsync(ct);
             nodes = snapshot.Nodes.Concat(live.AddedClientNodes).ToList();
             links = snapshot.Links.Concat(live.AddedClientLinks).ToList();
             rates = live.LinkRates;
+            liveClientStats = live.ClientStats;
         }
         else
         {
@@ -469,6 +471,54 @@ public class BandwidthHogsService
             }
         }
 
+        var clients = new Dictionary<string, HogClient>(StringComparer.OrdinalIgnoreCase);
+        if (liveClientStats != null)
+        {
+            var splitByNode = new Dictionary<string, (double Down, double Up)>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < measured.Count; i++) splitByNode[measured[i].Node.Id] = (wanDown[i], wanUp[i]);
+            foreach (var node in nodes)
+            {
+                if (node.Kind is not (LanNodeKind.WifiClient or LanNodeKind.WiredClient) || string.IsNullOrEmpty(node.Mac)) continue;
+                // A shared port's rate is on its hub, never on the clients behind it.
+                var sharedBy = node.ParentId != null && membersByHub.TryGetValue(node.ParentId, out var sharing) ? sharing.Count : 0;
+                var link = sharedBy == 0 && linksInto.TryGetValue(node.Id, out var into)
+                    ? into.FirstOrDefault(l => l.Kind is LanLinkKind.WifiClient or LanLinkKind.WiredClient) : null;
+                var rate = link != null && rates.TryGetValue(link.Id, out var found) ? found : null;
+                (double? Down, double? Up) wan = (null, null);
+                if (conntrackCovered)
+                {
+                    // Covered with no entry is measured idle, not unknown.
+                    var measuredWan = liveStats!.GetClientWanRate(node.Mac, liveStats.ConntrackFreshness);
+                    wan = (measuredWan?.DownBps ?? 0, measuredWan?.UpBps ?? 0);
+                }
+                else if (rate != null)
+                {
+                    var split = splitByNode.GetValueOrDefault(node.Id);
+                    wan = (wanDownBps == null ? null : split.Down, wanUpBps == null ? null : split.Up);
+                }
+                var stats = liveClientStats.GetValueOrDefault(node.Id);
+                var (viaDevice, viaPort) = Via(node, nodeById);
+                if (stats?.ApNodeId != null && nodeById.TryGetValue(stats.ApNodeId, out var roamedTo)) viaDevice = roamedTo.Name;
+                clients[node.Mac] = new HogClient
+                {
+                    Name = ResolveName(node.Name, snapshot, node.Mac),
+                    Ip = node.Ip,
+                    IsWired = node.Kind == LanNodeKind.WiredClient,
+                    Band = stats?.Band ?? node.Band,
+                    SignalDbm = stats?.SignalDbm ?? node.SignalDbm,
+                    Network = node.Network,
+                    Ssid = node.Ssid,
+                    ViaDevice = viaDevice,
+                    ViaPort = viaPort,
+                    PortClientCount = sharedBy,
+                    DownBps = rate == null ? null : Math.Max(0, rate.DownstreamBps),
+                    UpBps = rate == null ? null : Math.Max(0, rate.UpstreamBps),
+                    WanDownBps = wan.Down,
+                    WanUpBps = wan.Up,
+                };
+            }
+        }
+
         var (capDownTotal, capUpTotal) = await CapacityAsync(wanKeys, ct);
         if (at != null)
             _logger.LogDebug("Bandwidth Hogs: playhead answer in {Ms} ms (map {MapMs}, measured {MeasuredMs}, dpi {DpiMs}; covered={Covered})",
@@ -477,6 +527,7 @@ public class BandwidthHogsService
         {
             Rows = rows,
             ClientCount = clientCount,
+            Clients = clients,
             WanDownBps = wanDownBps,
             WanUpBps = wanUpBps,
             WanCapacityDownBps = capDownTotal,
@@ -490,6 +541,18 @@ public class BandwidthHogsService
                 : (int)Math.Max(0, Math.Ceiling((liveStats.StartedAt + BaselineMinSpan - now).TotalSeconds)),
             At = at,
         };
+    }
+
+    /// <summary>
+    /// Points <paramref name="wans"/> at every WAN and names the gateway interfaces its rates come from, for a
+    /// view with no WAN tiles of its own to follow.
+    /// </summary>
+    public async Task<(string? GatewayMac, List<string> WanIfNames)> ResolveEveryWanAsync(LiveWanScope wans)
+    {
+        await wans.LoadAsync();
+        await wans.SelectAllAsync(persist: false);
+        var gateway = UniFiDiscovery.SiteGateway(await _connection.GetDiscoveredDevicesAsync());
+        return (gateway?.Mac?.Replace("-", ":").ToLowerInvariant(), gateway?.WanInterfaceNames ?? new());
     }
 
     /// <summary>

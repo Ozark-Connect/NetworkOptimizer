@@ -56,6 +56,15 @@ public sealed class LiveOrderHold
         return view;
     }
 
+    /// <summary>The same hold for a list of its own rows: one instance per list.</summary>
+    public List<T> Apply<T>(IReadOnlyList<T> rows, Func<T, string> key, string query)
+    {
+        var held = Held && query == _query ? Reorder(rows, key, _flows) : rows.ToList();
+        _query = query;
+        _flows = held.Select(key).ToList();
+        return held;
+    }
+
     /// <summary>Rows that were shown keep their places; new rows follow, in the order they came.</summary>
     private static List<T> Reorder<T>(IReadOnlyList<T> rows, Func<T, string> key, List<string>? held)
     {

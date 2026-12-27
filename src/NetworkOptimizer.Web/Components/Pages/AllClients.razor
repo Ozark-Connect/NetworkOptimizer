@@ -1,0 +1,15 @@
+@page "/client-dashboard/all"
+@attribute [Authorize(Policy = Policies.RequireViewer)]
+
+<PageTitle>All Clients - Network Optimizer</PageTitle>
+
+<div class="page-header">
+    <PageBackButton />
+    <div>
+        <h1>All Clients</h1>
+        <p class="page-description">Every client on this site, with its live rates. Click one to open it in Client Performance.</p>
+    </div>
+</div>
+
+<ConsoleConnectionBanner />
+<AllClientsCard />
