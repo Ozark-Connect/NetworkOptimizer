@@ -123,6 +123,31 @@ public class AuditRepository : IAuditRepository
     }
 
     /// <summary>
+    /// Lists the audits before the latest that still hold their findings and report data, newest first.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Date, score, and issue counts only, never the stored JSON.</returns>
+    public async Task<List<StoredAudit>> GetPastAuditsAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // Never add IsScheduled or CreatedAt here: their columns sit past the stored JSON, so SQLite would read every report to reach them.
+            return await _context.AuditResults
+                .AsNoTracking()
+                .Where(a => a.FindingsJson != null && a.ReportDataJson != null)
+                .OrderByDescending(a => a.AuditDate)
+                .Skip(1)
+                .Select(a => new StoredAudit(a.Id, a.AuditDate, (int)a.ComplianceScore, a.FailedChecks, a.WarningChecks))
+                .ToListAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to list past audits");
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Gets the total count of audit results.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>

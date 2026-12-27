@@ -745,6 +745,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Management ports the gateway accepts from the WAN that no firewall policy accounts for
 - Threat-aware check for actively targeted port forwards
 - **Acknowledge** false positives; override a network's **Purpose**, including marking your Management Access network
+- **Past audits** - open an earlier audit's results and PDF, searchable by date
 - **Network Reference**, **DNS Security** table, **Hardening Measures in Place**, **Switch & Port Details**, wireless clients by AP
 - **Download PDF** report
   - Each audit keeps its findings and PDF for the **Data Retention** set in Settings (90 days by default); the latest audit always keeps them

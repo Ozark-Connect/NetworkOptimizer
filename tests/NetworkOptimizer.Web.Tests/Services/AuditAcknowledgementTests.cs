@@ -19,6 +19,7 @@ namespace NetworkOptimizer.Web.Tests.Services;
 public class AuditAcknowledgementTests
 {
     private readonly List<string> _rows = [];
+    private readonly List<NetworkOptimizer.Storage.Models.AuditResult> _audits = [];
 
     /// <summary>A service that has loaded the stored rows, as after a restart.</summary>
     private async Task<AuditService> Start()
@@ -30,6 +31,10 @@ public class AuditAcknowledgementTests
             .Callback((DismissedIssue i, CancellationToken _) => _rows.Add(i.IssueKey)).Returns(Task.CompletedTask);
         repository.Setup(r => r.DeleteDismissedIssueAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Callback((string k, CancellationToken _) => _rows.Remove(k)).Returns(Task.CompletedTask);
+        repository.Setup(r => r.GetAuditResultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((int id, CancellationToken _) => _audits.SingleOrDefault(a => a.Id == id));
+        repository.Setup(r => r.GetLatestAuditResultAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _audits.MaxBy(a => a.AuditDate));
         var site = new SiteContextService(new HttpContextAccessor(), new SiteDatabasePaths(Path.Combine(Path.GetTempPath(), "ack.db")));
         var service = new AuditService(NullLogger<AuditService>.Instance, null!, null!, repository.Object, null!, null!, null!,
             new MemoryCache(new MemoryCacheOptions()), null!, site, null!);
@@ -91,4 +96,45 @@ public class AuditAcknowledgementTests
         await service.RestoreIssueAsync(finding);
         _rows.Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task APastAudit_SplitsByTodaysAcknowledgements_AndNeverBecomesTheLatest()
+    {
+        var service = await Start();
+        var kept = Convert(service, IssueTypes.IncompleteBlock, "Policy A leaves a gap", []);
+        var hidden = Convert(service, IssueTypes.IncompleteBlock, "Policy B leaves a gap", []);
+        _audits.Add(Stored(1, DateTime.UtcNow.AddDays(-5), 70, kept, hidden));
+        _audits.Add(Stored(2, DateTime.UtcNow, 95));
+        await service.LoadLastAuditFromDatabaseAsync();
+        await service.DismissIssueAsync(hidden);
+
+        var past = await service.GetPastAuditAsync(1);
+
+        past.Should().NotBeNull();
+        past!.Value.Result.Score.Should().Be(70);
+        past.Value.Result.Networks.Should().ContainSingle(n => n.Name == "IoT");
+        past.Value.Active.Should().ContainSingle(i => i.Description == kept.Description);
+        past.Value.Acknowledged.Should().ContainSingle(i => i.Description == hidden.Description);
+        service.LastAuditResult!.Score.Should().Be(95);
+        service.GetActiveIssues().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task APastAudit_WhoseFindingsWereTrimmed_IsNotOpened()
+    {
+        var service = await Start();
+        var trimmed = Stored(1, DateTime.UtcNow.AddDays(-100), 70);
+        trimmed.FindingsJson = trimmed.ReportDataJson = null;
+        _audits.Add(trimmed);
+
+        (await service.GetPastAuditAsync(1)).Should().BeNull();
+        (await service.GetPastAuditAsync(99)).Should().BeNull();
+    }
+
+    private static NetworkOptimizer.Storage.Models.AuditResult Stored(int id, DateTime date, int score, params AuditIssue[] issues) => new()
+    {
+        Id = id, AuditDate = date, ComplianceScore = score,
+        FindingsJson = System.Text.Json.JsonSerializer.Serialize(issues),
+        ReportDataJson = """{"Networks":[{"Id":"n1","Name":"IoT","VlanId":20,"Purpose":"IoT"}]}""",
+    };
 }

@@ -9138,6 +9138,64 @@ a.path-hop.hop-clickable:hover {
     margin-right: 0.5rem;
 }
 
+/* Past audits: the filterable select at the end of the button row, as tall as the buttons. */
+.past-audit-picker {
+    flex: 0 1 380px;
+    min-width: 0;
+    margin-left: auto;
+}
+
+.past-audit-picker .filterable-select {
+    min-width: 0;
+    max-width: none;
+}
+
+.past-audit-picker .filterable-select-input,
+.past-audit-picker .filterable-select-display {
+    height: 36px;
+    font-family: inherit;
+}
+
+/* The list is taller than its card, which clips what leaves it. */
+.card:has(.past-audit-picker .filterable-select.open) {
+    overflow: visible;
+}
+
+.past-audit-picker .filterable-select-option .option-text {
+    flex: 1 0 auto;
+}
+
+.past-audit-counts {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.past-audit-score {
+    min-width: 1.75rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-align: right;
+}
+
+.past-audit-more {
+    display: block;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    background: none;
+    border: none;
+    border-top: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+.past-audit-more:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
 /* Audit Options (Checkboxes) */
 .audit-options {
     display: flex;
@@ -9833,6 +9891,10 @@ a.path-hop.hop-clickable:hover {
     .audit-controls .btn,
     .gateway-actions .btn {
         margin-right: 0;
+    }
+
+    .past-audit-picker {
+        flex: 1 0 100%;
     }
 
     .audit-options,

@@ -615,77 +615,7 @@ public partial class AuditService : IAuditScanService
             if (latestAudit == null)
                 return null;
 
-            // Parse the stored findings JSON
-            var issues = new List<AuditIssue>();
-            if (!string.IsNullOrEmpty(latestAudit.FindingsJson))
-            {
-                try
-                {
-                    issues = JsonSerializer.Deserialize<List<AuditIssue>>(latestAudit.FindingsJson) ?? new List<AuditIssue>();
-                }
-                catch (JsonException ex)
-                {
-                    _logger.LogWarning(ex, "Failed to parse audit findings JSON");
-                }
-            }
-
-            var result = new AuditResult
-            {
-                Score = (int)latestAudit.ComplianceScore,
-                ScoreLabel = GetScoreLabel((int)latestAudit.ComplianceScore),
-                ScoreClass = GetScoreClass((int)latestAudit.ComplianceScore),
-                CriticalCount = latestAudit.FailedChecks,
-                WarningCount = latestAudit.WarningChecks,
-                InfoCount = latestAudit.PassedChecks,
-                Issues = issues,
-                CompletedAt = latestAudit.AuditDate
-            };
-
-            // Parse the stored report data JSON (for PDF generation)
-            if (!string.IsNullOrEmpty(latestAudit.ReportDataJson))
-            {
-                try
-                {
-                    var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-                    using var doc = JsonDocument.Parse(latestAudit.ReportDataJson);
-                    var root = doc.RootElement;
-
-                    if (root.TryGetProperty("Statistics", out var statsEl) || root.TryGetProperty("statistics", out statsEl))
-                    {
-                        result.Statistics = JsonSerializer.Deserialize<AuditStatistics>(statsEl.GetRawText(), options);
-                    }
-                    if (root.TryGetProperty("HardeningMeasures", out var hardeningEl) || root.TryGetProperty("hardeningMeasures", out hardeningEl))
-                    {
-                        result.HardeningMeasures = JsonSerializer.Deserialize<List<string>>(hardeningEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("Networks", out var networksEl) || root.TryGetProperty("networks", out networksEl))
-                    {
-                        result.Networks = JsonSerializer.Deserialize<List<NetworkReference>>(networksEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("Switches", out var switchesEl) || root.TryGetProperty("switches", out switchesEl))
-                    {
-                        result.Switches = JsonSerializer.Deserialize<List<SwitchReference>>(switchesEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("WirelessClients", out var wirelessEl) || root.TryGetProperty("wirelessClients", out wirelessEl))
-                    {
-                        result.WirelessClients = JsonSerializer.Deserialize<List<WirelessClientReference>>(wirelessEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("OfflineClients", out var offlineEl) || root.TryGetProperty("offlineClients", out offlineEl))
-                    {
-                        result.OfflineClients = JsonSerializer.Deserialize<List<OfflineClientReference>>(offlineEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("DnsSecurity", out var dnsEl) || root.TryGetProperty("dnsSecurity", out dnsEl))
-                    {
-                        result.DnsSecurity = JsonSerializer.Deserialize<DnsSecurityReference>(dnsEl.GetRawText(), options);
-                    }
-                    _logger.LogInformation("Restored report data: {Networks} networks, {Switches} switches, {Wireless} wireless clients, DNS={HasDns}",
-                        result.Networks.Count, result.Switches.Count, result.WirelessClients.Count, result.DnsSecurity != null);
-                }
-                catch (JsonException ex)
-                {
-                    _logger.LogWarning(ex, "Failed to parse audit report data JSON");
-                }
-            }
+            var result = ReadStoredAudit(latestAudit);
 
             // Cache it
             LastAuditResultCached = result;
@@ -698,6 +628,102 @@ public partial class AuditService : IAuditScanService
             _logger.LogError(ex, "Error loading last audit from database");
             return null;
         }
+    }
+
+    /// <summary>The audits before the latest that can still be opened, newest first.</summary>
+    public Task<List<StoredAudit>> GetPastAuditsAsync() => _auditRepository.GetPastAuditsAsync();
+
+    /// <summary>
+    /// A stored audit with its issues split by today's acknowledgements, or null when its findings are gone.
+    /// Never sets the cached last audit: the Dashboard and alerts would then report the old one as current.
+    /// </summary>
+    public async Task<(AuditResult Result, List<AuditIssue> Active, List<AuditIssue> Acknowledged)?> GetPastAuditAsync(int auditId)
+    {
+        var audit = await _auditRepository.GetAuditResultAsync(auditId);
+        if (audit?.FindingsJson == null || audit.ReportDataJson == null) return null;
+
+        await EnsureDismissedIssuesLoadedAsync();
+        var result = ReadStoredAudit(audit);
+        var acknowledged = result.Issues.ToLookup(IsIssueDismissed);
+        return (result, acknowledged[false].ToList(), acknowledged[true].ToList());
+    }
+
+    /// <summary>The result a stored audit holds. Findings or report data that do not parse are left empty.</summary>
+    private AuditResult ReadStoredAudit(StorageAuditResult audit)
+    {
+        // Parse the stored findings JSON
+        var issues = new List<AuditIssue>();
+        if (!string.IsNullOrEmpty(audit.FindingsJson))
+        {
+            try
+            {
+                issues = JsonSerializer.Deserialize<List<AuditIssue>>(audit.FindingsJson) ?? new List<AuditIssue>();
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "Failed to parse audit findings JSON");
+            }
+        }
+
+        var result = new AuditResult
+        {
+            Score = (int)audit.ComplianceScore,
+            ScoreLabel = GetScoreLabel((int)audit.ComplianceScore),
+            ScoreClass = GetScoreClass((int)audit.ComplianceScore),
+            CriticalCount = audit.FailedChecks,
+            WarningCount = audit.WarningChecks,
+            InfoCount = audit.PassedChecks,
+            Issues = issues,
+            CompletedAt = audit.AuditDate
+        };
+
+        // Parse the stored report data JSON (for PDF generation)
+        if (!string.IsNullOrEmpty(audit.ReportDataJson))
+        {
+            try
+            {
+                var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                using var doc = JsonDocument.Parse(audit.ReportDataJson);
+                var root = doc.RootElement;
+
+                if (root.TryGetProperty("Statistics", out var statsEl) || root.TryGetProperty("statistics", out statsEl))
+                {
+                    result.Statistics = JsonSerializer.Deserialize<AuditStatistics>(statsEl.GetRawText(), options);
+                }
+                if (root.TryGetProperty("HardeningMeasures", out var hardeningEl) || root.TryGetProperty("hardeningMeasures", out hardeningEl))
+                {
+                    result.HardeningMeasures = JsonSerializer.Deserialize<List<string>>(hardeningEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("Networks", out var networksEl) || root.TryGetProperty("networks", out networksEl))
+                {
+                    result.Networks = JsonSerializer.Deserialize<List<NetworkReference>>(networksEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("Switches", out var switchesEl) || root.TryGetProperty("switches", out switchesEl))
+                {
+                    result.Switches = JsonSerializer.Deserialize<List<SwitchReference>>(switchesEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("WirelessClients", out var wirelessEl) || root.TryGetProperty("wirelessClients", out wirelessEl))
+                {
+                    result.WirelessClients = JsonSerializer.Deserialize<List<WirelessClientReference>>(wirelessEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("OfflineClients", out var offlineEl) || root.TryGetProperty("offlineClients", out offlineEl))
+                {
+                    result.OfflineClients = JsonSerializer.Deserialize<List<OfflineClientReference>>(offlineEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("DnsSecurity", out var dnsEl) || root.TryGetProperty("dnsSecurity", out dnsEl))
+                {
+                    result.DnsSecurity = JsonSerializer.Deserialize<DnsSecurityReference>(dnsEl.GetRawText(), options);
+                }
+                _logger.LogInformation("Restored report data: {Networks} networks, {Switches} switches, {Wireless} wireless clients, DNS={HasDns}",
+                    result.Networks.Count, result.Switches.Count, result.WirelessClients.Count, result.DnsSecurity != null);
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "Failed to parse audit report data JSON");
+            }
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -1014,14 +1040,16 @@ public partial class AuditService : IAuditScanService
     /// </summary>
     public async Task<Reports.ThreatSummaryData?> BuildThreatSummaryAsync(
         int topSourcesLimit = Reports.ThreatSummaryData.DefaultTopSourcesRows,
-        int categorySubTableLimit = Reports.ThreatSummaryData.DefaultCategoryRows)
+        int categorySubTableLimit = Reports.ThreatSummaryData.DefaultCategoryRows,
+        DateTime? asOf = null)
     {
         if (_threatRepository == null) return null;
 
         try
         {
-            var thirtyDaysAgo = DateTime.UtcNow.AddDays(-30);
-            var now = DateTime.UtcNow;
+            // An older audit's report covers the 30 days before that audit, never the 30 days before its download.
+            var now = asOf ?? DateTime.UtcNow;
+            var thirtyDaysAgo = now.AddDays(-30);
 
             topSourcesLimit = Math.Clamp(topSourcesLimit, 1, Reports.ThreatSummaryData.MaxRows);
             categorySubTableLimit = Math.Clamp(categorySubTableLimit, 1, Reports.ThreatSummaryData.MaxRows);
@@ -1493,8 +1521,8 @@ public partial class AuditService : IAuditScanService
 
             // Build ReportData and generate PDF
             var threatSummaryForPdf = rows == null
-                ? await BuildThreatSummaryAsync()
-                : await BuildThreatSummaryAsync(rows.TopSources, rows.CategoryRows);
+                ? await BuildThreatSummaryAsync(asOf: audit.AuditDate)
+                : await BuildThreatSummaryAsync(rows.TopSources, rows.CategoryRows, audit.AuditDate);
             var reportData = BuildReportData(result, threatSummary: threatSummaryForPdf, timeZone: timeZone);
             var generator = new Reports.PdfReportGenerator();
             var pdfBytes = generator.GenerateReportBytes(reportData);
@@ -1520,7 +1548,7 @@ public partial class AuditService : IAuditScanService
         _ => "NEEDS ATTENTION"
     };
 
-    private static string GetScoreClass(int score) => score switch
+    internal static string GetScoreClass(int score) => score switch
     {
         >= 90 => "excellent",
         >= 75 => "good",
