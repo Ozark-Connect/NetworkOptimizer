@@ -57,6 +57,56 @@ public class RadioRateDetectorTests
         RadioRateDetector.Detect(clients, uplink, [], Now).Single().ClearedAt.Should().Be(fixedAt);
     }
 
+    /// <summary>Low from 9 AM to 2 PM today, then <paramref name="after"/> up to now (the 8 PM hour is the latest).</summary>
+    private static RadioRateFinding PartRecovered(Func<DateTime, long?> after, IReadOnlyList<RadioClientHour>? clients = null, DateTime? now = null) =>
+        RadioRateDetector.Detect(clients ?? [], Uplink(h => h < Now.Date.AddHours(9) ? null : h < Now.Date.AddHours(14) ? 1_600_000 : after(h)), [], now ?? Now)
+            .Should().ContainSingle().Subject;
+
+    [Fact]
+    public void UplinkHoldingNearNormal_StaysOpen_ButItsTextEndsTheDropAndGivesTheRateNow()
+    {
+        var f = PartRecovered(_ => 3_300_000);
+        f.ClearedAt.Should().BeNull("it is still short of normal, so clearing it would hide that");
+        f.UplinkHold!.From.Should().Be(Now.Date.AddHours(14));
+        RadioRateText.Body(f, FindingText.Utc, Now).Split('\n').Should().Equal(
+            $"Degraded: {FindingText.Utc.Time(Now.Date.AddHours(9))} - {FindingText.Utc.Time(Now.Date.AddHours(14))} (5 hours)",
+            "6 GHz mesh low: 1.6 Gbps, 37% of normal 4.3 Gbps",
+            "6 GHz mesh now: 3.3 Gbps, 76% of normal 4.3 Gbps",
+            "5 GHz mesh: normal");
+    }
+
+    [Theory]
+    [InlineData(2_500_000, 14)] // above half but well short of normal: still degraded
+    [InlineData(3_300_000, 19)] // near normal for two hours only
+    public void UplinkNotHeldNearNormal_ReadsDegradedSince(long kbps, int from)
+    {
+        var f = PartRecovered(h => h.Hour >= from ? kbps : 2_500_000);
+        f.UplinkHold.Should().BeNull();
+        RadioRateText.Body(f, FindingText.Utc, Now).Should().StartWith($"Degraded since {FindingText.Utc.Time(Now.Date.AddHours(9))}")
+            .And.NotContain(" now:").And.NotContain(" low:");
+    }
+
+    [Fact]
+    public void UplinkThatDropsAgainBeforeItClears_IsTheSameFinding_DegradedSinceItsFirstDrop()
+    {
+        var f = PartRecovered(h => h.Hour >= 18 ? 1_600_000 : 3_300_000);
+        f.Start.Should().Be(Now.Date.AddHours(9));
+        f.ClearedAt.Should().BeNull();
+        f.UplinkHold.Should().BeNull();
+    }
+
+    [Fact]
+    public void UplinkWithNoRecentHour_ClaimsNoRateNow() =>
+        PartRecovered(_ => 3_300_000, now: Now.AddHours(2)).UplinkHold.Should().BeNull();
+
+    [Fact]
+    public void ClientsThatConfirmedItToo_KeepItDegraded_WhileTheUplinkHoldsNearNormal()
+    {
+        var clients = Reference(Phone).Concat(Reference(Laptop))
+            .Append(Hour(Now.Date.AddHours(10), Ap, Phone, 1_185_000)).Append(Hour(Now.Date.AddHours(10), Ap, Laptop, 1_185_000)).ToList();
+        PartRecovered(_ => 3_300_000, clients).UplinkHold.Should().BeNull();
+    }
+
     [Fact]
     public void ADropAfterAnEarlierOneCleared_IsANewFinding_WithItsOwnStartAndFirmware()
     {
