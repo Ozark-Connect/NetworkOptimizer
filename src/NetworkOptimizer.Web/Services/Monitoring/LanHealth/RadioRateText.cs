@@ -34,7 +34,7 @@ public static class RadioRateText
         var band = f.Band.ToDisplayString();
         var lines = new List<string>
         {
-            (f.ClearedAt ?? f.UplinkHold?.From) is DateTime end
+            f.DropEndedAt is DateTime end
                 ? $"Degraded: {text.Time(f.Start)} - {text.Time(end)} ({TimeFormatHelper.FormatDuration(end - f.Start)})"
                 : $"Degraded since {text.Time(f.Start)} ({TimeFormatHelper.FormatDuration(now - f.Start)})",
         };
@@ -43,7 +43,7 @@ public static class RadioRateText
             var mesh = f.Band == RadioBand.Unknown ? "Mesh" : band + " mesh";
             lines.Add($"{mesh}{(f.UplinkHold != null ? " low" : "")}: {Mbps(f.UplinkKbps)}, {Pct(f.UplinkShare)} of normal {Mbps(f.UplinkNormalKbps)}");
             if (f.UplinkHold is { } hold)
-                lines.Add($"{mesh} now: {Mbps(hold.Kbps)}, {Pct(hold.Share)} of normal {Mbps(hold.NormalKbps)}");
+                lines.Add($"{mesh} now: {Mbps(hold.Kbps)}, {Pct(hold.Share)} of normal");
             foreach (var held in f.UplinkPartnersAtNormal ?? [])
                 lines.Add($"{held.ToDisplayString()} mesh: normal");
         }

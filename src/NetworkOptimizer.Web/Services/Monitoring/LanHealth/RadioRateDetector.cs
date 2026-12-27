@@ -22,7 +22,7 @@ public sealed record RadioLowClient(string ClientMac, double Share, long RateKbp
 /// <summary>
 /// An open finding's uplink holding near its normal but not yet back to it: since when, and the latest hour's rate.
 /// </summary>
-public sealed record RadioUplinkHold(DateTime From, double Share, long Kbps, long NormalKbps);
+public sealed record RadioUplinkHold(DateTime From, double Share, long Kbps);
 
 /// <summary>
 /// An AP radio sending well below its normal rate: its mesh uplink on that band below the uplink's own normal, or its
@@ -34,8 +34,15 @@ public sealed record RadioRateFinding(
     double? UplinkShare, long? UplinkKbps, long? UplinkNormalKbps,
     IReadOnlyList<RadioLowClient> Clients, RadioFirmwareChange? FirmwareBefore,
     int? WidthBefore, int? WidthDuring, int? ChannelBefore, int? ChannelDuring,
-    IReadOnlyList<RadioBand>? UplinkPartnersAtNormal = null, RadioUplinkHold? UplinkHold = null)
+    IReadOnlyList<RadioBand>? UplinkPartnersAtNormal = null, RadioUplinkHold? UplinkHold = null,
+    DateTime? UplinkRecoveredAt = null)
 {
+    /// <summary>
+    /// When the drop itself ended, for the text: where the uplink came back near normal and stayed, which can be hours
+    /// before <see cref="ClearedAt"/>. The same hour before and after the finding clears. Null while it lasts.
+    /// </summary>
+    public DateTime? DropEndedAt => UplinkHold?.From ?? UplinkRecoveredAt ?? ClearedAt;
+
     /// <summary>The mesh uplink on this band confirmed it, as opposed to the clients alone.</summary>
     public bool UplinkLow => UplinkShare != null;
 }
@@ -200,7 +207,8 @@ public static class RadioRateDetector
                 Mode(priorHours.Select(h => h.Channel)), Mode(duringHours.Select(h => h.Channel)),
                 atNormal,
                 // Clients that confirmed it clear by their own rates, so the uplink alone cannot say the drop ended.
-                cleared == null && uplinkConfirmed && !clientsConfirmed ? HoldAfter(lastBad.Value, shares, now) : null));
+                cleared == null && uplinkConfirmed && !clientsConfirmed ? HoldAfter(lastBad.Value, shares, now) : null,
+                cleared is DateTime at && uplinkConfirmed && !clientsConfirmed ? NearNormalRun(lastBad.Value, shares, at)?.From : null));
         }
         return findings;
     }
@@ -241,16 +249,22 @@ public static class RadioRateDetector
     {
         // The hour now is in can have no sample yet, so the one before it still counts as the latest.
         if (uplink.LastOrDefault() is not { } latest || now - latest.Hour >= TimeSpan.FromHours(2)) return null;
-        var from = latest.Hour.AddHours(1);
-        var held = 0;
-        for (var i = uplink.Count - 1; i >= 0; i--)
+        return NearNormalRun(lastBad, uplink, latest.Hour) is { } run && run.Hours >= UplinkHoldHours
+            ? new RadioUplinkHold(run.From, latest.Share, latest.Kbps) : null;
+    }
+
+    /// <summary>The unbroken run of hours at <see cref="UplinkHoldShare"/> or better that ends with <paramref name="to"/>.</summary>
+    private static (DateTime From, int Hours)? NearNormalRun(DateTime lastBad, List<UplinkShare> uplink, DateTime to)
+    {
+        var from = to.AddHours(1);
+        var hours = 0;
+        foreach (var s in uplink.Where(s => s.Hour > lastBad && s.Hour <= to).Reverse())
         {
-            var s = uplink[i];
-            if (s.Hour <= lastBad || s.Share < UplinkHoldShare || s.Hour != from.AddHours(-1)) break;
+            if (s.Share < UplinkHoldShare || s.Hour != from.AddHours(-1)) break;
             from = s.Hour;
-            held++;
+            hours++;
         }
-        return held >= UplinkHoldHours ? new RadioUplinkHold(from, latest.Share, latest.Kbps, latest.NormalKbps) : null;
+        return hours > 0 ? (from, hours) : null;
     }
 
     /// <summary>

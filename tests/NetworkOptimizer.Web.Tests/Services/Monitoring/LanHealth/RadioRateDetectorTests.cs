@@ -71,7 +71,7 @@ public class RadioRateDetectorTests
         RadioRateText.Body(f, FindingText.Utc, Now).Split('\n').Should().Equal(
             $"Degraded: {FindingText.Utc.Time(Now.Date.AddHours(9))} - {FindingText.Utc.Time(Now.Date.AddHours(14))} (5 hours)",
             "6 GHz mesh low: 1.6 Gbps, 37% of normal 4.3 Gbps",
-            "6 GHz mesh now: 3.3 Gbps, 76% of normal 4.3 Gbps",
+            "6 GHz mesh now: 3.3 Gbps, 76% of normal",
             "5 GHz mesh: normal");
     }
 
@@ -93,6 +93,18 @@ public class RadioRateDetectorTests
         f.Start.Should().Be(Now.Date.AddHours(9));
         f.ClearedAt.Should().BeNull();
         f.UplinkHold.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(3_300_000, 14)] // near normal from 2 PM: the span it showed while open
+    [InlineData(2_500_000, 19)] // short of normal until the hour it cleared
+    public void ClearedFinding_EndsTheDropWhereTheUplinkCameBackNearNormal(long before, int endHour)
+    {
+        var f = PartRecovered(h => h.Hour >= 19 ? null : before);
+        f.ClearedAt.Should().Be(Now.Date.AddHours(19), "when it clears does not move");
+        var body = RadioRateText.Body(f, FindingText.Utc, Now);
+        body.Should().StartWith($"Degraded: {FindingText.Utc.Time(Now.Date.AddHours(9))} - {FindingText.Utc.Time(Now.Date.AddHours(endHour))} (");
+        body.Should().Contain("6 GHz mesh: 1.6 Gbps").And.NotContain(" now:");
     }
 
     [Fact]
