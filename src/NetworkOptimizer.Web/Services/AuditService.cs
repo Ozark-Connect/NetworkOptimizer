@@ -2236,6 +2236,7 @@ public partial class AuditService : IAuditScanService
                 DismissalScope = GetDismissalScope(issue),
                 EarlierText = GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.EarlierTextKey) is { Length: > 0 } earlierText ? earlierText : null,
                 Access = issue.Metadata?.GetValueOrDefault(Audit.Analyzers.ModemAccessAnalyzer.AccessKey) as List<string>,
+                PurposeInferred = issue.Metadata?.ContainsKey(Audit.Analyzers.VlanAnalyzer.InferredPurposeKey) == true,
                 NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
                 FixTarget = issue.Type switch
                 {
@@ -3009,6 +3010,8 @@ public class AuditIssue
     public List<string>? Access { get; set; }
     /// <summary>The network a per-network finding is about, by id (Fix it for me passes it on).</summary>
     public string? NetworkId { get; set; }
+    /// <summary>The audit worked out the network's purpose itself, so it may be wrong about it (VlanAnalyzer.IsInferredManagement).</summary>
+    public bool PurposeInferred { get; set; }
     /// <summary>What Fix it for me fixes when it is not a network: a modem's address or a Wi-Fi network's id. Null for every other finding.</summary>
     public string? FixTarget { get; set; }
     public string Recommendation { get; set; } = "";

@@ -203,6 +203,31 @@ public class ImpactAnalyzerTests
     }
 
     [Fact]
+    public async Task SetUpZonesInput_KeepsTheDeviceAddresses_SoTheAuditFindsTheManagementNetwork()
+    {
+        var state = State(
+            ("device", """{"_id":"d2","mac":"aa:bb:cc:dd:ee:02","name":"Switch"}"""),
+            ("networkconf", """{"_id":"n1","name":"Example House","purpose":"corporate","vlan":1,"internet_access_enabled":true,"ip_subnet":"192.0.2.1/24"}"""),
+            ("networkconf", """{"_id":"n99","name":"Example Annex","purpose":"corporate","vlan":99,"internet_access_enabled":true,"ip_subnet":"198.51.100.1/24"}"""));
+        var live = """
+            {"meta":{"rc":"ok"},"data":[
+             {"_id":"d1","mac":"aa:bb:cc:dd:ee:01","type":"udm","name":"Gateway","ip":"192.0.2.1","network_table":[{"_id":"n1","name":"Example House","vlan":1},{"_id":"n99","name":"Example Annex","vlan":99}]},
+             {"_id":"d2","mac":"aa:bb:cc:dd:ee:02","type":"usw","name":"Switch","ip":"198.51.100.2"}]}
+            """;
+        var engine = new NetworkOptimizer.Audit.ConfigAuditEngine(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<NetworkOptimizer.Audit.ConfigAuditEngine>.Instance,
+            Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+
+        var result = await engine.RunAuditAsync(new() { DeviceDataJson = ImpactAnalyzer.BuildInputs(state, live).DeviceDataJson });
+
+        result.Networks.ToDictionary(n => n.Name, n => n.Purpose).Should().BeEquivalentTo(new Dictionary<string, NetworkOptimizer.Audit.Models.NetworkPurpose>
+        {
+            ["Example House"] = NetworkOptimizer.Audit.Models.NetworkPurpose.Unknown,
+            ["Example Annex"] = NetworkOptimizer.Audit.Models.NetworkPurpose.Management,
+        });
+    }
+
+    [Fact]
     public void WifiNetworks_ReachTheAudit_AndTriggerIt()
     {
         var state = State(("wlanconf", """{"_id":"w1","name":"Visitors","enabled":true,"is_guest":true,"security":"open","wpa3_support":true}"""));

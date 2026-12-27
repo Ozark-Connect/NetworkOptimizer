@@ -3523,6 +3523,49 @@ public class VlanAnalyzerTests
             .Should().Equal(set, other);
 
     [Fact]
+    public void ResolvePurposes_TakesASetPurposeFirst_ThenLooksAtTheDevices()
+    {
+        List<NetworkInfo> Resolve(Dictionary<string, string>? set)
+        {
+            List<NetworkInfo> list = [Lan("Example House", NetworkPurpose.Management), Lan("Example Annex", NetworkPurpose.Unknown, 99)];
+            _analyzer.ResolvePurposes(list, set, System.Text.Json.JsonDocument.Parse($"[{Vlan99Switch}]").RootElement);
+            return list;
+        }
+
+        Resolve(null).Select(n => n.Purpose).Should().Equal(NetworkPurpose.Unknown, NetworkPurpose.Management);
+        Resolve(new() { ["Example House"] = "Management" }).Select(n => n.Purpose).Should().Equal(NetworkPurpose.Management, NetworkPurpose.Unknown);
+        Resolve(new() { ["Example Annex"] = "Home" }).Select(n => n.Purpose).Should().Equal(NetworkPurpose.Unknown, NetworkPurpose.Home);
+    }
+
+    [Theory]
+    [InlineData("Example House", 1, false, true)]
+    [InlineData("Example Annex", 99, false, true)]
+    [InlineData("Default", 1, false, true)]
+    [InlineData("Example House", 1, true, false)] // set in Network Reference
+    [InlineData("Mgmt", 99, false, false)]
+    public void ManagementAdvice_WarnsOffTheMainNetwork_OnlyWhenInferred(string name, int vlanId, bool isOverride, bool warns)
+    {
+        List<NetworkInfo> networks =
+        [
+            new() { Id = name, Name = name, VlanId = vlanId, Purpose = NetworkPurpose.Management, HasPurposeOverride = isOverride,
+                Subnet = "192.0.2.0/24", InternetAccessEnabled = true },
+        ];
+        var issues = new[]
+        {
+            _analyzer.AnalyzeNetworkIsolation(networks).Single(i => i.Type == IssueTypes.MgmtNetworkNotIsolated),
+            _analyzer.AnalyzeInternetAccess(networks).Single(i => i.Type == IssueTypes.MgmtNetworkHasInternet),
+        };
+
+        foreach (var issue in issues)
+        {
+            issue.RecommendedAction!.StartsWith($"If your personal devices use {name} too, don't isolate it or turn off its internet. "
+                + "Create a Management network for your switches and APs instead. Otherwise, ").Should().Be(warns);
+            issue.Metadata!.ContainsKey(VlanAnalyzer.InferredPurposeKey).Should().Be(warns);
+            if (warns) issue.RecommendedAction.Should().EndWith("If incorrect, set a different Purpose for the network in Network Reference below.");
+        }
+    }
+
+    [Fact]
     public void AssignManagement_DevicesOnAGuestNetwork_StaysGuest() =>
         Assigned($"{GatewayDevice}, {Vlan99Switch}", Lan("Home", NetworkPurpose.Home), Lan("Example Annex", NetworkPurpose.Guest, 99))
             .Should().Equal(NetworkPurpose.Home, NetworkPurpose.Guest);

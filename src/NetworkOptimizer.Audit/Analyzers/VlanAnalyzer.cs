@@ -90,8 +90,28 @@ public class VlanAnalyzer
                 break;
         }
 
-        // Post-processing: if no Management network was found, designate VLAN 1 as Management
-        // Enterprise networks typically use VLAN 1 as the native/management VLAN
+        DesignateVlan1(networks);
+
+        return networks;
+    }
+
+    /// <summary>
+    /// Settle every network's purpose, in one order for the audit and Change Control: a purpose set in Network
+    /// Reference, then the name, then where the switches and APs are, then VLAN 1.
+    /// </summary>
+    public void ResolvePurposes(List<NetworkInfo> networks, Dictionary<string, string>? overrides, JsonElement deviceData)
+    {
+        DesignateVlan1(networks);
+        ApplyPurposeOverrides(networks, overrides);
+        AssignManagementByDeviceLocation(networks, deviceData);
+    }
+
+    /// <summary>
+    /// If no Management network was found, designate an unclassified VLAN 1 as Management: enterprise networks
+    /// typically use VLAN 1 as the native/management VLAN.
+    /// </summary>
+    private void DesignateVlan1(List<NetworkInfo> networks)
+    {
         if (!networks.Any(n => n.Purpose == NetworkPurpose.Management))
         {
             var vlan1Network = networks.FirstOrDefault(n => n.VlanId == 1);
@@ -103,8 +123,6 @@ public class VlanAnalyzer
                 networks[index] = vlan1Network.WithPurpose(NetworkPurpose.Management, vlan1Network.HasPurposeOverride);
             }
         }
-
-        return networks;
     }
 
     /// <summary>
@@ -135,7 +153,7 @@ public class VlanAnalyzer
 
     /// <summary>
     /// With no network known as Management, by its name or a set purpose, class the unfamiliar-named one that
-    /// holds the most switches and APs as Management. Run after <see cref="ApplyPurposeOverrides"/>, which wins.
+    /// holds the most switches and APs as Management. Called through <see cref="ResolvePurposes"/>.
     /// </summary>
     public void AssignManagementByDeviceLocation(List<NetworkInfo> networks, JsonElement deviceData)
     {
@@ -172,6 +190,25 @@ public class VlanAnalyzer
                 _logger.LogInformation("VLAN 1 '{Name}' does not hold the most switches and APs - not classifying as Management", network.Name);
             }
         }
+    }
+
+    /// <summary>
+    /// Whether the audit worked out that a network is Management, with no recognized name or set purpose to say so.
+    /// It can also be the site's main network, so its findings must not steer someone into cutting it off.
+    /// </summary>
+    public bool IsInferredManagement(NetworkInfo network) =>
+        network.Purpose == NetworkPurpose.Management && !network.HasPurposeOverride && !IsManagementNetwork(network.Name);
+
+    /// <summary>Metadata key set on a finding about a network <see cref="IsInferredManagement"/> matches.</summary>
+    public const string InferredPurposeKey = "purpose_inferred";
+
+    private static string MainNetworkWarning(NetworkInfo network) =>
+        $"If your personal devices use {network.Name} too, don't isolate it or turn off its internet. Create a Management network for your switches and APs instead. ";
+
+    private static Dictionary<string, object> TagInferred(Dictionary<string, object> metadata, bool inferred)
+    {
+        if (inferred) metadata[InferredPurposeKey] = true;
+        return metadata;
     }
 
     /// <summary>Whether a network is classed as Management only for being VLAN 1 with an unfamiliar name.</summary>
@@ -1057,6 +1094,12 @@ public class VlanAnalyzer
             // Check Management networks
             if (network.Purpose == NetworkPurpose.Management && !isEffectivelyIsolated)
             {
+                var inferred = IsInferredManagement(network);
+                var action = network.VlanId == 1
+                    ? "Add inbound/outbound inter-VLAN blocking Firewall Rules to protect management infrastructure."
+                    : "Enable Isolate Network or add inbound/outbound inter-VLAN blocking Firewall Rules to protect management infrastructure.";
+                if (inferred)
+                    action = MainNetworkWarning(network) + "Otherwise, " + char.ToLowerInvariant(action[0]) + action[1..];
                 issues.Add(new AuditIssue
                 {
                     Type = IssueTypes.MgmtNetworkNotIsolated,
@@ -1065,17 +1108,15 @@ public class VlanAnalyzer
                     DeviceName = gatewayName,
                     CurrentNetwork = network.Name,
                     CurrentVlan = network.VlanId,
-                    Metadata = IpFamilyText.Tag(new Dictionary<string, object>
+                    Metadata = TagInferred(IpFamilyText.Tag(new Dictionary<string, object>
                     {
                         { "network", network.Name },
                         { "vlan", network.VlanId },
                         { "network_isolation_enabled", network.NetworkIsolationEnabled }
-                    }, ipv6Only),
+                    }, ipv6Only), inferred),
                     RuleId = "NET-ISO-002",
                     ScoreImpact = 15,
-                    RecommendedAction = network.VlanId == 1
-                        ? "Add inbound/outbound inter-VLAN blocking Firewall Rules to protect management infrastructure. If incorrect, set a different Purpose for the network in Network Reference below."
-                        : "Enable Isolate Network or add inbound/outbound inter-VLAN blocking Firewall Rules to protect management infrastructure. If incorrect, set a different Purpose for the network in Network Reference below."
+                    RecommendedAction = action + " If incorrect, set a different Purpose for the network in Network Reference below."
                 });
             }
 
@@ -1298,6 +1339,7 @@ public class VlanAnalyzer
             // Check Management networks - should NOT have internet access (with exceptions for UniFi cloud)
             if (network.Purpose == NetworkPurpose.Management && hasEffectiveInternetAccess)
             {
+                var inferred = IsInferredManagement(network);
                 issues.Add(new AuditIssue
                 {
                     Type = IssueTypes.MgmtNetworkHasInternet,
@@ -1306,15 +1348,17 @@ public class VlanAnalyzer
                     DeviceName = gatewayName,
                     CurrentNetwork = network.Name,
                     CurrentVlan = network.VlanId,
-                    Metadata = IpFamilyText.Tag(new Dictionary<string, object>
+                    Metadata = TagInferred(IpFamilyText.Tag(new Dictionary<string, object>
                     {
                         { "network", network.Name },
                         { "vlan", network.VlanId },
                         { "internet_access_enabled", network.InternetAccessEnabled }
-                    }, ipv6Only),
+                    }, ipv6Only), inferred),
                     RuleId = "NET-INT-002",
                     ScoreImpact = 5,
-                    RecommendedAction = "Consider disabling internet access and using firewall rules to allow specific traffic (UniFi cloud, AFC, etc.)."
+                    RecommendedAction = inferred
+                        ? MainNetworkWarning(network) + "Otherwise, consider disabling internet access and using firewall rules to allow specific traffic (UniFi cloud, AFC, etc.). If incorrect, set a different Purpose for the network in Network Reference below."
+                        : "Consider disabling internet access and using firewall rules to allow specific traffic (UniFi cloud, AFC, etc.)."
                 });
             }
         }

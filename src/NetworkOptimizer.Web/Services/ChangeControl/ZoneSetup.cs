@@ -152,6 +152,19 @@ public static class ZoneSetup
         ("manage", ZoneRole.Management, "Device management", "Reach switch and AP pages from your computers", false, "22,80,443,8080,8443"),
     ];
 
+    /// <summary>Isolation findings Set Up Zones can fix (spec: "Fix with zones").</summary>
+    private static readonly HashSet<string> FixTypes =
+    [
+        Audit.IssueTypes.IotNetworkNotIsolated, Audit.IssueTypes.MediaNetworkNotIsolated, Audit.IssueTypes.SecurityNetworkNotIsolated,
+        Audit.IssueTypes.MgmtNetworkNotIsolated, Audit.IssueTypes.MissingIsolation,
+    ];
+
+    /// <summary>
+    /// Whether a finding offers a Set Up Zones plan. Never for an inferred Management network: it may be the
+    /// site's main network, and the plan would wall it off. Setting its Purpose brings the offer back.
+    /// </summary>
+    public static bool OffersFix(AuditIssue issue) => FixTypes.Contains(issue.Type) && !issue.PurposeInferred;
+
     private static (ZoneRole? Role, string Name, string Key) Bucket(NetworkPurpose purpose, string mode) => mode == PurposeMode
         ? purpose switch
         {

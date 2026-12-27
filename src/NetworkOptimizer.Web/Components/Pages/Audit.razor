@@ -324,7 +324,7 @@
                                                     </span>
                                                 </span>
                                             }
-                                            @if (_pastAudit == null && ZoneFixTypes.Contains(issue.Type))
+                                            @if (_pastAudit == null && NetworkOptimizer.Web.Services.ChangeControl.ZoneSetup.OffersFix(issue))
                                             {
                                                 <SiteOperatorOnly><a class="btn btn-sm btn-primary issue-action" title="Review a Set Up Zones plan for this network isolation finding" href="@SiteContextService.WithSiteParam("/change-control/migrate?task=zones", SiteContext.Slug)" @onclick:stopPropagation="true">Fix with zones</a></SiteOperatorOnly>
                                             }
@@ -994,14 +994,6 @@
 
 @code {
     private bool IsLicenseRestricted => !LicenseState.IsSiteOperational(SiteContext.Slug);
-
-    // Isolation findings Change Control's Set Up Zones can fix (spec: "Fix with zones").
-    private static readonly HashSet<string> ZoneFixTypes =
-    [
-        NetworkOptimizer.Audit.IssueTypes.IotNetworkNotIsolated, NetworkOptimizer.Audit.IssueTypes.MediaNetworkNotIsolated,
-        NetworkOptimizer.Audit.IssueTypes.SecurityNetworkNotIsolated, NetworkOptimizer.Audit.IssueTypes.MgmtNetworkNotIsolated,
-        NetworkOptimizer.Audit.IssueTypes.MissingIsolation,
-    ];
 
     private string? _fixing;
     private (string Key, string Message)? _fixError;
