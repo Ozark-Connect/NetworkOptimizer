@@ -214,6 +214,7 @@ public partial class AuditService : IAuditScanService
             var dotDoqExcludedVlans = await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.DotDoqExcludedVlansKey);
             var piholeEndpoint = await _settingsRepository.GetSystemSettingAsync("audit:piholeManagementPort");
             var trustedDnsTargets = await _settingsRepository.GetSystemSettingAsync("audit:trustedDnsRedirectTargets");
+            var cloudVendors = await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.CloudSecurityVendorsKey);
             var allowGuestPublicDns = await _settingsRepository.GetSystemSettingAsync(AuditOptions.AllowGuestPublicDnsKey);
             var unusedPortDays = await _settingsRepository.GetSystemSettingAsync("audit:unusedPortInactivityDays");
             var namedPortDays = await _settingsRepository.GetSystemSettingAsync("audit:namedPortInactivityDays");
@@ -225,6 +226,7 @@ public partial class AuditService : IAuditScanService
             options.AllowMediaPlayersOnMainNetwork = mediaPlayers?.ToLower() == "true";
             // Printers default to true (allowed) if not set
             options.AllowPrintersOnMainNetwork = printers == null || printers.ToLower() == "true";
+            options.CloudSecurityVendors = AuditSettingsValidation.ParseCloudSecurityVendors(cloudVendors);
             // DNAT excluded VLANs (parse comma-separated VLAN IDs)
             options.DnatExcludedVlanIds = ParseVlanIds(dnatExcludedVlans);
             options.DohExcludedVlanIds = ParseVlanIds(dohExcludedVlans);
@@ -1915,7 +1917,8 @@ public partial class AuditService : IAuditScanService
                 AllowNameBrandTVsOnMainNetwork = options.AllowNameBrandTVsOnMainNetwork,
                 AllowAllTVsOnMainNetwork = options.AllowAllTVsOnMainNetwork,
                 AllowMediaPlayersOnMainNetwork = options.AllowMediaPlayersOnMainNetwork,
-                AllowPrintersOnMainNetwork = options.AllowPrintersOnMainNetwork
+                AllowPrintersOnMainNetwork = options.AllowPrintersOnMainNetwork,
+                CloudSecurityVendors = options.CloudSecurityVendors
             };
 
             // Configure unused port detection thresholds
@@ -2814,6 +2817,10 @@ public class AuditOptions
     public bool AllowAllTVsOnMainNetwork { get; set; } = false;
     public bool AllowMediaPlayersOnMainNetwork { get; set; } = false;
     public bool AllowPrintersOnMainNetwork { get; set; } = true;
+
+    /// <summary>Vendors the site adds to the built-in cloud camera and security system list.</summary>
+    public IReadOnlyList<string> CloudSecurityVendors { get; set; } = [];
+
     public bool IsScheduled { get; set; }
 
     /// <summary>

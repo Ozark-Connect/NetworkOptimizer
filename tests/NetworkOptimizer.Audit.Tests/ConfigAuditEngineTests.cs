@@ -1288,6 +1288,42 @@ public class ConfigAuditEngineTests
         issue.Message.Should().NotContain("security VLAN");
     }
 
+    [Theory]
+    [InlineData(false, false, "OFFLINE-CAMERA-VLAN", "Security")]
+    [InlineData(false, true, "OFFLINE-CLOUD-CAMERA-VLAN", "IoT")]
+    [InlineData(true, false, "WIFI-CAMERA-VLAN-001", "Security")]
+    [InlineData(true, true, "WIFI-IOT-VLAN-001", "IoT")]
+    public async Task RunAudit_CloudVendorTheSiteAdded_RecommendsIoTVlan(bool online, bool added, string type, string network)
+    {
+        const string mac = "00:11:22:33:44:55";
+        var catalog = new UniFiFingerprintDatabase { VendorIds = new() { ["900"] = "Lorex" } };
+        var clients = new List<UniFiClientResponse>
+        {
+            new() { Mac = mac, Name = "Front", NetworkId = "net-corp", ApMac = "aa:bb:cc:dd:ee:01", IsWired = false, DevCat = 57, DevVendor = 900 }
+        };
+        var history = new List<UniFiClientDetailResponse>
+        {
+            new()
+            {
+                Id = "client-1", Mac = mac, Name = "Front", IsWired = false, LastConnectionNetworkId = "net-corp",
+                LastSeen = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                Fingerprint = new ClientFingerprintData { DevCat = 57, DevVendor = 900 }
+            }
+        };
+
+        var result = await _engine.RunAuditAsync(
+            CreateDeviceJsonWithNetworks(),
+            clients: online ? clients : null,
+            clientHistory: online ? null : history,
+            fingerprintDb: catalog,
+            settingsData: null,
+            firewallRules: null,
+            allowanceSettings: new DeviceAllowanceSettings { CloudSecurityVendors = added ? ["Lorex"] : [] },
+            protectCameras: null);
+
+        result.Issues.Should().ContainSingle(i => i.Type == type).Which.RecommendedNetwork.Should().Be(network);
+    }
+
     [Fact]
     public async Task RunAudit_OfflineCloudSecuritySystemOnIoTVlan_NoIssue()
     {

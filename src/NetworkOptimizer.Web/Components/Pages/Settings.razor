@@ -2810,6 +2810,12 @@
             </div>
 
             <div class="form-group" style="margin-top: 1.5rem;">
+                <label class="form-label" for="cloud-security-vendors">Cloud Camera and Security System Vendors (optional)</label>
+                <CloudVendorPicker InputId="cloud-security-vendors" @bind-Value="cloudSecurityVendors" />
+                <small class="form-help">Cameras and security systems from these vendors need the internet, so the audit places them on an IoT VLAN instead of a Security VLAN. Common cloud vendors such as Ring, Nest, and LiftMaster are already included.</small>
+            </div>
+
+            <div class="form-group" style="margin-top: 1.5rem;">
                 <label class="form-label">Unused port grace period (days)</label>
                 <input type="number" class="form-control" @bind="unusedPortInactivityDays" @bind:event="oninput" @bind:after="() => auditFieldErrors.Remove(AuditSettingsValidation.UnusedPortDaysKey)" min="1" max="365" style="width: 120px;" />
                 <small class="form-help">Days to wait after a device disconnects before flagging an unnamed port for disabling. Default: 15 days.</small>
@@ -6242,6 +6248,7 @@
     private bool allowAllTVsOnMainNetwork = false;
     private bool allowMediaPlayersOnMainNetwork = false;
     private bool allowPrintersOnMainNetwork = true;
+    private IReadOnlyList<string> cloudSecurityVendors = [];
     private string dnatExcludedVlans = "";
     private string dohExcludedVlans = "";
     private string dotDoqExcludedVlans = "";
@@ -9708,6 +9715,7 @@
             var dotDoqExcluded = await SystemSettings.GetAsync(SiteContext.Slug, AuditSettingsValidation.DotDoqExcludedVlansKey);
             var piholePort = await SystemSettings.GetAsync(SiteContext.Slug, "audit:piholeManagementPort");
             var trustedTargets = await SystemSettings.GetAsync(SiteContext.Slug, "audit:trustedDnsRedirectTargets");
+            var cloudVendors = await SystemSettings.GetAsync(SiteContext.Slug, AuditSettingsValidation.CloudSecurityVendorsKey);
             var guestPublicDns = await SystemSettings.GetAsync(SiteContext.Slug, AuditOptions.AllowGuestPublicDnsKey);
             var unusedPortDays = await SystemSettings.GetAsync(SiteContext.Slug, "audit:unusedPortInactivityDays");
             var namedPortDays = await SystemSettings.GetAsync(SiteContext.Slug, "audit:namedPortInactivityDays");
@@ -9722,6 +9730,7 @@
             allowMediaPlayersOnMainNetwork = mediaPlayers?.ToLower() == "true";
             // Printers default to true if not set
             allowPrintersOnMainNetwork = printers == null || printers.ToLower() == "true";
+            cloudSecurityVendors = AuditSettingsValidation.ParseCloudSecurityVendors(cloudVendors);
             // DNAT excluded VLANs
             dnatExcludedVlans = excludedVlans ?? "";
             dohExcludedVlans = dohExcluded ?? "";
@@ -9771,6 +9780,7 @@
                 ["audit:allowAllTVsOnMainNetwork"] = allowAllTVsOnMainNetwork.ToString().ToLower(),
                 ["audit:allowMediaPlayersOnMainNetwork"] = allowMediaPlayersOnMainNetwork.ToString().ToLower(),
                 ["audit:allowPrintersOnMainNetwork"] = allowPrintersOnMainNetwork.ToString().ToLower(),
+                [AuditSettingsValidation.CloudSecurityVendorsKey] = AuditSettingsValidation.FormatCloudSecurityVendors(cloudSecurityVendors),
                 ["audit:dnatExcludedVlans"] = dnatExcludedVlans ?? "",
                 [AuditSettingsValidation.DohExcludedVlansKey] = dohExcludedVlans ?? "",
                 [AuditSettingsValidation.DotDoqExcludedVlansKey] = dotDoqExcludedVlans ?? "",
