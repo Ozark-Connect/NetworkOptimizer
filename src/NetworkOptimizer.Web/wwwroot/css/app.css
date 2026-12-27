@@ -24975,6 +24975,36 @@ a.shp-issue {
     font: inherit;
 }
 
+.inline-edit-input {
+    position: relative;
+    display: inline-flex;
+}
+
+/* The whole left edge of the field, so a finger can reach the icon's tooltip. */
+.inline-edit-icon {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 1.9em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-primary);
+}
+
+.inline-edit-icon .line-icon {
+    width: 1.15em;
+    height: 1.15em;
+}
+
+.inline-name-edit .inline-edit-input.has-icon .form-control {
+    padding-left: 1.9em;
+}
+
+.inline-edit-icon.is-unset,
+.inline-name-edit .inline-edit-input.is-suggestion .form-control {
+    color: var(--text-muted);
+}
+
 /* Sits on the edited value's line, sized off its text, not as a block under it. */
 .form-error.inline-edit-error,
 .form-help.inline-edit-notice {

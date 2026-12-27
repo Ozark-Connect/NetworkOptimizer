@@ -3458,13 +3458,74 @@ public class VlanAnalyzerTests
         MissingManagement(GatewayDevice, Lan("Home", NetworkPurpose.Home), Lan("IoT", NetworkPurpose.IoT, 20)).Should().BeEmpty();
 
     [Theory]
-    [InlineData("Example House", 1, false, true)] // Management only because no name pattern matched
+    [InlineData("Example House", 1, false, false)] // Management because the switches and APs are there
     [InlineData("Example House", 1, true, false)] // set in Network Reference
     [InlineData("Mgmt", 1, false, false)]
     [InlineData("Mgmt", 99, false, false)]
     public void MissingManagement_CountsOnlyARealManagementNetwork(string name, int vlanId, bool isOverride, bool expected) =>
         MissingManagement($"{GatewayDevice}, {SwitchDevice}", Lan("Home", NetworkPurpose.Home), Lan(name, NetworkPurpose.Management, vlanId, isOverride))
             .Any().Should().Be(expected);
+
+    [Theory]
+    [InlineData("Example House", false, true)]
+    [InlineData("Example House", true, false)] // set in Network Reference
+    [InlineData("Mgmt", false, false)]
+    public void MissingManagement_OnlyNetwork_NeedsANameOrASetPurpose(string name, bool isOverride, bool expected) =>
+        MissingManagement($"{GatewayDevice}, {SwitchDevice}", Lan(name, NetworkPurpose.Management, 1, isOverride))
+            .Any().Should().Be(expected);
+
+    #endregion
+
+    #region AssignManagementByDeviceLocation Tests
+
+    private const string Vlan99Switch = """{ "type": "usw", "name": "Switch 99", "ip": "198.51.100.2" }""";
+    private const string Vlan99Ap = """{ "type": "uap", "name": "AP 99", "ip": "198.51.100.3" }""";
+
+    private List<NetworkPurpose> Assigned(string devices, params NetworkInfo[] networks)
+    {
+        List<NetworkInfo> list = [.. networks];
+        _analyzer.AssignManagementByDeviceLocation(list, System.Text.Json.JsonDocument.Parse($"[{devices}]").RootElement);
+        return list.Select(n => n.Purpose).ToList();
+    }
+
+    [Theory]
+    [InlineData(NetworkPurpose.Unknown)]
+    [InlineData(NetworkPurpose.Security)] // inferred: isolated, no internet
+    [InlineData(NetworkPurpose.IoT)]      // inferred: isolated, with internet
+    public void AssignManagement_DevicesOnAnUnfamiliarVlan_MovesManagementOffVlan1(NetworkPurpose inferred) =>
+        Assigned($"{GatewayDevice}, {Vlan99Switch}, {Vlan99Ap}, {SwitchDevice}",
+                Lan("Example House", NetworkPurpose.Management), Lan("Example Annex", inferred, 99))
+            .Should().Equal(NetworkPurpose.Unknown, NetworkPurpose.Management);
+
+    [Theory]
+    [InlineData(GatewayDevice)]                                     // no switch or AP: no location known
+    [InlineData(GatewayDevice + ", " + SwitchDevice)]
+    [InlineData(GatewayDevice + ", " + SwitchDevice + ", " + Vlan99Switch)] // a tie
+    public void AssignManagement_Vlan1KeepsManagement(string devices) =>
+        Assigned(devices, Lan("Example House", NetworkPurpose.Management), Lan("Example Annex", NetworkPurpose.Unknown, 99))
+            .Should().Equal(NetworkPurpose.Management, NetworkPurpose.Unknown);
+
+    [Fact]
+    public void AssignManagement_FamiliarNameWithTheDevices_StaysAndNothingIsManagement() =>
+        Assigned($"{GatewayDevice}, {Vlan99Switch}", Lan("Example House", NetworkPurpose.Management), Lan("Home", NetworkPurpose.Home, 99))
+            .Should().Equal(NetworkPurpose.Unknown, NetworkPurpose.Home);
+
+    [Fact]
+    public void AssignManagement_KnownManagementNetwork_ChangesNothing() =>
+        Assigned($"{GatewayDevice}, {Vlan99Switch}", Lan("Mgmt", NetworkPurpose.Management), Lan("Example Annex", NetworkPurpose.Unknown, 99))
+            .Should().Equal(NetworkPurpose.Management, NetworkPurpose.Unknown);
+
+    [Theory]
+    [InlineData(NetworkPurpose.Management, NetworkPurpose.Unknown)] // VLAN 1 set to Management
+    [InlineData(NetworkPurpose.Home, NetworkPurpose.Management)]    // VLAN 1 set to Home
+    public void AssignManagement_SetPurposeWins(NetworkPurpose set, NetworkPurpose other) =>
+        Assigned($"{GatewayDevice}, {Vlan99Switch}", Lan("Example House", set, isOverride: true), Lan("Example Annex", NetworkPurpose.Unknown, 99))
+            .Should().Equal(set, other);
+
+    [Fact]
+    public void AssignManagement_DevicesOnAGuestNetwork_StaysGuest() =>
+        Assigned($"{GatewayDevice}, {Vlan99Switch}", Lan("Home", NetworkPurpose.Home), Lan("Example Annex", NetworkPurpose.Guest, 99))
+            .Should().Equal(NetworkPurpose.Home, NetworkPurpose.Guest);
 
     #endregion
 

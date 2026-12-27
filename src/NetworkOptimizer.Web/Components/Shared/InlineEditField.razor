@@ -3,9 +3,15 @@
 @if (_editing)
 {
     <div class="inline-name-edit inline-edit-field @EditClass">
-        <input type="text" class="form-control" @ref="_input" @bind="_value" @bind:event="oninput"
-               @onkeydown="OnKeyAsync" placeholder="@Placeholder" disabled="@_busy"
-               autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore />
+        <span class="inline-edit-input @(Icon != null ? "has-icon" : null) @(IsSuggestion ? "is-suggestion" : null)">
+            @if (Icon != null)
+            {
+                <span class="inline-edit-icon @(Suggested ? "is-unset" : null)" role="img" aria-label="@IconTooltip" data-tooltip="@IconTooltip"><AppIcon Name="@Icon" /></span>
+            }
+            <input type="text" class="form-control" @ref="_input" @bind="_value" @bind:event="oninput"
+                   @onkeydown="OnKeyAsync" placeholder="@Placeholder" disabled="@_busy"
+                   autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore />
+        </span>
         <div class="inline-name-edit-actions">
             <button type="button" class="inline-name-edit-btn inline-edit-save" data-tooltip="Save" aria-label="Save"
                     @onclick="SaveAsync" @onclick:stopPropagation disabled="@_busy">
@@ -74,6 +80,15 @@ else
     /// <summary>The field's placeholder.</summary>
     [Parameter] public string? Placeholder { get; set; }
 
+    /// <summary>An <see cref="AppIcon"/> name shown inside the field, for the saved value's state; null for none.</summary>
+    [Parameter] public string? Icon { get; set; }
+
+    /// <summary>What the icon means: its tooltip and accessible name.</summary>
+    [Parameter] public string? IconTooltip { get; set; }
+
+    /// <summary>The field opens on a suggested value, not a saved one: gray until it is changed.</summary>
+    [Parameter] public bool Suggested { get; set; }
+
     /// <summary>The value the field opens with. May fetch it; a thrown message is shown and the field stays closed.</summary>
     [Parameter, EditorRequired] public Func<Task<string>> Load { get; set; } = () => Task.FromResult("");
 
@@ -83,8 +98,11 @@ else
     private bool _editing;
     private bool _busy;
     private string _value = "";
+    private string _loaded = "";
     private string? _error;
     private ElementReference _input;
+
+    private bool IsSuggestion => Suggested && _value == _loaded;
 
     private async Task StartAsync()
     {
@@ -92,7 +110,7 @@ else
         _busy = true;
         try
         {
-            _value = await Load();
+            _value = _loaded = await Load();
         }
         catch (Exception ex)
         {
