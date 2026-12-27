@@ -19,6 +19,136 @@ public class VlanPlacementCheckerTests
         new NetworkInfo { Id = "4", Name = "IoT2", VlanId = 25, Purpose = NetworkPurpose.IoT }
     };
 
+    #region Infrastructure networks
+
+    private static readonly DeviceAllowanceSettings AllowEverything = new()
+    {
+        AllowAppleStreamingOnMainNetwork = true,
+        AllowAllStreamingOnMainNetwork = true,
+        AllowNameBrandTVsOnMainNetwork = true,
+        AllowAllTVsOnMainNetwork = true,
+        AllowMediaPlayersOnMainNetwork = true,
+        AllowPrintersOnMainNetwork = true
+    };
+
+    private static NetworkInfo NetworkOf(NetworkPurpose purpose) =>
+        new() { Id = "test", Name = purpose == NetworkPurpose.Management ? "Mgmt" : "Test", VlanId = 10, Purpose = purpose };
+
+    [Theory]
+    [InlineData("Example House", false, false, false, false)] // inferred: it can be the main network
+    [InlineData("Example House", true, false, false, true)]   // set in Network Reference
+    [InlineData("Example House", false, true, false, true)]   // isolated: not the main network
+    [InlineData("Example House", false, false, true, true)]   // internet off: not the main network
+    [InlineData("Mgmt", false, false, false, true)]
+    [InlineData("Network Devices", false, false, false, true)]
+    public void ManagementNetwork_IsInfrastructure_UnlessItCanBeTheMainNetwork(string name, bool isOverride, bool isolated, bool internetOff, bool infrastructure)
+    {
+        var network = new NetworkInfo
+        {
+            Id = "test", Name = name, VlanId = 1, Purpose = NetworkPurpose.Management, HasPurposeOverride = isOverride,
+            NetworkIsolationEnabled = isolated, InternetAccessEnabled = !internetOff, InternetAccessTurnedOff = internetOff
+        };
+        AuditSeverity Expected(AuditSeverity otherwise) => infrastructure ? AuditSeverity.Critical : otherwise;
+
+        var tv = VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, network, TestNetworks, 10, DeviceAllowanceSettings.Default, "LG");
+        tv.Severity.Should().Be(Expected(AuditSeverity.Recommended));
+        tv.ScoreImpact.Should().Be(infrastructure ? 10 : ScoreConstants.LowRiskIoTImpact);
+        VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, network, TestNetworks, 10, AllowEverything, "LG")
+            .Severity.Should().Be(Expected(AuditSeverity.Informational));
+        VlanPlacementChecker.CheckPrinterPlacement(network, TestNetworks, 10, AllowEverything)
+            .Severity.Should().Be(Expected(AuditSeverity.Informational));
+        VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartLock, network, TestNetworks, 10, AllowEverything, null)
+            .Severity.Should().Be(AuditSeverity.Critical);
+    }
+
+    [Theory]
+    [InlineData(NetworkPurpose.Management)]
+    [InlineData(NetworkPurpose.ManagementAccess)]
+    [InlineData(NetworkPurpose.Server)]
+    public void InfrastructureNetwork_IsCriticalWhateverSettingsAllow(NetworkPurpose purpose)
+    {
+        ClientDeviceCategory[] categories =
+        [
+            ClientDeviceCategory.SmartTV, ClientDeviceCategory.StreamingDevice, ClientDeviceCategory.MediaPlayer,
+            ClientDeviceCategory.SmartSpeaker, ClientDeviceCategory.SmartPlug, ClientDeviceCategory.GameConsole
+        ];
+        foreach (var settings in new[] { AllowEverything, DeviceAllowanceSettings.Default, null })
+        {
+            var results = categories
+                .Select(c => VlanPlacementChecker.CheckIoTPlacement(c, NetworkOf(purpose), TestNetworks, 10, settings, "Apple"))
+                .Append(VlanPlacementChecker.CheckPrinterPlacement(NetworkOf(purpose), TestNetworks, 10, settings));
+
+            results.Should().OnlyContain(r => !r.IsCorrectlyPlaced && !r.IsAllowedBySettings
+                && r.Severity == AuditSeverity.Critical && r.ScoreImpact == 10);
+        }
+    }
+
+    [Theory]
+    [InlineData(NetworkPurpose.Corporate)]
+    [InlineData(NetworkPurpose.Home)]
+    [InlineData(NetworkPurpose.Dmz)]
+    [InlineData(NetworkPurpose.Gaming)]
+    [InlineData(NetworkPurpose.Unknown)]
+    public void OtherNetworks_KeepTheAllowances(NetworkPurpose purpose)
+    {
+        VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, NetworkOf(purpose), TestNetworks, 10, AllowEverything, "LG")
+            .Severity.Should().Be(AuditSeverity.Informational);
+        VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, NetworkOf(purpose), TestNetworks, 10, DeviceAllowanceSettings.Default, "LG")
+            .Severity.Should().Be(AuditSeverity.Recommended);
+        VlanPlacementChecker.CheckPrinterPlacement(NetworkOf(purpose), TestNetworks, 10, AllowEverything)
+            .Severity.Should().Be(AuditSeverity.Informational);
+        VlanPlacementChecker.CheckPrinterPlacement(NetworkOf(purpose), TestNetworks, 10, new DeviceAllowanceSettings { AllowPrintersOnMainNetwork = false })
+            .Severity.Should().Be(AuditSeverity.Recommended);
+    }
+
+    [Fact]
+    public void Guest_IsInformationalWhateverSettingsAllow()
+    {
+        ClientDeviceCategory[] categories =
+            [ClientDeviceCategory.SmartTV, ClientDeviceCategory.SmartPlug, ClientDeviceCategory.SmartLock, ClientDeviceCategory.SmartHub, ClientDeviceCategory.CloudCamera];
+        foreach (var settings in new[] { AllowEverything, new DeviceAllowanceSettings { AllowPrintersOnMainNetwork = false } })
+        {
+            var guest = NetworkOf(NetworkPurpose.Guest);
+            var results = categories
+                .Select(c => VlanPlacementChecker.CheckIoTPlacement(c, guest, TestNetworks, 10, settings, "LG"))
+                .Append(VlanPlacementChecker.CheckPrinterPlacement(guest, TestNetworks, 10, settings));
+
+            results.Should().OnlyContain(r => !r.IsCorrectlyPlaced && r.Severity == AuditSeverity.Informational && r.ScoreImpact == 0);
+        }
+        VlanPlacementChecker.CheckCameraPlacement(NetworkOf(NetworkPurpose.Guest), TestNetworks).Severity.Should().Be(AuditSeverity.Critical);
+    }
+
+    [Theory]
+    [InlineData(NetworkPurpose.Management)]
+    [InlineData(NetworkPurpose.Server)]
+    public void OnlyNetworkOnTheSite_KeepsTheAllowances(NetworkPurpose purpose)
+    {
+        var only = NetworkOf(purpose);
+        List<NetworkInfo> networks = [only, new NetworkInfo { Id = "off", Name = "Old", VlanId = 5, Purpose = NetworkPurpose.IoT, Enabled = false }];
+
+        VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, only, networks, 10, AllowEverything, "LG")
+            .Severity.Should().Be(AuditSeverity.Informational);
+        VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, only, networks, 10, DeviceAllowanceSettings.Default, "LG")
+            .Severity.Should().Be(AuditSeverity.Recommended);
+        VlanPlacementChecker.CheckPrinterPlacement(only, networks, 10, AllowEverything)
+            .Severity.Should().Be(AuditSeverity.Informational);
+    }
+
+    [Fact]
+    public void InfrastructureNetwork_DoesNotOfferTheSetting()
+    {
+        var tv = new DeviceDetectionResult { Category = ClientDeviceCategory.SmartTV };
+        var management = NetworkOf(NetworkPurpose.Management);
+        var placement = VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, management, TestNetworks);
+
+        VlanPlacementChecker.GetIoTMessaging(placement, ClientDeviceCategory.SmartTV, "Smart TV", "Test")
+            .RecommendedAction.Should().NotContain(VlanPlacementChecker.SettingsAllowHint);
+        VlanPlacementChecker.GetConfigurableSetting(tv, placement.IsOnInfrastructureNetwork).Should().BeNull();
+        VlanPlacementChecker.GetConfigurableSetting(tv).Should().Be("smart-tvs");
+    }
+
+    #endregion
+
     #region CheckIoTPlacement Tests
 
     [Theory]
@@ -709,6 +839,24 @@ public class VlanPlacementCheckerTests
         var metadata = VlanPlacementChecker.BuildMetadata(detection, null);
 
         metadata["current_network_purpose"].Should().Be("Unknown");
+    }
+
+    [Theory]
+    [InlineData(ClientDeviceCategory.Camera, null, VlanPlacementChecker.CloudVendorHint)]
+    [InlineData(ClientDeviceCategory.SecuritySystem, null, VlanPlacementChecker.CloudVendorHint)]
+    [InlineData(ClientDeviceCategory.Camera, "is_nvr", null)]
+    [InlineData(ClientDeviceCategory.Camera, "detection_method", null)]
+    [InlineData(ClientDeviceCategory.CloudCamera, null, null)]
+    [InlineData(ClientDeviceCategory.Printer, null, "printers")]
+    public void GetConfigurableSetting_NamesTheSettingThatMovesTheDevice(ClientDeviceCategory category, string? key, string? expected)
+    {
+        var detection = new DeviceDetectionResult
+        {
+            Category = category,
+            Metadata = key == null ? new() : new() { [key] = key == "is_nvr" ? true : "unifi_protect_api" }
+        };
+
+        VlanPlacementChecker.GetConfigurableSetting(detection).Should().Be(expected);
     }
 
     #endregion

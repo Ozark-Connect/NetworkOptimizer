@@ -160,6 +160,35 @@ public class AuditRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task GetStoredAuditsAsync_ListsWholeAudits_NewestFirst()
+    {
+        var now = DateTime.UtcNow;
+        AuditResult Audit(string id, int daysAgo, string? json) => new()
+        {
+            DeviceId = id, DeviceName = "Audit", AuditDate = now.AddDays(-daysAgo), FindingsJson = json, ReportDataJson = json,
+            ComplianceScore = 80 + daysAgo, FailedChecks = daysAgo, WarningChecks = daysAgo + 1,
+        };
+        _context.AuditResults.AddRange(Audit("older", 2, "{}"), Audit("latest", 0, "{}"), Audit("trimmed", 3, null), Audit("newer", 1, "{}"));
+        await _context.SaveChangesAsync();
+
+        var stored = await _repository.GetStoredAuditsAsync();
+
+        stored.Select(a => (a.Score, a.Critical, a.Recommended)).Should().Equal((80, 0, 1), (81, 1, 2), (82, 2, 3));
+        stored.Select(a => a.AuditDate).Should().BeInDescendingOrder();
+    }
+
+    [Fact]
+    public async Task GetAuditFindingsAsync_ReadsOneAuditsFindings()
+    {
+        var audit = new AuditResult { DeviceId = "a", DeviceName = "Audit", FindingsJson = "[1]", ReportDataJson = "{}" };
+        _context.AuditResults.AddRange(audit, new AuditResult { DeviceId = "b", DeviceName = "Audit", FindingsJson = "[2]" });
+        await _context.SaveChangesAsync();
+
+        (await _repository.GetAuditFindingsAsync(audit.Id)).Should().Be("[1]");
+        (await _repository.GetAuditFindingsAsync(999)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task DeleteOldAuditsAsync_DeletesOldRecords()
     {
         _context.AuditResults.AddRange(

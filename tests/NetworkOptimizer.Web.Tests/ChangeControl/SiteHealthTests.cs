@@ -200,6 +200,7 @@ public class SiteHealthTests
         var ap = topology.Availability(new() { ["aa:00:00:00:00:03"] = 1 }, new() { ["aa:00:00:00:00:03"] = "[AP] AP" }, clients);
         ap.Impairment.Should().BeApproximately(0.4, 0.0001);
         ap.Text.Should().Be("[AP] AP offline 60 min");
+        ap.Mac.Should().Be("aa:00:00:00:00:03");
     }
 
     [Fact]
@@ -458,15 +459,49 @@ public class SiteHealthTests
     }
 
     [Theory]
-    [InlineData("Internet", "/monitoring?tab=isp-health")]
-    [InlineData("Wi-Fi", "/wifi-optimizer")]
-    [InlineData("Availability", "/monitoring?tab=devices")]
-    [InlineData("LAN", "/monitoring?tab=performance&wan=lan")]
-    [InlineData(null, null)]
-    public void IssueHref_OpensThePageThatShowsTheArea(string? area, string? href)
+    [InlineData("Internet", "WAN outage, 12 min (ISP)", "/monitoring?tab=performance&category=InternetService&at=1795458600000&span=3600000&wan=primary&via=dashboard")]
+    [InlineData("Internet", "latency 40 ms vs 4 normal (ISP)", "/monitoring?tab=performance&category=AccessIsp&at=1795458600000&span=3600000&wan=primary&via=dashboard")]
+    [InlineData("Wi-Fi", "20% of client satisfaction under 80", "/wifi-optimizer")]
+    [InlineData("Availability", "[AP] AP offline 2 min", "/monitoring?tab=devices&at=1795458600000")]
+    [InlineData("LAN", "port errors", "/monitoring?tab=performance&category=Fabric&at=1795458600000&span=3600000&wan=lan&via=dashboard")]
+    [InlineData(null, null, null)]
+    public void IssueHref_OpensThePageThatShowsTheArea_OnTheIssuesHour(string? area, string? text, string? href)
     {
-        SiteHealthSeriesBuilder.IssueHref(area).Should().Be(href);
-        (SiteHealthSeriesBuilder.IssueHrefLabel(area) == null).Should().Be(href == null);
+        // Stored hours come back from SQLite with no kind; they are UTC. The links center on 18:30.
+        var hour = new DateTime(2026, 11, 23, 18, 0, 0, DateTimeKind.Unspecified);
+        SiteHealthSeriesBuilder.IssueHref(area, text, hour).Should().Be(href);
+        (SiteHealthSeriesBuilder.IssueHrefLabel(area, ownPage: false) == null).Should().Be(href == null);
+    }
+
+    [Fact]
+    public void TopIssue_OnAnOfflineDevice_OpensThatDeviceInTheHourItWasOffline()
+    {
+        var device = SiteHealthSeriesBuilder.DeviceHref("aa:00:00:00:00:03", T);
+        // Through WithLanHealth, which copies every input by hand.
+        var bad = Score(new HealthHourInputs { Hour = T, IdleRttMs = 2, Availability = 0.03, AvailabilityText = "[AP] AP offline 2 min", AvailabilityHref = device }
+            .WithLanHealth(0, null));
+        var quiet = Score(new HealthHourInputs { Hour = T.AddHours(5), IdleRttMs = 2 });
+
+        var series = SiteHealthSeriesBuilder.Build([bad, quiet], T, T.AddHours(6));
+
+        series.TopHref.Should().Be(device).And.Contain("device=aa%3A00%3A00%3A00%3A00%3A03")
+            .And.Contain($"at={new DateTimeOffset(DateTime.SpecifyKind(T, DateTimeKind.Utc)).AddMinutes(30).ToUnixTimeMilliseconds()}&");
+        series.TopHrefLabel.Should().Be("Monitoring - Device Stats");
+    }
+
+    [Fact]
+    public void TopIssue_OnARadio_OpensThatRadiosMetrics()
+    {
+        var bad = Score(new HealthHourInputs
+        {
+            Hour = T, WifiSamples = 100, WifiBelow80 = 60, WirelessClients = 5, WorstRadio = "AP1 2.4 GHz", WorstRadioShare = 0.6,
+            WorstRadioHref = SiteHealthSeriesBuilder.RadioHref("aa:00:00:00:00:03", "2.4ghz"),
+        }.WithLanHealth(0, null));
+
+        var series = SiteHealthSeriesBuilder.Build([bad], T, T.AddHours(1));
+
+        series.TopHref.Should().Be("/wifi-optimizer?tab=metrics&ap=aa%3A00%3A00%3A00%3A00%3A03&band=2.4&range=24h");
+        series.TopHrefLabel.Should().Be("Wi-Fi Optimizer - Metrics");
     }
 
     private static MonitoringInfluxClient.TargetLatencyMean Row(int minute, string target, string type, double? rtt, double? loss = 0) =>
@@ -532,7 +567,7 @@ public class SiteHealthTests
         // Without an item link the area's page stays the destination.
         var plain = new NetworkOptimizer.Storage.Models.SiteHealthHour { HourStart = h, Health = 95, Lan = 0.05, Version = SiteHealthScorer.Version };
         plain.DetailsJson = System.Text.Json.JsonSerializer.Serialize(new[] { new HealthContributor("LAN", 0.05, "port errors") });
-        SiteHealthSeriesBuilder.Build([plain], h, h.AddHours(1)).TopHref.Should().Be("/monitoring?tab=performance&wan=lan");
+        SiteHealthSeriesBuilder.Build([plain], h, h.AddHours(1)).TopHref.Should().StartWith("/monitoring?tab=performance&category=Fabric&").And.Contain("&wan=lan");
     }
 
     [Fact]

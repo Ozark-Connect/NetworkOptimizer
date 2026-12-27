@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using NetworkOptimizer.Core.Helpers;
 
 namespace NetworkOptimizer.Web.Services;
@@ -18,6 +19,8 @@ public static class AuditSettingsValidation
     public const string NamedPortDaysKey = "audit:namedPortInactivityDays";
     public const string ReportRetentionDaysKey = "audit:reportRetentionDays";
 
+    public const string CloudSecurityVendorsKey = "audit:cloudSecurityVendors";
+
     /// <summary>Longest grace period the port fields allow, matching their inputs' max.</summary>
     public const int MaxGraceDays = 365;
 
@@ -33,6 +36,25 @@ public static class AuditSettingsValidation
 
     /// <summary>Separators between entries of the trusted DNS redirect target list.</summary>
     public static readonly char[] IpListSeparators = [',', ';', '\n', '\r', ' ', '\t'];
+
+    /// <summary>The stored cloud vendor names; none when unset or unreadable.</summary>
+    public static IReadOnlyList<string> ParseCloudSecurityVendors(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return [];
+        try
+        {
+            return (JsonSerializer.Deserialize<List<string?>>(value) ?? [])
+                .Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>The names as stored: JSON, because a vendor's name can hold a comma ("Acme, Inc.").</summary>
+    public static string FormatCloudSecurityVendors(IReadOnlyList<string> vendors) => JsonSerializer.Serialize(vendors);
 
     /// <summary>One VLAN ID entry, as the excluded-VLAN list reads it: 1 to 4094.</summary>
     public static bool TryParseVlanId(string entry, out int vlanId) =>

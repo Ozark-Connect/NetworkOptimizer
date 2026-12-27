@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Json.Nodes;
+using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Web;
@@ -44,18 +45,44 @@ public class ChangeControlRenderHarness
         var plan = await RenderAsync<CcReviewPlan>(new Dictionary<string, object?> { ["PlanId"] = 7 });
         await File.WriteAllTextAsync(Path.Combine(dir, "plan.html"), Shell(plan));
 
+        // A tab that gained a service this harness lacks fails at the end, so the other tabs still render.
+        var failures = new List<Exception>();
         foreach (var tab in new[] { "overview", "changes", "snapshots", "edit", "migrate", "settings" })
         {
-            var html = await RenderAsync<CcPage>(new Dictionary<string, object?> { ["Tab"] = tab },
-                tab == "migrate" ? $"change-control/migrate?task=replace&old={SwOld}&new={SwNew}" : null);
-            await File.WriteAllTextAsync(Path.Combine(dir, $"{tab}.html"), Shell(html));
+            try
+            {
+                var html = await RenderAsync<CcPage>(new Dictionary<string, object?> { ["Tab"] = tab },
+                    tab == "migrate" ? $"change-control/migrate?task=replace&old={SwOld}&new={SwNew}" : null);
+                await File.WriteAllTextAsync(Path.Combine(dir, $"{tab}.html"), Shell(html));
+            }
+            catch (Exception ex)
+            {
+                failures.Add(new InvalidOperationException($"{tab}: {ex.Message}", ex));
+            }
         }
         var migrateAp = await RenderAsync<CcPage>(new Dictionary<string, object?> { ["Tab"] = "migrate" }, "change-control/migrate?task=replace&old=" + ApOld + "&new=" + ApNew);
         await File.WriteAllTextAsync(Path.Combine(dir, "migrate-ap.html"), Shell(migrateAp));
         foreach (var task in new[] { "restore", "adopt", "zones" })
             await File.WriteAllTextAsync(Path.Combine(dir, $"migrate-{task}.html"),
                 Shell(await RenderAsync<CcPage>(new Dictionary<string, object?> { ["Tab"] = "migrate" }, $"change-control/migrate?task={task}")));
+        if (failures.Count > 0) throw new AggregateException(failures);
     }
+
+    [Fact]
+    public async Task ChangeDetail_LinksOnlyTheIssuesAStoredAuditShows()
+    {
+        var html = await RenderAsync<CcChangeDetail>(new Dictionary<string, object?> { ["Detail"] = Detail() });
+
+        System.Text.RegularExpressions.Regex.Matches(html, "href=\"(/audit[^\"]*)\"").Select(m => System.Net.WebUtility.HtmlDecode(m.Groups[1].Value))
+            .Should().Equal("/audit?audit=42&finding=0123456789abcdef&site=main");
+        html.Should().Contain("Port Issue: Unused Port Enabled");
+    }
+
+    private static readonly ImpactLine[] Impact =
+    [
+        new() { Kind = "Regression", Title = "DNS: External DNS Bypass", Key = "a" },
+        new() { Kind = "Fix", Title = "Port Issue: Unused Port Enabled", Device = "Garage Switch", Key = "b" },
+    ];
 
     private static async Task<string> RenderAsync<T>(Dictionary<string, object?> parameters, string? path = null) where T : IComponent
     {
@@ -78,12 +105,20 @@ public class ChangeControlRenderHarness
         services.AddSingleton<IJSRuntime>(Mock.Of<IJSRuntime>());
         var displayTime = new Mock<IDisplayTimeZone>();
         displayTime.SetupGet(d => d.Zone).Returns(TimeZoneInfo.Utc);
+        displayTime.SetupGet(d => d.Now).Returns(Now);
         displayTime.SetupGet(d => d.Format).Returns(NetworkOptimizer.Core.Helpers.DisplayFormat.Fallback);
         displayTime.SetupGet(d => d.BrowserFormat).Returns(NetworkOptimizer.Core.Helpers.DisplayFormat.Fallback);
         services.AddSingleton(displayTime.Object);
         services.AddSingleton((SiteSwitchService)RuntimeHelpers.GetUninitializedObject(typeof(SiteSwitchService)));
         // Read for IsConnected (false here) and its change event only.
         services.AddSingleton((UniFiConnectionService)RuntimeHelpers.GetUninitializedObject(typeof(UniFiConnectionService)));
+        // Subscribed to for live refresh only; a static render raises nothing.
+        services.AddSingleton((ChangeControlRegistry)RuntimeHelpers.GetUninitializedObject(typeof(ChangeControlRegistry)));
+        services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthRegistry>();
+        services.AddSingleton(Mock.Of<Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider>());
+        services.AddSingleton(Mock.Of<NetworkOptimizer.Web.Services.Identity.IUserPreferences>());
+        services.AddSingleton(Mock.Of<Microsoft.EntityFrameworkCore.IDbContextFactory<NetworkOptimizerDbContext>>());
+        services.AddScoped<CcPlanDrafts>();
         services.AddScoped<CcNavigator>();
         services.AddScoped<CcEditDrafts>();
         services.AddAuthorizationCore(o =>
@@ -203,7 +238,7 @@ public class ChangeControlRenderHarness
             Sites = Sites.ToList(),
             Attention =
             [
-                new() { Kind = "Regression", SiteSlug = "client-a", SiteName = "Client A", Title = "Cameras reach Internal", Detail = "Port profile Cameras changed Oct 20, 4:42 PM. Unattributed. 1 incident after.", ChangeId = 7 },
+                new() { Kind = "Regression", SiteSlug = "client-a", SiteName = "Client A", Title = "Cameras reach Internal", Detail = "Port profile Cameras changed Oct 20, 4:42 PM. Unattributed. 1 incident after.", ChangeId = 7, Key = "regression:x", AuditUrl = "/audit?audit=42&finding=0123456789abcdef" },
                 new() { Kind = "Approval", SiteSlug = "main", SiteName = "HQ", Title = "Roll Back HQ to Oct 15, 9:00 AM", Detail = "Submitted by Alex. Scheduled Oct 24, 2:00 AM once approved. Possible lockout.", PlanId = 7 },
                 new() { Kind = "Regression", SiteSlug = "main", SiteName = "HQ", Title = "2 regressions from the Network app upgrade", Detail = "14 objects changed during Network app upgrade", ChangeId = 3, FromSnapshotId = 1, ToSnapshotId = 2 },
                 new() { Kind = "Gap", SiteSlug = "branch-2", SiteName = "Branch 2", Title = "Agent offline for 2 hours", Detail = "Change detection is paused. Network Optimizer catches up from the UniFi audit log when it reconnects." },
@@ -225,6 +260,8 @@ public class ChangeControlRenderHarness
     private static ChangeDetailView Detail(List<IncidentView>? incidents = null) => new()
     {
         Row = Changes()[2],
+        Impact = [.. Impact],
+        AuditLinks = new Dictionary<ImpactLine, string> { [Impact[0]] = "/audit?audit=42&finding=0123456789abcdef" },
         Objects =
         [
             new() { Collection = "wlanconf", CollectionName = "WLANs", ObjectId = "w1", Name = "Home", Action = ConfigChangeAction.Updated,
@@ -440,11 +477,11 @@ public class ChangeControlRenderHarness
         ]);
         var rows = new List<SnapshotRowView>
         {
-            new() { Id = 8, TakenAt = Now.AddHours(-25), Trigger = "Unattributed", TriggerDot = "unattributed", ChangedObjects = 1, IssueCount = 2 },
+            new() { Id = 8, TakenAt = Now.AddHours(-25), Trigger = "Unattributed", TriggerDot = "unattributed", ChangedObjects = 1, IssueCount = 2, AuditId = 42 },
             new() { Id = 7, TakenAt = Now.AddHours(-39), Trigger = "Before Firmware Rollout", TriggerDot = "firmware", IssueCount = 2, Pinned = true },
             new() { Id = 6, TakenAt = Now.AddHours(-56), Trigger = "Alex", TriggerDot = "person", ChangedObjects = 1, IssueCount = 2 },
             new() { Id = 5, TakenAt = Now.AddHours(-99), Trigger = "Alex", TriggerDot = "person", ChangedObjects = 1, IssueCount = 2 },
-            new() { Id = 4, TakenAt = Now.AddHours(-136), Trigger = "UniFi (likely)", TriggerDot = "unattributed", ChangedObjects = 14, IssueCount = 3, RegressionCount = 2 },
+            new() { Id = 4, TakenAt = Now.AddHours(-136), Trigger = "UniFi (likely)", TriggerDot = "unattributed", ChangedObjects = 14, IssueCount = 3, RegressionCount = 2, AuditId = 41 },
             new() { Id = 3, TakenAt = Now.AddHours(-136.3), Trigger = "Before Network app upgrade", TriggerDot = "firmware", IssueCount = 1, Pinned = true },
             new() { Id = 1, TakenAt = Now.AddHours(-153), Trigger = "Daily", IssueCount = 1, Pinned = true, IsBaseline = true },
         };
@@ -454,6 +491,7 @@ public class ChangeControlRenderHarness
             Count = 412,
             StoredBytes = 38L << 20,
             LiveIssueCount = 2,
+            LiveAuditId = 43,
             Settings = new ChangeControlSettings(),
         });
         m.Setup(s => s.GetDriftAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new DriftView());
@@ -526,6 +564,8 @@ public class ChangeControlRenderHarness
             Plan = new ConfigPlan { Id = 7, Name = "Roll Back HQ to Oct 15, 9:00 AM", Status = ConfigPlanStatus.Draft, SourceDescription = "Snapshot, Oct 15, 9:00 AM", ObjectCount = 9, DeviceCount = 1 },
             Doc = doc,
             Acks = acks,
+            Result = new PlanResult { Operations = [new() { Key = "wlanconf:w1", Outcome = "Applied" }] },
+            AuditAfter = new StoredAudit(42, Now, 96, 0, 1),
             SiteName = "HQ",
             SiteDetail = "direct",
             ApprovalsOn = true,

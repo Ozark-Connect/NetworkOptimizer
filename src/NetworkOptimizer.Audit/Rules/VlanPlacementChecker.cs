@@ -1,3 +1,4 @@
+using NetworkOptimizer.Audit.Analyzers;
 using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Audit.Scoring;
 using NetworkOptimizer.Core.Enums;
@@ -22,7 +23,19 @@ public static class VlanPlacementChecker
         string RecommendedNetworkLabel,
         AuditSeverity Severity,
         int ScoreImpact,
-        bool IsAllowedBySettings = false);
+        bool IsAllowedBySettings = false,
+        bool IsOnInfrastructureNetwork = false);
+
+    /// <summary>
+    /// Whether a network carries infrastructure: Management, Management Access, or Server. An IoT device or printer
+    /// there is Critical, and no Settings allowance applies. Never on a site with one network: there is nowhere to
+    /// move the device. Never on one <see cref="VlanAnalyzer.IsInferredManagement"/> matches: it can be the main
+    /// network, where the allowances are meant to apply.
+    /// </summary>
+    public static bool IsInfrastructureNetwork(NetworkInfo? network, List<NetworkInfo> allNetworks) =>
+        network?.Purpose is NetworkPurpose.Management or NetworkPurpose.ManagementAccess or NetworkPurpose.Server
+        && !VlanAnalyzer.IsInferredManagement(network)
+        && allNetworks.Count(n => n.Enabled) > 1;
 
     /// <summary>
     /// Check if an IoT device is correctly placed on an IoT, Security, Media, or Gaming VLAN.
@@ -83,14 +96,15 @@ public static class VlanPlacementChecker
             ? $"{iotNetwork.Name} ({iotNetwork.VlanId})"
             : "IoT VLAN";
 
-        // Low-risk IoT devices get Recommended severity
+        // Low-risk IoT devices get Recommended severity, except beside infrastructure
         var isLowRisk = category.IsLowRiskIoT();
-        var severity = isLowRisk ? AuditSeverity.Recommended : AuditSeverity.Critical;
-        var scoreImpact = isLowRisk ? ScoreConstants.LowRiskIoTImpact : defaultScoreImpact;
+        var onInfrastructure = IsInfrastructureNetwork(currentNetwork, allNetworks);
+        var severity = isLowRisk && !onInfrastructure ? AuditSeverity.Recommended : AuditSeverity.Critical;
+        var scoreImpact = isLowRisk && !onInfrastructure ? ScoreConstants.LowRiskIoTImpact : defaultScoreImpact;
         var isAllowedBySettings = false;
 
         // Check if device is explicitly allowed on main network
-        if (allowanceSettings != null && isLowRisk)
+        if (allowanceSettings != null && isLowRisk && !onInfrastructure)
         {
             var isAllowed = category switch
             {
@@ -109,6 +123,13 @@ public static class VlanPlacementChecker
             }
         }
 
+        // Informational on Guest on purpose, locks and hubs included: clients there are isolated from each other.
+        if (currentNetwork?.Purpose == NetworkPurpose.Guest)
+        {
+            severity = AuditSeverity.Informational;
+            scoreImpact = 0;
+        }
+
         return new PlacementResult(
             IsCorrectlyPlaced: isCorrectlyPlaced,
             IsLowRisk: isLowRisk,
@@ -116,7 +137,8 @@ public static class VlanPlacementChecker
             RecommendedNetworkLabel: recommendedLabel,
             Severity: severity,
             ScoreImpact: scoreImpact,
-            IsAllowedBySettings: isAllowedBySettings);
+            IsAllowedBySettings: isAllowedBySettings,
+            IsOnInfrastructureNetwork: onInfrastructure);
     }
 
     /// <summary>
@@ -137,7 +159,8 @@ public static class VlanPlacementChecker
         DeviceAllowanceSettings? allowanceSettings)
     {
         // Check if user allows printers on main/IoT network (lenient mode)
-        var isAllowed = allowanceSettings?.AllowPrintersOnMainNetwork ?? true;
+        var onInfrastructure = IsInfrastructureNetwork(currentNetwork, allNetworks);
+        var isAllowed = !onInfrastructure && (allowanceSettings?.AllowPrintersOnMainNetwork ?? true);
 
         // Find the best network to recommend
         // Priority: Printer VLAN > IoT VLAN
@@ -195,9 +218,13 @@ public static class VlanPlacementChecker
         }
 
         // If allowed: Informational (no score impact, purely advisory)
-        // If not allowed: Recommended severity with score impact
-        var severity = isAllowed ? AuditSeverity.Informational : AuditSeverity.Recommended;
-        var scoreImpact = isAllowed ? 0 : defaultScoreImpact;
+        // If not allowed: Recommended severity with score impact, Critical beside infrastructure
+        // Informational on Guest either way, as for IoT devices
+        var isInformational = isAllowed || currentNetwork?.Purpose == NetworkPurpose.Guest;
+        var severity = isInformational ? AuditSeverity.Informational
+            : onInfrastructure ? AuditSeverity.Critical
+            : AuditSeverity.Recommended;
+        var scoreImpact = isInformational ? 0 : defaultScoreImpact;
 
         return new PlacementResult(
             IsCorrectlyPlaced: isCorrectlyPlaced,
@@ -206,7 +233,8 @@ public static class VlanPlacementChecker
             RecommendedNetworkLabel: recommendedLabel,
             Severity: severity,
             ScoreImpact: scoreImpact,
-            IsAllowedBySettings: isAllowed);
+            IsAllowedBySettings: isAllowed,
+            IsOnInfrastructureNetwork: onInfrastructure);
     }
 
     /// <summary>
@@ -281,7 +309,8 @@ public static class VlanPlacementChecker
     public static Dictionary<string, object> BuildMetadata(
         DeviceDetectionResult detection,
         NetworkInfo? currentNetwork,
-        bool? isLowRisk = null)
+        bool? isLowRisk = null,
+        bool onInfrastructure = false)
     {
         var metadata = new Dictionary<string, object>
         {
@@ -298,24 +327,44 @@ public static class VlanPlacementChecker
             metadata["is_low_risk_device"] = isLowRisk.Value;
         }
 
-        // Add configurable settings link for device types that have user-configurable allowances
-        var settingsKey = detection.Category switch
+        if (GetConfigurableSetting(detection, onInfrastructure) is { } setting)
+        {
+            metadata["configurable_setting"] = setting;
+        }
+
+        return metadata;
+    }
+
+    /// <summary>
+    /// The setting that changes how the audit places this device: a device type's settings key, or a hint
+    /// sentence. Null when no setting does. It puts the settings gear on the finding.
+    /// </summary>
+    public static string? GetConfigurableSetting(DeviceDetectionResult detection, bool onInfrastructure = false)
+    {
+        // The allowances do not apply there, so the gear would lead to a setting that changes nothing.
+        if (onInfrastructure && HasConfigurableSetting(detection.Category))
+            return null;
+
+        // No hint for an NVR or a UniFi Protect camera: the vendor list never changes where those belong.
+        var isProtectOrNvr = detection.Metadata?.ContainsKey("is_nvr") == true
+            || detection.Metadata?.GetValueOrDefault("detection_method") as string == "unifi_protect_api";
+
+        return detection.Category switch
         {
             ClientDeviceCategory.StreamingDevice => "streaming-devices",
             ClientDeviceCategory.SmartTV => "smart-tvs",
             ClientDeviceCategory.SmartSpeaker => "media-players", // Smart speakers are media devices
             ClientDeviceCategory.MediaPlayer => "media-players",
             ClientDeviceCategory.Printer => "printers",
+            ClientDeviceCategory.Camera or ClientDeviceCategory.SecuritySystem when !isProtectOrNvr => CloudVendorHint,
             _ => null
         };
-
-        if (settingsKey != null)
-        {
-            metadata["configurable_setting"] = settingsKey;
-        }
-
-        return metadata;
     }
+
+    /// <summary>
+    /// The way out of a Security VLAN finding for a camera or security system that needs the internet.
+    /// </summary>
+    public const string CloudVendorHint = "If this vendor's devices need the internet, add the vendor under Cloud Camera and Security System Vendors.";
 
     /// <summary>
     /// Common hint text for VLAN recommendations when device may be misclassified.
@@ -365,7 +414,7 @@ public static class VlanPlacementChecker
         var message = $"{categoryName} on {networkName} VLAN - should be isolated";
         string recommendedAction;
 
-        if (HasConfigurableSetting(category))
+        if (HasConfigurableSetting(category) && !placement.IsOnInfrastructureNetwork)
         {
             var moveAction = GetMoveRecommendation(placement.RecommendedNetworkLabel, includeReclassifyHint: false);
             recommendedAction = $"{moveAction} {SettingsAllowHint}. {ReclassifyHint}";

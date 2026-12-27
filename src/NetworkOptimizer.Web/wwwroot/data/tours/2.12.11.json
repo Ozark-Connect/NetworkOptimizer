@@ -1,0 +1,18 @@
+{
+  "id": "2.12.11",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.11",
+  "summary": "A look back at your network's security",
+  "steps": [
+    {
+      "id": "past-audits",
+      "level": "minor",
+      "url": "/audit",
+      "selector": "[data-tour=\"past-audits\"]",
+      "title": "Past Audits",
+      "listLabel": "Open earlier Security Audit results and PDFs",
+      "body": "Pick an earlier audit here to see what it found, then use **Download PDF** to save its report.\n\nUse it to show what changed since the last review, or when an issue first appeared.",
+      "placement": "bottom"
+    }
+  ]
+}

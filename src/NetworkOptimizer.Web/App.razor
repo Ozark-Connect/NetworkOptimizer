@@ -112,13 +112,18 @@
 
 <body>
     <script>
-        // Apply kiosk mode before the app renders so the sidebar never flashes
-        // in on a kiosk display. Per-device preference; see Settings > UI / Display.
-        try {
-            if (localStorage.getItem('networkOptimizerKioskMode') === '1') {
-                document.body.classList.add('kiosk-mode');
-            }
-        } catch (e) { }
+        // Apply the collapsed side menu before the app renders so the sidebar never flashes in.
+        // Two reasons for it: the per-device kiosk preference (Settings > UI / Display), and a touch
+        // tablet in landscape, where the sidebar takes a fifth of the screen. Touch only on purpose: a
+        // laptop window of the same width keeps its sidebar, and app.css handles 1024px and below.
+        const tabletLandscape = window.matchMedia('(min-width: 1025px) and (max-width: 1600px) and (hover: none) and (pointer: coarse)');
+        function applySideMenuMode() {
+            let kiosk = false;
+            try { kiosk = localStorage.getItem('networkOptimizerKioskMode') === '1'; } catch (e) { }
+            document.body.classList.toggle('kiosk-mode', kiosk || tabletLandscape.matches);
+        }
+        applySideMenuMode();
+        tabletLandscape.addEventListener('change', applySideMenuMode);
     </script>
     <Routes />
 
@@ -174,12 +179,11 @@
             try {
                 if (enabled) {
                     localStorage.setItem('networkOptimizerKioskMode', '1');
-                    document.body.classList.add('kiosk-mode');
                 } else {
                     localStorage.removeItem('networkOptimizerKioskMode');
-                    document.body.classList.remove('kiosk-mode');
                 }
             } catch (e) { }
+            applySideMenuMode();
         }
 
         function getKioskMode() {

@@ -3,7 +3,8 @@ namespace NetworkOptimizer.Audit.Models;
 /// <summary>
 /// Settings for allowing certain device types on main/corporate networks
 /// without triggering warnings. These devices will be reported as Informational
-/// instead of Recommended when found on non-IoT networks.
+/// instead of Recommended when found on non-IoT networks. They never apply on Management, Management Access,
+/// or Server networks, where these devices are Critical, unless the audit only inferred the Management network.
 /// </summary>
 public class DeviceAllowanceSettings
 {
@@ -37,6 +38,12 @@ public class DeviceAllowanceSettings
     /// will be flagged as Informational (should move to IoT or Printer VLAN).
     /// </summary>
     public bool AllowPrintersOnMainNetwork { get; set; } = true;
+
+    /// <summary>
+    /// Vendors the site adds to the built-in cloud list (<see cref="Services.CloudSecurityVendors"/>). Their cameras
+    /// and security systems need the internet, so they belong on an IoT VLAN, not a Security VLAN.
+    /// </summary>
+    public IReadOnlyList<string> CloudSecurityVendors { get; set; } = [];
 
     /// <summary>
     /// Check if a streaming device should be allowed on main network based on vendor.

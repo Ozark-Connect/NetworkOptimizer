@@ -1,0 +1,232 @@
+@* Settings - Security Audit: the vendors a site adds to the audit's built-in cloud camera and security
+   system list. Searches UniFi's own vendor names, which are what detection compares, so a typo cannot be
+   saved as a vendor that never matches. *@
+@using NetworkOptimizer.Audit.Services
+@using NetworkOptimizer.Core.Enums
+@inject IJSRuntime JS
+@inject FingerprintDatabaseService Fingerprints
+@inject UniFiConnectionService ConnectionService
+@inject ILogger<CloudVendorPicker> Logger
+
+<div class="vendor-picker">
+    @* The arrows drive the list, so they must not also scroll the page. Inline and on the wrapper, as in ClientSelector. *@
+    <div class="filterable-select @(_open ? "open" : "")"
+         onkeydown="if(event.key==='ArrowDown'||event.key==='ArrowUp')event.preventDefault();">
+        @* data-autosave: a search is not an edit. A pick or a removal marks the card unsaved (MarkEditedAsync). *@
+        <input @ref="_input" id="@InputId" type="text" class="form-control filterable-select-input" data-autosave
+               autocomplete="off" role="combobox" aria-expanded="@(_open ? "true" : "false")" aria-controls="@_listId"
+               placeholder="Search vendors..."
+               @bind="_search" @bind:event="oninput" @bind:after="SearchChanged"
+               @onkeydown="OnKeyAsync" @onclick="OpenAsync" @onfocus="OpenAsync" @onblur="CloseDelayedAsync" />
+        @if (!string.IsNullOrEmpty(_search))
+        {
+            <button type="button" class="filterable-select-clear" aria-label="Clear search"
+                    @onmousedown="ClearSearch" @onmousedown:preventDefault>&times;</button>
+        }
+        @if (_open)
+        {
+            <div class="filterable-select-overlay" @onclick="Close"></div>
+            <div class="filterable-select-dropdown" id="@_listId" role="listbox">
+                @{ var shown = Shown(); }
+                @for (var i = 0; i < shown.Count; i++)
+                {
+                    var vendor = shown[i];
+                    var index = i;
+                    var builtIn = IsBuiltIn(vendor);
+                    <div @key="vendor" class="filterable-select-option @(builtIn ? "offline" : null) @(i == _highlight ? "is-active" : null)"
+                         role="option" aria-selected="@(i == _highlight ? "true" : "false")" aria-disabled="@(builtIn ? "true" : null)"
+                         @onmouseenter="() => _highlight = index"
+                         @onmousedown="() => AddAsync(vendor)" @onmousedown:preventDefault>
+                        <span class="option-text">@vendor</span>
+                        @if (builtIn)
+                        {
+                            <span class="vendor-picker-note">Already included</span>
+                        }
+                    </div>
+                }
+                @if (shown.Count == 0)
+                {
+                    <div class="filterable-select-empty">
+                        @if (_loading)
+                        {
+                            <span class="spinner spinner-sm"></span>
+                        }
+                        else
+                        {
+                            @(_vendors.Count == 0 ? "Vendor list unavailable. Check the UniFi Console Connection." : "No vendors found")
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+    @if (Value.Count > 0)
+    {
+        <div class="vendor-picker-chips">
+            @foreach (var vendor in Value)
+            {
+                <span @key="vendor" class="lt-chip">
+                    <b>@vendor</b>
+                    <button type="button" class="lt-x" aria-label="@($"Remove {vendor}")" @onclick="() => RemoveAsync(vendor)"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg></button>
+                </span>
+            }
+        </div>
+    }
+    <input type="hidden" id="@_editId" />
+</div>
+
+@code {
+    /// <summary>The vendors the site added, in the order shown.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<string> Value { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<string>> ValueChanged { get; set; }
+    /// <summary>The search input's id, for the field's label.</summary>
+    [Parameter] public string? InputId { get; set; }
+
+    private const int NoHighlight = -1;
+    private const int MaxShown = 50;
+
+    private readonly string _listId = "vendor-picker-" + Guid.NewGuid().ToString("n")[..8];
+    private string _editId => _listId + "-edit";
+
+    private ElementReference _input;
+    private List<string> _vendors = [];
+    private string _search = "";
+    private int _highlight = NoHighlight;
+    private bool _open;
+    private bool _loading;
+
+    private static bool IsBuiltIn(string vendor) => CloudSecurityVendors.IsBuiltIn(vendor, ClientDeviceCategory.Camera);
+
+    /// <summary>The rows drawn, which the highlight indexes: names that start with the search first, then the rest.</summary>
+    private List<string> Shown()
+    {
+        var q = _search.Trim();
+        return _vendors
+            .Where(v => !Value.Contains(v, StringComparer.OrdinalIgnoreCase) && v.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(v => !v.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+            .Take(MaxShown)
+            .ToList();
+    }
+
+    private async Task OpenAsync()
+    {
+        if (_open) return;
+        _open = true;
+        _highlight = _search.Trim().Length > 0 ? 0 : NoHighlight;
+        if (_vendors.Count > 0 || _loading) return;
+
+        // Read on open, not with the page: Settings loads for people who never touch this field.
+        _loading = true;
+        StateHasChanged();
+        try
+        {
+            var database = await Fingerprints.GetDatabaseAsync(ConnectionService);
+            _vendors = (database?.VendorIds.Values ?? Enumerable.Empty<string>())
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .Select(v => v.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Could not read UniFi's vendor list");
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void SearchChanged()
+    {
+        _open = true;
+        _highlight = _search.Trim().Length > 0 ? 0 : NoHighlight;
+    }
+
+    private void ClearSearch()
+    {
+        _search = "";
+        _highlight = NoHighlight;
+    }
+
+    private void Close() => _open = false;
+
+    private async Task CloseDelayedAsync()
+    {
+        // Long enough for a click on the list to land before the blur closes it.
+        await Task.Delay(150);
+        _open = false;
+    }
+
+    private async Task OnKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            ClearSearch();
+            _open = false;
+            return;
+        }
+
+        var shown = Shown();
+        if (e.Key == "Enter")
+        {
+            if (_open && _highlight >= 0 && _highlight < shown.Count)
+                await AddAsync(shown[_highlight]);
+            return;
+        }
+
+        if (e.Key is not ("ArrowDown" or "ArrowUp")) return;
+        if (!_open)
+        {
+            await OpenAsync();
+            shown = Shown();
+        }
+        if (shown.Count == 0) return;
+        _highlight = e.Key == "ArrowDown"
+            ? Math.Min(_highlight + 1, shown.Count - 1)
+            : _highlight == NoHighlight ? shown.Count - 1 : Math.Max(_highlight - 1, 0);
+        await ScrollToHighlightAsync();
+    }
+
+    private async Task AddAsync(string vendor)
+    {
+        if (IsBuiltIn(vendor)) return;
+        ClearSearch();
+        _open = false;
+        await ValueChanged.InvokeAsync([.. Value, vendor]);
+        await MarkEditedAsync();
+    }
+
+    private async Task RemoveAsync(string vendor)
+    {
+        await ValueChanged.InvokeAsync(Value.Where(v => v != vendor).ToList());
+        await MarkEditedAsync();
+    }
+
+    /// <summary>
+    /// Tells settings-section-save.js the card has an unsaved edit. A pick by Enter raises no click or change
+    /// event of its own, so every edit goes through the hidden input's.
+    /// </summary>
+    private Task MarkEditedAsync() => RunJsAsync(
+        $"document.getElementById('{_editId}')?.dispatchEvent(new Event('change',{{bubbles:true}}))");
+
+    private async Task ScrollToHighlightAsync()
+    {
+        StateHasChanged();
+        await Task.Delay(1); // the highlight has to be drawn before it can be scrolled to
+        await RunJsAsync($"document.querySelector('#{_listId} .is-active')?.scrollIntoView({{block:'nearest'}})");
+    }
+
+    private async Task RunJsAsync(string script)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("eval", script + ";void 0");
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException)
+        {
+            Logger.LogDebug(ex, "Vendor picker script did not run");
+        }
+    }
+}

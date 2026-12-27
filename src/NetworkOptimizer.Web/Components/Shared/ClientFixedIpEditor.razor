@@ -7,6 +7,8 @@
    on the reserved address, read from the Console; blank removes the reservation. *@
 <InlineEditField Class="@("inline-edit-compact " + Class)" EditClass="inline-edit-compact"
                  Tooltip="Set fixed IP in UniFi Network" Placeholder="No fixed IP"
+                 Icon="@(_current != null ? "lock" : "unlock")" IconTooltip="@(_current != null ? "Fixed IP" : "No fixed IP")"
+                 Suggested="@(_current == null)"
                  Notice="@_notice" TourId="@TourId" Load="LoadAsync" Save="SaveAsync">
     @ChildContent
 </InlineEditField>
@@ -52,6 +54,8 @@
         {
             ClearNotice();
             _current = await ClientSettings.GetFixedIpAsync(Mac);
+            // Load is a plain delegate too: the field reads its icon from this component's render.
+            StateHasChanged();
             // No reservation yet: start from the address the client has now, the usual one to pin.
             return _current ?? CurrentIp ?? "";
         }

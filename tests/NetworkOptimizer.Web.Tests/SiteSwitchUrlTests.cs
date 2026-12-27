@@ -39,6 +39,13 @@ public class SiteSwitchUrlTests
     [InlineData("/alerts?tab=active&alert=12", "/alerts?tab=active")]
     [InlineData("/alerts?tab=rules&rule=42", "/alerts?tab=rules")]
     [InlineData("/audit?finding=0123456789abcdef", "/audit")]
+    [InlineData("/audit?audit=42&finding=0123456789abcdef", "/audit")]
+    // Issues Found goes with its findings; Network Reference is a place every site has.
+    [InlineData("/audit#issues-found", "/audit")]
+    [InlineData("/audit?site=branch-office#issues-found", "/audit?site=branch-office")]
+    [InlineData("/audit?finding=0123456789abcdef#issues-found", "/audit")]
+    [InlineData("/audit#network-reference", "/audit#network-reference")]
+    [InlineData("/alerts?tab=active#issues-found", "/alerts?tab=active#issues-found")]
     [InlineData("/speedtest?result=5", "/speedtest")]
     // Live Traffic: clients, routes, resolvers, and LAN-device destinations go; apps and internet destinations stay.
     [InlineData("/monitoring/live-traffic?not-app=ICMP&client=NAS&route=Fiber%20WAN&not-resolver=Gateway",

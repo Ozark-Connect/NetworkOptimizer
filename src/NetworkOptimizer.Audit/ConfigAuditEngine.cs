@@ -377,7 +377,8 @@ public class ConfigAuditEngine
             _loggerFactory.CreateLogger<DeviceTypeDetectionService>(),
             request.FingerprintDb,
             _ieeeOuiDb,
-            _loggerFactory);
+            _loggerFactory,
+            request.AllowanceSettings?.CloudSecurityVendors);
 
         // Set UniFi Protect cameras (highest priority detection)
         if (request.ProtectCameras != null && request.ProtectCameras.Count > 0)
@@ -580,8 +581,7 @@ public class ConfigAuditEngine
                 _logger.LogInformation("Added {Count} switch-routed networks from config (total: {Total})", added, ctx.Networks.Count);
         }
 
-        // Apply user purpose overrides
-        _vlanAnalyzer.ApplyPurposeOverrides(ctx.Networks, ctx.NetworkPurposeOverrides);
+        _vlanAnalyzer.ResolvePurposes(ctx.Networks, ctx.NetworkPurposeOverrides, ctx.DeviceData);
     }
 
     private void ExecutePhase2_ExtractSwitches(AuditContext ctx)
@@ -959,6 +959,9 @@ public class ConfigAuditEngine
         if (isAllowedBySettings)
             metadata["allowed_by_settings"] = true;
 
+        if (Rules.VlanPlacementChecker.GetConfigurableSetting(detection, placement.IsOnInfrastructureNetwork) is { } setting)
+            metadata["configurable_setting"] = setting;
+
         return new AuditIssue
         {
             Type = type,
@@ -992,6 +995,7 @@ public class ConfigAuditEngine
         ctx.AllIssues.AddRange(gatewayIssues);
         ctx.AllIssues.AddRange(mgmtDhcpIssues);
         ctx.AllIssues.AddRange(infraVlanIssues);
+        ctx.AllIssues.AddRange(_vlanAnalyzer.AnalyzeMissingManagementNetwork(ctx.DeviceData, ctx.Networks, gatewayName));
 
         _logger.LogInformation("Found {DnsIssues} DNS issues, {GatewayIssues} gateway issues, {MgmtIssues} management VLAN issues, {InfraIssues} infrastructure VLAN issues",
             dnsIssues.Count, gatewayIssues.Count, mgmtDhcpIssues.Count, infraVlanIssues.Count);
@@ -1037,6 +1041,13 @@ public class ConfigAuditEngine
         // 1. network_isolation_enabled=true in network config
         // 2. Firewall rule blocking network -> other internal networks
         var networkIsolationIssues = _vlanAnalyzer.AnalyzeNetworkIsolation(ctx.Networks, gatewayName, firewallRules, ctx.ZoneLookup);
+        // A site's only network has no other to be isolated from, and blocking its internet takes the site offline.
+        // AnalyzeMissingManagementNetwork covers that site.
+        if (ctx.Networks.Count(n => n.Enabled) == 1)
+        {
+            networkIsolationIssues.RemoveAll(i => i.Type == IssueTypes.MgmtNetworkNotIsolated);
+            internetAccessIssues.RemoveAll(i => i.Type == IssueTypes.MgmtNetworkHasInternet);
+        }
 
         var wanExposureIssues = WanGatewayExposureAnalyzer.Analyze(firewallRules, ctx.ExternalZoneId,
             ctx.ZoneLookup?.GetZoneByKey(FirewallZoneKeys.Gateway)?.Id,

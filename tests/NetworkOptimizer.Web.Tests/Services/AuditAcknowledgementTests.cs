@@ -19,6 +19,8 @@ namespace NetworkOptimizer.Web.Tests.Services;
 public class AuditAcknowledgementTests
 {
     private readonly List<string> _rows = [];
+    private readonly List<NetworkOptimizer.Storage.Models.AuditResult> _audits = [];
+    private readonly CapturingBus _bus = new();
 
     /// <summary>A service that has loaded the stored rows, as after a restart.</summary>
     private async Task<AuditService> Start()
@@ -30,9 +32,15 @@ public class AuditAcknowledgementTests
             .Callback((DismissedIssue i, CancellationToken _) => _rows.Add(i.IssueKey)).Returns(Task.CompletedTask);
         repository.Setup(r => r.DeleteDismissedIssueAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Callback((string k, CancellationToken _) => _rows.Remove(k)).Returns(Task.CompletedTask);
+        repository.Setup(r => r.GetAuditResultAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((int id, CancellationToken _) => _audits.SingleOrDefault(a => a.Id == id));
+        repository.Setup(r => r.GetLatestAuditResultAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _audits.MaxBy(a => a.AuditDate));
+        repository.Setup(r => r.GetAuditHistoryAsync(It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _audits.OrderByDescending(a => a.AuditDate).ToList());
         var site = new SiteContextService(new HttpContextAccessor(), new SiteDatabasePaths(Path.Combine(Path.GetTempPath(), "ack.db")));
         var service = new AuditService(NullLogger<AuditService>.Instance, null!, null!, repository.Object, null!, null!, null!,
-            new MemoryCache(new MemoryCacheOptions()), null!, site, null!);
+            new MemoryCache(new MemoryCacheOptions()), null!, site, null!, _bus);
         await service.GetActiveIssuesAsync();
         return service;
     }
@@ -91,4 +99,96 @@ public class AuditAcknowledgementTests
         await service.RestoreIssueAsync(finding);
         _rows.Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task APastAudit_SplitsByTodaysAcknowledgements_AndNeverBecomesTheLatest()
+    {
+        var service = await Start();
+        var kept = Convert(service, IssueTypes.IncompleteBlock, "Policy A leaves a gap", []);
+        var hidden = Convert(service, IssueTypes.IncompleteBlock, "Policy B leaves a gap", []);
+        _audits.Add(Stored(1, DateTime.UtcNow.AddDays(-5), 70, kept, hidden));
+        _audits.Add(Stored(2, DateTime.UtcNow, 95));
+        await service.LoadLastAuditFromDatabaseAsync();
+        await service.DismissIssueAsync(hidden);
+
+        var past = await service.GetPastAuditAsync(1);
+
+        past.Should().NotBeNull();
+        past!.Value.Result.Score.Should().Be(70);
+        past.Value.Result.Networks.Should().ContainSingle(n => n.Name == "IoT");
+        past.Value.Active.Should().ContainSingle(i => i.Description == kept.Description);
+        past.Value.Acknowledged.Should().ContainSingle(i => i.Description == hidden.Description);
+        service.LastAuditResult!.Score.Should().Be(95);
+        service.GetActiveIssues().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(2, "/audit?audit=2")]
+    [InlineData(null, "/audit")] // could not be stored: the latest is the closest there is
+    public async Task EveryAuditAlert_OpensTheAuditThatRaisedIt(int? auditId, string expected)
+    {
+        var service = await Start();
+        AuditIssue Finding(string text, AuditSeverity severity)
+        {
+            var issue = Convert(service, IssueTypes.IncompleteBlock, text, []);
+            issue.Severity = severity;
+            return issue;
+        }
+        var result = new NetworkOptimizer.Web.Services.AuditResult
+        {
+            Score = 60,
+            Issues = [Finding("A", AuditSeverity.Critical), Finding("B", AuditSeverity.Recommended), Finding("C", AuditSeverity.Informational)],
+        };
+        _audits.Add(Stored(1, DateTime.UtcNow.AddDays(-1), 95));
+        _audits.Add(Stored(2, DateTime.UtcNow, 60, [.. result.Issues]));
+
+        await service.PublishAuditAlertsAsync(result, auditId, isScheduled: true);
+
+        _bus.Published.Select(e => e.EventType).Should().BeEquivalentTo(
+            "audit.completed", "audit.score_dropped", "audit.critical_findings", "audit.new_recommendations", "audit.new_info_findings");
+        _bus.Published.Should().OnlyContain(e => e.SourceUrl == expected);
+    }
+
+    [Fact]
+    public async Task APastAudit_WhoseFindingsWereTrimmed_IsNotOpened()
+    {
+        var service = await Start();
+        var trimmed = Stored(1, DateTime.UtcNow.AddDays(-100), 70);
+        trimmed.FindingsJson = trimmed.ReportDataJson = null;
+        _audits.Add(trimmed);
+
+        (await service.GetPastAuditAsync(1)).Should().BeNull();
+        (await service.GetPastAuditAsync(99)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(IssueTypes.MgmtNetworkNotIsolated, true, false)]
+    [InlineData(IssueTypes.MgmtNetworkNotIsolated, false, true)]
+    [InlineData(IssueTypes.IotNetworkNotIsolated, false, true)]
+    [InlineData(IssueTypes.MgmtNetworkHasInternet, false, false)] // never a zones finding
+    public async Task FixWithZones_IsNotOffered_ForAnInferredManagementNetwork(string type, bool inferred, bool offered)
+    {
+        var issue = Convert(await Start(), type, "A finding", inferred ? new() { [VlanAnalyzer.InferredPurposeKey] = true } : []);
+        // The page reads the latest audit back from storage after a restart.
+        var stored = System.Text.Json.JsonSerializer.Deserialize<AuditIssue>(System.Text.Json.JsonSerializer.Serialize(issue))!;
+
+        NetworkOptimizer.Web.Services.ChangeControl.ZoneSetup.OffersFix(issue).Should().Be(offered);
+        NetworkOptimizer.Web.Services.ChangeControl.ZoneSetup.OffersFix(stored).Should().Be(offered);
+    }
+
+    [Fact]
+    public async Task NoManagementNetwork_HasItsTitleAndCategory()
+    {
+        var issue = Convert(await Start(), IssueTypes.NoMgmtNetwork, "UniFi devices share Home with other devices", []);
+
+        issue.Title.Should().Be("No Management Network");
+        issue.Category.Should().Be("VLAN Security");
+    }
+
+    private static NetworkOptimizer.Storage.Models.AuditResult Stored(int id, DateTime date, int score, params AuditIssue[] issues) => new()
+    {
+        Id = id, AuditDate = date, ComplianceScore = score,
+        FindingsJson = System.Text.Json.JsonSerializer.Serialize(issues),
+        ReportDataJson = """{"Networks":[{"Id":"n1","Name":"IoT","VlanId":20,"Purpose":"IoT"}]}""",
+    };
 }

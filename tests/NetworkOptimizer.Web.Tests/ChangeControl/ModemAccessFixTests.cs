@@ -75,6 +75,25 @@ public class ModemAccessFixTests
     private static List<string> Order(ConfigState s, string zone) => s.Get("firewall_policy")
         .Where(p => p["source"]!["zone_id"]!.ToString() == zone).OrderBy(p => p["index"]!.GetValue<long>()).Select(p => p["name"]!.ToString()).ToList();
 
+    [Theory]
+    [InlineData(false, false, 1)] // isolated with internet and no device location: classed as IoT, so untrusted
+    [InlineData(true, false, 0)]  // the switches are there: Management, as the audit classes it
+    [InlineData(true, true, 1)]   // set to IoT in Network Reference: that wins over the switches
+    public void ClassesNetworksAsTheAuditDoes(bool switchesThere, bool setToIot, int exposed)
+    {
+        var live = Site((JsonObject)GuestBlocked.DeepClone());
+        var annex = live.Get("networkconf").Single(n => n["_id"]!.ToString() == "n-iot");
+        annex["name"] = "Example Annex";
+        annex["network_isolation_enabled"] = true;
+        var equipment = Equipment() with
+        {
+            PurposeOverrides = setToIot ? new() { ["n-iot"] = "IoT" } : null,
+            Devices = System.Text.Json.JsonDocument.Parse(switchesThere ? """[{ "type": "usw", "name": "Switch", "ip": "10.0.30.2" }]""" : "[]").RootElement,
+        };
+
+        Exposed(live, equipment).Should().Be(exposed);
+    }
+
     [Fact]
     public void BlocksOnlyTheUntrustedNetwork_OnEveryPort()
     {

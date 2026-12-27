@@ -942,21 +942,21 @@
     private bool isLoading = true;
     private string selectedApMac = "";
     private RadioBand selectedBand = RadioBand.Band5GHz;
-    private string selectedTimeRange = "1D";
+    private string selectedTimeRange = "24h";
     // Loads sorted by signal, strongest first, with that header marked. Null once a header is cleared.
     private string? sortColumn = "signal";
     private bool sortDescending = true;
     private int _currentPage = 1;
     private const int _pageSize = 25;
 
-    // Time range options (matching UniFi UI)
+    // Time range options, labeled as on Client Performance
     private readonly Dictionary<string, TimeSpan> _timeRanges = new()
     {
         { "30m", TimeSpan.FromMinutes(30) },
         { "1h", TimeSpan.FromHours(1) },
-        { "1D", TimeSpan.FromDays(1) },
-        { "1W", TimeSpan.FromDays(7) },
-        { "1M", TimeSpan.FromDays(30) }
+        { "24h", TimeSpan.FromDays(1) },
+        { "7d", TimeSpan.FromDays(7) },
+        { "30d", TimeSpan.FromDays(30) }
     };
 
     // Flattened view of all external neighbors with their source AP info

@@ -358,6 +358,7 @@ window.fpEditor = {
                 maxZoom: 24, maxNativeZoom: 19, attribution: 'OpenStreetMap', className: 'map-tiles-dark'
             }).addTo(m);
             self._map = m;
+            self._viewIsDefault = true;
             // The map's height follows the toolbar and bottom bar (fullscreen fills what they leave),
             // and Leaflet re-measures only on a window resize. Without this, getBounds stays short after
             // a bar appears or goes, and the heatmap leaves a strip at the bottom undrawn.
@@ -513,6 +514,7 @@ window.fpEditor = {
             // Immediately invalidate + abort on zoom/pan START so stale responses
             // can't render with wrong-viewport bounds
             m.on('zoomstart movestart', function () {
+                self._viewIsDefault = false;
                 self._heatmapRequestId = (self._heatmapRequestId || 0) + 1;
                 if (self._heatmapAbort) self._heatmapAbort.abort();
             });
@@ -657,6 +659,18 @@ window.fpEditor = {
         m.fitBounds(bounds, { padding: [40, 40], animate: false, maxZoom: 24 });
     },
 
+    // The default view: everything on the map in frame. It stays the default until something else moves the map.
+    // stepOut: one zoom-out step wider than the tightest fit.
+    fitAllContent: function (swLat, swLng, neLat, neLng, stepOut) {
+        var m = this._map;
+        if (!m) return;
+        this.fitBounds(swLat, swLng, neLat, neLng);
+        if (stepOut) m.setZoom(m.getZoom() - (m.getZoom() > 21 ? 0.5 : 1), { animate: false });
+        this._viewIsDefault = true;
+    },
+
+    viewIsDefault: function () { return !!this._viewIsDefault; },
+
     setView: function (lat, lng, zoom) {
         if (this._map) {
             this._map.setView([lat, lng], zoom);
@@ -783,7 +797,10 @@ window.fpEditor = {
         m.invalidateSize({ pan: false });
         var newSize = m.getSize();
         if (snap.size.x > 0 && newSize.x > 0) {
+            // Fullscreen is not the user moving the map: a default view stays one.
+            var wasDefault = this._viewIsDefault;
             m.setView(snap.center, oldZoom + Math.log2(newSize.x / snap.size.x), { animate: false });
+            this._viewIsDefault = wasDefault;
         }
         return true;
     },

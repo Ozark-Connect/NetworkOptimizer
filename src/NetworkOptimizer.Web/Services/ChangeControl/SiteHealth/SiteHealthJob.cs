@@ -361,7 +361,7 @@ public sealed class SiteHealthJob
             offline[mac] = Math.Min(1, offline.GetValueOrDefault(mac) + (back - down).TotalHours * scale);
             offlineNames.TryAdd(mac, s.DeviceName is { Length: > 0 } name ? name : topology.Name(mac));
         }
-        var (availability, availabilityText) = topology.Availability(offline, offlineNames, clientsByDevice);
+        var (availability, availabilityText, availabilityMac) = topology.Availability(offline, offlineNames, clientsByDevice);
 
         // LAN. A device that is down is Availability's, weighted by the clients behind it, so the pings it
         // (or anything behind it) missed are not LAN loss as well.
@@ -406,10 +406,12 @@ public sealed class SiteHealthJob
             WifiBelow60 = radios.Sum(r => r.Below60),
             WorstRadio = worstRadio,
             WorstRadioShare = worst is { Total: > 0 } ? (double)worst.Below80 / worst.Total : 0,
+            WorstRadioHref = worstRadio != null ? SiteHealthSeriesBuilder.RadioHref(Mac(worst!.DeviceMac), worst.Band) : null,
             WirelessClients = wireless.Count > 0 ? wirelessClients : null,
             WiredClients = wired.Count > 0 ? wiredClients : null,
             Availability = availability,
             AvailabilityText = availabilityText,
+            AvailabilityHref = availabilityMac != null ? SiteHealthSeriesBuilder.DeviceHref(availabilityMac, hour) : null,
             FabricLossPct = fabricWindows.Count > 0 ? fabricWindows.Values.Average() : null,
             FabricWindows = fabricWindows.OrderBy(kv => kv.Key).Select(kv => kv.Value).ToList(),
             HasLinkData = hourPorts.Count > 0,
@@ -683,11 +685,12 @@ public sealed class SiteHealthJob
 
         /// <summary>
         /// Share of clients that lost their path: each client-holding device is out for its own offline
-        /// time or any ancestor's. With no client counts, devices weigh equally.
+        /// time or any ancestor's. With no client counts, devices weigh equally. The text and MAC are the device
+        /// whose outage cost the most client time.
         /// </summary>
-        public (double Impairment, string? Text) Availability(Dictionary<string, double> offline, Dictionary<string, string> names, Dictionary<string, int> clients)
+        public (double Impairment, string? Text, string? Mac) Availability(Dictionary<string, double> offline, Dictionary<string, string> names, Dictionary<string, int> clients)
         {
-            if (offline.Count == 0) return (0, null);
+            if (offline.Count == 0) return (0, null, null);
             var holders = clients.Where(kv => kv.Value > 0).ToList();
             var total = holders.Sum(kv => kv.Value);
             double impaired;
@@ -699,7 +702,7 @@ public sealed class SiteHealthJob
                 impaired = devices.Sum(m => SelfAndAncestors(m).Select(x => offline.GetValueOrDefault(x)).DefaultIfEmpty(0).Max()) / devices.Count;
             }
             var worst = offline.OrderByDescending(kv => kv.Value * (total > 0 ? SubtreeClients(kv.Key, clients) : 1)).First();
-            return (Math.Clamp(impaired, 0, 1), $"{names.GetValueOrDefault(worst.Key, Name(worst.Key))} offline {worst.Value * 60:0} min");
+            return (Math.Clamp(impaired, 0, 1), $"{names.GetValueOrDefault(worst.Key, Name(worst.Key))} offline {worst.Value * 60:0} min", worst.Key);
         }
 
         /// <summary>True when the device or anything on its uplink path was offline during the hour.</summary>

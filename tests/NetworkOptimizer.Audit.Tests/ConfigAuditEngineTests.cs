@@ -826,10 +826,98 @@ public class ConfigAuditEngineTests
         issue.ScoreImpact.Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAudit_UnfamiliarVlan1Name_ManagementFindingsNeedASecondNetwork(bool hasSecondNetwork)
+    {
+        var second = hasSecondNetwork
+            ? """, { "_id": "net-iot", "name": "IoT", "vlan": 20, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "198.51.100.1/24" }"""
+            : "";
+        var deviceJson = """
+            [ { "type": "udm", "name": "Gateway", "ip": "192.0.2.1", "network_table": [
+                { "_id": "net-1", "name": "Example House", "vlan": 1, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "192.0.2.1/24" }
+            """ + second + """
+             ] }, { "type": "usw", "name": "Switch", "ip": "192.0.2.2" } ]
+            """;
+
+        var result = await _engine.RunAuditAsync(deviceJson, clients: null, clientHistory: null, fingerprintDb: null,
+            settingsData: null, firewallRules: null, allowanceSettings: null, protectCameras: null);
+
+        result.Issues.Any(i => i.Type == IssueTypes.NoMgmtNetwork).Should().Be(!hasSecondNetwork);
+        result.Issues.Any(i => i.Type == IssueTypes.MgmtNetworkNotIsolated).Should().Be(hasSecondNetwork);
+        result.Issues.Any(i => i.Type == IssueTypes.MgmtNetworkHasInternet).Should().Be(hasSecondNetwork);
+    }
+
+    [Fact]
+    public async Task RunAudit_SwitchesOnAnUnfamiliarVlan_AreNotToldToMoveToVlan1()
+    {
+        const string deviceJson = """
+            [ { "type": "udm", "name": "Gateway", "ip": "192.0.2.1", "network_table": [
+                { "_id": "net-1", "name": "Example House", "vlan": 1, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "192.0.2.1/24" },
+                { "_id": "net-99", "name": "Example Annex", "vlan": 99, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "198.51.100.1/24" }
+             ] }, { "type": "usw", "name": "Switch", "ip": "198.51.100.2" }, { "type": "uap", "name": "AP", "ip": "198.51.100.3" } ]
+            """;
+
+        var result = await _engine.RunAuditAsync(deviceJson, clients: null, clientHistory: null, fingerprintDb: null,
+            settingsData: null, firewallRules: null, allowanceSettings: null, protectCameras: null);
+
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.InfraNotOnMgmt || i.Type == IssueTypes.NoMgmtNetwork);
+        result.Issues.Should().Contain(i => i.Type == IssueTypes.MgmtNetworkNotIsolated && i.CurrentNetwork == "Example Annex");
+    }
+
+    [Theory]
+    [InlineData("Example House", false, false, true, false)]
+    [InlineData("Example House", true, false, true, true)]
+    [InlineData("Example House", false, true, true, true)]   // isolated
+    [InlineData("Example House", false, false, false, true)] // internet off
+    [InlineData("Network Devices", false, false, true, true)]
+    public async Task RunAudit_DevicesOnAManagementNetwork_AreCriticalUnlessItCanBeTheMainNetwork(
+        string name, bool purposeSet, bool isolated, bool internet, bool critical)
+    {
+        var deviceJson = """
+            [ { "type": "udm", "name": "Gateway", "ip": "192.0.2.1", "network_table": [
+                { "_id": "net-1", "name": "NAME", "vlan": 1, "purpose": "corporate", "internet_access_enabled": INTERNET, "network_isolation_enabled": ISOLATED, "ip_subnet": "192.0.2.1/24" },
+                { "_id": "net-iot", "name": "IoT", "vlan": 20, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "198.51.100.1/24" }
+             ] }, { "type": "usw", "name": "Switch", "ip": "192.0.2.2" } ]
+            """
+            .Replace("NAME", name).Replace("INTERNET", internet ? "true" : "false").Replace("ISOLATED", isolated ? "true" : "false");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        var result = await _engine.RunAuditAsync(new AuditRequest
+        {
+            DeviceDataJson = deviceJson,
+            Clients =
+            [
+                new() { Mac = "00:11:22:33:44:01", Name = "HP Printer", NetworkId = "net-1", ApMac = "aa:bb:cc:dd:ee:01", IsWired = false },
+                new() { Mac = "00:11:22:33:44:02", Name = "Roku", NetworkId = "net-1", ApMac = "aa:bb:cc:dd:ee:01", IsWired = false }
+            ],
+            ClientHistory =
+            [
+                new() { Id = "3", Mac = "00:11:22:33:44:03", DisplayName = "HP Printer", LastConnectionNetworkId = "net-1", LastSeen = now },
+                new() { Id = "4", Mac = "00:11:22:33:44:04", DisplayName = "Roku", LastConnectionNetworkId = "net-1", LastSeen = now }
+            ],
+            NetworkPurposeOverrides = purposeSet ? new() { ["net-1"] = "Management" } : null
+        });
+
+        // The audit does class it as Management every time.
+        result.Issues.Any(i => i.Type == IssueTypes.MgmtNetworkNotIsolated).Should().Be(!isolated);
+        result.Issues.Any(i => i.Type == IssueTypes.MgmtNetworkHasInternet).Should().Be(internet);
+        var placed = result.Issues.Where(i => i.RecommendedNetwork == "IoT").ToList();
+        placed.Should().HaveCount(4);
+        if (critical)
+            placed.Should().OnlyContain(i => i.Severity == AuditSeverity.Critical && i.ScoreImpact == 10);
+        else
+            placed.Select(i => i.Severity).Should().BeEquivalentTo(
+                [AuditSeverity.Informational, AuditSeverity.Informational, AuditSeverity.Recommended, AuditSeverity.Recommended]);
+    }
+
     [Fact]
     public async Task RunAudit_RecentOfflineClient_GetsCriticalOrRecommended()
     {
-        var deviceJson = CreateDeviceJsonWithNetworks();
+        // With internet access on, as a gateway reports it: without it, VLAN 1 is classed as Management.
+        var deviceJson = CreateDeviceJsonWithNetworks()
+            .Replace("\"purpose\": \"corporate\",", "\"purpose\": \"corporate\", \"internet_access_enabled\": true,");
         // Client last seen within 14 days
         var recentTimestamp = DateTimeOffset.UtcNow.AddDays(-7).ToUnixTimeSeconds();
         var clientHistory = new List<UniFiClientDetailResponse>
@@ -1286,6 +1374,46 @@ public class ConfigAuditEngineTests
         issue.RecommendedNetwork.Should().Be("IoT"); // Should recommend IoT, NOT Security
         issue.Message.Should().Contain("should be isolated");
         issue.Message.Should().NotContain("security VLAN");
+    }
+
+    [Theory]
+    [InlineData(false, false, "OFFLINE-CAMERA-VLAN", "Security")]
+    [InlineData(false, true, "OFFLINE-CLOUD-CAMERA-VLAN", "IoT")]
+    [InlineData(true, false, "WIFI-CAMERA-VLAN-001", "Security")]
+    [InlineData(true, true, "WIFI-IOT-VLAN-001", "IoT")]
+    public async Task RunAudit_CloudVendorTheSiteAdded_RecommendsIoTVlan(bool online, bool added, string type, string network)
+    {
+        const string mac = "00:11:22:33:44:55";
+        var catalog = new UniFiFingerprintDatabase { VendorIds = new() { ["900"] = "Lorex" } };
+        var clients = new List<UniFiClientResponse>
+        {
+            new() { Mac = mac, Name = "Front", NetworkId = "net-corp", ApMac = "aa:bb:cc:dd:ee:01", IsWired = false, DevCat = 57, DevVendor = 900 }
+        };
+        var history = new List<UniFiClientDetailResponse>
+        {
+            new()
+            {
+                Id = "client-1", Mac = mac, Name = "Front", IsWired = false, LastConnectionNetworkId = "net-corp",
+                LastSeen = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                Fingerprint = new ClientFingerprintData { DevCat = 57, DevVendor = 900 }
+            }
+        };
+
+        var result = await _engine.RunAuditAsync(
+            CreateDeviceJsonWithNetworks(),
+            clients: online ? clients : null,
+            clientHistory: online ? null : history,
+            fingerprintDb: catalog,
+            settingsData: null,
+            firewallRules: null,
+            allowanceSettings: new DeviceAllowanceSettings { CloudSecurityVendors = added ? ["Lorex"] : [] },
+            protectCameras: null);
+
+        var issue = result.Issues.Should().ContainSingle(i => i.Type == type).Which;
+        issue.RecommendedNetwork.Should().Be(network);
+        // The gear points at the vendor setting only while adding the vendor would change the finding.
+        (issue.Metadata!.GetValueOrDefault("configurable_setting") as string)
+            .Should().Be(added ? null : Audit.Rules.VlanPlacementChecker.CloudVendorHint);
     }
 
     [Fact]

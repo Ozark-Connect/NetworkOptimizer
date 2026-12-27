@@ -11,6 +11,24 @@ namespace NetworkOptimizer.Web.Tests.Services;
 /// </summary>
 public class AuditSettingsValidationTests
 {
+    [Fact]
+    public void CloudSecurityVendors_RoundTrip_KeepsNamesWithCommas()
+    {
+        string[] vendors = ["Lorex", "Acme, Inc."];
+        AuditSettingsValidation.ParseCloudSecurityVendors(AuditSettingsValidation.FormatCloudSecurityVendors(vendors))
+            .Should().Equal(vendors);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("Lorex")]
+    [InlineData("[null,\" \"]")]
+    public void CloudSecurityVendors_UnsetOrUnreadable_IsEmpty(string? value) =>
+        AuditSettingsValidation.ParseCloudSecurityVendors(value).Should().BeEmpty();
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

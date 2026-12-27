@@ -6827,6 +6827,13 @@ tr:hover .snmp-row-chevron {
     color: var(--text-secondary);
 }
 
+/* A <button> takes the browser's own font and line height otherwise, and its text sits high beside the <a> ones. */
+.pwa-banner .btn-pwa-action,
+.pwa-banner .btn-pwa-dismiss {
+    font-family: inherit;
+    line-height: inherit;
+}
+
 .pwa-banner .btn-pwa-action {
     background: rgba(71, 151, 255, 0.15);
     color: var(--info-color);
@@ -9138,6 +9145,64 @@ a.path-hop.hop-clickable:hover {
     margin-right: 0.5rem;
 }
 
+/* Past audits: the filterable select at the end of the button row, as tall as the buttons. */
+.past-audit-picker {
+    flex: 0 1 380px;
+    min-width: 0;
+    margin-left: auto;
+}
+
+.past-audit-picker .filterable-select {
+    min-width: 0;
+    max-width: none;
+}
+
+.past-audit-picker .filterable-select-input,
+.past-audit-picker .filterable-select-display {
+    height: 36px;
+    font-family: inherit;
+}
+
+/* The list is taller than its card, which clips what leaves it. */
+.card:has(.past-audit-picker .filterable-select.open) {
+    overflow: visible;
+}
+
+.past-audit-picker .filterable-select-option .option-text {
+    flex: 1 0 auto;
+}
+
+.past-audit-counts {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.past-audit-score {
+    min-width: 1.75rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-align: right;
+}
+
+.past-audit-more {
+    display: block;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    background: none;
+    border: none;
+    border-top: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+.past-audit-more:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
 /* Audit Options (Checkboxes) */
 .audit-options {
     display: flex;
@@ -9833,6 +9898,10 @@ a.path-hop.hop-clickable:hover {
     .audit-controls .btn,
     .gateway-actions .btn {
         margin-right: 0;
+    }
+
+    .past-audit-picker {
+        flex: 1 0 100%;
     }
 
     .audit-options,
@@ -13829,6 +13898,37 @@ h4 > .tooltip-icon-sm {
     font-size: 0.875rem;
 }
 
+/* Cloud vendor picker (Settings - Security Audit): the filterable select with its picks as chips below. */
+.vendor-picker .filterable-select {
+    min-width: 0;
+    max-width: 320px;
+}
+
+/* The Settings fields' own height and inset, not the compact page-header size. */
+.vendor-picker .filterable-select-input {
+    height: 38px;
+    padding-left: 0.875rem;
+    border-radius: var(--border-radius);
+}
+
+.vendor-picker-note {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.vendor-picker-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin: 0.5rem 0;
+}
+
+.vendor-picker-chips .lt-x {
+    padding: 0;
+    border: none;
+    background: none;
+}
 /* Client list table */
 .client-list-section {
     margin-top: 1rem;
@@ -14190,7 +14290,7 @@ h4 > .tooltip-icon-sm {
     color: var(--text-muted);
 }
 
-.filter-checkbox .checkbox-label.signal { color: #3b82f6; }
+.filter-checkbox .checkbox-label.signal { color: var(--text-primary); }
 
 .events-section {
     background: var(--bg-secondary);
@@ -14222,6 +14322,7 @@ h4 > .tooltip-icon-sm {
     color: var(--text-muted);
 }
 
+.chart-empty p,
 .events-empty p {
     margin: 0;
     font-size: 0.8125rem;
@@ -24874,6 +24975,36 @@ a.shp-issue {
     font: inherit;
 }
 
+.inline-edit-input {
+    position: relative;
+    display: inline-flex;
+}
+
+/* The whole left edge of the field, so a finger can reach the icon's tooltip. */
+.inline-edit-icon {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 1.9em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-primary);
+}
+
+.inline-edit-icon .line-icon {
+    width: 1.15em;
+    height: 1.15em;
+}
+
+.inline-name-edit .inline-edit-input.has-icon .form-control {
+    padding-left: 1.9em;
+}
+
+.inline-edit-icon.is-unset,
+.inline-name-edit .inline-edit-input.is-suggestion .form-control {
+    color: var(--text-muted);
+}
+
 /* Sits on the edited value's line, sized off its text, not as a block under it. */
 .form-error.inline-edit-error,
 .form-help.inline-edit-notice {
@@ -29658,6 +29789,11 @@ body:has(.top-bar-hidden) .btn-fit {
     justify-content: flex-end;
 }
 
+/* An odd text height rounds differently in an <a> and a <button>, and one label sits 1px off the rest. */
+.change-control .cc-item-actions .btn {
+    line-height: 20px;
+}
+
 .change-control .cc-site-chip {
     /* On phones the chip is inline-flex and stretches to the kind badge's height. */
     align-items: center;
@@ -30060,7 +30196,12 @@ body:has(.top-bar-hidden) .btn-fit {
 .change-control .cc-field-table .old { color: var(--danger-color); }
 .change-control .cc-field-table .new { color: var(--success-color); }
 .change-control .cc-field-table .label { color: var(--text-secondary); width: 50%; }
-.change-control .cc-field-table .btn-link { font-size: inherit; }
+.change-control .cc-field-table .btn-link,
+.change-control .cc-kv .btn-link { font-size: inherit; }
+
+/* A count that opens its audit, told apart from the plain counts around it. */
+.change-control a.status-badge { text-decoration: underline; }
+.change-control a.status-badge:hover { color: var(--text-primary); }
 
 .change-control .cc-inset {
     background: var(--bg-inset);
@@ -30314,10 +30455,12 @@ body:has(.top-bar-hidden) .btn-fit {
     visibility: hidden;
 }
 
-/* The Baseline's pin: shown filled, but it is a state, not a control. */
+/* The Baseline's pin: shown filled, but it is a state, not a control. A span, so it centers its icon itself,
+   as the pin buttons on the other rows do. */
 .change-control .cc-pin-locked,
 .change-control .cc-pin-locked:hover {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
     cursor: default;
     color: var(--text-secondary);
 }
@@ -31247,9 +31390,33 @@ body:has(.top-bar-hidden) .btn-fit {
     gap: 0.75rem;
     align-items: start;
     padding: 12px 16px;
-    border-bottom: 1px solid var(--border-color);
     cursor: pointer;
     font-size: 0.875rem;
+}
+
+.change-control .cc-snap-item {
+    border-bottom: 1px solid var(--border-color);
+}
+
+.change-control .cc-snap-card-tags {
+    margin-top: 0.35rem;
+}
+
+/* A phone card's actions, on the right as in the table. The tight gap and the full card width keep all four on one
+   line at 360px. */
+.change-control .cc-snap-actions {
+    justify-content: flex-end;
+    gap: 0 0.25rem;
+    margin-top: -8px;
+    padding: 0 12px 6px;
+}
+
+.change-control .cc-snap-actions .cc-link-btn {
+    min-height: 40px;
+}
+
+.change-control .cc-snap-actions .cc-action-spacer {
+    display: none;
 }
 
 .change-control .cc-snap-card input {
@@ -31258,13 +31425,65 @@ body:has(.top-bar-hidden) .btn-fit {
     margin-top: 2px;
 }
 
+/* The Snapshots table by its own width, not the screen's: the side menu takes 260px of a small laptop's window.
+   Narrower, the badges move under the trigger so the four row actions keep one line; narrower still, the actions
+   sit two by two. Left to wrap, the column shrinks to one action a line and every row is as tall as four. */
+.change-control .cc-snap-table {
+    container: cc-snap-table / inline-size;
+}
+
+.change-control .cc-snap-tags-inline {
+    display: none;
+}
+
+@container cc-snap-table (max-width: 1200px) {
+    .change-control .cc-snap-tags-col {
+        display: none;
+    }
+
+    .change-control .cc-snap-tags-inline {
+        display: flex;
+        margin-top: 0.35rem;
+    }
+
+    .change-control .cc-snap-table .cc-trigger {
+        white-space: normal;
+    }
+
+    .change-control .cc-snap-table .cc-row-actions {
+        flex-wrap: nowrap;
+    }
+
+    .change-control .cc-snap-table .cc-link-btn {
+        white-space: nowrap;
+    }
+}
+
+@container cc-snap-table (max-width: 1000px) {
+    .change-control .cc-snap-table .cc-row-actions {
+        display: grid;
+        grid-template-columns: auto auto;
+        justify-content: end;
+        justify-items: end;
+        gap: 0 0.75rem;
+    }
+
+    .change-control .cc-snap-table .cc-live-actions {
+        display: flex;
+    }
+
+    .change-control .cc-snap-table .cc-live-actions .cc-action-spacer {
+        display: none;
+    }
+}
+
 /* A snapshot ticked for Compare: the app's selected-item color, with its edge drawn down the left of a row. */
-.change-control .cc-snap-card.is-selected,
+.change-control .cc-snap-item.is-selected,
 .change-control .data-table tr.cc-row-selected > td {
     background: var(--selected-bg);
 }
 
-.change-control .cc-snap-card.is-selected,
+.change-control .cc-snap-item.is-selected,
 .change-control .data-table tr.cc-row-selected > td:first-child {
     box-shadow: inset 2px 0 0 var(--primary-hover);
 }

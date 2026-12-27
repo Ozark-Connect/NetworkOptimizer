@@ -38,6 +38,7 @@ public static class IssueTypes
     public const string CameraVlan = "CAMERA-VLAN-001";
     public const string WifiCameraVlan = "WIFI-CAMERA-VLAN-001";
     public const string InfraNotOnMgmt = "INFRA_NOT_ON_MGMT";
+    public const string NoMgmtNetwork = "NO_MGMT_NETWORK";
     public const string DnsLeakage = "DNS_LEAKAGE";
     public const string DnsSharedServers = "DNS_SHARED_SERVERS";
     public const string RoutingEnabled = "ROUTING_ENABLED";

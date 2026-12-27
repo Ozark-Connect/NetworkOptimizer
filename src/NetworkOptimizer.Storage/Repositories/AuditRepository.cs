@@ -123,6 +123,53 @@ public class AuditRepository : IAuditRepository
     }
 
     /// <summary>
+    /// Lists the audits that still hold their findings and report data, newest first.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Date, score, and issue counts only, never the stored JSON.</returns>
+    public async Task<List<StoredAudit>> GetStoredAuditsAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // Never add IsScheduled or CreatedAt here: their columns sit past the stored JSON, so SQLite would read every report to reach them.
+            return await _context.AuditResults
+                .AsNoTracking()
+                .Where(a => a.FindingsJson != null && a.ReportDataJson != null)
+                .OrderByDescending(a => a.AuditDate)
+                .Select(a => new StoredAudit(a.Id, a.AuditDate, (int)a.ComplianceScore, a.FailedChecks, a.WarningChecks))
+                .ToListAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to list stored audits");
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Reads one audit's stored findings, without its report data.
+    /// </summary>
+    /// <param name="auditId">The audit ID.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The findings JSON, or null when the audit or its findings are gone.</returns>
+    public async Task<string?> GetAuditFindingsAsync(int auditId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await _context.AuditResults
+                .AsNoTracking()
+                .Where(a => a.Id == auditId)
+                .Select(a => a.FindingsJson)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to read the findings of audit {AuditId}", auditId);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Gets the total count of audit results.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>

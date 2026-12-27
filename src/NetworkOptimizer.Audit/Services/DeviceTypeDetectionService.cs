@@ -19,6 +19,7 @@ public class DeviceTypeDetectionService
     private readonly FingerprintDetector _fingerprintDetector;
     private readonly MacOuiDetector _macOuiDetector;
     private readonly NamePatternDetector _namePatternDetector;
+    private readonly IReadOnlyCollection<string> _addedCloudVendors;
 
     // Client history lookup for enhanced offline device detection
     private Dictionary<string, UniFiClientDetailResponse>? _clientHistoryByMac;
@@ -26,12 +27,19 @@ public class DeviceTypeDetectionService
     // UniFi Protect cameras (highest priority detection)
     private ProtectCameraCollection? _protectCameras;
 
+    /// <param name="logger">Logs each detection step at debug level.</param>
+    /// <param name="fingerprintDb">UniFi's fingerprint catalog, for device and vendor names.</param>
+    /// <param name="ieeeOuiDb">MAC vendor registry.</param>
+    /// <param name="loggerFactory">Creates the fingerprint detector's logger.</param>
+    /// <param name="cloudSecurityVendors">Vendors the site adds to <see cref="CloudSecurityVendors"/>' built-in list.</param>
     public DeviceTypeDetectionService(
         ILogger<DeviceTypeDetectionService>? logger = null,
         UniFiFingerprintDatabase? fingerprintDb = null,
         IeeeOuiDatabase? ieeeOuiDb = null,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null,
+        IReadOnlyCollection<string>? cloudSecurityVendors = null)
     {
+        _addedCloudVendors = cloudSecurityVendors ?? [];
         _logger = logger;
         var fpLogger = loggerFactory?.CreateLogger<FingerprintDetector>();
         _fingerprintDetector = new FingerprintDetector(fingerprintDb, fpLogger);
@@ -1056,8 +1064,8 @@ public class DeviceTypeDetectionService
         if (string.IsNullOrEmpty(resolvedVendor))
             return result;
 
-        var vendorLower = resolvedVendor.ToLowerInvariant();
-        if (!IsCloudSecurityVendor(vendorLower))
+        if (!CloudSecurityVendors.IsBuiltIn(resolvedVendor, result.Category)
+            && !CloudSecurityVendors.IsAdded(resolvedVendor, _addedCloudVendors))
             return result;
 
         // Determine target category based on original type
@@ -1205,26 +1213,6 @@ public class DeviceTypeDetectionService
                 ["original_category"] = result.Category.ToString()
             }
         };
-    }
-
-    /// <summary>
-    /// Check if a vendor is a cloud-dependent security vendor (cameras, security systems).
-    /// Cloud devices require internet access and should be on IoT VLAN, not Security VLAN.
-    /// Uses word boundary matching to avoid false positives (e.g., "Springfield" matching "ring").
-    /// </summary>
-    private static bool IsCloudSecurityVendor(string vendorLower)
-    {
-        // Word boundary pattern for each vendor - prevents substring false positives
-        return System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\bring\b") ||
-               System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\bnest\b") ||
-               System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\bgoogle\b") ||
-               System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\bwyze\b") ||
-               System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\bblink\b") ||
-               System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\barlo\b") ||
-               System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\bsimplisafe\b") ||
-               System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\btp-link\b") ||
-               System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\bcanary\b") ||
-               System.Text.RegularExpressions.Regex.IsMatch(vendorLower, @"\bfurbo\b");
     }
 
     /// <summary>
@@ -1456,6 +1444,7 @@ public class DeviceTypeDetectionService
                 var nameResult = _namePatternDetector.Detect(displayName);
                 if (nameResult.Category != ClientDeviceCategory.Unknown)
                 {
+                    nameResult = ApplyCloudSecurityOverride(nameResult, new UniFiClientResponse { Oui = historyClient.Oui ?? string.Empty });
                     _logger?.LogDebug("[Detection] Client history name detected: {Category} ({Confidence}%)",
                         nameResult.CategoryName, nameResult.ConfidenceScore);
                     return nameResult;
@@ -1464,7 +1453,7 @@ public class DeviceTypeDetectionService
         }
 
         // Fall back to MAC OUI detection (IEEE database + built-in patterns)
-        return _macOuiDetector.Detect(macAddress);
+        return ApplyCloudSecurityOverride(_macOuiDetector.Detect(macAddress), null);
     }
 
     /// <summary>

@@ -214,6 +214,7 @@ public partial class AuditService : IAuditScanService
             var dotDoqExcludedVlans = await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.DotDoqExcludedVlansKey);
             var piholeEndpoint = await _settingsRepository.GetSystemSettingAsync("audit:piholeManagementPort");
             var trustedDnsTargets = await _settingsRepository.GetSystemSettingAsync("audit:trustedDnsRedirectTargets");
+            var cloudVendors = await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.CloudSecurityVendorsKey);
             var allowGuestPublicDns = await _settingsRepository.GetSystemSettingAsync(AuditOptions.AllowGuestPublicDnsKey);
             var unusedPortDays = await _settingsRepository.GetSystemSettingAsync("audit:unusedPortInactivityDays");
             var namedPortDays = await _settingsRepository.GetSystemSettingAsync("audit:namedPortInactivityDays");
@@ -225,6 +226,7 @@ public partial class AuditService : IAuditScanService
             options.AllowMediaPlayersOnMainNetwork = mediaPlayers?.ToLower() == "true";
             // Printers default to true (allowed) if not set
             options.AllowPrintersOnMainNetwork = printers == null || printers.ToLower() == "true";
+            options.CloudSecurityVendors = AuditSettingsValidation.ParseCloudSecurityVendors(cloudVendors);
             // DNAT excluded VLANs (parse comma-separated VLAN IDs)
             options.DnatExcludedVlanIds = ParseVlanIds(dnatExcludedVlans);
             options.DohExcludedVlanIds = ParseVlanIds(dohExcludedVlans);
@@ -613,77 +615,7 @@ public partial class AuditService : IAuditScanService
             if (latestAudit == null)
                 return null;
 
-            // Parse the stored findings JSON
-            var issues = new List<AuditIssue>();
-            if (!string.IsNullOrEmpty(latestAudit.FindingsJson))
-            {
-                try
-                {
-                    issues = JsonSerializer.Deserialize<List<AuditIssue>>(latestAudit.FindingsJson) ?? new List<AuditIssue>();
-                }
-                catch (JsonException ex)
-                {
-                    _logger.LogWarning(ex, "Failed to parse audit findings JSON");
-                }
-            }
-
-            var result = new AuditResult
-            {
-                Score = (int)latestAudit.ComplianceScore,
-                ScoreLabel = GetScoreLabel((int)latestAudit.ComplianceScore),
-                ScoreClass = GetScoreClass((int)latestAudit.ComplianceScore),
-                CriticalCount = latestAudit.FailedChecks,
-                WarningCount = latestAudit.WarningChecks,
-                InfoCount = latestAudit.PassedChecks,
-                Issues = issues,
-                CompletedAt = latestAudit.AuditDate
-            };
-
-            // Parse the stored report data JSON (for PDF generation)
-            if (!string.IsNullOrEmpty(latestAudit.ReportDataJson))
-            {
-                try
-                {
-                    var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-                    using var doc = JsonDocument.Parse(latestAudit.ReportDataJson);
-                    var root = doc.RootElement;
-
-                    if (root.TryGetProperty("Statistics", out var statsEl) || root.TryGetProperty("statistics", out statsEl))
-                    {
-                        result.Statistics = JsonSerializer.Deserialize<AuditStatistics>(statsEl.GetRawText(), options);
-                    }
-                    if (root.TryGetProperty("HardeningMeasures", out var hardeningEl) || root.TryGetProperty("hardeningMeasures", out hardeningEl))
-                    {
-                        result.HardeningMeasures = JsonSerializer.Deserialize<List<string>>(hardeningEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("Networks", out var networksEl) || root.TryGetProperty("networks", out networksEl))
-                    {
-                        result.Networks = JsonSerializer.Deserialize<List<NetworkReference>>(networksEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("Switches", out var switchesEl) || root.TryGetProperty("switches", out switchesEl))
-                    {
-                        result.Switches = JsonSerializer.Deserialize<List<SwitchReference>>(switchesEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("WirelessClients", out var wirelessEl) || root.TryGetProperty("wirelessClients", out wirelessEl))
-                    {
-                        result.WirelessClients = JsonSerializer.Deserialize<List<WirelessClientReference>>(wirelessEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("OfflineClients", out var offlineEl) || root.TryGetProperty("offlineClients", out offlineEl))
-                    {
-                        result.OfflineClients = JsonSerializer.Deserialize<List<OfflineClientReference>>(offlineEl.GetRawText(), options) ?? new();
-                    }
-                    if (root.TryGetProperty("DnsSecurity", out var dnsEl) || root.TryGetProperty("dnsSecurity", out dnsEl))
-                    {
-                        result.DnsSecurity = JsonSerializer.Deserialize<DnsSecurityReference>(dnsEl.GetRawText(), options);
-                    }
-                    _logger.LogInformation("Restored report data: {Networks} networks, {Switches} switches, {Wireless} wireless clients, DNS={HasDns}",
-                        result.Networks.Count, result.Switches.Count, result.WirelessClients.Count, result.DnsSecurity != null);
-                }
-                catch (JsonException ex)
-                {
-                    _logger.LogWarning(ex, "Failed to parse audit report data JSON");
-                }
-            }
+            var result = ReadStoredAudit(latestAudit);
 
             // Cache it
             LastAuditResultCached = result;
@@ -696,6 +628,102 @@ public partial class AuditService : IAuditScanService
             _logger.LogError(ex, "Error loading last audit from database");
             return null;
         }
+    }
+
+    /// <summary>The audits that can still be opened, newest first, the latest included.</summary>
+    public Task<List<StoredAudit>> GetStoredAuditsAsync() => _auditRepository.GetStoredAuditsAsync();
+
+    /// <summary>
+    /// A stored audit with its issues split by today's acknowledgements, or null when its findings are gone.
+    /// Never sets the cached last audit: the Dashboard and alerts would then report the old one as current.
+    /// </summary>
+    public async Task<(AuditResult Result, List<AuditIssue> Active, List<AuditIssue> Acknowledged)?> GetPastAuditAsync(int auditId)
+    {
+        var audit = await _auditRepository.GetAuditResultAsync(auditId);
+        if (audit?.FindingsJson == null || audit.ReportDataJson == null) return null;
+
+        await EnsureDismissedIssuesLoadedAsync();
+        var result = ReadStoredAudit(audit);
+        var acknowledged = result.Issues.ToLookup(IsIssueDismissed);
+        return (result, acknowledged[false].ToList(), acknowledged[true].ToList());
+    }
+
+    /// <summary>The result a stored audit holds. Findings or report data that do not parse are left empty.</summary>
+    private AuditResult ReadStoredAudit(StorageAuditResult audit)
+    {
+        // Parse the stored findings JSON
+        var issues = new List<AuditIssue>();
+        if (!string.IsNullOrEmpty(audit.FindingsJson))
+        {
+            try
+            {
+                issues = JsonSerializer.Deserialize<List<AuditIssue>>(audit.FindingsJson) ?? new List<AuditIssue>();
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "Failed to parse audit findings JSON");
+            }
+        }
+
+        var result = new AuditResult
+        {
+            Score = (int)audit.ComplianceScore,
+            ScoreLabel = GetScoreLabel((int)audit.ComplianceScore),
+            ScoreClass = GetScoreClass((int)audit.ComplianceScore),
+            CriticalCount = audit.FailedChecks,
+            WarningCount = audit.WarningChecks,
+            InfoCount = audit.PassedChecks,
+            Issues = issues,
+            CompletedAt = audit.AuditDate
+        };
+
+        // Parse the stored report data JSON (for PDF generation)
+        if (!string.IsNullOrEmpty(audit.ReportDataJson))
+        {
+            try
+            {
+                var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                using var doc = JsonDocument.Parse(audit.ReportDataJson);
+                var root = doc.RootElement;
+
+                if (root.TryGetProperty("Statistics", out var statsEl) || root.TryGetProperty("statistics", out statsEl))
+                {
+                    result.Statistics = JsonSerializer.Deserialize<AuditStatistics>(statsEl.GetRawText(), options);
+                }
+                if (root.TryGetProperty("HardeningMeasures", out var hardeningEl) || root.TryGetProperty("hardeningMeasures", out hardeningEl))
+                {
+                    result.HardeningMeasures = JsonSerializer.Deserialize<List<string>>(hardeningEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("Networks", out var networksEl) || root.TryGetProperty("networks", out networksEl))
+                {
+                    result.Networks = JsonSerializer.Deserialize<List<NetworkReference>>(networksEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("Switches", out var switchesEl) || root.TryGetProperty("switches", out switchesEl))
+                {
+                    result.Switches = JsonSerializer.Deserialize<List<SwitchReference>>(switchesEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("WirelessClients", out var wirelessEl) || root.TryGetProperty("wirelessClients", out wirelessEl))
+                {
+                    result.WirelessClients = JsonSerializer.Deserialize<List<WirelessClientReference>>(wirelessEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("OfflineClients", out var offlineEl) || root.TryGetProperty("offlineClients", out offlineEl))
+                {
+                    result.OfflineClients = JsonSerializer.Deserialize<List<OfflineClientReference>>(offlineEl.GetRawText(), options) ?? new();
+                }
+                if (root.TryGetProperty("DnsSecurity", out var dnsEl) || root.TryGetProperty("dnsSecurity", out dnsEl))
+                {
+                    result.DnsSecurity = JsonSerializer.Deserialize<DnsSecurityReference>(dnsEl.GetRawText(), options);
+                }
+                _logger.LogInformation("Restored report data: {Networks} networks, {Switches} switches, {Wireless} wireless clients, DNS={HasDns}",
+                    result.Networks.Count, result.Switches.Count, result.WirelessClients.Count, result.DnsSecurity != null);
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "Failed to parse audit report data JSON");
+            }
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -745,7 +773,8 @@ public partial class AuditService : IAuditScanService
         };
     }
 
-    private async Task PersistAuditResultAsync(AuditResult result, bool isScheduled = false)
+    /// <summary>Stores the audit. Returns its ID, or null when it could not be stored.</summary>
+    private async Task<int?> PersistAuditResultAsync(AuditResult result, bool isScheduled = false)
     {
         try
         {
@@ -797,10 +826,12 @@ public partial class AuditService : IAuditScanService
                 _logger.LogError(pdfEx, "Failed to generate PDF for audit {AuditId}", auditId);
                 // Don't fail the whole persist operation if PDF generation fails
             }
+            return auditId;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to persist audit result to database");
+            return null;
         }
     }
 
@@ -819,10 +850,11 @@ public partial class AuditService : IAuditScanService
         }
     }
 
+    /// <param name="auditId">The stored audit these alerts open; null opens the latest.</param>
     /// <param name="alertedKeys">Findings a Change Control alert already reported; left out of these alerts.</param>
     /// <param name="incidentKey">The change's incident, which these alerts join. What they add beyond the change alert is
     /// delivered (<see cref="AlertEvent.AlwaysDeliver"/>); the completed event is recorded there without a delivery of its own.</param>
-    private async Task PublishAuditAlertsAsync(AuditResult result, bool isScheduled = false, IReadOnlySet<string>? alertedKeys = null,
+    internal async Task PublishAuditAlertsAsync(AuditResult result, int? auditId, bool isScheduled = false, IReadOnlySet<string>? alertedKeys = null,
         string? incidentKey = null)
     {
         if (_alertEventBus == null) return;
@@ -833,6 +865,7 @@ public partial class AuditService : IAuditScanService
             await EnsureDismissedIssuesLoadedAsync();
             var activeIssues = result.Issues.Where(i => !IsIssueDismissed(i)).ToList();
             var addsToChange = incidentKey != null;
+            var auditUrl = AuditUrl(auditId);
             // Exclude system-level issues (e.g., fingerprint DB unavailable) from severity counts
             // so they don't inflate audit.completed severity or trigger critical_findings alerts
             var activeCritical = activeIssues.Count(i => i.Severity == Audit.Models.AuditSeverity.Critical && i.Category != "System");
@@ -848,7 +881,7 @@ public partial class AuditService : IAuditScanService
                 Title = $"Security audit completed - Score: {result.Score}",
                 Message = $"{activeCritical} critical, {activeWarning} recommended findings",
                 MetricValue = result.Score,
-                SourceUrl = "/audit",
+                SourceUrl = auditUrl,
                 Context = new Dictionary<string, string>
                 {
                     ["criticalCount"] = activeCritical.ToString(),
@@ -867,7 +900,7 @@ public partial class AuditService : IAuditScanService
                 {
                     try
                     {
-                        await PublishNewFindingAlertsAsync(result, history[1]);
+                        await PublishNewFindingAlertsAsync(result, history[1], auditUrl);
                     }
                     catch (Exception newFindingsEx)
                     {
@@ -893,7 +926,7 @@ public partial class AuditService : IAuditScanService
                         Message = $"Security audit score decreased from {previousScore.Value} to {result.Score}",
                         MetricValue = result.Score,
                         ThresholdValue = previousScore.Value,
-                        SourceUrl = "/audit",
+                        SourceUrl = auditUrl,
                         Context = new Dictionary<string, string>
                         {
                             ["previousScore"] = previousScore.Value.ToString(),
@@ -924,7 +957,7 @@ public partial class AuditService : IAuditScanService
                     Title = $"{alertableCritical.Count} critical security findings detected",
                     Message = string.Join("; ", alertableCritical.Take(5).Select(i => i.Title)),
                     MetricValue = alertableCritical.Count,
-                    SourceUrl = "/audit",
+                    SourceUrl = auditUrl,
                     Context = new Dictionary<string, string>
                     {
                         ["score"] = result.Score.ToString()
@@ -939,6 +972,8 @@ public partial class AuditService : IAuditScanService
             _logger.LogDebug(ex, "Failed to publish audit alert events");
         }
     }
+
+    private static string AuditUrl(int? auditId) => auditId is { } id ? ChangeControl.StoredAuditFinder.Url(id) : "/audit";
 
     /// <summary>Active critical findings, System ones aside, that no change alert in <paramref name="alertedKeys"/> reported.</summary>
     internal static List<AuditIssue> AlertableCriticals(IEnumerable<AuditIssue> activeIssues, IReadOnlySet<string>? alertedKeys) =>
@@ -967,7 +1002,7 @@ public partial class AuditService : IAuditScanService
     /// Publish audit.new_info_findings (Info) and audit.new_recommendations (Warning) when a scheduled run
     /// has more active findings at that severity than the audit before it.
     /// </summary>
-    private async Task PublishNewFindingAlertsAsync(AuditResult result, StorageAuditResult previousAudit)
+    private async Task PublishNewFindingAlertsAsync(AuditResult result, StorageAuditResult previousAudit, string auditUrl)
     {
         if (_alertEventBus == null || string.IsNullOrEmpty(previousAudit.FindingsJson))
             return;
@@ -995,7 +1030,7 @@ public partial class AuditService : IAuditScanService
                 Message = AuditFindingDelta.BuildMessage(delta),
                 MetricValue = delta.CurrentCount,
                 ThresholdValue = delta.PreviousCount,
-                SourceUrl = "/audit",
+                SourceUrl = auditUrl,
                 Context = new Dictionary<string, string>
                 {
                     ["previousCount"] = delta.PreviousCount.ToString(),
@@ -1012,14 +1047,16 @@ public partial class AuditService : IAuditScanService
     /// </summary>
     public async Task<Reports.ThreatSummaryData?> BuildThreatSummaryAsync(
         int topSourcesLimit = Reports.ThreatSummaryData.DefaultTopSourcesRows,
-        int categorySubTableLimit = Reports.ThreatSummaryData.DefaultCategoryRows)
+        int categorySubTableLimit = Reports.ThreatSummaryData.DefaultCategoryRows,
+        DateTime? asOf = null)
     {
         if (_threatRepository == null) return null;
 
         try
         {
-            var thirtyDaysAgo = DateTime.UtcNow.AddDays(-30);
-            var now = DateTime.UtcNow;
+            // An older audit's report covers the 30 days before that audit, never the 30 days before its download.
+            var now = asOf ?? DateTime.UtcNow;
+            var thirtyDaysAgo = now.AddDays(-30);
 
             topSourcesLimit = Math.Clamp(topSourcesLimit, 1, Reports.ThreatSummaryData.MaxRows);
             categorySubTableLimit = Math.Clamp(categorySubTableLimit, 1, Reports.ThreatSummaryData.MaxRows);
@@ -1491,8 +1528,8 @@ public partial class AuditService : IAuditScanService
 
             // Build ReportData and generate PDF
             var threatSummaryForPdf = rows == null
-                ? await BuildThreatSummaryAsync()
-                : await BuildThreatSummaryAsync(rows.TopSources, rows.CategoryRows);
+                ? await BuildThreatSummaryAsync(asOf: audit.AuditDate)
+                : await BuildThreatSummaryAsync(rows.TopSources, rows.CategoryRows, audit.AuditDate);
             var reportData = BuildReportData(result, threatSummary: threatSummaryForPdf, timeZone: timeZone);
             var generator = new Reports.PdfReportGenerator();
             var pdfBytes = generator.GenerateReportBytes(reportData);
@@ -1518,7 +1555,7 @@ public partial class AuditService : IAuditScanService
         _ => "NEEDS ATTENTION"
     };
 
-    private static string GetScoreClass(int score) => score switch
+    internal static string GetScoreClass(int score) => score switch
     {
         >= 90 => "excellent",
         >= 75 => "good",
@@ -1915,7 +1952,8 @@ public partial class AuditService : IAuditScanService
                 AllowNameBrandTVsOnMainNetwork = options.AllowNameBrandTVsOnMainNetwork,
                 AllowAllTVsOnMainNetwork = options.AllowAllTVsOnMainNetwork,
                 AllowMediaPlayersOnMainNetwork = options.AllowMediaPlayersOnMainNetwork,
-                AllowPrintersOnMainNetwork = options.AllowPrintersOnMainNetwork
+                AllowPrintersOnMainNetwork = options.AllowPrintersOnMainNetwork,
+                CloudSecurityVendors = options.CloudSecurityVendors
             };
 
             // Configure unused port detection thresholds
@@ -2016,13 +2054,13 @@ public partial class AuditService : IAuditScanService
             LastAuditTimeCached = DateTime.UtcNow;
 
             // Persist to database
-            await PersistAuditResultAsync(webResult, options.IsScheduled);
+            var auditId = await PersistAuditResultAsync(webResult, options.IsScheduled);
 
             _logger.LogInformation("Audit complete: Score={Score}, Critical={Critical}, Recommended={Recommended}",
                 webResult.Score, webResult.CriticalCount, webResult.WarningCount);
 
             // Publish alert events for audit results
-            await PublishAuditAlertsAsync(webResult, options.IsScheduled, options.AlertedFindingKeys, options.IncidentKey);
+            await PublishAuditAlertsAsync(webResult, auditId, options.IsScheduled, options.AlertedFindingKeys, options.IncidentKey);
 
             // After the alerts: they compare against the previous audit's findings.
             await TrimOldAuditsAsync();
@@ -2205,6 +2243,7 @@ public partial class AuditService : IAuditScanService
                 DismissalScope = GetDismissalScope(issue),
                 EarlierText = GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.EarlierTextKey) is { Length: > 0 } earlierText ? earlierText : null,
                 Access = issue.Metadata?.GetValueOrDefault(Audit.Analyzers.ModemAccessAnalyzer.AccessKey) as List<string>,
+                PurposeInferred = issue.Metadata?.ContainsKey(Audit.Analyzers.VlanAnalyzer.InferredPurposeKey) == true,
                 NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
                 FixTarget = issue.Type switch
                 {
@@ -2476,7 +2515,7 @@ public partial class AuditService : IAuditScanService
         // Device placement (wrong VLAN) - controlled by VLAN Security checkbox
         Audit.IssueTypes.IotVlan or Audit.IssueTypes.WifiIotVlan or "OFFLINE-IOT-VLAN" => "VLAN Security",
         Audit.IssueTypes.CameraVlan or Audit.IssueTypes.WifiCameraVlan or "OFFLINE-CAMERA-VLAN" => "VLAN Security",
-        Audit.IssueTypes.InfraNotOnMgmt => "VLAN Security",
+        Audit.IssueTypes.InfraNotOnMgmt or Audit.IssueTypes.NoMgmtNetwork => "VLAN Security",
 
         // Port security issues
         Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" or
@@ -2573,6 +2612,7 @@ public partial class AuditService : IAuditScanService
                         ? (isInformational ? "Security System Possibly on Wrong VLAN" : "Security System on Wrong VLAN")
                         : (isInformational ? "Camera Possibly on Wrong VLAN" : "Camera on Wrong VLAN"),
             Audit.IssueTypes.InfraNotOnMgmt => "Infrastructure Device on Wrong VLAN",
+            Audit.IssueTypes.NoMgmtNetwork => "No Management Network",
 
             // Port security
             Audit.IssueTypes.MacRestriction => "Missing MAC Restriction",
@@ -2814,6 +2854,10 @@ public class AuditOptions
     public bool AllowAllTVsOnMainNetwork { get; set; } = false;
     public bool AllowMediaPlayersOnMainNetwork { get; set; } = false;
     public bool AllowPrintersOnMainNetwork { get; set; } = true;
+
+    /// <summary>Vendors the site adds to the built-in cloud camera and security system list.</summary>
+    public IReadOnlyList<string> CloudSecurityVendors { get; set; } = [];
+
     public bool IsScheduled { get; set; }
 
     /// <summary>
@@ -2973,6 +3017,8 @@ public class AuditIssue
     public List<string>? Access { get; set; }
     /// <summary>The network a per-network finding is about, by id (Fix it for me passes it on).</summary>
     public string? NetworkId { get; set; }
+    /// <summary>The audit worked out the network's purpose itself, so it may be wrong about it (VlanAnalyzer.IsInferredManagement).</summary>
+    public bool PurposeInferred { get; set; }
     /// <summary>What Fix it for me fixes when it is not a network: a modem's address or a Wi-Fi network's id. Null for every other finding.</summary>
     public string? FixTarget { get; set; }
     public string Recommendation { get; set; } = "";

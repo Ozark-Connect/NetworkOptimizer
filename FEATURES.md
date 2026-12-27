@@ -55,7 +55,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - **Sites** page - per-site cards with console status, license, agents online, Site Health, and quick switch
   - Each card shows the UniFi Console and the gateway model
   - Over 10 sites: filter by name, Console name, or Gateway model, or to sites that need attention
-- Dashboard **Sites** card - every site's Site Health and top issue, worst first; the top issue opens the page to investigate it (ISP Health, Wi-Fi Optimizer, Device Stats, or Network Performance on the LAN scope); **Less** / **More** views; click a row to switch to that site; a Firmware Rollout that is scheduled, running, paused, soaking, or reported in the last 24 hours shows on its site and opens Firmware Rollout (a finished one opens its report); a rollout under way or starting within 24 hours ranks its site above degraded sites, below down ones
+- Dashboard **Sites** card - every site's Site Health and top issue, worst first; the top issue opens the page to investigate it on the hour it happened (the offline device in Device Stats, the radio in Wi-Fi Optimizer - Metrics, the link in LAN Health, or Network Performance on the primary WAN or the LAN scope); **Less** / **More** views; click a row to switch to that site; a Firmware Rollout that is scheduled, running, paused, soaking, or reported in the last 24 hours shows on its site and opens Firmware Rollout (a finished one opens its report); a rollout under way or starting within 24 hours ranks its site above degraded sites, below down ones
 - Site switcher in the top bar on every page
 - **Add a site** wizard - create the site, connect its console, then set up an [On-Site Agent](#on-site-agent) or skip it; a console this server cannot reach connects through the agent, set up first
 - Onboard a site over an existing site-to-site VPN with no agent
@@ -69,7 +69,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - Personal use keeps its three free sites beside a license key, so a key covers only the sites past the third (assign each site in Licensing **Site Coverage**)
 - License checks never downgrade a license on failure; a restricted site pauses until relicensed
 - Buy a license from the free-tier notices; a subscription key gets **Manage billing** in Licensing and on its grace banner
-- Agent management - rename in place, status, version, **Upgrade** commands, **Run It for Me** gateway upgrade, enrollment tokens
+- Agent management - rename in place, status, version, **Upgrade** commands, **Run It for Me** gateway install and upgrade (Gateway SSH), enrollment tokens
 - Per site: Automatic Blocking mode, blocked-source count, and [cross-site blocking](#automatic-blocking) with **Turn On Recommended for All Sites**
 - [Trusted Sources](#trusted-sources) - every site's WAN addresses as UniFi Network Lists, so sites admit each other and no one else
 
@@ -422,7 +422,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - The client selector lists the site's Tailscale devices; **Open in Live Traffic** shows a device's flows
   - A LAN client that is the tailnet's exit node or subnet router is labeled as one
 - Jump to the client on the Live View; its own Speed Map and Signal Map are built in
-- Rename a client and set or clear its **Fixed IP** in place
+- Rename a client and set or clear its **Fixed IP** in place; a lock in the field shows whether one is set
 - MLO links, AP Lock, channel, and width
 - **Roam** - **Change Band** or **Change AP** to move a client during a walk test ([AP Telemetry](#ap-telemetry))
   - On a gateway with built-in Wi-Fi: **Change AP** only, for 5 GHz non-MLO clients
@@ -431,7 +431,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Speed** - live throughput, **Run Speed Test** / **Quick Test**, **WAN Test** when a WAN speed test server is configured, speed and latency history (a point opens its result), result map, and **Test Results** with the client's LAN and WAN tests
   - **Throughput** history from 1h to 30d: average, peak, WAN share, and speed test marks (InfluxDB), also while the client is offline
   - Under **Live Throughput**: the client's flows through the gateway, their rate, and busiest apps ([On-Site Agent](#on-site-agent))
-- **Signal** - noise, SNR, TX power, radio peers, read-only **Signal Map**, signal history, and log
+- **Signal** - noise, SNR, TX power, radio peers, read-only **Signal Map**, signal history (gaps while offline) and log with TX retries
 - **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events, and trace changes
 - **Data / Apps** - WAN vs LAN + WAN totals, usage chart, and per-application breakdown
   - Rolled up hourly per client and per port, with a 30-day backfill on first run
@@ -484,6 +484,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Zone and switch port updates UniFi makes on its own after a network change are credited to that change
   - Site Health lane, and stat lanes on the same time axis (InfluxDB): primary WAN latency and loss, WAN throughput, gateway CPU, Wi-Fi clients by band, and Wi-Fi PHY rate per band
   - Each change shows the fields that moved, Site Health and the Security Audit before and after, and incidents that followed
+  - A new or fixed issue opens the Security Audit that shows it, as do **View Audit** in **Needs Attention** and the score on an applied plan
   - Alert when Site Health falls after a change
   - **Roll Back** one change
 - Review Plan, and on desktop Snapshots, Edit, Migrate / Restore, and Changes with one site chosen, show whether the site's gateway is provisioning or ready
@@ -491,6 +492,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Taken on every change, daily, before every apply, Firmware Rollout, and Network app upgrade
   - **Compare** any two snapshots or one against live; **Download YAML**; **Pin**; **Roll Back** to a snapshot
   - Floating Compare on desktop while two are selected
+  - The issue count opens the Security Audit closest to the snapshot that ran on the same config
   - Baseline and **Drift from Baseline**, with **Return to Baseline** and **Accept as Baseline**
   - **Templates** - save collections from one site, apply them to others, or use one as the Baseline
     - Pare a template down to the fields to set; networks, zones, and groups it references match at each site by name, VLAN ID, or key
@@ -620,7 +622,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 
 ### Clients and Coverage
 
-- **Client Stats** - searchable client table, signal and TX retry history, connection events
+- **Client Stats** - searchable client table, signal and TX retry history (gaps while offline), connection events
   - Each client's UniFi Network icon in the table and its details
   - Each client's SSID, as a sortable column (desktop) and in its details
   - Each client's UniFi satisfaction score, as a sortable column (desktop) and in its details
@@ -643,6 +645,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - **Position** snaps the plan's outline to the drawn walls while moving or resizing (Ctrl or Cmd held places it freely)
     - **Mirror** flips an underlay left to right for a plan printed or drawn reversed; the outline fit tries the mirrored plan too and picks it only when it fits clearly better
     - Map toolbox with an underlay selected: **Position Underlay**, then Done (or Escape) steps out one level at a time: **Done Positioning**, **Done with Underlay**, **Done Editing**; a click off the underlay deselects it, and Delete asks to delete it
+  - Fit frames every placed AP and building, and planned APs while they show; showing Planned APs refits a map you have not moved
   - Heatmap adjusted by real client signal measurements
   - Walls and doors from a material list (drywall to metal), drawn with snapping
     - Map toolbox: Pan, Select, Draw Layout, Undo, and AP and planned AP placement, with a Done button at the bottom that finishes one step at a time (Finish Shape, Done Drawing, Done, Done Editing)
@@ -715,7 +718,11 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
     - **Fix it for me** blocks all of their traffic to the device, above any policy that lets them through, and keeps an Allow for each [On-Site Agent](#on-site-agent) or server that monitors it, as a [Change Control](#change-control) plan
   - Policies and port forwards that name a device's address when it has no fixed IP; the device links to [Client Performance](#client-performance), where you can set one
 - **VLAN Security** - IoT, printers, cameras, NVRs, and security systems on the wrong VLAN
+  - **No Management Network** - recommends one on a site whose switches and APs share a network with other devices
+  - Finds the Management network by its name or the Purpose you set, otherwise by where most switches and APs are; unless that network is isolated or its internet is off, its advice then warns against cutting off a network your personal devices use
+  - An IoT device or printer on a Management, Management Access, or Server network is Critical, whatever Settings allows, unless the audit only inferred that it is the Management network and it is neither isolated nor cut off from the internet; on a Guest network it is Informational
   - Uses UniFi fingerprints, MAC OUI, port names, and UniFi Protect; checks wired, wireless, and offline clients
+  - Cameras and security systems that need the internet (Ring, Nest, LiftMaster, Honeywell alarm panels, and more) go to an IoT VLAN, not a Security VLAN; add vendors in Settings
   - Covers zone-based firewalls, L3 switch-routed VLANs, and IPv4 and IPv6 separately
   - Networks that should be isolated or have no internet; management devices without fixed IPs
   - **Fix with zones** on isolation findings opens Set Up Zones in [Change Control](#change-control)
@@ -744,6 +751,8 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Management ports the gateway accepts from the WAN that no firewall policy accounts for
 - Threat-aware check for actively targeted port forwards
 - **Acknowledge** false positives; override a network's **Purpose**, including marking your Management Access network
+- **Past audits** - open an earlier audit's results and PDF, searchable by date
+  - Security Audit alerts open the audit that raised them
 - **Network Reference**, **DNS Security** table, **Hardening Measures in Place**, **Switch & Port Details**, wireless clients by AP
 - **Download PDF** report
   - Each audit keeps its findings and PDF for the **Data Retention** set in Settings (90 days by default); the latest audit always keeps them
@@ -991,6 +1000,7 @@ Requires Gateway SSH.
 - **Speed Tests** - LAN test defaults and external WAN speed test servers
 - **Security & Alerts** - audit allow-lists, alert channels, threat collection, MaxMind GeoIP, CrowdSec CTI
 - **Application** - admin password, licensing, pre-release update notices, guided tours, kiosk mode, satellite imagery (Mapbox)
+  - The side menu collapses into the menu button on a touch tablet, portrait or landscape, with no setting; **Kiosk mode** does it on any screen
   - **Date & Time** - times show in each site's own time zone with no setup, charts included; a Global Admin can set a default for everyone, and each user can choose their own. Dates and times follow each user's own choice (12- or 24-hour; month first, day first, or ISO 8601 year first), else the default time and date format a Global Admin set, else their browser. Alerts carry the site's time, labeled, in the default format
   - Back up and restore all settings or a full export (`.nopt`); a full export carries Change Control snapshots and UniFi console backups; clear cached data
   - **Scheduled Backup** - a full export daily or weekly to a folder (local disk, NFS or SMB mount, Windows UNC path), an SFTP server (password, the Managed SSH Key, or a private key stored for the backup; host key pinned), or Amazon S3 and S3-compatible stores (MinIO, Backblaze B2, Wasabi, Cloudflare R2); keeps the last N, Test Connection and Back Up Now, failure alerts (Global Admin)

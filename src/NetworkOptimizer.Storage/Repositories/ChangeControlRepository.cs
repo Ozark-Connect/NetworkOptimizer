@@ -216,6 +216,13 @@ public class ChangeControlRepository : RepositoryBase, IChangeControlRepository
             .OrderByDescending(c => c.OccurredAt).ThenByDescending(c => c.Id)
             .Take(limit).ToListAsync(cancellationToken), nameof(GetChangesAsync));
 
+    public Task<List<ConfigChangeTime>> GetConfigChangeTimesAsync(CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => _context.ConfigChanges.AsNoTracking()
+            .Where(c => c.Kind == ConfigChangeKind.Config)
+            .OrderBy(c => c.OccurredAt)
+            .Select(c => new ConfigChangeTime(c.OccurredAt, c.SnapshotId, c.PreviousSnapshotId))
+            .ToListAsync(cancellationToken), nameof(GetConfigChangeTimesAsync));
+
     public Task<List<ConfigChangeObject>> GetChangeObjectsAsync(IReadOnlyCollection<int> changeIds, CancellationToken cancellationToken = default) =>
         ExecuteAsync(async () =>
         {

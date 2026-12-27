@@ -23,13 +23,13 @@ public class MeasuredClientHistoryTests
         Band = RadioBand.Band2_4GHz,
     };
 
-    private static MeasuredClientSample Sample(int bucketIndex, int signal) => new()
+    private static MeasuredClientSample Sample(int bucketIndex, int signal, int? width = 80) => new()
     {
         Timestamp = Start + Bucket * bucketIndex,
         ApMac = "aa:bb:cc:dd:ee:01",
         Band = RadioBand.Band5GHz,
         Channel = 44,
-        ChannelWidth = 80,
+        ChannelWidth = width,
         Signal = signal,
         TxRateKbps = 2_161_800,
         RxRateKbps = 1_080_900,
@@ -62,6 +62,69 @@ public class MeasuredClientHistoryTests
         metrics[0].TxRateKbps.Should().Be(2_161_800);
     }
 
+    [Theory]
+    [InlineData(80)]
+    [InlineData(null)]
+    public void AMeasuredPointNeverKeepsTheConsolesWidth(int? measuredWidth)
+    {
+        var point = ConsolePoint(0, -70);
+        point.ChannelWidth = 160;
+        var sample = Sample(0, -54, measuredWidth);
+
+        var metrics = MeasuredClientOverlay.ApplyHistory([point], new[] { sample }, Bucket);
+
+        metrics.Should().ContainSingle().Which.ChannelWidth.Should().Be(measuredWidth);
+    }
+
+    private static MeasuredClientSample Partial(RadioBand band) => new()
+    {
+        Timestamp = Start,
+        ApMac = "aa:bb:cc:dd:ee:01",
+        Band = band,
+        Signal = -54,
+        TxRateKbps = 2_161_800,
+        RxRateKbps = 1_080_900,
+        IsPartial = true,
+    };
+
+    [Fact]
+    public void APartialSampleFillsOnlyWhatTheConsoleLeftOut()
+    {
+        var point = ConsolePoint(0, -70);
+        point.TxRateKbps = null;
+        point.RxRateKbps = 20_000;
+        var metrics = new List<ClientWiFiMetrics> { point };
+
+        MeasuredClientOverlay.ApplyHistory(metrics, new[] { Partial(RadioBand.Band2_4GHz) }, Bucket);
+
+        metrics[0].TxRateKbps.Should().Be(2_161_800);
+        metrics[0].RxRateKbps.Should().Be(20_000);
+        metrics[0].Signal.Should().Be(-70);
+        metrics[0].IsMeasured.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AMissingBucketTakesTheFirstPartialSampleAndIgnoresOtherBands()
+    {
+        var metrics = new List<ClientWiFiMetrics>();
+
+        MeasuredClientOverlay.ApplyHistory(metrics, new[] { Partial(RadioBand.Band5GHz), Partial(RadioBand.Band6GHz) }, Bucket);
+
+        metrics.Should().ContainSingle().Which.Band.Should().Be(RadioBand.Band5GHz);
+    }
+
+    [Fact]
+    public void APartialSampleFromAnotherBandFillsNothing()
+    {
+        var point = ConsolePoint(0, -70);
+        point.TxRateKbps = null;
+        var metrics = new List<ClientWiFiMetrics> { point };
+
+        MeasuredClientOverlay.ApplyHistory(metrics, new[] { Partial(RadioBand.Band5GHz) }, Bucket);
+
+        metrics[0].TxRateKbps.Should().BeNull();
+    }
+
     [Fact]
     public void KeepsConsoleOnlyFieldsOnABucketTheSeriesCovers()
     {
@@ -85,6 +148,7 @@ public class MeasuredClientHistoryTests
         metrics[0].Signal.Should().Be(-54);
         metrics[1].Signal.Should().Be(-71);
         metrics[1].Band.Should().Be(RadioBand.Band2_4GHz);
+        metrics.Select(m => m.IsMeasured).Should().Equal(true, false, true);
         metrics[2].Signal.Should().Be(-56);
     }
 
@@ -136,5 +200,17 @@ public class MeasuredClientHistoryTests
 
         missing.Should().Be(0);
         longestRun.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(6.5, 6.5)]
+    [InlineData(null, 3.0)]
+    public void MeasuredRetries_FillOnlyWhatTheConsoleLeftOut(double? console, double expected)
+    {
+        var point = new ClientWiFiMetrics { Timestamp = Start, TxRetryPct = console };
+        var sample = new MeasuredClientSample { Timestamp = Start, Band = RadioBand.Band5GHz, Signal = -60, TxRetryPct = 3 };
+
+        MeasuredClientOverlay.ApplyHistory([point], new[] { sample }, Bucket).Should().ContainSingle()
+            .Which.TxRetryPct.Should().Be(expected);
     }
 }

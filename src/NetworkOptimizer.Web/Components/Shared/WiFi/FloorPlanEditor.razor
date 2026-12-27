@@ -2163,36 +2163,7 @@
         await SyncToolbox();
         await JS.InvokeVoidAsync("fpEditor.setLiveMapLink", await MonitoringReadiness.IsHistoricPlaybackAvailableAsync());
 
-        // Fit to all content (APs + buildings combined)
-        {
-            double swLat = double.MaxValue, swLng = double.MaxValue;
-            double neLat = double.MinValue, neLng = double.MinValue;
-
-            var placedAps = _apMarkers.Where(a => a.Latitude.HasValue && a.Longitude.HasValue
-                && IsPositioned(a.Latitude.Value, a.Longitude.Value)).ToList();
-            foreach (var ap in placedAps)
-            {
-                swLat = Math.Min(swLat, ap.Latitude!.Value);
-                swLng = Math.Min(swLng, ap.Longitude!.Value);
-                neLat = Math.Max(neLat, ap.Latitude!.Value);
-                neLng = Math.Max(neLng, ap.Longitude!.Value);
-            }
-
-            if (_buildings.Count > 0)
-            {
-                var (bSwLat, bSwLng, bNeLat, bNeLng) = ComputeAllBuildingBounds();
-                if (bSwLat < double.MaxValue)
-                {
-                    swLat = Math.Min(swLat, bSwLat);
-                    swLng = Math.Min(swLng, bSwLng);
-                    neLat = Math.Max(neLat, bNeLat);
-                    neLng = Math.Max(neLng, bNeLng);
-                }
-            }
-
-            if (swLat < double.MaxValue)
-                await JS.InvokeVoidAsync("fpEditor.fitBounds", swLat, swLng, neLat, neLng);
-        }
+        await FitToAllContentAsync();
     }
 
     /// <summary>
@@ -4292,6 +4263,8 @@
         _showPlannedAps = !_showPlannedAps;
         await JS.InvokeVoidAsync("fpEditor.setExcludePlannedAps", !_showPlannedAps);
         await UpdateApMarkers();
+        // Planned APs can sit outside the default view. Never refit a view the user chose.
+        if (_showPlannedAps && await JS.InvokeAsync<bool>("fpEditor.viewIsDefault")) await FitMapToContent();
         if (_showHeatmap) await ComputeHeatmap();
     }
 
@@ -5060,33 +5033,24 @@
             return;
         }
 
-        // No building selected: fit to all content (APs + buildings combined)
-        {
-            double swLat = double.MaxValue, swLng = double.MaxValue;
-            double neLat = double.MinValue, neLng = double.MinValue;
+        await FitToAllContentAsync();
+    }
 
-            var placedAps = _apMarkers.Where(a => a.Latitude.HasValue && a.Longitude.HasValue
-                && IsPositioned(a.Latitude.Value, a.Longitude.Value)).ToList();
-            foreach (var ap in placedAps)
-            {
-                swLat = Math.Min(swLat, ap.Latitude!.Value);
-                swLng = Math.Min(swLng, ap.Longitude!.Value);
-                neLat = Math.Max(neLat, ap.Latitude!.Value);
-                neLng = Math.Max(neLng, ap.Longitude!.Value);
-            }
+    /// <summary>Fits the map to every placed AP and building, and to the planned APs while they show, with room around them to plan in.</summary>
+    private async Task FitToAllContentAsync()
+    {
+        var (swLat, swLng, neLat, neLng) = ComputeAllBuildingBounds();
+        (double, double)[] buildings = swLat < double.MaxValue ? [(swLat, swLng), (neLat, neLng)] : [];
 
-            var (bSwLat, bSwLng, bNeLat, bNeLng) = ComputeAllBuildingBounds();
-            if (bSwLat < double.MaxValue)
-            {
-                swLat = Math.Min(swLat, bSwLat);
-                swLng = Math.Min(swLng, bSwLng);
-                neLat = Math.Max(neLat, bNeLat);
-                neLng = Math.Max(neLng, bNeLng);
-            }
+        if (MapBoundsHelper.ComputeAllContentBounds(FitApPoints(_apMarkers, _plannedAps, _showPlannedAps), buildings, []) is { } fit)
+            await JS.InvokeVoidAsync("fpEditor.fitAllContent", fit.SwLat, fit.SwLng, fit.NeLat, fit.NeLng, _showPlannedAps);
+    }
 
-            if (swLat < double.MaxValue)
-                await JS.InvokeVoidAsync("fpEditor.fitBounds", swLat, swLng, neLat, neLng);
-        }
+    /// <summary>The AP positions the fit frames. Planned APs count only while they show.</summary>
+    internal static IEnumerable<(double Lat, double Lng)> FitApPoints(IEnumerable<ApMapMarker> placed, IEnumerable<PlannedAp> planned, bool showPlanned)
+    {
+        var points = placed.Where(a => a.Latitude.HasValue && a.Longitude.HasValue).Select(a => (a.Latitude!.Value, a.Longitude!.Value));
+        return showPlanned ? points.Concat(planned.Select(p => (p.Latitude, p.Longitude))) : points;
     }
 
     private async Task OnEditorKeyDown(KeyboardEventArgs e)
