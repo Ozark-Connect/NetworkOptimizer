@@ -829,7 +829,9 @@ public class ConfigAuditEngineTests
     [Fact]
     public async Task RunAudit_RecentOfflineClient_GetsCriticalOrRecommended()
     {
-        var deviceJson = CreateDeviceJsonWithNetworks();
+        // With internet access on, as a gateway reports it: without it, VLAN 1 is classed as Management.
+        var deviceJson = CreateDeviceJsonWithNetworks()
+            .Replace("\"purpose\": \"corporate\",", "\"purpose\": \"corporate\", \"internet_access_enabled\": true,");
         // Client last seen within 14 days
         var recentTimestamp = DateTimeOffset.UtcNow.AddDays(-7).ToUnixTimeSeconds();
         var clientHistory = new List<UniFiClientDetailResponse>

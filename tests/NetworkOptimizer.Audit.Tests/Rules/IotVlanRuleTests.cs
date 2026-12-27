@@ -258,9 +258,9 @@ public class IotVlanRuleTests
     }
 
     [Fact]
-    public void Evaluate_SmartLockOnGuestVlan_ReturnsCriticalIssue()
+    public void Evaluate_SmartLockOnGuestVlan_ReturnsInformationalIssue()
     {
-        // Arrange - SmartLock is high-risk (security device)
+        // Arrange - high-risk, but guest clients are isolated
         var guestNetwork = new NetworkInfo { Id = "guest-net", Name = "Guest", VlanId = 50, Purpose = NetworkPurpose.Guest };
         var port = CreatePort(portName: "Front Door Lock", deviceCategory: ClientDeviceCategory.SmartLock, networkId: guestNetwork.Id);
         var networks = CreateNetworkList(guestNetwork);
@@ -270,8 +270,8 @@ public class IotVlanRuleTests
 
         // Assert
         result.Should().NotBeNull();
-        result!.Severity.Should().Be(AuditSeverity.Critical);
-        result.ScoreImpact.Should().Be(10);
+        result!.Severity.Should().Be(AuditSeverity.Informational);
+        result.ScoreImpact.Should().Be(0);
     }
 
     [Fact]

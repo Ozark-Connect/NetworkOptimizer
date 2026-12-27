@@ -174,7 +174,7 @@ public class IotVlanRule : AuditRuleBase
         var (message, recommendedAction) = VlanPlacementChecker.GetIoTMessaging(
             placement, detection.Category, detection.CategoryName, network.Name);
 
-        var metadata = VlanPlacementChecker.BuildMetadata(detection, network);
+        var metadata = VlanPlacementChecker.BuildMetadata(detection, network, onInfrastructure: placement.IsOnInfrastructureNetwork);
         if (placement.IsAllowedBySettings)
         {
             metadata["allowed_by_settings"] = true;

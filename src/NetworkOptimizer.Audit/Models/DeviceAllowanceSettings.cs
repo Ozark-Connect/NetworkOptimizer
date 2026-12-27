@@ -3,7 +3,8 @@ namespace NetworkOptimizer.Audit.Models;
 /// <summary>
 /// Settings for allowing certain device types on main/corporate networks
 /// without triggering warnings. These devices will be reported as Informational
-/// instead of Recommended when found on non-IoT networks.
+/// instead of Recommended when found on non-IoT networks. They never apply on Management, Management Access,
+/// or Server networks, where these devices are Critical.
 /// </summary>
 public class DeviceAllowanceSettings
 {

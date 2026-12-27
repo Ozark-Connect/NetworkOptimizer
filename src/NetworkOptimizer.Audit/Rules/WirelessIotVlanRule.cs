@@ -42,7 +42,7 @@ public class WirelessIotVlanRule : WirelessAuditRuleBase
         var (message, recommendedAction) = VlanPlacementChecker.GetIoTMessaging(
             placement, client.Detection.Category, client.Detection.CategoryName, network.Name);
 
-        var metadata = VlanPlacementChecker.BuildMetadata(client.Detection, network, placement.IsLowRisk);
+        var metadata = VlanPlacementChecker.BuildMetadata(client.Detection, network, placement.IsLowRisk, placement.IsOnInfrastructureNetwork);
         if (placement.IsAllowedBySettings)
         {
             metadata["allowed_by_settings"] = true;
