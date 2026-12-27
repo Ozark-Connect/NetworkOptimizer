@@ -160,7 +160,7 @@ public sealed class LinkIncident
     /// <summary>Why this is not a fault; null when it is one.</summary>
     public ExplainReason? Explained { get; set; }
     public string? ExplainedDetail { get; set; }
-    /// <summary>Errors that arrived within 60 s after a drop, attached to it rather than scored again.</summary>
+    /// <summary>Errors that arrived with a drop, attached to it rather than scored again.</summary>
     public double AttachedErrors { get; set; }
     /// <summary>How many occurrences this incident stands for (a counter delta of 3 with no precise source is one incident of 3).</summary>
     public double Count { get; set; } = 1;

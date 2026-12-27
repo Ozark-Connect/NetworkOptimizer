@@ -92,7 +92,8 @@ public static class LanHealthBurstLoad
         foreach (var i in incidents.Where(i => i.Kind == IncidentKind.ErrorBurst))
         {
             if (SideOf(i) is not LinkSide side || !risesBySide.TryGetValue(side, out var all)) continue;
-            var rises = all.Where(r => r.At >= i.Start && r.At < i.End).ToList();
+            // A burst split from a drop already has its first reading: earlier ones in the hour are the drop's.
+            var rises = all.Where(r => r.At >= (i.ErrorsAt ?? i.Start) && r.At < i.End).ToList();
             if (rises.Count == 0) continue;
             i.ErrorsAt = rises[0].At;
             (i.LoadDownBps, i.LoadUpBps) = Load(link, rises, rateSamples, nameMap);
