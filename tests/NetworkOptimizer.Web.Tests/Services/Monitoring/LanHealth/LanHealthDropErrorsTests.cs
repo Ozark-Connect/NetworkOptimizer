@@ -166,6 +166,7 @@ public class LanHealthDropErrorsTests
     [Theory]
     [InlineData(LinkKind.Access)]
     [InlineData(LinkKind.FabricMesh)]
+    [InlineData(LinkKind.FabricMeshMlo)]
     public void AClientsAccessPortAndAMeshBackhaul_AreLeftAlone(LinkKind kind)
     {
         var incidents = Aligned(6, 0);
