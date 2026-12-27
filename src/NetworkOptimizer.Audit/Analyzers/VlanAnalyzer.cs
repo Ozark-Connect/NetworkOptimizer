@@ -26,7 +26,9 @@ public class VlanAnalyzer
     private static readonly string[] SecurityPatterns = { "camera", "security", "nvr", "surveillance", "protect", "cctv" };
     // Patterns that require word boundary matching (to avoid false positives like "Hotspot" matching "not")
     private static readonly string[] SecurityWordBoundaryPatterns = { "not" }; // "NoT" = "Network of Things"
-    private static readonly string[] ManagementPatterns = { "management", "mgmt", "admin", "infrastructure" };
+    private static readonly string[] ManagementPatterns = { "management", "mgmt", "admin", "infra" };
+    // Management phrases checked after every other pattern, so "Guest Network Devices" stays Guest. Matched with "-" and "_" as spaces.
+    private static readonly string[] ManagementPhrases = { "network device", "network equipment", "network gear" };
     private static readonly string[] GuestPatterns = { "guest", "visitor", "hotspot" };
     private static readonly string[] HomePatterns = { "home", "main", "primary", "personal", "family", "trusted", "private" };
     // Gaming networks - same trust level as Home, game consoles need UPnP and full network access
@@ -195,9 +197,11 @@ public class VlanAnalyzer
     /// <summary>
     /// Whether the audit worked out that a network is Management, with no recognized name or set purpose to say so.
     /// It can also be the site's main network, so its findings must not steer someone into cutting it off.
+    /// Isolated or with its internet turned off it is not one, and counts as a Management network like any other.
     /// </summary>
     public static bool IsInferredManagement(NetworkInfo network) =>
-        network.Purpose == NetworkPurpose.Management && !network.HasPurposeOverride && !IsManagementNetwork(network.Name);
+        network.Purpose == NetworkPurpose.Management && !network.HasPurposeOverride && !IsManagementNetwork(network.Name)
+        && !network.NetworkIsolationEnabled && !network.InternetAccessTurnedOff;
 
     /// <summary>Metadata key set on a finding about a network <see cref="IsInferredManagement"/> matches.</summary>
     public const string InferredPurposeKey = "purpose_inferred";
@@ -265,6 +269,7 @@ public class VlanAnalyzer
             DhcpEnabled = nc.DhcpdEnabled,
             NetworkIsolationEnabled = nc.NetworkIsolationEnabled,
             InternetAccessEnabled = nc.InternetAccessEnabled,
+            InternetAccessTurnedOff = !nc.InternetAccessEnabled,
             IsUniFiGuestNetwork = isGuest,
             FirewallZoneId = nc.FirewallZoneId,
             NetworkGroup = nc.Networkgroup,
@@ -482,6 +487,7 @@ public class VlanAnalyzer
             DhcpEnabled = dhcpEnabled,
             NetworkIsolationEnabled = networkIsolationEnabled,
             InternetAccessEnabled = internetAccessEnabled,
+            InternetAccessTurnedOff = !network.GetBoolOrDefault("internet_access_enabled", true),
             IsUniFiGuestNetwork = isUniFiGuestNetwork,
             FirewallZoneId = firewallZoneId,
             NetworkGroup = networkGroup,
@@ -642,6 +648,8 @@ public class VlanAnalyzer
         // Word-boundary patterns for Gaming (e.g., "Game Room" but not "GameChanger")
         else if (GamingWordBoundaryPatterns.Any(p => ContainsWord(networkName, p)))
             nameBasedPurpose = NetworkPurpose.Gaming;
+        else if (HasManagementPhrase(networkName))
+            nameBasedPurpose = NetworkPurpose.Management;
         // Fallback: if name starts with "default" or "main", or is exactly "lan", treat as Home
         else if (networkName.StartsWith("default", StringComparison.OrdinalIgnoreCase) ||
                  networkName.StartsWith("main", StringComparison.OrdinalIgnoreCase) ||
@@ -824,7 +832,14 @@ public class VlanAnalyzer
         if (string.IsNullOrEmpty(networkName))
             return false;
 
-        return ManagementPatterns.Any(p => networkName.Contains(p, StringComparison.OrdinalIgnoreCase));
+        return ManagementPatterns.Any(p => networkName.Contains(p, StringComparison.OrdinalIgnoreCase))
+            || HasManagementPhrase(networkName);
+    }
+
+    private static bool HasManagementPhrase(string networkName)
+    {
+        var spaced = networkName.Replace('-', ' ').Replace('_', ' ');
+        return ManagementPhrases.Any(p => spaced.Contains(p, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

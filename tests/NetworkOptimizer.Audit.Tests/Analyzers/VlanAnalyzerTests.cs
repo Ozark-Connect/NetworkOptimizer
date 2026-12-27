@@ -1175,6 +1175,20 @@ public class VlanAnalyzerTests
     [InlineData("MGMT", NetworkPurpose.Management)]
     [InlineData("Admin Network", NetworkPurpose.Management)]
     [InlineData("Infrastructure", NetworkPurpose.Management)]
+    [InlineData("Infra", NetworkPurpose.Management)]
+    [InlineData("NET-INFRA", NetworkPurpose.Management)]
+    [InlineData("Network Devices", NetworkPurpose.Management)]
+    [InlineData("network-devices", NetworkPurpose.Management)]
+    [InlineData("Network_Device", NetworkPurpose.Management)]
+    [InlineData("Network Equipment", NetworkPurpose.Management)]
+    [InlineData("Network Gear", NetworkPurpose.Management)]
+    [InlineData("Guest Network Devices", NetworkPurpose.Guest)] // a name that says more wins
+    [InlineData("Home Network Devices", NetworkPurpose.Home)]
+    [InlineData("IoT Network Devices", NetworkPurpose.IoT)]
+    [InlineData("Work Network Devices", NetworkPurpose.Corporate)]
+    [InlineData("Security Network Equipment", NetworkPurpose.Security)]
+    [InlineData("Network", NetworkPurpose.Unknown)]
+    [InlineData("Devices", NetworkPurpose.Unknown)]
     public void ClassifyNetwork_ManagementPatterns_ReturnsManagement(string networkName, NetworkPurpose expected)
     {
         var result = _analyzer.ClassifyNetwork(networkName);
@@ -1832,6 +1846,10 @@ public class VlanAnalyzerTests
     [InlineData("Management", true)]
     [InlineData("MGMT", true)]
     [InlineData("Admin", true)]
+    [InlineData("Infra", true)]
+    [InlineData("Network-Devices", true)]
+    [InlineData("Network Gear", true)]
+    [InlineData("Example House", false)]
     [InlineData("Corporate", false)]
     [InlineData(null, false)]
     [InlineData("", false)]
@@ -3563,6 +3581,82 @@ public class VlanAnalyzerTests
             issue.Metadata!.ContainsKey(VlanAnalyzer.InferredPurposeKey).Should().Be(warns);
             if (warns) issue.RecommendedAction.Should().EndWith("If incorrect, set a different Purpose for the network in Network Reference below.");
         }
+    }
+
+    [Theory]
+    [InlineData("Example House", false, "true", true)]
+    [InlineData("Example House", true, "true", false)]   // isolated
+    [InlineData("Example House", false, "false", false)] // internet off
+    [InlineData("Example House", true, "false", false)]
+    [InlineData("Example House", false, null, true)]     // internet not reported: not the same as off
+    [InlineData("Network Devices", false, "true", false)]
+    public void IsInferredManagement_FromTheGatewaysNetworkTable(string name, bool isolated, string? internet, bool expected)
+    {
+        var networkTable = new System.Text.Json.Nodes.JsonObject
+        {
+            ["_id"] = "n1", ["name"] = name, ["vlan"] = 99, ["purpose"] = "corporate", ["ip_subnet"] = "198.51.100.1/24",
+            ["network_isolation_enabled"] = isolated
+        };
+        if (internet != null) networkTable["internet_access_enabled"] = internet == "true";
+        var gateway = new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "udm", ["name"] = "Gateway", ["ip"] = "203.0.113.1",
+            ["network_table"] = new System.Text.Json.Nodes.JsonArray(networkTable)
+        };
+        var devices = System.Text.Json.JsonDocument.Parse($"[{gateway.ToJsonString()}, {Vlan99Switch}]").RootElement;
+        var networks = _analyzer.ExtractNetworks(devices);
+        _analyzer.ResolvePurposes(networks, null, devices);
+
+        var network = networks.Should().ContainSingle().Subject;
+        network.Purpose.Should().Be(NetworkPurpose.Management);
+        VlanAnalyzer.IsInferredManagement(network).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void IsInferredManagement_FromTheNetworkConfig(bool internet, bool turnedOff)
+    {
+        var network = _analyzer.NetworkInfoFromConfig(new NetworkOptimizer.UniFi.Models.UniFiNetworkConfig
+        {
+            Id = "n1", Name = "Example House", Purpose = "corporate", Vlan = 1, InternetAccessEnabled = internet
+        });
+
+        network.InternetAccessTurnedOff.Should().Be(turnedOff);
+        VlanAnalyzer.IsInferredManagement(network.WithPurpose(NetworkPurpose.Management, false)).Should().Be(!turnedOff);
+    }
+
+    [Fact]
+    public void ManagementAdvice_IsolatedOrWithoutInternet_DropsTheMainNetworkWarning()
+    {
+        NetworkInfo Net(bool isolated) => new()
+        {
+            Id = "n1", Name = "Example House", VlanId = 99, Purpose = NetworkPurpose.Management, Subnet = "192.0.2.0/24",
+            NetworkIsolationEnabled = isolated, InternetAccessEnabled = isolated, InternetAccessTurnedOff = !isolated
+        };
+
+        var hasInternet = _analyzer.AnalyzeInternetAccess([Net(isolated: true)]).Single(i => i.Type == IssueTypes.MgmtNetworkHasInternet);
+        var notIsolated = _analyzer.AnalyzeNetworkIsolation([Net(isolated: false)]).Single(i => i.Type == IssueTypes.MgmtNetworkNotIsolated);
+
+        foreach (var issue in new[] { hasInternet, notIsolated })
+        {
+            issue.RecommendedAction.Should().NotContain("If your personal devices use");
+            issue.Metadata!.ContainsKey(VlanAnalyzer.InferredPurposeKey).Should().BeFalse();
+        }
+    }
+
+    [Fact]
+    public void WithPurpose_KeepsEveryOtherField()
+    {
+        var network = new NetworkInfo { Id = "n1", Name = "Example House", VlanId = 1 };
+        foreach (var p in typeof(NetworkInfo).GetProperties().Where(p => p.CanWrite))
+            p.SetValue(network, p.PropertyType == typeof(bool) ? !(bool)p.GetValue(network)!
+                : p.PropertyType == typeof(int) ? 7
+                : p.PropertyType == typeof(string) ? p.Name
+                : p.PropertyType == typeof(List<string>) ? new List<string> { p.Name }
+                : p.GetValue(network));
+
+        network.WithPurpose(network.Purpose, network.HasPurposeOverride).Should().BeEquivalentTo(network);
     }
 
     [Fact]

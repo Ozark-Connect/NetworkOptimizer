@@ -867,16 +867,21 @@ public class ConfigAuditEngineTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RunAudit_DevicesOnAnInferredManagementNetwork_AreCriticalOnlyOnceItsPurposeIsSet(bool purposeSet)
+    [InlineData("Example House", false, false, true, false)]
+    [InlineData("Example House", true, false, true, true)]
+    [InlineData("Example House", false, true, true, true)]   // isolated
+    [InlineData("Example House", false, false, false, true)] // internet off
+    [InlineData("Network Devices", false, false, true, true)]
+    public async Task RunAudit_DevicesOnAManagementNetwork_AreCriticalUnlessItCanBeTheMainNetwork(
+        string name, bool purposeSet, bool isolated, bool internet, bool critical)
     {
-        const string deviceJson = """
+        var deviceJson = """
             [ { "type": "udm", "name": "Gateway", "ip": "192.0.2.1", "network_table": [
-                { "_id": "net-1", "name": "Example House", "vlan": 1, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "192.0.2.1/24" },
+                { "_id": "net-1", "name": "NAME", "vlan": 1, "purpose": "corporate", "internet_access_enabled": INTERNET, "network_isolation_enabled": ISOLATED, "ip_subnet": "192.0.2.1/24" },
                 { "_id": "net-iot", "name": "IoT", "vlan": 20, "purpose": "corporate", "internet_access_enabled": true, "ip_subnet": "198.51.100.1/24" }
              ] }, { "type": "usw", "name": "Switch", "ip": "192.0.2.2" } ]
-            """;
+            """
+            .Replace("NAME", name).Replace("INTERNET", internet ? "true" : "false").Replace("ISOLATED", isolated ? "true" : "false");
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         var result = await _engine.RunAuditAsync(new AuditRequest
@@ -895,11 +900,12 @@ public class ConfigAuditEngineTests
             NetworkPurposeOverrides = purposeSet ? new() { ["net-1"] = "Management" } : null
         });
 
-        // The audit does class it as Management either way.
-        result.Issues.Should().Contain(i => i.Type == IssueTypes.MgmtNetworkNotIsolated);
+        // The audit does class it as Management every time.
+        result.Issues.Any(i => i.Type == IssueTypes.MgmtNetworkNotIsolated).Should().Be(!isolated);
+        result.Issues.Any(i => i.Type == IssueTypes.MgmtNetworkHasInternet).Should().Be(internet);
         var placed = result.Issues.Where(i => i.RecommendedNetwork == "IoT").ToList();
         placed.Should().HaveCount(4);
-        if (purposeSet)
+        if (critical)
             placed.Should().OnlyContain(i => i.Severity == AuditSeverity.Critical && i.ScoreImpact == 10);
         else
             placed.Select(i => i.Severity).Should().BeEquivalentTo(

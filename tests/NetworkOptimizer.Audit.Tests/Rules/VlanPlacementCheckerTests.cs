@@ -35,12 +35,19 @@ public class VlanPlacementCheckerTests
         new() { Id = "test", Name = purpose == NetworkPurpose.Management ? "Mgmt" : "Test", VlanId = 10, Purpose = purpose };
 
     [Theory]
-    [InlineData("Example House", false, false)] // inferred: it can be the main network
-    [InlineData("Example House", true, true)]   // set in Network Reference
-    [InlineData("Mgmt", false, true)]
-    public void ManagementNetwork_IsInfrastructure_OnlyByNameOrSetPurpose(string name, bool isOverride, bool infrastructure)
+    [InlineData("Example House", false, false, false, false)] // inferred: it can be the main network
+    [InlineData("Example House", true, false, false, true)]   // set in Network Reference
+    [InlineData("Example House", false, true, false, true)]   // isolated: not the main network
+    [InlineData("Example House", false, false, true, true)]   // internet off: not the main network
+    [InlineData("Mgmt", false, false, false, true)]
+    [InlineData("Network Devices", false, false, false, true)]
+    public void ManagementNetwork_IsInfrastructure_UnlessItCanBeTheMainNetwork(string name, bool isOverride, bool isolated, bool internetOff, bool infrastructure)
     {
-        var network = new NetworkInfo { Id = "test", Name = name, VlanId = 1, Purpose = NetworkPurpose.Management, HasPurposeOverride = isOverride };
+        var network = new NetworkInfo
+        {
+            Id = "test", Name = name, VlanId = 1, Purpose = NetworkPurpose.Management, HasPurposeOverride = isOverride,
+            NetworkIsolationEnabled = isolated, InternetAccessEnabled = !internetOff, InternetAccessTurnedOff = internetOff
+        };
         AuditSeverity Expected(AuditSeverity otherwise) => infrastructure ? AuditSeverity.Critical : otherwise;
 
         var tv = VlanPlacementChecker.CheckIoTPlacement(ClientDeviceCategory.SmartTV, network, TestNetworks, 10, DeviceAllowanceSettings.Default, "LG");

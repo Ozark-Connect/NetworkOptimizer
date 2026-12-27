@@ -166,6 +166,12 @@ public class NetworkInfo
     public bool InternetAccessEnabled { get; init; }
 
     /// <summary>
+    /// Whether UniFi reports internet access as turned off. Not the inverse of <see cref="InternetAccessEnabled"/>,
+    /// which is also false when the gateway leaves the setting out.
+    /// </summary>
+    public bool InternetAccessTurnedOff { get; init; }
+
+    /// <summary>
     /// Whether this is an official UniFi Guest network (purpose="guest" in API).
     /// These networks have implicit isolation at the switch/AP level that doesn't
     /// appear in firewall rules, so we skip firewall isolation checks for them.
@@ -269,6 +275,7 @@ public class NetworkInfo
         DhcpEnabled = DhcpEnabled,
         NetworkIsolationEnabled = NetworkIsolationEnabled,
         InternetAccessEnabled = InternetAccessEnabled,
+        InternetAccessTurnedOff = InternetAccessTurnedOff,
         IsUniFiGuestNetwork = IsUniFiGuestNetwork,
         FirewallZoneId = FirewallZoneId,
         NetworkGroup = NetworkGroup,
