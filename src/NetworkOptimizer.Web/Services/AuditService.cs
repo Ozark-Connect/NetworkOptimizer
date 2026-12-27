@@ -2507,7 +2507,7 @@ public partial class AuditService : IAuditScanService
         // Device placement (wrong VLAN) - controlled by VLAN Security checkbox
         Audit.IssueTypes.IotVlan or Audit.IssueTypes.WifiIotVlan or "OFFLINE-IOT-VLAN" => "VLAN Security",
         Audit.IssueTypes.CameraVlan or Audit.IssueTypes.WifiCameraVlan or "OFFLINE-CAMERA-VLAN" => "VLAN Security",
-        Audit.IssueTypes.InfraNotOnMgmt => "VLAN Security",
+        Audit.IssueTypes.InfraNotOnMgmt or Audit.IssueTypes.NoMgmtNetwork => "VLAN Security",
 
         // Port security issues
         Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" or
@@ -2604,6 +2604,7 @@ public partial class AuditService : IAuditScanService
                         ? (isInformational ? "Security System Possibly on Wrong VLAN" : "Security System on Wrong VLAN")
                         : (isInformational ? "Camera Possibly on Wrong VLAN" : "Camera on Wrong VLAN"),
             Audit.IssueTypes.InfraNotOnMgmt => "Infrastructure Device on Wrong VLAN",
+            Audit.IssueTypes.NoMgmtNetwork => "No Management Network",
 
             // Port security
             Audit.IssueTypes.MacRestriction => "Missing MAC Restriction",

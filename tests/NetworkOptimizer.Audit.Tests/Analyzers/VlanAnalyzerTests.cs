@@ -3427,6 +3427,47 @@ public class VlanAnalyzerTests
 
     #endregion
 
+    #region AnalyzeMissingManagementNetwork Tests
+
+    private const string GatewayDevice = """{ "type": "udm", "model": "UDR7", "name": "Gateway", "ip": "192.0.2.1" }""";
+    private const string SwitchDevice = """{ "type": "usw", "name": "Switch", "ip": "192.0.2.2" }""";
+    private const string ApDevice = """{ "type": "uap", "name": "AP", "ip": "192.0.2.3" }""";
+
+    private List<AuditIssue> MissingManagement(string devices, params NetworkInfo[] networks) =>
+        _analyzer.AnalyzeMissingManagementNetwork(System.Text.Json.JsonDocument.Parse($"[{devices}]").RootElement, [.. networks]);
+
+    private static NetworkInfo Lan(string name, NetworkPurpose purpose, int vlanId = 1, bool isOverride = false) =>
+        new() { Id = name, Name = name, VlanId = vlanId, Purpose = purpose, HasPurposeOverride = isOverride, Subnet = vlanId == 1 ? "192.0.2.0/24" : "198.51.100.0/24" };
+
+    [Theory]
+    [InlineData(SwitchDevice)]
+    [InlineData(ApDevice)] // a gateway with one separate AP
+    public void MissingManagement_SwitchOrApOnTheLan_IsRecommended(string device)
+    {
+        var issue = MissingManagement($"{GatewayDevice}, {device}", Lan("Home", NetworkPurpose.Home), Lan("IoT", NetworkPurpose.IoT, 20))
+            .Should().ContainSingle().Subject;
+
+        issue.Type.Should().Be(IssueTypes.NoMgmtNetwork);
+        issue.Severity.Should().Be(AuditSeverity.Recommended);
+        issue.ScoreImpact.Should().Be(5);
+        issue.CurrentNetwork.Should().Be("Home");
+    }
+
+    [Fact]
+    public void MissingManagement_GatewayOnly_NoIssue() =>
+        MissingManagement(GatewayDevice, Lan("Home", NetworkPurpose.Home), Lan("IoT", NetworkPurpose.IoT, 20)).Should().BeEmpty();
+
+    [Theory]
+    [InlineData("Example House", 1, false, true)] // Management only because no name pattern matched
+    [InlineData("Example House", 1, true, false)] // set in Network Reference
+    [InlineData("Mgmt", 1, false, false)]
+    [InlineData("Mgmt", 99, false, false)]
+    public void MissingManagement_CountsOnlyARealManagementNetwork(string name, int vlanId, bool isOverride, bool expected) =>
+        MissingManagement($"{GatewayDevice}, {SwitchDevice}", Lan("Home", NetworkPurpose.Home), Lan(name, NetworkPurpose.Management, vlanId, isOverride))
+            .Any().Should().Be(expected);
+
+    #endregion
+
     #region AnalyzeInfrastructureVlanPlacement Tests
 
     [Fact]
