@@ -29377,6 +29377,12 @@ body:has(.top-bar-hidden) .btn-fit {
     white-space: nowrap;
 }
 
+/* The destination address: dotted, like an abbr, so its hover card is findable. */
+.lt-kv-dest {
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+}
+
 /* A short grey line under a value that explains where it came from; it wraps instead of cutting off. */
 .lt-kv dd .lt-kv-note {
     display: block;
