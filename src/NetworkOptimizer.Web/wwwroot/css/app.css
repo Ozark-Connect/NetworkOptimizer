@@ -33780,6 +33780,14 @@ tr:hover .hop-loc-edit,
     margin-right: 0.4rem;
 }
 
+/* One width for bands and ports, and an empty one for a tunnel client, so the device names line up. */
+.all-clients-table .all-clients-via .band-badge {
+    display: inline-block;
+    box-sizing: border-box;
+    min-width: 3.9rem;
+    text-align: center;
+}
+
 .all-clients-table th.all-clients-rate {
     width: 5.5rem;
     padding-right: 1.25rem;
