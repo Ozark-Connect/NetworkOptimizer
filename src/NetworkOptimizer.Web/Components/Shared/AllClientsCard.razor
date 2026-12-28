@@ -327,6 +327,8 @@
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
         CircuitReconnect.Reconnected += OnCircuitReconnected;
         _ = LoadOwnIpAsync();
+        await RestoreSortAsync();
+        // Second on purpose: Back in this tab keeps this tab's sort, whatever another tab chose since.
         await RestoreViewAsync();
         try { _window = TimeSliderStops.IndexOf(await UserPreferences.GetAsync(WindowKey), DefaultWindowHours); }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not read the time range"); }
@@ -472,11 +474,12 @@
         if (href != null) Nav.NavigateTo(href);
     }
 
-    private Task SetSortAsync(AllClientsSort sort)
+    private async Task SetSortAsync(AllClientsSort sort)
     {
         _descending = _sort == sort ? !_descending : AllClientsTable.StartsDescending(sort);
         _sort = sort;
-        return ViewChangedAsync();
+        await ViewChangedAsync();
+        await SaveSortAsync();
     }
 
     private Task SetSearchAsync(string? search)
@@ -634,6 +637,29 @@
     // This tab only, so Back from a client returns to the same search, filters, and sort. Never the page: the list has
     // moved on by then, and a table opened again starts at its top.
     private string ViewKey => SiteContext.ScopeStorageKey("allClientsView");
+
+    // This browser, so a new tab opens in the last sort chosen. Only the sort: a search or filter kept that long would
+    // hide clients from someone who has forgotten it.
+    private string SortKey => SiteContext.ScopeStorageKey("allClientsSort");
+
+    private async Task SaveSortAsync()
+    {
+        // By name, never by number: a column added to the enum would shift every saved sort.
+        try { await JS.InvokeVoidAsync("localStorage.setItem", SortKey, $"{_sort}:{(_descending ? "desc" : "asc")}"); }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the sort"); }
+    }
+
+    private async Task RestoreSortAsync()
+    {
+        try
+        {
+            var saved = (await JS.InvokeAsync<string?>("localStorage.getItem", SortKey))?.Split(':');
+            if (saved is not [var name, var direction] || !Enum.TryParse<AllClientsSort>(name, out var sort) || !Enum.IsDefined(sort)) return;
+            (_sort, _descending) = (sort, direction == "desc");
+            Rebuild();
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not restore the sort"); }
+    }
 
     private async Task SaveViewAsync()
     {
