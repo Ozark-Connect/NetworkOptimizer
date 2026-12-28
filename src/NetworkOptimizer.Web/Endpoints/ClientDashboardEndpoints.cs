@@ -124,7 +124,7 @@ public static class ClientDashboardEndpoints
         {
             var fromDate = from ?? DateTime.UtcNow.AddHours(-24);
             var toDate = to ?? DateTime.UtcNow;
-            var results = await service.GetSpeedResultsAsync(mac, fromDate, toDate);
+            var results = await service.GetSpeedResultsAsync(mac, fromDate, toDate, includeRawJson: true);
             return Results.Ok(results);
         });
     }

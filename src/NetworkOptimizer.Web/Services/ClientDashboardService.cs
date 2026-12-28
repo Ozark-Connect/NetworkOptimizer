@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using NetworkOptimizer.Storage.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
@@ -1113,10 +1114,12 @@ public class ClientDashboardService
     }
 
     /// <summary>
-    /// Get speed test results for a client by MAC, within a time range.
+    /// Get speed test results for a client by MAC, within a time range. The raw iperf3 output stays
+    /// behind unless <paramref name="includeRawJson"/>: Client Performance re-reads these every few
+    /// seconds and never shows it.
     /// </summary>
     public async Task<List<Iperf3Result>> GetSpeedResultsAsync(
-        string mac, DateTime from, DateTime to)
+        string mac, DateTime from, DateTime to, bool includeRawJson = false)
     {
         await using var db = CreateSiteDb();
 
@@ -1124,15 +1127,15 @@ public class ClientDashboardService
         // (we SSH to the device and run iperf3), client-initiated, and browser-based.
         // WAN directions (Cloudflare / UWN / OpenSpeedTest WAN) are excluded - this is
         // the client's LAN throughput history, not its internet speed.
-        return await db.Iperf3Results
+        var results = db.Iperf3Results
             .Where(r => (r.Direction == SpeedTestDirection.ServerToDevice
                        || r.Direction == SpeedTestDirection.ClientToServer
                        || r.Direction == SpeedTestDirection.BrowserToServer)
                       && r.ClientMac == mac
                       && r.TestTime >= from
                       && r.TestTime <= to)
-            .OrderByDescending(r => r.TestTime)
-            .ToListAsync();
+            .OrderByDescending(r => r.TestTime);
+        return await (includeRawJson ? results : results.WithoutRawJson(db)).ToListAsync();
     }
 
     /// <summary>
@@ -1149,6 +1152,7 @@ public class ClientDashboardService
                       && r.TestTime >= from
                       && r.TestTime <= to)
             .OrderByDescending(r => r.TestTime)
+            .WithoutRawJson(db)
             .ToListAsync();
     }
 
@@ -1159,7 +1163,7 @@ public class ClientDashboardService
     public async Task<List<Iperf3Result>> GetWanSpeedResultsByHostAsync(string host, DateTime from, DateTime to)
     {
         await using var db = CreateSiteDb();
-        return await WanResultsByHost(db.Iperf3Results, host, from, to).ToListAsync();
+        return await WanResultsByHost(db.Iperf3Results, host, from, to).WithoutRawJson(db).ToListAsync();
     }
 
     /// <summary>The query behind <see cref="GetWanSpeedResultsByHostAsync"/>, newest first.</summary>
@@ -1192,6 +1196,7 @@ public class ClientDashboardService
                       && r.TestTime >= from
                       && r.TestTime <= to)
             .OrderByDescending(r => r.TestTime)
+            .WithoutRawJson(db)
             .ToListAsync();
     }
 
@@ -2157,8 +2162,12 @@ public class ClientDashboardService
     }
 
     /// <summary>How far back the Throughput card reads the live samples, with a peak per window;
-    /// past it, the hourly usage rollup. A week on a busy client's live samples is about a second.</summary>
-    private static readonly TimeSpan RawThroughputHistoryReach = TimeSpan.FromDays(7);
+    /// past it, the hourly usage rollup. Never a week: a roaming client's is millions of samples, seconds
+    /// on a fast host and past the query timeout on a small one.</summary>
+    private static readonly TimeSpan RawThroughputHistoryReach = TimeSpan.FromHours(24);
+
+    /// <summary>Whether the Throughput card has peaks for a range: the hourly rollup keeps bytes alone.</summary>
+    public static bool ThroughputHistoryHasPeaks(TimeSpan span) => span <= RawThroughputHistoryReach;
 
     /// <summary>The Throughput card's window for a range: roughly 120 to 170 points across it.</summary>
     public static TimeSpan ThroughputHistoryWindow(TimeSpan span) =>
@@ -2178,7 +2187,7 @@ public class ClientDashboardService
         var to = DateTime.UtcNow;
         var from = to - span;
         var window = ThroughputHistoryWindow(span);
-        var raw = span <= RawThroughputHistoryReach;
+        var raw = ThroughputHistoryHasPeaks(span);
         var history = new ThroughputHistory { From = from, To = to, WindowMs = window.TotalMilliseconds, HasPeaks = raw };
         if (string.IsNullOrEmpty(client.Mac)) return history;
         try
@@ -2210,6 +2219,10 @@ public class ClientDashboardService
                     return new NetworkOptimizer.Storage.Services.MonitoringInfluxClient.ThroughputWindowPoint(
                         b.Time, b.ToClientBytes * 8 / seconds, b.FromClientBytes * 8 / seconds, 0, 0);
                 }).ToList();
+                // The rollup has no hours for a client on a port without counters. Its own points
+                // still answer, up to a week.
+                if (rows.Count == 0 && client.IsWired && span <= TimeSpan.FromDays(7))
+                    rows = await influx.QueryClientThroughputWindowsAsync("wired_client", client.Mac, from, to, window);
             }
 
             // The WAN share, bucketed on the same epoch-aligned windows. Between the first and last
@@ -2462,12 +2475,11 @@ public class ClientDashboardService
                 ? await influx.QueryPortUsageRollupAsync(client.SwitchMac!, ifNames, from, hourStart)
                 : Array.Empty<NetworkOptimizer.Storage.Services.MonitoringInfluxClient.ByteUsagePoint>())
             : await influx.QueryWifiClientUsageRollupAsync(client.Mac, from, hourStart);
-        if (rolled.Count == 0) return rolled;
         // From the first hour the rollup has not written, so the hour just ended is not a gap for
         // the minutes until its rollup lands - never more than two hours back, which is the scan
-        // the rollup exists to avoid.
-        var topUpFrom = rolled[^1].Time.AddHours(1);
-        if (topUpFrom < hourStart.AddHours(-2)) topUpFrom = hourStart.AddHours(-2);
+        // the rollup exists to avoid. A client with no rolled hour yet just joined: same reach.
+        var topUpFrom = hourStart.AddHours(-2);
+        if (rolled.Count > 0 && rolled[^1].Time.AddHours(1) > topUpFrom) topUpFrom = rolled[^1].Time.AddHours(1);
         var tail = await LanUsageFromCountersAsync(influx, client, ifNames, topUpFrom, to, TimeSpan.FromHours(1));
         return rolled.Concat(tail).ToList();
     }

@@ -438,7 +438,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Start Logging** - log a remote client's signal at poll rate without GPS
 - GPS walk test - signal heatmap from your phone while the page is open (HTTPS)
 - **Speed** - live throughput, **Run Speed Test** / **Quick Test**, **WAN Test** when a WAN speed test server is configured, speed and latency history (a point opens its result), result map, and **Test Results** with the client's LAN and WAN tests
-  - **Throughput** history from 1h to 30d: average, peak, WAN share, and speed test marks (InfluxDB), also while the client is offline
+  - **Throughput** history from 1h to 30d: average, peak (up to 24h), WAN share, and speed test marks (InfluxDB), also while the client is offline
   - Under **Live Throughput**: the client's flows through the gateway, their rate, and busiest apps ([On-Site Agent](#on-site-agent))
 - **Signal** - noise, SNR, TX power, radio peers, read-only **Signal Map**, signal history (gaps while offline) and log with TX retries
 - **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events with their SSID, and trace changes
@@ -914,7 +914,7 @@ Requires Gateway SSH.
 - Download, upload, latency, jitter, and loaded latency (bufferbloat)
 - Packet loss idle and under load in each direction, on the **Packet Loss** chart tab
 - Flags a result as not a valid test when Monitoring saw enough other WAN traffic to explain it (InfluxDB)
-- **WAN History** - speed, latency, loaded latency, and jitter charts, filtered by WAN
+- **WAN History** - speed, latency, loaded latency, and jitter charts, filtered by the WANs tested in the time range
 - Notes, WAN reassignment, **Analyze Path**, and a jump to Live View at the test time
 
 ## Client WAN Test

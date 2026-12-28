@@ -23,6 +23,14 @@ public class ClientDashboardServiceTests
         (TimeSpan.FromHours(hours) / window).Should().BeLessThanOrEqualTo(720);
     }
 
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(24, true)]
+    [InlineData(168, false)]
+    [InlineData(720, false)]
+    public void Throughput_history_reads_the_live_samples_for_a_day_at_most(int hours, bool peaks) =>
+        ClientDashboardService.ThroughputHistoryHasPeaks(TimeSpan.FromHours(hours)).Should().Be(peaks);
+
     [Fact]
     public void ResolveClientIp_UsesLastOrFixedAddressWhenCurrentAddressIsMissing()
     {

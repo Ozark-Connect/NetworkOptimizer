@@ -598,7 +598,8 @@
                             @if (_throughputHours != 0)
                             {
                                 @* Laid out unseen until its figures arrive, so the card keeps its height while a range loads. *@
-                                var ts = _throughputSummary ?? new ThroughputSummary(0, 0, 0, 0, 0, 0);
+                                double? noPeak = ClientDashboardService.ThroughputHistoryHasPeaks(TimeSpan.FromHours(_throughputHours)) ? 0 : null;
+                                var ts = _throughputSummary ?? new ThroughputSummary(noPeak, noPeak, 0, 0, 0, 0);
                                 var wanView = _throughputView == "wan";
                                 <div class="speed-hero-results throughput-summary @(_throughputSummary == null ? "is-loading" : null)">
                                     @if (!wanView && ts.PeakDownBps is { } peakDown)
@@ -1649,6 +1650,7 @@
     private int _throughputGeneration;
     private bool _throughputLoading;
     private DateTime _throughputHistoryAt;
+    private bool _throughputRefreshing;
     // WAN | LAN + WAN under the Throughput chart, as on the Data tab's Usage card.
     private string _throughputView = "lan";
     private static readonly TimeSpan ThroughputHistoryRefresh = TimeSpan.FromSeconds(30);
@@ -2892,13 +2894,14 @@
     /// <summary>
     /// Re-pulls the history the Throughput card shows every <see cref="ThroughputHistoryRefresh"/>
     /// while the page is in view, so the range's right edge keeps up with now without a live feed.
-    /// Updated in place: a remount would blink the chart and close an open tooltip.
+    /// Updated in place: a remount would blink the chart and close an open tooltip. One read at a
+    /// time, and the wait counts from its end: on a slow box a read can outlast the interval.
     /// </summary>
     private async Task RefreshThroughputHistoryAsync()
     {
-        if (!_liveChartReady || _liveChartHours == 0 || _throughputLoading || _pageHidden || _client == null) return;
+        if (!_liveChartReady || _liveChartHours == 0 || _throughputLoading || _throughputRefreshing || _pageHidden || _client == null) return;
         if (DateTime.UtcNow - _throughputHistoryAt < ThroughputHistoryRefresh) return;
-        _throughputHistoryAt = DateTime.UtcNow;
+        _throughputRefreshing = true;
         var hours = _liveChartHours;
         var generation = _throughputGeneration;
         try
@@ -2912,6 +2915,11 @@
         catch (Exception ex)
         {
             Logger.LogDebug(ex, "Throughput history refresh failed");
+        }
+        finally
+        {
+            _throughputRefreshing = false;
+            _throughputHistoryAt = DateTime.UtcNow;
         }
     }
 
