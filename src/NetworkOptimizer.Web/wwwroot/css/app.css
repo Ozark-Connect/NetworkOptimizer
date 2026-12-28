@@ -33829,15 +33829,9 @@ tr:hover .hop-loc-edit,
         justify-self: center;
     }
 
-    /* The track itself sits centered under the pager, with its label in the space beside it. */
-    .all-clients-footer .map-time-slider {
-        justify-self: stretch;
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    }
-
-    .all-clients-footer .map-time-slider input[type="range"] {
-        grid-column: 2;
+    /* The width of "30 days", so slider and label read as centered. Never auto: the track would move under the thumb. */
+    .all-clients-footer .map-time-slider .time-label {
+        min-width: 44px;
     }
 }
 
