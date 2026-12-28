@@ -412,7 +412,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 ## Client Performance
 
 - Detects your own device, or pick any client from the client selector
-- **All Clients** - every client in one table, linked under the client selector and on the LAN maps, and shown under **Select Your Device**
+- **All Clients** - every client in one table, linked under the client selector, on the LAN maps, and beside the Live Traffic title, and shown under **Select Your Device**
   - Teleport, Tailscale, and VPN server clients (WireGuard, OpenVPN, L2TP) included, each with its icon and type; WireGuard clients that are not connected too
   - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, SSID, network, signal, link speed, and live **WAN** and **Total** rates, refreshed every 2 seconds
   - Tailscale, Teleport, and VPN clients show their rates (with a Gateway agent), and come **Via** the Gateway or the exit node they use
@@ -445,7 +445,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events with their SSID, and trace changes
 - **Data / Apps** - WAN vs LAN + WAN totals, usage chart, and per-application breakdown
   - Rolled up hourly per client and per port, with a 30-day backfill on first run
-  - **Live Traffic** - the client's flows right now, ranked by rate, sortable, filterable, with per-flow detail ([On-Site Agent](#on-site-agent))
+  - **Live Traffic** - the client's flows right now, ranked by rate, sortable, filterable, with per-flow detail and the destination's hover card, **Trace** included ([On-Site Agent](#on-site-agent))
   - Without a gateway agent: the client's flow history from UniFi Network, Allowed or Blocked
   - **Applications** - **Right now**: the client's live apps and rates, click to filter (On-Site Agent)
   - **Live DNS** - the client's lookups, blocked answers, and DNS bypass (On-Site Agent)

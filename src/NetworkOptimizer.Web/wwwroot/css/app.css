@@ -21515,13 +21515,20 @@ tr.stats-row-filtered {
     }
 }
 /* 2D LAN Flow Map */
-/* All Clients, in the header of both LAN maps. */
-.map-all-clients-link {
+/* All Clients in the header of both LAN maps, and a related page's link beside a page title. */
+.map-all-clients-link,
+.page-title-link {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
     font-size: 0.8125rem;
     white-space: nowrap;
+}
+
+.page-title-row {
+    display: flex;
+    align-items: baseline;
+    gap: 1rem;
 }
 
 .lan-flow-map-2d-card {
@@ -29152,6 +29159,19 @@ body:has(.top-bar-hidden) .btn-fit {
        different port ("UDP 4164" for 41641) with no sign anything was missing. */
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* A long destination gives way to its badges (Trusted, a Site, a network), which the cell would cut off. */
+.lt-flows .lt-dest-line {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.lt-flows .lt-dest-line > .lt-tag {
+    flex: none;
+    max-width: 60%;
 }
 
 .lt-flows tr.lt-selected td {

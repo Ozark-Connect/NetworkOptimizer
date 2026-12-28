@@ -22,7 +22,10 @@
     <div class="page-header">
         <PageBackButton />
         <div>
-            <h1>Live Traffic</h1>
+            <div class="page-title-row">
+                <h1>Live Traffic</h1>
+                <a href="@ClientPerformanceDefaultView.AllClientsUrl" class="page-title-link hide-mobile"><ClientPerformanceIcon />All Clients</a>
+            </div>
             <p class="page-description">@(_historyMode ? "UniFi Network's recent flows, by time, Client, App, and what was blocked" : "Every flow through the Gateway, ranked by what is using the link right now")</p>
         </div>
         <div class="page-header-actions">

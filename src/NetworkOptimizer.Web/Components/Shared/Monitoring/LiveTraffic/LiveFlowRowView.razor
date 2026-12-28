@@ -16,10 +16,12 @@
                 </td>
             }
             <td @attributes="DestinationCard(f)">
-                @Pill(LiveTrafficField.Destination, f.Destination)
-                @SiteBadge(f)
-                @CacheBadge(f)
-                @PeerBadge(f)
+                <span class="lt-dest-line">
+                    @Pill(LiveTrafficField.Destination, f.Destination)
+                    @SiteBadge(f)
+                    @CacheBadge(f)
+                    @PeerBadge(f)
+                </span>
                 @PortLine(f)
             </td>
             <td>@AppCell(f)</td>
