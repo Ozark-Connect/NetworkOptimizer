@@ -554,13 +554,6 @@
 
         @* Tab Content *@
         <div class="tab-content">
-            @* The Data tab spins inside its two totals cards instead. *@
-            @if (_tabLoading && _activeTab != "data")
-            {
-                <div class="tab-loading">
-                    <span class="spinner"></span>
-                </div>
-            }
             @if (_activeTab == "speed")
             {
                 @* ===== SPEED TAB ===== *@
@@ -681,7 +674,7 @@
 
                     @if (_latestSpeedResult != null)
                     {
-                        <div class="card speed-hero">
+                        <div class="card speed-hero" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <div class="speed-hero-results speed-hero-link"
                                  @onclick="async () => { if (_latestSpeedResult is { } latest) await ScrollToResult(latest.Id); }">
                                 @* The device's frame: its download is what the server sent it, the stored UploadMbps. *@
@@ -727,9 +720,18 @@
                             </div>
                         </div>
                     }
+                    else if (FirstTabLoad)
+                    {
+                        @LoadingCard(155, "speed-hero-hold")
+                        <div class="speed-history-grid">
+                            @LoadingCard(300)
+                            @LoadingCard(300)
+                        </div>
+                        @LoadingCard(480)
+                    }
                     else
                     {
-                        <div class="empty-state">
+                        <div class="empty-state" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <p>No speed tests found for this time range.</p>
                         </div>
                     }
@@ -741,7 +743,7 @@
                     <div class="speed-history-grid">
                     @if (_speedDownloadData.Count > 0)
                     {
-                        <div class="card chart-card">
+                        <div class="card chart-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <h3>Speed History</h3>
                             <div class="chart-container chart-opens-results">
                                 <ApexChart @ref="_speedChart" TItem="SpeedChartPoint"
@@ -768,7 +770,7 @@
                     }
                     @if (_latencyPingData.Count > 0)
                     {
-                        <div class="card chart-card">
+                        <div class="card chart-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <h3>Latency History</h3>
                             <div class="chart-container chart-opens-results">
                                 <ApexChart @ref="_latencyChart" TItem="SpeedChartPoint"
@@ -799,7 +801,7 @@
                     @* Speed Results Table *@
                     @if (_resultRows.Count > 0)
                     {
-                        <div class="card results-card">
+                        <div class="card results-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <h3>Test Results</h3>
                             <div class="results-table-container">
                                 <table class="results-table">
@@ -950,7 +952,7 @@
                     @* Signal Map (wireless only, GPS data available) *@
                     @if (_signalMapPoints.Count > 0 && !(_client?.IsWired == true))
                     {
-                        <div class="card chart-card">
+                        <div class="card chart-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <h3>Signal Map</h3>
                             <NetworkOptimizer.Web.Components.Shared.WiFi.FloorPlanEditor ReadOnly="true"
                                              SpeedTestResults="_speedResults"
@@ -966,9 +968,13 @@
                     @* Signal History Chart (wireless only) *@
                     @if (!(_client?.IsWired == true))
                     {
-                        <div class="card chart-card">
+                        <div class="card chart-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <h3>Signal History</h3>
-                            @if (_signalChartData.Count == 0)
+                            @if (_signalChartData.Count == 0 && FirstTabLoad)
+                            {
+                                <div style="height: 250px"></div>
+                            }
+                            else if (_signalChartData.Count == 0)
                             {
                                 <div class="empty-state">
                                     <p>No signal data found for this time range.</p>
@@ -1039,9 +1045,13 @@
                     }
 
                     @* Signal History Table (wireless only) *@
+                    @if (_signalHistory.Count == 0 && FirstTabLoad && !(_client?.IsWired == true))
+                    {
+                        @LoadingCard(480)
+                    }
                     @if (_signalHistory.Count > 0 && !(_client?.IsWired == true))
                     {
-                        <div class="card results-card">
+                        <div class="card results-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <h3>Signal Log</h3>
                             <div class="results-table-container">
                                 <table class="results-table">
@@ -1157,7 +1167,7 @@
                     @* Connection History Graph *@
                     @if (_connectionChartData.Count > 0)
                     {
-                        <div class="card chart-card">
+                        <div class="card chart-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <div class="conn-history-header">
                                 <h3>Connection History</h3>
                                 <span class="section-subtitle">@ConnectionSummary()</span>
@@ -1186,9 +1196,14 @@
                     }
 
                     @* Connection Events (from UniFi controller) *@
-                    @if (_connectionEvents.Count > 0)
+                    @if (_connectionEvents.Count == 0 && FirstTabLoad)
                     {
-                        <div class="card results-card">
+                        @LoadingCard(200)
+                        @LoadingCard(480)
+                    }
+                    else if (_connectionEvents.Count > 0)
+                    {
+                        <div class="card results-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <h3>Connection Events</h3>
                             <div class="results-table-container">
                                 <table class="results-table">
@@ -1268,7 +1283,7 @@
                     }
                     else
                     {
-                        <div class="empty-state">
+                        <div class="empty-state" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <p>No connection events found in the selected time window.</p>
                         </div>
                     }
@@ -1276,7 +1291,7 @@
                     @* Trace History *@
                     @if (_traceHistory.Count > 0)
                     {
-                        <div class="card results-card">
+                        <div class="card results-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <h3>Trace Changes</h3>
                             <div class="results-table-container">
                                 <table class="results-table">
@@ -1400,9 +1415,13 @@
                         }
                         @* Not until the first load: a chart created empty during it is never given
                            its series (the tab-switch path relies on the render creating it filled). *@
-                        @if (_dataUsage != null)
+                        @if (_dataUsage == null)
                         {
-                        <div class="card chart-card">
+                            @LoadingCard(306)
+                        }
+                        else
+                        {
+                        <div class="card chart-card" data-charts-loading data-charts-ready="@(usageLoading && _tabLoading ? null : "")"><CardLoadingOverlay />
                             <div class="chart-card-header usage-chart-header">
                                 <h3>Usage</h3>
                                 <div class="usage-legend">
@@ -1432,18 +1451,18 @@
                             </div>
                         </div>
                         }
-                        @if (_appUsage.Count > 0 || _appLoading || LiveFeed?.View?.State is LiveTrafficState.Live or LiveTrafficState.Starting)
+                        @if (_appUsage.Count > 0 || AppsPending || LiveFeed?.View?.State is LiveTrafficState.Live or LiveTrafficState.Starting)
                         {
-                            <div class="card results-card">
+                            <div class="card results-card" data-charts-loading data-charts-ready="@(AppsPending ? null : "")"><CardLoadingOverlay />
                                 <h3>Applications</h3>
                                 @if (LiveFeed is { } appsFeed)
                                 {
                                     <ClientLiveAppsStrip Feed="appsFeed" />
                                 }
                                 <p class="form-hint app-table-hint">WAN traffic by application, as UniFi Network identifies it.</p>
-                                @if (_appUsage.Count == 0 && _appLoading)
+                                @if (_appUsage.Count == 0 && AppsPending)
                                 {
-                                    <div class="loading-container"><div class="spinner"></div></div>
+                                    <div style="height: 400px"></div>
                                 }
                                 else if (_appUsage.Count == 0)
                                 {
@@ -1545,6 +1564,20 @@
     private bool _loading = true;
     private bool _pendingChartUpdate;
     private bool _tabLoading;
+    /// <summary>The tabs of this client that have loaded once, so what they hold, nothing included, is known.</summary>
+    private readonly HashSet<string> _loadedTabs = new();
+    private string LoadedTabKey(string tab) => $"{(string.IsNullOrEmpty(_client?.Mac) ? _client?.Ip : _client.Mac)}|{tab}";
+
+    /// <summary>For <c>data-charts-ready</c>: a tab or range change covers each card in place, so none changes height.</summary>
+    private string? TabReady => _tabLoading ? null : "";
+
+    /// <summary>The tab's first load, with nothing in hand to cover: <see cref="LoadingCard"/> holds the room instead.</summary>
+    private bool FirstTabLoad => _tabLoading && !_loadedTabs.Contains(LoadedTabKey(_activeTab));
+
+    private static RenderFragment LoadingCard(int height, string? css = null) => __builder =>
+    {
+        <div class="card @css" style="min-height: @(height)px" data-charts-loading><CardLoadingOverlay /></div>
+    };
     private ClientIdentity? _client;
 
     // Live Traffic on Data / Apps: one feed per open tab and client, holding the agent's lease.
@@ -1656,6 +1689,9 @@
     private bool _dataUsageLoading;
     private IReadOnlyList<AppUsageRow> _appUsage = Array.Empty<AppUsageRow>();
     private bool _appLoading;
+    /// <summary>The rows in hand, or their absence, are not the picked range's yet.</summary>
+    private bool _appStale = true;
+    private bool AppsPending => _appLoading && _appStale;
     // The range the rows on screen belong to; a different range clears them before its own load.
     private int? _appUsageFilter;
     private int _appUsageGeneration;
@@ -3364,6 +3400,7 @@
         if (_client == null) return;
 
         var (from, to) = GetTimeRange();
+        var loaded = LoadedTabKey(_activeTab);
 
         switch (_activeTab)
         {
@@ -3380,6 +3417,7 @@
                 await LoadDataUsageAsync(from, to);
                 break;
         }
+        _loadedTabs.Add(loaded);
     }
 
     private async Task LoadDataUsageAsync(DateTime from, DateTime to)
@@ -3429,7 +3467,7 @@
 
     /// <summary>
     /// Loads the Applications rows for a window on its own. Rows already on screen for the same
-    /// range stay up while a refresh runs; a new range clears them and shows the spinner. Only
+    /// range stay up while a refresh runs; a new range covers them with the spinner. Only
     /// the newest request may publish, so a slow earlier window cannot overwrite a later one.
     /// </summary>
     private async Task LoadAppUsageAsync(DateTime from, DateTime to)
@@ -3438,7 +3476,7 @@
         var generation = ++_appUsageGeneration;
         if (_appUsageFilter != _selectedTimeFilter)
         {
-            _appUsage = Array.Empty<AppUsageRow>();
+            _appStale = true;
             _appUsageFilter = _selectedTimeFilter;
         }
         _appLoading = true;
@@ -3448,6 +3486,7 @@
             var apps = await DashboardService.GetAppUsageAsync(_client, from, to);
             if (generation != _appUsageGeneration) return;
             _appUsage = apps;
+            _appStale = false;
         }
         catch (Exception ex)
         {
@@ -3458,6 +3497,8 @@
             if (generation == _appUsageGeneration)
             {
                 _appLoading = false;
+                // The read failed: another range's rows never pass for this one's.
+                if (_appStale) _appUsage = Array.Empty<AppUsageRow>();
                 // Nothing awaits this load, so a circuit that has gone away must not throw out of it.
                 try { await InvokeAsync(StateHasChanged); } catch (ObjectDisposedException) { }
             }
@@ -5520,10 +5561,9 @@
         min-height: 200px;
         position: relative;
     }
-    .tab-loading {
-        display: flex;
-        justify-content: center;
-        padding: 2rem 0;
+    /* Under the phone's bottom bar (10), over the charts' own layers. */
+    .tab-content [data-charts-loading]:not([data-charts-ready]) > .charts-loading-overlay {
+        z-index: 9;
     }
     .tab-pane {
         display: flex;
@@ -5766,6 +5806,10 @@
     @@media (max-width: 900px) {
         .speed-history-grid {
             grid-auto-flow: row;
+        }
+        /* The latest result's figures wrap onto two rows here. */
+        .speed-hero-hold {
+            height: 247px;
         }
     }
     /* The Speed tab's filter lives on its Speed Tests heading above a phone's width; below it,
