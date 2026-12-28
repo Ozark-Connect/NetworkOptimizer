@@ -90,7 +90,6 @@ public class TourStateService
         if (row == null)
             return new Snapshot
             {
-                ToursDisabled = await InheritedToursDisabledAsync(subject),
                 DismissedTourIds = BaselineDismissedTourIds(subject),
                 CleanStart = subject != TourState.DefaultSubject,
             };
@@ -206,7 +205,6 @@ public class TourStateService
                 row = new TourState
                 {
                     Subject = subject,
-                    ToursDisabled = await InheritedToursDisabledAsync(subject),
                     DismissedTours = JsonSerializer.Serialize(BaselineDismissedTourIds(subject).Select(Ns)),
                 };
                 db.TourStates.Add(row);
@@ -255,7 +253,8 @@ public class TourStateService
     /// authentication was off), and <see cref="TourState.DefaultSubject"/> takes the account's row back
     /// when authentication is turned off. Caller holds the lock and saves. Lazy on purpose: a startup
     /// sweep would take the row from an auth-disabled install that happens to hold one account row.
-    /// Never seed seen state from another row otherwise, or every added user starts with everything seen.
+    /// With several accounts, each one that existed under the shared row gets its own copy of it: that row
+    /// was every account's history, so without the copy an upgrade shows them all as having seen nothing.
     /// </summary>
     private async Task<TourState?> FindOrClaimAsync(NetworkOptimizerDbContext db, string subject)
     {
@@ -276,11 +275,28 @@ public class TourStateService
         }
 
         var legacy = await db.TourStates.FirstOrDefaultAsync(t => t.Subject == TourState.DefaultSubject);
-        if (legacy == null || await OnlyAccountIdAsync() != subject)
+        if (legacy == null)
             return null;
-        legacy.Subject = subject;
-        _logger.LogInformation("Guided tour state claimed by the install's only account");
-        return legacy;
+        if (await OnlyAccountIdAsync() == subject)
+        {
+            legacy.Subject = subject;
+            _logger.LogInformation("Guided tour state claimed by the install's only account");
+            return legacy;
+        }
+        if (!await SharedRowCoveredAsync(subject, legacy.UpdatedAt))
+            return null;
+        // A copy, and the shared row stays as it was: the other accounts still have to take theirs.
+        var copy = new TourState
+        {
+            Subject = subject,
+            SeenTourSteps = legacy.SeenTourSteps,
+            DismissedTours = legacy.DismissedTours,
+            TourOffers = legacy.TourOffers,
+            ToursDisabled = legacy.ToursDisabled,
+        };
+        db.TourStates.Add(copy);
+        _logger.LogInformation("Guided tour state copied from the shared row to an existing account");
+        return copy;
     }
 
     /// <summary>The install's single Identity account, or null when it holds none or several.</summary>
@@ -311,28 +327,13 @@ public class TourStateService
     }
 
     /// <summary>
-    /// The opt-out a user without a row starts with. Before per-user state, "Don't offer tours
-    /// automatically" on the <see cref="TourState.DefaultSubject"/> row covered every account, so an
-    /// account that existed while that row was last written keeps it. An account added later starts
-    /// with tours on: the opt-out was someone else's choice.
+    /// Whether the account existed when the shared row was last written. An account added later starts
+    /// clean: that history and opt-out are other people's.
     /// </summary>
-    private async Task<bool> InheritedToursDisabledAsync(string subject)
+    private async Task<bool> SharedRowCoveredAsync(string subject, DateTime sharedRowWritten)
     {
-        if (subject == TourState.DefaultSubject)
-            return false;
-        DateTime legacyWritten;
-        await using (var db = await _dbFactory.CreateDbContextAsync())
-        {
-            var legacy = await db.TourStates.AsNoTracking()
-                .Where(t => t.Subject == TourState.DefaultSubject && t.ToursDisabled)
-                .Select(t => (DateTime?)t.UpdatedAt)
-                .FirstOrDefaultAsync();
-            if (legacy == null)
-                return false;
-            legacyWritten = legacy.Value;
-        }
         await using var auth = await _authDbFactory.CreateDbContextAsync();
-        return await auth.Users.AsNoTracking().AnyAsync(u => u.Id == subject && u.CreatedAt <= legacyWritten);
+        return await auth.Users.AsNoTracking().AnyAsync(u => u.Id == subject && u.CreatedAt <= sharedRowWritten);
     }
 
     private static HashSet<string> ParseArray(string json)

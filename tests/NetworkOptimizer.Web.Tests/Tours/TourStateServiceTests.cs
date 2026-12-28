@@ -13,7 +13,7 @@ namespace NetworkOptimizer.Web.Tests.Tours;
 
 /// <summary>
 /// Tour state is per user. An install with authentication disabled keeps its one default row, and
-/// the only account on an install claims that row instead of being re-offered everything.
+/// accounts that shared that row keep its history instead of being re-offered everything.
 /// </summary>
 public sealed class TourStateServiceTests : IDisposable
 {
@@ -175,15 +175,57 @@ public sealed class TourStateServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task NoClaimWithTwoAccounts()
+    public async Task EveryAccountThatSharedTheDefaultRowKeepsItsHistory()
     {
-        await _state.RecordToursDismissedAsync(Default, ["tour-x"]);
         await SeedUsersAsync(Alice, Bob);
+        await _state.RecordStepSeenAsync(Default, "step-a");
+        await _state.RecordToursDismissedAsync(Default, ["tour-x"]);
+        await _state.RecordOfferAsync(Default, ["tour-y"], "2.11.0");
 
-        (await _state.GetSnapshotAsync(Alice)).DismissedTourIds.Should().NotContain("tour-x");
-        await _state.RecordStepSeenAsync(Alice, "step-a");
+        foreach (var user in new[] { Alice, Bob })
+        {
+            var snapshot = await _state.GetSnapshotAsync(user);
+            snapshot.SeenStepIds.Should().BeEquivalentTo(["step-a"], "an upgrade never reads as no tours done");
+            snapshot.DismissedTourIds.Should().BeEquivalentTo(["tour-x"], "a copied row gets no clean-start baseline");
+            snapshot.Offers.Should().ContainKey("tour-y");
+            snapshot.CleanStart.Should().BeFalse();
+        }
+        (await SubjectsAsync()).Should().BeEquivalentTo([Default, Alice, Bob]);
+    }
 
-        (await SubjectsAsync()).Should().BeEquivalentTo([Default, Alice], "the legacy row is left orphaned");
+    [Fact]
+    public async Task ACopiedHistoryIsIndependentFromThenOn()
+    {
+        await SeedUsersAsync(Alice, Bob);
+        await _state.RecordStepSeenAsync(Default, "step-a");
+
+        await _state.RecordStepSeenAsync(Alice, "step-b");
+
+        (await _state.GetSnapshotAsync(Alice)).SeenStepIds.Should().BeEquivalentTo(["step-a", "step-b"], "the first write copies too");
+        (await _state.GetSnapshotAsync(Bob)).SeenStepIds.Should().BeEquivalentTo(["step-a"]);
+    }
+
+    [Fact]
+    public async Task AnExistingAccountIsNotOfferedAFinishedTourAgain()
+    {
+        await SeedUsersAsync(Alice, Bob);
+        foreach (var id in new[] { OldTour, OlderPatchTour, CurrentMinorFirst, CurrentMinorLatest })
+            await _state.RecordStepSeenAsync(Default, "step-" + id);
+
+        (await Tours(Alice).GetDueOfferAsync()).Should().BeNull();
+        (await Tours(Alice).GetTourStatusesAsync()).Should().OnlyContain(s => s.Status == TourStatus.Completed);
+    }
+
+    [Fact]
+    public async Task AnAccountAddedAfterTheSharedHistoryStartsClean()
+    {
+        await SeedUsersAsync(Alice, Bob);
+        await _state.RecordStepSeenAsync(Default, "step-a");
+        await SeedUsersCreatedAsync(DateTime.UtcNow.AddHours(1), "user-3");
+
+        var snapshot = await _state.GetSnapshotAsync("user-3");
+        snapshot.SeenStepIds.Should().BeEmpty();
+        snapshot.CleanStart.Should().BeTrue();
     }
 
     [Fact]
