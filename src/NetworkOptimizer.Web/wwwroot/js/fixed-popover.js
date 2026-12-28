@@ -7,16 +7,19 @@ const placed = new Map();
 /**
  * @param {HTMLElement} pop
  * @param {HTMLElement|string} anchor the element, or its id
- * @param {{ above?: boolean }} [opts] above: open over the button (it sits at the bottom of its
+ * @param {{ above?: boolean, start?: boolean }} [opts] above: open over the button (it sits at the bottom of its
  *   card), dropping below only when the space above is too short.
+ *   start: line its left edge up with the anchor's, for an anchor near the page's left.
  */
 export function place(pop, anchor, opts) {
     unplace(pop);
-    if (typeof anchor === 'string') anchor = document.getElementById(anchor);
+    const id = typeof anchor === 'string' ? anchor : null;
+    if (id) anchor = document.getElementById(id);
     if (!pop || !anchor) return;
     const above = !!(opts && opts.above);
     const update = () => {
-        // A redraw took the button away: the popover stays where it is.
+        // A redraw replaced the button: follow the new one, or stay put while there is none.
+        if (!anchor.isConnected) anchor = (id && document.getElementById(id)) || anchor;
         if (!anchor.isConnected) return;
         if (window.matchMedia('(max-width: 768px)').matches) {
             pop.style.position = pop.style.top = pop.style.left = '';
@@ -31,7 +34,8 @@ export function place(pop, anchor, opts) {
         const isAbove = above && fitsAbove;
         pop.style.top = isAbove ? `${r.top - height - 8}px` : `${r.bottom + 8}px`;
         if (isAbove) pop.dataset.placedAbove = ''; else delete pop.dataset.placedAbove;
-        pop.style.left = `${Math.max(16, Math.min(r.right - width + (above ? 0 : 40), window.innerWidth - width - 16))}px`;
+        const left = opts && opts.start ? r.left - 12 : r.right - width + (above ? 0 : 40);
+        pop.style.left = `${Math.max(16, Math.min(left, window.innerWidth - width - 16))}px`;
     };
     update();
     window.addEventListener('scroll', update, true);

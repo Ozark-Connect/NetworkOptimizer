@@ -137,7 +137,7 @@
                 "import", FileVersionProvider.AddFileVersionToPath("", "/js/fixed-popover.js"));
             if (AnchorId != null)
             {
-                await _module.InvokeVoidAsync("place", _pop, AnchorId);
+                await _module.InvokeVoidAsync("place", _pop, AnchorId, new { start = true });
                 await FocusSearchAsync();
             }
             // Animates the height as the values load and as the search narrows them.

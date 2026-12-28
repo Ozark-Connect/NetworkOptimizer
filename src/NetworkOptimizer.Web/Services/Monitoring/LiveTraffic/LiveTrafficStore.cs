@@ -999,7 +999,8 @@ public sealed class LiveTrafficStore
                 At = _lastBatchAt == DateTime.MinValue ? null : _lastBatchAt,
                 Flows = (query.Ended ? sorted : SortFlows(Bundle(matching), query.Sort, query.Descending))
                     .Take(Math.Max(1, query.MaxRows)).ToList(),
-                Groups = query.GroupBy == LiveTrafficGroupBy.Flows ? Array.Empty<LiveGroupRow>() : Group(sorted, query.GroupBy),
+                Groups = query.GroupBy == LiveTrafficGroupBy.Flows ? Array.Empty<LiveGroupRow>()
+                    : Group(sorted, query.GroupBy, query.GroupSort, query.Descending),
                 MatchingFlows = matching.Count,
                 MatchingDownBps = matching.Sum(r => r.DownBps),
                 MatchingUpBps = matching.Sum(r => r.UpBps),
@@ -1432,8 +1433,9 @@ public sealed class LiveTrafficStore
 
     // ---------------------------------------------------------------- groups, routes, sankey
 
-    /// <summary>Rolls rows up by client, app, destination, or route, busiest first. Live and History share it.</summary>
-    internal static IReadOnlyList<LiveGroupRow> Group(IReadOnlyList<LiveFlowRow> rows, LiveTrafficGroupBy by)
+    /// <summary>Rolls rows up by client, app, destination, or route, busiest first unless a sort is picked. Live and History share it.</summary>
+    internal static IReadOnlyList<LiveGroupRow> Group(IReadOnlyList<LiveFlowRow> rows, LiveTrafficGroupBy by,
+        LiveFlowSort? sort = null, bool descending = true)
     {
         var field = by switch
         {
@@ -1442,7 +1444,7 @@ public sealed class LiveTrafficStore
             LiveTrafficGroupBy.Destination => LiveTrafficField.Destination,
             _ => LiveTrafficField.Route,
         };
-        return rows
+        var groups = rows
             .GroupBy(r => field switch
             {
                 LiveTrafficField.Client => r.ClientName,
@@ -1467,8 +1469,21 @@ public sealed class LiveTrafficStore
                     field == LiveTrafficField.App ? UnnamedSeed(g) : null,
                     g.Sum(r => r.RecentDownBytes), g.Sum(r => r.RecentUpBytes));
             })
-            .OrderByDescending(g => g.DownBps).ThenByDescending(g => g.UpBps).ThenByDescending(g => g.TotalBytes)
-            .ToList();
+            .OrderByDescending(g => g.DownBps).ThenByDescending(g => g.UpBps).ThenByDescending(g => g.TotalBytes);
+        // Stable sorts over the busiest-first order, so equal rows keep it.
+        IOrderedEnumerable<LiveGroupRow> By(Func<LiveGroupRow, double> value) => descending ? groups.OrderByDescending(value) : groups.OrderBy(value);
+        return (sort switch
+        {
+            LiveFlowSort.Download => By(g => g.DownBps),
+            LiveFlowSort.Upload => By(g => g.UpBps),
+            LiveFlowSort.Total => By(g => g.TotalBytes),
+            LiveFlowSort.RecentDown => By(g => g.RecentDownBytes),
+            LiveFlowSort.RecentUp => By(g => g.RecentUpBytes),
+            LiveFlowSort.Flows => By(g => g.Flows),
+            LiveFlowSort.Name => descending ? groups.OrderByDescending(g => g.Name, StringComparer.OrdinalIgnoreCase)
+                : groups.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase),
+            _ => groups,
+        }).ToList();
     }
 
     /// <summary>Name This App's seed for rows that share one bare "UDP 21324" App, scoped to where they went; null otherwise.</summary>

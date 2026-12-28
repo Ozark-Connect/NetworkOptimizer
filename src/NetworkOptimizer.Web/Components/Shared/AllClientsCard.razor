@@ -131,10 +131,10 @@
                     <thead>
                         <tr>
                             @Header(AllClientsSort.Name, "Name")
-                            @Header(AllClientsSort.Type, "Type", "hide-mobile", TypeTooltip)
+                            @Header(AllClientsSort.Type, "Type", "hide-mobile", TypeTooltip, AllClientsField.Type)
                             @Header(AllClientsSort.Ip, "IP", "hide-mobile")
-                            @Header(AllClientsSort.Via, "Via", "hide-mobile")
-                            @Header(AllClientsSort.Network, "Network", "hide-mobile all-clients-network")
+                            @Header(AllClientsSort.Via, "Via", "hide-mobile", filter: AllClientsField.Via)
+                            @Header(AllClientsSort.Network, "Network", "hide-mobile all-clients-network", filter: AllClientsField.Network)
                             @Header(AllClientsSort.Signal, "Signal", "hide-mobile")
                             @Header(AllClientsSort.LinkSpeed, "Link Speed", "hide-mobile all-clients-link")
                             @RateHeader(AllClientsSort.WanDown, "WAN", up: false)
@@ -482,7 +482,7 @@
 
     /// <summary>A header button opens what the column filters by now: its hidden values when it only hides some.</summary>
     private void OpenFromHeader(AllClientsField field, string id) =>
-        OpenEditor((field, _filters.Any(f => f.Field == field) && _filters.All(f => f.Field != field || f.Exclude)), id);
+        OpenEditor((field, Filters.OpensExcluding(_filters, field)), id);
 
     private void CloseEditor() => (_editor, _editorAnchor) = (null, null);
 
@@ -602,7 +602,8 @@
 
     private string? SortClass(AllClientsSort sort) => _sort == sort ? (_descending ? "sort-desc" : "sort-asc") : null;
 
-    private RenderFragment Header(AllClientsSort sort, string label, string? css = null, string? help = null) => __builder =>
+    private RenderFragment Header(AllClientsSort sort, string label, string? css = null, string? help = null,
+        AllClientsField? filter = null) => __builder =>
     {
         <th class="sortable @css @SortClass(sort)" @onclick="() => SetSortAsync(sort)">
             @label
@@ -610,10 +611,16 @@
             {
                 <span class="tooltip-icon tooltip-icon-sm" data-tooltip="@help" @onclick:stopPropagation>?</span>
             }
+            @if (filter is { } field)
+            {
+                var id = $"all-clients-column-{field}";
+                <ColumnFilterButton Id="@id" Label="@FieldLabel(field)" Active="_filters.Any(f => f.Field == field)" Open="_editorAnchor == id"
+                                    OnOpen="() => OpenFromHeader(field, id)" />
+            }
         </th>
     };
 
-    private const string TypeTooltip = "Derived from the client's Deviceprint or icon in UniFi Network, so it may be incorrect";
+    private const string TypeTooltip = "Derived from Device Identification or the client's icon in UniFi Network, so it may be incorrect";
 
     private const string TotalTooltip = "LAN + WAN traffic combined";
 

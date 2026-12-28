@@ -13727,6 +13727,33 @@ h4 > .tooltip-icon-sm {
     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M2 4.5 5 7.5 8 4.5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
+/* The filter icon beside a column's name. Negative margins: its hit area must not make the header row taller. */
+.column-filter-btn {
+    display: inline-flex;
+    padding: 0.25rem;
+    margin: -0.25rem 0 -0.25rem 0.05rem;
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    line-height: 1;
+    vertical-align: middle;
+    cursor: pointer;
+}
+
+.column-filter-btn:hover,
+.column-filter-btn[aria-expanded="true"] {
+    color: var(--text-primary);
+}
+
+.column-filter-btn.is-active {
+    color: var(--accent-color);
+}
+
+.column-filter-btn.is-active .line-icon {
+    fill: currentColor;
+}
+
 /* The sortable header's chevron for a sort control that is not a header (a mobile sort button). */
 .sort-chevron {
     display: inline-block;
@@ -29017,6 +29044,45 @@ body:has(.top-bar-hidden) .btn-fit {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* Where the fixed columns get narrow, the filter icon sits beside the sort chevron: after the name it would be cut off. */
+@media (max-width: 1700px) {
+    .lt-flows:not(.lt-groups) th:has(.column-filter-btn) {
+        position: relative;
+        padding-right: 1.6rem;
+    }
+
+    .lt-flows:not(.lt-groups) th.sortable:has(.column-filter-btn) {
+        padding-right: 2.5rem;
+    }
+
+    .lt-flows:not(.lt-groups) .column-filter-btn {
+        position: absolute;
+        top: 50%;
+        right: 0.2rem;
+        margin: 0;
+        transform: translateY(-50%);
+    }
+
+    .lt-flows:not(.lt-groups) .sortable .column-filter-btn {
+        right: 1.15rem;
+    }
+}
+
+/* Narrower still, no room for both and the name: the icon takes the chevron's place on a column that is not sorted. */
+@media (max-width: 1450px) {
+    .lt-flows:not(.lt-groups) th.sortable:not(.sort-asc, .sort-desc):has(.column-filter-btn) {
+        padding-right: 1.4rem;
+    }
+
+    .lt-flows:not(.lt-groups) th.sortable:not(.sort-asc, .sort-desc):has(.column-filter-btn)::after {
+        display: none;
+    }
+
+    .lt-flows:not(.lt-groups) .sortable:not(.sort-asc, .sort-desc) .column-filter-btn {
+        right: 0.1rem;
+    }
 }
 
 .lt-flows .lt-flow-row {

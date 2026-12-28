@@ -54,6 +54,8 @@ public sealed record LiveTrafficQuery
     /// <summary>The Flows table's sort column; on Ended, a rate column (none is carried) lists most recently ended first.</summary>
     public LiveFlowSort Sort { get; init; } = LiveFlowSort.Download;
     public bool Descending { get; init; } = true;
+    /// <summary>The roll-up's own sort, by <see cref="Descending"/>; null lists the busiest first whatever <see cref="Sort"/> says.</summary>
+    public LiveFlowSort? GroupSort { get; init; }
     /// <summary>The field a chip editor is open on: the view carries its values (<see cref="LiveTrafficView.Facets"/>).</summary>
     public LiveTrafficField? FacetField { get; init; }
 }
@@ -72,8 +74,8 @@ public sealed record LiveFacetValue(string Value, int Count, bool Idle = false, 
     public int Rank => Hidden ? 1 : Offline ? 3 : Idle ? 2 : 0;
 }
 
-/// <summary>The Flows table's sortable columns.</summary>
-public enum LiveFlowSort { Download, Upload, Total, Started, Client, Destination, App, Route, RecentDown, RecentUp, RoundTrip }
+/// <summary>The Flows table's sortable columns, and the two only a roll-up has: its Name and its Flows count.</summary>
+public enum LiveFlowSort { Download, Upload, Total, Started, Client, Destination, App, Route, RecentDown, RecentUp, RoundTrip, Name, Flows }
 
 /// <summary>How the Flows table's columns sort when picked.</summary>
 public static class LiveFlowSorts
@@ -83,7 +85,7 @@ public static class LiveFlowSorts
 
     /// <summary>Text columns start A to Z; numbers and times start largest or newest first.</summary>
     public static bool StartsDescending(LiveFlowSort sort) =>
-        sort is not (LiveFlowSort.Client or LiveFlowSort.Destination or LiveFlowSort.App or LiveFlowSort.Route);
+        sort is not (LiveFlowSort.Name or LiveFlowSort.Client or LiveFlowSort.Destination or LiveFlowSort.App or LiveFlowSort.Route);
 
     /// <summary>Active opens on download rate.</summary>
     public static (LiveFlowSort Sort, bool Descending) Default(bool ended) =>
@@ -427,6 +429,9 @@ public sealed record LiveHistoryQuery
     public DateTime? From { get; init; }
     public DateTime? To { get; init; }
     public LiveHistorySort Sort { get; init; } = LiveHistorySort.Time;
+    /// <summary>The roll-up's sort; null lists the most data first.</summary>
+    public LiveFlowSort? GroupSort { get; init; }
+    public bool GroupDescending { get; init; } = true;
     public int MaxRows { get; init; } = 200;
     /// <summary>The field a chip editor is open on, as <see cref="LiveTrafficQuery.FacetField"/>.</summary>
     public LiveTrafficField? FacetField { get; init; }

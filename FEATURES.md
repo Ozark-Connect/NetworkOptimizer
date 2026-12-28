@@ -158,6 +158,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Turn off Live Traffic flow and DNS capture per site in Settings - Monitoring - **Live Traffic**; the card still ranks clients by usage (Site Admin)
   - **By** client, app, destination, or route; open a client to see its flows
   - **Detailed View** - every flow through the gateway ranked by current rate, with no row limit (On-Site Agent on the gateway)
+    - A filter icon on each column opens its filter editor; the By client, app, destination, and route views sort by any column
     - **Recent ↓** and **Recent ↑**: each flow's data in the last 5 minutes (or since Live Traffic started), sortable busiest first, also per group and on a client's Live Traffic in Client Performance
     - Click any client, destination, app, route, protocol, or port to filter to it, and again to let it go; hide a value with the button beside it or Alt-click; filters are in the link
       - Several values of one kind match any of them (this client or that one) and share one chip ("Client Laptop or TV"); different kinds all apply
@@ -411,12 +412,12 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 ## Client Performance
 
 - Detects your own device, or pick any client from the client selector
-- **All Clients** - every client in one table, linked under the client selector and shown under **Select Your Device**
+- **All Clients** - every client in one table, linked under the client selector and on the LAN maps, and shown under **Select Your Device**
   - Teleport, Tailscale, and VPN server clients (WireGuard, OpenVPN, L2TP) included, each with its icon and type
   - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, SSID, network, signal, link speed, and live **WAN** and **Total** rates, refreshed every 2 seconds
   - Tailscale, Teleport, and VPN clients show their rates (with a Gateway agent), and come **Via** the Gateway or the exit node they use
   - Search by name, type, IP, MAC, vendor, network, SSID, AP, or switch; filter by Wi-Fi or Wired, online or offline; sort by any column
-  - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it
+  - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it; a filter icon on each of those columns opens its editor
   - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client
   - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on

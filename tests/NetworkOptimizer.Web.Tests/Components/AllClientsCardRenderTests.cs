@@ -112,6 +112,26 @@ public class AllClientsCardRenderTests
         Assert.Contains("Living Room TV", html);
     }
 
+    [Fact]
+    public async Task ColumnFilterIcon_OpensThatColumnsEditor_AndNeverSorts()
+    {
+        await using var renderer = Create();
+        await renderer.RenderAsync<SampleCard>(new());
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "id", "all-clients-column-Network");
+        var html = await renderer.HtmlAsync();
+        Assert.Contains("role=\"dialog\" aria-label=\"Filter by Network\"", html);
+        Assert.Matches("id=\"all-clients-column-Network\"[^>]*aria-expanded=\"true\"", html);
+        Assert.Matches(@"sort-asc[^>]*>\s*Name\s*<", html);
+
+        // A column that only hides values opens on those.
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Hide Network IoT");
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "id", "all-clients-column-Network");
+        html = await renderer.HtmlAsync();
+        Assert.Matches("""time-btn active"[^>]*>Exclude<""", html);
+        Assert.Contains("id=\"all-clients-column-Network\" class=\"column-filter-btn is-active\"", html);
+    }
+
     private static async Task KeepAsync(string file, string html)
     {
         if (Environment.GetEnvironmentVariable("ALL_CLIENTS_RENDER_DIR") is { Length: > 0 } dir)

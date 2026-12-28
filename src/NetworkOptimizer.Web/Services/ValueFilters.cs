@@ -26,6 +26,10 @@ public static class ValueFilters<TField> where TField : struct, Enum
     public static IReadOnlySet<string> Selected<T>(IEnumerable<T> filters, TField field, bool exclude) where T : IValueFilter<TField> =>
         filters.Where(f => InChip(f, field, exclude)).Select(f => f.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The kind a column's own filter control opens: Exclude only when the column hides values and keeps none.</summary>
+    public static bool OpensExcluding<T>(IReadOnlyCollection<T> filters, TField field) where T : IValueFilter<TField> =>
+        filters.Any(f => InChip(f, field, true)) && !filters.Any(f => InChip(f, field, false));
+
     /// <summary>Adds the value to its chip, or takes it out when it is there.</summary>
     public static void Toggle<T>(List<T> filters, T filter) where T : IValueFilter<TField>
     {

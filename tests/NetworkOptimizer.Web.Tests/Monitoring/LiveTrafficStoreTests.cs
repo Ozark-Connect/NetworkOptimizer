@@ -1456,6 +1456,37 @@ public class LiveTrafficStoreTests
         wanOnly.Flows.Should().NotContain(f => f.RouteKind == LiveRouteKind.Lan);
     }
 
+    [Theory]
+    [InlineData(null, true, "Fiber WAN,LAN,LTE WAN")]
+    [InlineData(LiveFlowSort.Download, false, "LTE WAN,LAN,Fiber WAN")]
+    [InlineData(LiveFlowSort.Upload, true, "LAN,LTE WAN,Fiber WAN")]
+    [InlineData(LiveFlowSort.Flows, true, "LTE WAN,Fiber WAN,LAN")]
+    [InlineData(LiveFlowSort.Name, false, "Fiber WAN,LAN,LTE WAN")]
+    [InlineData(LiveFlowSort.Name, true, "LTE WAN,LAN,Fiber WAN")]
+    public void GroupsSortByThePickedColumn_BusiestFirstWithNone(LiveFlowSort? sort, bool descending, string expected)
+    {
+        LiveFlowRow Row(string route, double down, double up) => new() { Key = $"{route}{down}{up}", Route = route, DownBps = down, UpBps = up };
+        var rows = new[] { Row("LTE WAN", 10, 15), Row("LTE WAN", 10, 15), Row("LAN", 200, 90), Row("Fiber WAN", 900, 5) };
+
+        LiveTrafficStore.Group(rows, LiveTrafficGroupBy.Route, sort, descending).Select(g => g.Name)
+            .Should().Equal(expected.Split(','));
+    }
+
+    [Fact]
+    public void ARollUpKeepsBusiestFirst_WhenOnlyTheFlowsAreSorted()
+    {
+        var store = SeededStore();
+        store.Ingest(Batch(
+            Flow("a", Laptop, "192.0.2.20", "203.0.113.5", 443, "eth4", 1000, 10),
+            Flow("b", Nas, "192.0.2.10", "203.0.113.6", 443, "eth4", 3000, 10)));
+        var query = Query() with { GroupBy = LiveTrafficGroupBy.Client, Sort = LiveFlowSort.Client, Descending = false };
+
+        var busiest = store.BuildView(query, LiveTrafficState.Live).Groups;
+        busiest.Should().BeInDescendingOrder(g => g.DownBps).And.HaveCount(2);
+        store.BuildView(query with { GroupSort = LiveFlowSort.Download }, LiveTrafficState.Live).Groups
+            .Should().BeInAscendingOrder(g => g.DownBps);
+    }
+
     [Fact]
     public void EndedFlowsMoveToTheEndedTab()
     {

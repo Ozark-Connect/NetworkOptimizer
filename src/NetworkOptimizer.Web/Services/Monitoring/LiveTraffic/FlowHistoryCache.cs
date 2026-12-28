@@ -211,7 +211,7 @@ public sealed class FlowHistoryCache
                 Newest = _newest,
                 Buckets = Buckets(matching, oldest, now),
                 Flows = sorted.Take(Math.Max(1, query.MaxRows)).ToList(),
-                Groups = query.GroupBy == LiveTrafficGroupBy.Flows ? Array.Empty<LiveGroupRow>() : LiveTrafficStore.Group(sorted, query.GroupBy),
+                Groups = query.GroupBy == LiveTrafficGroupBy.Flows ? Array.Empty<LiveGroupRow>() : LiveTrafficStore.Group(sorted, query.GroupBy, query.GroupSort, query.GroupDescending),
                 MatchingFlows = windowed.Count,
                 MatchingBlocked = windowed.Count(IsBlocked),
                 MatchingBytes = windowed.Sum(r => r.TotalBytes),
