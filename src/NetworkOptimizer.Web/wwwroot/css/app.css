@@ -24521,7 +24521,9 @@ a.shp-issue {
     line-height: 1.1;
 }
 
+/* The right padding is room for the hide button in the tile's corner. */
 .shp-tile-issue {
+    padding-right: 1.25rem;
     font-size: 0.75rem;
     color: var(--text-secondary);
     white-space: nowrap;
@@ -24529,7 +24531,103 @@ a.shp-issue {
     text-overflow: ellipsis;
 }
 
+.shp-chip.shp-new-issue {
+    align-self: flex-start;
+    gap: 0.3rem;
+    padding: 0.1rem 0.5rem;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.45;
+    white-space: nowrap;
+}
+
+.shp-chip.shp-new-issue .shp-chip-dot {
+    width: 6px;
+    height: 6px;
+}
+
+.shp-hidden-count {
+    font-size: 0.8125rem;
+    color: var(--text-muted);
+}
+
+/* An eye that shows the state now, and what a click does while the pointer is on it. */
+.eye-swap {
+    display: inline-flex;
+    align-items: center;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    cursor: pointer;
+}
+
+.eye-swap .line-icon {
+    width: 16px;
+    height: 16px;
+}
+
+.eye-swap .eye-next {
+    display: none;
+}
+
+.eye-swap:focus-visible {
+    color: var(--text-primary);
+}
+
+/* Only a pointer that can hover: a tap would leave the swapped icon behind. */
+@media (hover: hover) {
+    .eye-swap:hover { color: var(--text-primary); }
+    .eye-swap:hover .eye-now { display: none; }
+    .eye-swap:hover .eye-next { display: block; }
+
+    .shp-hide { opacity: 0; }
+    .offline > .shp-hide,
+    .offline > .shp-issue-cell > .shp-hide,
+    .shp-tile:hover .shp-hide,
+    .shp-row:hover .shp-hide,
+    .shp-hide:focus-visible { opacity: 1; }
+}
+
+.shp-hide {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    padding: 6px;
+    margin: -6px 0;
+}
+
+.shp-tile .shp-hide {
+    position: absolute;
+    right: 0.3rem;
+    bottom: 0.3rem;
+    margin: 0;
+}
+
+.shp-issue-cell {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.site-card-hidden {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.site-card-show {
+    gap: 0.35rem;
+    padding: 0;
+    color: var(--text-secondary);
+}
+
 /* Pinned to the tile's foot, so pills line up across a row of tiles. */
+.shp-tile .shp-new-issue,
 .shp-tile .shp-rollout {
     align-self: flex-start;
     max-width: 100%;
@@ -24608,7 +24706,8 @@ a.shp-issue {
     .shp-row > .shp-name { grid-area: name; }
     .shp-row > .shp-spark { grid-area: spark; }
     .shp-row > .shp-now { grid-area: now; }
-    .shp-row > .shp-issue { grid-area: issue; white-space: normal; }
+    .shp-row > .shp-issue-cell { grid-area: issue; }
+    .shp-issue-cell > .shp-issue { white-space: normal; }
     .shp-row > .shp-count { display: none; }
 
     .shp-tiles {

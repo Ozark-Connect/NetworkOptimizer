@@ -103,6 +103,9 @@
         const link = e.target.closest && e.target.closest('a[data-site-switch]');
         if (!link)
             return;
+        // A button inside the card (Show, for a site hidden on the Dashboard) does its own job, never the switch.
+        if (e.target.closest('button'))
+            return;
         e.preventDefault();
         if (link.hasAttribute('data-site-current')) {
             // Plain click on the already-active site. Two hosts carry these anchors:

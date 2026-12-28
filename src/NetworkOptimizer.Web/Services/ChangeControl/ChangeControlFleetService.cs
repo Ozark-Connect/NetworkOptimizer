@@ -120,6 +120,10 @@ public interface IChangeControlFleetService
     [RequireRole(Roles.Viewer)]
     Task<List<SiteHealth.SiteHealthSummary>> GetSiteHealthAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>When a site's current trouble started, if it is new for that site (<see cref="SiteHealth.NewTrouble"/>); null otherwise.</summary>
+    [RequireRole(Roles.Viewer)]
+    Task<DateTime?> GetNewTroubleSinceAsync(string siteSlug, CancellationToken cancellationToken = default);
+
     /// <summary>Hides a Needs Attention item on a site until it is restored.</summary>
     [RequireSiteRole(SiteRole.SiteOperator)]
     [AuditAction(AuditActions.ChangeControlAttentionDismissed, TargetType = "attention_item")]
@@ -611,6 +615,9 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
     {
         var now = DateTime.UtcNow;
         var result = new List<SiteHealth.SiteHealthSummary>();
+        await using var db = await _mainDb.CreateDbContextAsync(cancellationToken);
+        var added = (await db.Sites.AsNoTracking().Select(s => new { s.Id, s.Slug, s.CreatedAt }).ToListAsync(cancellationToken))
+            .ToDictionary(s => s.Slug, StringComparer.OrdinalIgnoreCase);
         foreach (var site in await SitesAsync(null, cancellationToken))
         {
             var engine = _registry.GetFor(site.Slug);
@@ -624,8 +631,10 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
             var counted = changes.Where(x => x.ActorKind != ConfigChangeActorKind.NetworkOptimizer || x.PlanId != null).ToList();
             result.Add(new SiteHealth.SiteHealthSummary
             {
+                SiteId = added.GetValueOrDefault(site.Slug)?.Id ?? 0,
                 Slug = site.Slug,
                 Name = site.Name,
+                CreatedAt = added.GetValueOrDefault(site.Slug)?.CreatedAt ?? default,
                 Online = connection.IsConnected,
                 AgentOffline = connection.IsAwaitingAgent,
                 Connection = connection.IsAwaitingAgent ? "Agent offline"
@@ -645,6 +654,21 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
         // Worst first, by tier, then lowest health. Ties keep the natural site order SitesAsync
         // returns, since OrderBy is stable.
         return result.OrderBy(s => AttentionTier(s, now)).ThenBy(s => s.Health.Latest ?? s.Health.Average ?? 101).ToList();
+    }
+
+    public async Task<DateTime?> GetNewTroubleSinceAsync(string siteSlug, CancellationToken cancellationToken = default)
+    {
+        if (!await _access.IsAuthorizedAsync(siteSlug)) return null;
+        await using var db = await _mainDb.CreateDbContextAsync(cancellationToken);
+        var createdAt = await db.Sites.AsNoTracking().Where(s => s.Slug == siteSlug)
+            .Select(s => (DateTime?)s.CreatedAt).FirstOrDefaultAsync(cancellationToken);
+        if (createdAt == null) return null;
+
+        var now = DateTime.UtcNow;
+        var from = now - SiteHealth.NewTrouble.Lookback;
+        var (gaps, hours) = await _registry.GetFor(siteSlug).Repositories.UseAsync(async (r, c) =>
+            (await r.GetGapsAsync(from, now, c), await r.GetHealthHoursAsync(from, now, c)), cancellationToken);
+        return SiteHealth.NewTrouble.Since(gaps, _registry.WithProvisionalHealth(siteSlug, hours), createdAt.Value, now);
     }
 
     /// <summary>
