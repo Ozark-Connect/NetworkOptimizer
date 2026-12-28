@@ -118,6 +118,29 @@ public class AllClientsCardRenderTests
     }
 
     [Fact]
+    public async Task ABandBadge_FiltersOnClick_AndTheFiltersButtonOpensThePicks()
+    {
+        await using var renderer = Create();
+        await renderer.RenderAsync<SampleCard>(new());
+        Assert.Contains("aria-controls=\"all-clients-picks\" aria-expanded=\"false\"", await renderer.HtmlAsync());
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-controls", "all-clients-picks");
+        var html = await renderer.HtmlAsync();
+        await KeepAsync("open.html", html);
+        Assert.Contains("class=\"all-clients-picks is-open\"", html);
+        Assert.Contains("all-clients-pick-Network", html);
+        Assert.Contains("all-clients-pick-Band", html);
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "class", "filter-pill band-badge band-6ghz ");
+        html = await renderer.HtmlAsync();
+        await KeepAsync("band.html", html);
+        Assert.Matches("""lt-chip[^>]*>\s*Band\s*<b>6 GHz</b>""", html);
+        Assert.Contains("Office Laptop", html);
+        Assert.DoesNotContain("Living Room TV", html);
+        Assert.DoesNotContain("File Server", html);
+    }
+
+    [Fact]
     public async Task ColumnFilterIcon_OpensThatColumnsEditor_AndNeverSorts()
     {
         await using var renderer = Create();

@@ -33951,7 +33951,7 @@ tr:hover .hop-loc-edit,
     white-space: nowrap;
 }
 
-/* Type and Network Device: buttons that read as the page's dropdowns, level with the search beside them. */
+/* Type, Network Device, Network, and Band: buttons that read as the page's dropdowns, level with the search beside them. */
 /* The search and the presets keep one line: a preset's note takes its room from the search. */
 .all-clients-search {
     display: flex;
@@ -33991,7 +33991,14 @@ tr:hover .hop-loc-edit,
     height: 18px;
 }
 
-@container (max-width: 960px) {
+/* Four filter buttons and both tabs need more than the 960px the shared filter row wraps at. */
+@container (max-width: 1320px) {
+    .all-clients-card .device-status-filters {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+    }
+
     .all-clients-search {
         flex: 1 1 100%;
         min-width: 0;
@@ -34002,6 +34009,44 @@ tr:hover .hop-loc-edit,
     display: flex;
     flex: 0 0 auto;
     gap: 0.5rem;
+}
+
+.all-clients-picks-toggle {
+    display: none;
+}
+
+/* Too narrow for the buttons and both tabs on one row: they fold away under the tabs until the filter icon opens them. */
+@container (max-width: 900px) {
+    .all-clients-picks {
+        display: none;
+        order: 1;
+        flex: 1 1 100%;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    }
+
+    .all-clients-picks.is-open {
+        display: grid;
+    }
+
+    .all-clients-picks-toggle {
+        display: inline-flex;
+        align-items: center;
+        align-self: stretch;
+        flex: none;
+        height: auto;
+        min-width: 0;
+        padding: 0 0.6rem;
+    }
+
+    .all-clients-picks-toggle[aria-expanded="true"] {
+        color: var(--text-primary);
+        border-color: var(--primary-hover);
+    }
+
+    .all-clients-picks-toggle.is-active {
+        background: var(--selected-bg);
+        border-color: var(--selected-edge);
+    }
 }
 
 .form-control.all-clients-pick {
@@ -34193,6 +34238,13 @@ tr:hover .hop-loc-edit,
     text-align: center;
 }
 
+/* A band is a filter pill in a badge's size: the pill's border comes out of the padding. */
+.all-clients-table .all-clients-via .filter-pill.band-badge {
+    flex: none;
+    padding: calc(0.125rem - 1px) calc(0.5rem - 1px);
+    font-size: 0.7rem;
+}
+
 .all-clients-table th.all-clients-rate {
     width: 5.5rem;
     padding-right: 1.25rem;
@@ -34282,10 +34334,6 @@ tr:hover .hop-loc-edit,
 
     .all-clients-vpn-icon .vpn-protocol-icon {
         font-size: 13px;
-    }
-
-    .all-clients-picks {
-        flex: 1 1 100%;
     }
 
     .all-clients-device-icon {

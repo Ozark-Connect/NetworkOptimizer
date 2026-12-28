@@ -13,6 +13,7 @@ public class AllClientsPresetTests
         new(AllClientsField.Network, "IoT", Exclude: true),
         new(AllClientsField.Via, "Office AP"),
         new(AllClientsField.Name, "Front+Back=1"),
+        new(AllClientsField.Band, "2.4 GHz"),
     ]);
 
     [Fact]
@@ -35,5 +36,5 @@ public class AllClientsPresetTests
     [Fact]
     public void ThePresetReadsInTheTablesOwnWords() =>
         AllClientsPreset.Describe(Full.ToQuery()).Should().Be(
-            "Wi-Fi, Online, Type Camera, Type TV & Media, Not Network IoT, Network Device Office AP, Name Front+Back=1, Search \u201ccam & door=1\u201d");
+            "Wi-Fi, Online, Type Camera, Type TV & Media, Not Network IoT, Network Device Office AP, Name Front+Back=1, Band 2.4 GHz, Search \u201ccam & door=1\u201d");
 }

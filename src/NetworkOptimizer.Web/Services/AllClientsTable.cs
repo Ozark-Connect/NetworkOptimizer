@@ -10,8 +10,9 @@ namespace NetworkOptimizer.Web.Services;
 /// <summary>The All Clients table's sortable columns.</summary>
 public enum AllClientsSort { Name, Type, Ip, Via, Network, Signal, WanDown, WanUp, Down, Up, LinkSpeed }
 
-/// <summary>The All Clients columns that filter by value. A name in the table opens its client, so it filters from its header alone.</summary>
-public enum AllClientsField { Type, Network, Via, Name }
+/// <summary>What All Clients filters by value. A name in the table opens its client, so it filters from its header alone.</summary>
+// New fields go last: a tab saves its filters by number, and one added earlier would shift them.
+public enum AllClientsField { Type, Network, Via, Name, Band }
 
 /// <summary>One picked value: keep only matching clients, or with <see cref="Exclude"/>, drop them.</summary>
 public sealed record AllClientsFilter(AllClientsField Field, string Value, bool Exclude = false) : IValueFilter<AllClientsField>;
@@ -128,6 +129,7 @@ public static class AllClientsTable
         AllClientsField.Type => r.TypeName,
         AllClientsField.Network => r.Live?.Network,
         AllClientsField.Name => r.Name,
+        AllClientsField.Band => r.Live?.Band is { Length: > 0 } band ? $"{band} GHz" : null,
         _ => r.Live?.ViaDevice,
     };
 
@@ -149,7 +151,7 @@ public static class AllClientsTable
         query.Matches(r.Name, r.Mac, r.Vendor, r.Ip, r.TypeName,
             r.Vpn != null ? "VPN" : r.IsWired ? "Wired" : "Wi-Fi", r.IsWifi ? "Wireless WiFi" : null,
             r.Live?.Network, r.Live?.Ssid, r.Live?.ViaDevice, r.Live?.ViaPort, r.Live?.ViaPortName,
-            r.Live?.Band is { } band ? $"{band} GHz" : null);
+            ValueOf(r, AllClientsField.Band));
 
     /// <summary>Text columns start A to Z; signal, link speed, and rates start strongest or busiest first.</summary>
     public static bool StartsDescending(AllClientsSort sort) => sort >= AllClientsSort.Signal;

@@ -87,6 +87,27 @@ public class AllClientsTableTests
     }
 
     [Fact]
+    public void Filter_ByBand_CountsAndKeepsOnlyClientsOnIt()
+    {
+        var rows = new[]
+        {
+            Row("Laptop", live: new HogClient { Band = "6" }),
+            Row("Camera", live: new HogClient { Band = "2.4" }),
+            Row("Desk", wired: true, live: new HogClient()),
+            Row("Away", online: false),
+        };
+
+        Assert.Equal(["Laptop"], AllClientsTable.Filter(rows, null, null, [new(AllClientsField.Band, "6 GHz")]).Select(r => r.Name));
+        Assert.Equal(["Laptop", "Desk", "Away"], AllClientsTable.Filter(rows, null, null, [new(AllClientsField.Band, "2.4 GHz", Exclude: true)]).Select(r => r.Name));
+        Assert.Equal([("2.4 GHz", 1), ("6 GHz", 1)], AllClientsTable.Facets(rows, null, null, [], AllClientsField.Band).Select(f => (f.Value, f.Count)).Order());
+    }
+
+    /// <summary>An open tab saves its filters by the field's number, so an update must never renumber them.</summary>
+    [Fact]
+    public void FilterFields_KeepTheirNumbers() =>
+        Assert.Equal([0, 1, 2, 3, 4], new[] { AllClientsField.Type, AllClientsField.Network, AllClientsField.Via, AllClientsField.Name, AllClientsField.Band }.Select(f => (int)f));
+
+    [Fact]
     public void Filter_FindsAWiredClientByPortNumberOrPortName()
     {
         var rows = new[] { Row("Desk", wired: true, live: new HogClient { ViaPort = "Port 7", ViaPortName = "Studio Drop" }), Row("Other") };
