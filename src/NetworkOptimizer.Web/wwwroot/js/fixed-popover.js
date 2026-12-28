@@ -17,7 +17,9 @@ export function place(pop, anchor, opts) {
     if (id) anchor = document.getElementById(id);
     if (!pop || !anchor) return;
     const above = !!(opts && opts.above);
-    const update = () => {
+    // How far it sits above its place under the button, to stay inside the window.
+    let lift = 0;
+    const update = (e) => {
         // A redraw replaced the button: follow the new one, or stay put while there is none.
         if (!anchor.isConnected) anchor = (id && document.getElementById(id)) || anchor;
         if (!anchor.isConnected) return;
@@ -32,7 +34,10 @@ export function place(pop, anchor, opts) {
         pop.style.position = 'fixed';
         const fitsAbove = r.top - height - 8 >= 8;
         const isAbove = above && fitsAbove;
-        pop.style.top = isAbove ? `${r.top - height - 8}px` : `${r.bottom + 8}px`;
+        // Kept while its own height changes: a list that narrows as you type must not drop the field you type in.
+        if (e) lift = 0;
+        lift = isAbove ? 0 : Math.max(lift, r.bottom + 8 + height + 8 - window.innerHeight);
+        pop.style.top = isAbove ? `${r.top - height - 8}px` : `${lift > 0 ? Math.max(8, r.bottom + 8 - lift) : r.bottom + 8}px`;
         if (isAbove) pop.dataset.placedAbove = ''; else delete pop.dataset.placedAbove;
         const left = opts && opts.start ? r.left - 12 : r.right - width + (above ? 0 : 40);
         pop.style.left = `${Math.max(16, Math.min(left, window.innerWidth - width - 16))}px`;
@@ -59,6 +64,7 @@ export function watch(pop) {
         if (animating) return;
         const next = pop.offsetHeight;
         if (Math.abs(next - prev) < 2) return;
+        const topBefore = parseFloat(pop.style.top);
         placed.get(pop)?.();
         const from = prev;
         prev = next;
@@ -74,6 +80,9 @@ export function watch(pop) {
             const top = parseFloat(pop.style.top);
             keyframes[0].top = `${top + next - from}px`;
             keyframes[1].top = `${top}px`;
+        } else if (parseFloat(pop.style.top) !== topBefore && topBefore) {
+            keyframes[0].top = `${topBefore}px`;
+            keyframes[1].top = pop.style.top;
         }
         const a = pop.animate(keyframes, { duration: 180, easing: 'ease-out' });
         const done = () => { animating = false; prev = pop.offsetHeight; };

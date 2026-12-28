@@ -491,6 +491,14 @@
             document.addEventListener('touchcancel', end);
         })();
 
+        // A desktop popover's backdrop covers the page, and a fixed element's wheel never reaches the page's own scroll
+        // box: pass it on. On a phone the page stays put under the sheet.
+        document.addEventListener('wheel', function (e) {
+            if (e.ctrlKey || !e.target.classList || !e.target.classList.contains('lt-fpop-backdrop') || window.matchMedia('(max-width: 768px)').matches) return;
+            var box = e.target.closest(window.innerWidth <= 1024 ? '.main-content' : '.page-content');
+            if (box) box.scrollBy({ top: e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.clientHeight : 1), behavior: 'instant' });
+        }, { passive: true });
+
         // The X takes room at the right: a tooltip that has one may draw that much wider before it wraps.
         function withCloseRoom(maxWidth) {
             return String(maxWidth).replace(/(\d+)px\)$/, function (m, px) { return (+px + 24) + 'px)'; });
