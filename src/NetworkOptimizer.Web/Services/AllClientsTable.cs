@@ -10,8 +10,8 @@ namespace NetworkOptimizer.Web.Services;
 /// <summary>The All Clients table's sortable columns.</summary>
 public enum AllClientsSort { Name, Type, Ip, Via, Network, Signal, WanDown, WanUp, Down, Up, LinkSpeed }
 
-/// <summary>The All Clients columns whose values filter on click.</summary>
-public enum AllClientsField { Type, Network, Via }
+/// <summary>The All Clients columns that filter by value. A name in the table opens its client, so it filters from its header alone.</summary>
+public enum AllClientsField { Type, Network, Via, Name }
 
 /// <summary>One picked value: keep only matching clients, or with <see cref="Exclude"/>, drop them.</summary>
 public sealed record AllClientsFilter(AllClientsField Field, string Value, bool Exclude = false) : IValueFilter<AllClientsField>;
@@ -88,15 +88,16 @@ public static class AllClientsTable
 
     /// <summary>
     /// What a column's editor offers: each value with how many clients carry it under every other filter, this column's
-    /// own set aside so a second value can be added. A value the other filters leave nobody with is Hidden.
+    /// own set aside so a second value can be added. A value the other filters leave nobody with is Hidden. Never capped:
+    /// the editor takes no typed value here, so a client left out could not be picked.
     /// </summary>
     public static List<LiveFacetValue> Facets(IReadOnlyList<AllClientsRow> rows, bool? wired, string? search,
         IReadOnlyCollection<AllClientsFilter> filters, AllClientsField field, bool? online = null)
     {
         var others = filters.Where(f => f.Field != field).ToList();
         return LiveTrafficStore.WithHidden(
-            LiveTrafficStore.CountFacets(Filter(rows, wired, search, others, online).Select(r => FilterValueOf(r, field))),
-            rows.Select(r => FilterValueOf(r, field)));
+            LiveTrafficStore.CountFacets(Filter(rows, wired, search, others, online).Select(r => FilterValueOf(r, field)), int.MaxValue),
+            rows.Select(r => FilterValueOf(r, field)), int.MaxValue);
     }
 
     /// <summary>
@@ -123,6 +124,7 @@ public static class AllClientsTable
     {
         AllClientsField.Type => r.TypeName,
         AllClientsField.Network => r.Live?.Network,
+        AllClientsField.Name => r.Name,
         _ => r.Live?.ViaDevice,
     };
 

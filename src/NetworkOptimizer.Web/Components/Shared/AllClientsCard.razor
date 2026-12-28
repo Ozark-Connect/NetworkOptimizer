@@ -130,7 +130,7 @@
                 <table class="data-table all-clients-table">
                     <thead>
                         <tr>
-                            @Header(AllClientsSort.Name, "Name")
+                            @Header(AllClientsSort.Name, "Name", filter: AllClientsField.Name)
                             @Header(AllClientsSort.Type, "Type", "hide-mobile", TypeTooltip, AllClientsField.Type)
                             @Header(AllClientsSort.Ip, "IP", "hide-mobile")
                             @Header(AllClientsSort.Via, "Via", "hide-mobile", filter: AllClientsField.Via)
@@ -227,7 +227,7 @@
     @* Outside the header: its container query would make it, not the screen, what the phone's bottom sheet is placed in. *@
     @if (_editor is { } open && _editorAnchor != null)
     {
-        <FilterChipEditor @key="_editorAnchor" Label="@FieldLabel(open.Field)" AnchorId="@_editorAnchor" AllowTyped="false" Icon="v => ValueIcon(open.Field, v)" Exclude="open.Exclude"
+        <FilterChipEditor @key="_editorAnchor" Label="@FieldLabel(open.Field)" AnchorId="@_editorAnchor" AllowTyped="false" MaxShown="LiveTrafficStore.MaxFacetValues" Icon="v => ValueIcon(open.Field, v)" Exclude="open.Exclude"
                           Selected="Filters.Selected(_filters, open.Field, open.Exclude)"
                           Facets="AllClientsTable.Facets(_rows, _wired, _search, _filters, open.Field, _online)" Loading="!_loaded || !_liveRead"
                           OnToggle="v => EditAsync(() => Filters.Toggle(_filters, new AllClientsFilter(open.Field, v, open.Exclude)))"

@@ -417,7 +417,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, SSID, network, signal, link speed, and live **WAN** and **Total** rates, refreshed every 2 seconds
   - Tailscale, Teleport, and VPN clients show their rates (with a Gateway agent), and come **Via** the Gateway or the exit node they use
   - Search by name, type, IP, MAC, vendor, network, SSID, AP, or switch; filter by Wi-Fi or Wired, online or offline; sort by any column
-  - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it; a filter icon on each of those columns opens its editor
+  - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it; a filter icon on each of those columns, and on **Name**, opens its editor
   - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client
   - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on

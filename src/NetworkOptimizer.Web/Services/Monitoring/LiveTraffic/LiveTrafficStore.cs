@@ -1074,23 +1074,23 @@ public sealed class LiveTrafficStore
     private static readonly string[] QuietProtocols = ["TCP", "UDP", "ICMP"];
 
     /// <summary>The counted values, then every other value in <paramref name="all"/> as Hidden, within the cap.</summary>
-    internal static List<LiveFacetValue> WithHidden(List<LiveFacetValue> counted, IEnumerable<string?> all)
+    internal static List<LiveFacetValue> WithHidden(List<LiveFacetValue> counted, IEnumerable<string?> all, int max = MaxFacetValues)
     {
         var seen = counted.Select(v => v.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var hidden = all.Where(v => !string.IsNullOrEmpty(v) && seen.Add(v!))
             .Order(StringComparer.OrdinalIgnoreCase)
-            .Take(Math.Max(0, MaxFacetValues - counted.Count))
+            .Take(Math.Max(0, max - counted.Count))
             .Select(v => new LiveFacetValue(v!, 0, Hidden: true));
         return counted.Concat(hidden).ToList();
     }
 
-    /// <summary>Distinct values, most frequent first, capped at <see cref="MaxFacetValues"/>.</summary>
-    internal static List<LiveFacetValue> CountFacets(IEnumerable<string?> values) =>
+    /// <summary>Distinct values, most frequent first, capped at <paramref name="max"/>.</summary>
+    internal static List<LiveFacetValue> CountFacets(IEnumerable<string?> values, int max = MaxFacetValues) =>
         values.Where(v => !string.IsNullOrEmpty(v))
             .GroupBy(v => v!, StringComparer.OrdinalIgnoreCase)
             .Select(g => new LiveFacetValue(g.Key, g.Count()))
             .OrderByDescending(v => v.Count).ThenBy(v => v.Value, StringComparer.OrdinalIgnoreCase)
-            .Take(MaxFacetValues)
+            .Take(max)
             .ToList();
 
     /// <summary>The value a chip on <paramref name="field"/> carries for this row: what its pill in the table shows.</summary>

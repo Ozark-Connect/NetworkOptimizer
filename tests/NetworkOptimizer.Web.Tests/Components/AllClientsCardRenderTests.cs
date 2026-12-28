@@ -132,6 +132,22 @@ public class AllClientsCardRenderTests
         Assert.Contains("id=\"all-clients-column-Network\" class=\"column-filter-btn is-active\"", html);
     }
 
+    [Fact]
+    public async Task NameFilter_OpensFromItsHeader_AndHasNoButtonInTheFilterRow()
+    {
+        await using var renderer = Create();
+        await renderer.RenderAsync<SampleCard>(new());
+        Assert.DoesNotContain("all-clients-pick-Name", await renderer.HtmlAsync());
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "id", "all-clients-column-Name");
+        await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "doorbell" }, "aria-label", "Search Name");
+        await renderer.RaiseAsync("onchange", new ChangeEventArgs { Value = true }, "type", "checkbox");
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "class", "lt-fpop-backdrop");
+        var html = await renderer.HtmlAsync();
+        Assert.Matches("""lt-chip[^>]*>\s*Name\s*<b>Doorbell</b>""", html);
+        Assert.DoesNotContain("Office Laptop", html);
+    }
+
     private static async Task KeepAsync(string file, string html)
     {
         if (Environment.GetEnvironmentVariable("ALL_CLIENTS_RENDER_DIR") is { Length: > 0 } dir)

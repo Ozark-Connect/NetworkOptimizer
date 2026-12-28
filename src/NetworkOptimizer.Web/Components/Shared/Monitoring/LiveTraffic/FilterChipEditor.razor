@@ -76,6 +76,8 @@
     [Parameter] public Func<string, RenderFragment?>? Icon { get; set; }
     /// <summary>Offers a typed value nothing matches. Off where only the listed values can match a row.</summary>
     [Parameter] public bool AllowTyped { get; set; } = true;
+    /// <summary>The most rows drawn at once; the search reaches the rest.</summary>
+    [Parameter] public int MaxShown { get; set; } = int.MaxValue;
     /// <summary>
     /// The id of the control to pin to. Needed inside a card, which clips what hangs out of it; null hangs the
     /// editor under its parent.
@@ -114,6 +116,7 @@
         var items = _order.Arrange(Selected, Facets)
             .Where(v => q.Length == 0 || v.Contains(q, StringComparison.OrdinalIgnoreCase)
                 || Detail?.Invoke(v)?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+            .Take(MaxShown)
             // A row keeps its section while the editor is open, so a refresh never moves it between them.
             .Select(v => new Item(v, now.TryGetValue(v, out var f) ? f.Count : 0, _order.RankOf(v), false))
             .ToList();

@@ -145,6 +145,14 @@ public class AllClientsTableTests
         Assert.Equal(["c"], AllClientsTable.Filter(rows, null, null, [new(AllClientsField.Type, "Unknown")]).Select(r => r.Name));
     }
 
+    [Fact]
+    public void Facets_ListEveryName_HoweverManyClients()
+    {
+        var rows = Enumerable.Range(0, 450).Select(i => Row($"Client {i:000}", online: i % 2 == 0)).ToList();
+
+        Assert.Equal(450, AllClientsTable.Facets(rows, null, null, [], AllClientsField.Name, online: true).Count);
+    }
+
     [Theory]
     [InlineData(HopType.Tailscale, "Tailscale")]
     [InlineData(HopType.Teleport, "Teleport")]
