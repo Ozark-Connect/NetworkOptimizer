@@ -2,7 +2,7 @@ using NetworkOptimizer.WiFi.Models;
 
 namespace NetworkOptimizer.WiFi;
 
-/// <summary>One affected thing on a health issue, and where in Wi-Fi Optimizer it is shown.</summary>
+/// <summary>One affected thing on a health issue, and where it is shown.</summary>
 public sealed record IssueLink(string Text, string Url);
 
 /// <summary>
@@ -24,6 +24,9 @@ public static class IssueLinks
 
     /// <summary>One client in Client Stats.</summary>
     public static string Client(string mac) => $"{Page}?tab=client&client={Uri.EscapeDataString(mac)}";
+
+    /// <summary>One client's Connection tab in Client Performance, for an issue that is not about its Wi-Fi.</summary>
+    public static string ClientPerformance(string mac) => $"./client-dashboard?mac={Uri.EscapeDataString(mac)}&tab=connection";
 
     /// <summary>Metrics for one AP radio over the last hour.</summary>
     public static string Metrics(string apMac, RadioBand band) =>

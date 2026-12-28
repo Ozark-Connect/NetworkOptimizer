@@ -384,9 +384,9 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
 
         Entry("application", "Application", "ui-display",
             "UI / Display Settings",
-            ["display settings"],
+            ["display settings", "Client Performance Default View"],
             ["kiosk mode", "side menu", "hamburger", "full width", "mini display", "per device",
-             "collapse menu"], Reach.InstanceWide),
+             "collapse menu", "default view", "all clients", "this device", "client list", "default page", "start page"], Reach.InstanceWide),
 
         Entry("application", "Application", "map",
             "Satellite Imagery",

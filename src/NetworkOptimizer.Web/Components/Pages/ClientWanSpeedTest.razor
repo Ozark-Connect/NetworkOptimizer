@@ -10,6 +10,7 @@
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using NetworkOptimizer.Web.Services.Authorization
+@using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic
 @inject IAuthorizationService Authz
 @inject IClientSpeedTestService ClientSpeedTestService
 @inject SiteContextService SiteContext
@@ -275,7 +276,7 @@
                                     }
                                     <th class="hide-mobile">
                                         <span class="tooltip-wrapper tooltip-bottom">
-                                            ↓ Mbps
+                                            <span class="lt-recent"><RecentArrow /> Mbps</span>
                                             <span class="tooltip-icon">?</span>
                                             <span class="tooltip-content">
                                                 <strong>To Device</strong><br />
@@ -285,7 +286,7 @@
                                     </th>
                                     <th class="hide-mobile">
                                         <span class="tooltip-wrapper tooltip-bottom">
-                                            ↑ Mbps
+                                            <span class="lt-recent"><RecentArrow Up="true" /> Mbps</span>
                                             <span class="tooltip-icon">?</span>
                                             <span class="tooltip-content">
                                                 <strong>From Device</strong><br />
@@ -350,7 +351,7 @@
                                         <td class="hide-mobile">
                                             @if (result.DownloadMbps > 0)
                                             {
-                                                <span class="speed-value">@result.DownloadMbps.ToString("F1")</span>
+                                                <span class="speed-value speed-down">@result.DownloadMbps.ToString("F1")</span>
                                                 <span class="speed-unit">Mbps</span>
                                             }
                                             else
@@ -361,7 +362,7 @@
                                         <td class="hide-mobile">
                                             @if (result.UploadMbps > 0)
                                             {
-                                                <span class="speed-value">@result.UploadMbps.ToString("F1")</span>
+                                                <span class="speed-value speed-up">@result.UploadMbps.ToString("F1")</span>
                                                 <span class="speed-unit">Mbps</span>
                                             }
                                             else
@@ -369,7 +370,7 @@
                                                 <span>-</span>
                                             }
                                         </td>
-                                        <td class="show-mobile">@($"{(result.DownloadMbps > 0 ? $"↓{DisplayFormatters.FormatMbpsCompact(result.DownloadMbps)}" : "")}{(result.DownloadMbps > 0 && result.UploadMbps > 0 ? " " : "")}{(result.UploadMbps > 0 ? $"↑{DisplayFormatters.FormatMbpsCompact(result.UploadMbps)}" : "")}")</td>
+                                        <td class="show-mobile"><SpeedPair Down="result.DownloadMbps" Up="result.UploadMbps" /></td>
                                         <td class="hide-mobile">
                                             @if (result.PingMs.HasValue)
                                             {
@@ -725,12 +726,7 @@
 
     // Time slider
     private int _sliderValue = 6;
-    private static readonly (int hours, string label)[] TimeBreakpoints = new[]
-    {
-        (1, "1 hr"), (4, "4 hrs"), (24, "24 hrs"), (72, "3 days"),
-        (168, "1 week"), (336, "2 weeks"), (720, "30 days"),
-        (2160, "90 days"), (4320, "6 months"), (8760, "1 year"), (0, "All time")
-    };
+    private static readonly (int hours, string label)[] TimeBreakpoints = TimeSliderStops.All;
     private const int MaxChartPoints = 20;
 
     private static readonly string[] SeriesColors = ChartPalette.Colors;

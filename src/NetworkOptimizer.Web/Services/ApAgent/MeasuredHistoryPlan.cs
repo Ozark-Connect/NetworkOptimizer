@@ -75,6 +75,10 @@ public sealed class MeasuredHistoryPlan
     /// <summary>Plans the range, for points one <paramref name="bucket"/> apart.</summary>
     public static MeasuredHistoryPlan For(DateTime from, DateTime to, TimeSpan bucket)
     {
+        // Whole seconds, as the queries write them: a slice under a second long becomes an empty range,
+        // and Flux rejects every slice in the query with it.
+        from = WholeSecond(from);
+        to = WholeSecond(to);
         if (to - from > MaxRange) from = to - MaxRange;
         if (bucket < TimeSpan.FromHours(1) && to - from <= FullReadLimit)
             return new MeasuredHistoryPlan(from, to, FullReadSpan, partial: false);
@@ -100,6 +104,8 @@ public sealed class MeasuredHistoryPlan
                 group.SelectMany(w => w.Radios).Distinct().ToList(),
                 group.Select(w => w.Slice).ToList());
     }
+
+    private static DateTime WholeSecond(DateTime t) => t.AddTicks(-(t.Ticks % TimeSpan.TicksPerSecond));
 
     private (DateTime From, DateTime To) Clip(DateTime windowStart)
     {

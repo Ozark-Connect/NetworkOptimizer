@@ -452,7 +452,7 @@
             </div>
             <div class="card-body">
                 <div class="health-filter-badges wan-filter-badges" id="port-stats-filter-badges"></div>
-                <div class="port-stats-scroll-top" id="port-stats-scroll-top" style="display: none;"><div></div></div>
+                <div class="table-scroll-top" id="port-stats-scroll-top" style="display: none;"><div></div></div>
                 <div class="port-stats-table" id="port-stats-table"></div>
                 <div class="port-speed-legend" id="port-stats-legend"></div>
             </div>
@@ -5856,12 +5856,16 @@
             && t.DeviceMac.Replace("-", ":").Equals(_gatewayMac, StringComparison.OrdinalIgnoreCase))?.TargetId;
     }
 
+    private static readonly RenderFragment MapAllClientsLink =
+        @<a href="@ClientPerformanceDefaultView.AllClientsUrl" class="map-all-clients-link" aria-label="All Clients"><ClientPerformanceIcon /><span class="hide-mobile">All Clients</span></a>;
+
     private RenderFragment Map3dCard => __builder =>
     {
         <div class="card lan-flow-map-card" style="margin-top: 0.5rem;" data-tour="lan-flow-map-3d">
             <div class="card-header">
                 <h2 class="card-title">3D LAN Flow Map</h2>
                 <div class="card-header-right">
+                    @MapAllClientsLink
                     <MonitoringJumpButton Icon="MonitoringJumpButton.JumpIcon.Analyze"
                                           Tooltip="Analyze this moment in Latency &amp; Packet Loss"
                                           OnClick="() => JumpToAnalysis(FabricCategory)" />
@@ -5884,6 +5888,7 @@
             <div class="card-header">
                 <h2 class="card-title">LAN Topology Flow Map</h2>
                 <div class="card-header-right">
+                    @MapAllClientsLink
                     <MonitoringJumpButton Icon="MonitoringJumpButton.JumpIcon.Analyze"
                                           Tooltip="Analyze this moment in Latency &amp; Packet Loss"
                                           OnClick="() => JumpToAnalysis(FabricCategory)" />

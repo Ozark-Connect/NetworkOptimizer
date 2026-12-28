@@ -66,13 +66,13 @@ public class UniFiFirewallZone
 /// </summary>
 public class UniFiWireGuardPeer
 {
-    [JsonPropertyName("_id")] public string Id { get; set; } = string.Empty;
-    [JsonPropertyName("name")] public string Name { get; set; } = string.Empty;
-    [JsonPropertyName("network_id")] public string NetworkId { get; set; } = string.Empty;
-    [JsonPropertyName("interface_ip")] public string? InterfaceIp { get; set; }
-    [JsonPropertyName("interface_ipv6")] public string? InterfaceIpv6 { get; set; }
+    [JsonPropertyName("_id"), JsonConverter(typeof(FlexibleScalarStringConverter))] public string? Id { get; set; }
+    [JsonPropertyName("name"), JsonConverter(typeof(FlexibleScalarStringConverter))] public string? Name { get; set; }
+    [JsonPropertyName("network_id"), JsonConverter(typeof(FlexibleScalarStringConverter))] public string? NetworkId { get; set; }
+    [JsonPropertyName("interface_ip"), JsonConverter(typeof(FlexibleScalarStringConverter))] public string? InterfaceIp { get; set; }
+    [JsonPropertyName("interface_ipv6"), JsonConverter(typeof(FlexibleScalarStringConverter))] public string? InterfaceIpv6 { get; set; }
     /// <summary>The subnets behind the peer it routes (a site-to-site peer's LAN); empty for a single client.</summary>
-    [JsonPropertyName("allowed_ips")] public List<string> AllowedIps { get; set; } = [];
+    [JsonPropertyName("allowed_ips"), JsonConverter(typeof(FlexibleStringListConverter))] public List<string>? AllowedIps { get; set; }
 }
 
 /// <summary>

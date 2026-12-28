@@ -1,0 +1,19 @@
+{
+  "id": "2.12.12",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.12",
+  "summary": "Your whole network's clients at a glance",
+  "steps": [
+    {
+      "id": "all-clients",
+      "level": "major",
+      "url": "/client-dashboard?view=device",
+      "selector": "[data-tour=\"all-clients\"]",
+      "title": "All Clients",
+      "listLabel": "See every client's live LAN and WAN rates in one table",
+      "body": "Open **All Clients** for a live table of everything on this Site: what each device is, where it connects, its signal, and its rates.\n\nSort by a rate to find what is busy right now, or filter by device type. **Click a row** to open that client.",
+      "placement": "bottom",
+      "optional": true
+    }
+  ]
+}

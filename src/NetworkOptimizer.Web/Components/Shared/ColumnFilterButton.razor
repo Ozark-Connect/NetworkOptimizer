@@ -1,0 +1,15 @@
+@* The filter icon beside a column's name (All Clients, Live Traffic): opens that column's filter editor. The editor is
+   pinned to it by Id. Orange while the column filters, like the sort chevron on the sorted column. *@
+<button type="button" id="@Id" class="column-filter-btn @(Active ? "is-active" : null)" aria-haspopup="dialog" aria-expanded="@(Open ? "true" : "false")"
+        aria-label="@($"Filter by {Label}")" data-tooltip="@($"Filter by {Label}")" data-tooltip-hover-only @onclick="OnOpen" @onclick:stopPropagation><AppIcon Name="filter" /></button>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    /// <summary>The field's on-screen name, as its editor and chip show it.</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    /// <summary>The column has a filter now.</summary>
+    [Parameter] public bool Active { get; set; }
+    /// <summary>Its editor is open.</summary>
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback OnOpen { get; set; }
+}

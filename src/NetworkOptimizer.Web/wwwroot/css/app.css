@@ -19,6 +19,10 @@
     --primary-color: #0550B5;
     --primary-hover: #2E79C4;
     --accent-color: #E56B11;
+    --wan-icon-color: #7dd3fc;
+    --vpn-icon-color: #2dd4bf;
+    --wireguard-color: #88171a;
+    --openvpn-color: #ea7e20;
     --accent-hover: #F08530;
 
     /* Signal quality - five grades, used by .signal-* and the dashboard gauges */
@@ -613,6 +617,21 @@ body .leaflet-container:focus {
     }
 }
 
+/* The pages that grow to 1920px have no gutter until the window is wider still: the button stays in the header. */
+@media (min-width: 1780px) and (max-width: 2299px) {
+    .content:has(.live-traffic, #latency-charts-container, .all-clients-header) > .page-back-float {
+        display: none;
+    }
+
+    .content:has(.live-traffic, #latency-charts-container, .all-clients-header) .page-header .page-back-btn {
+        display: flex;
+    }
+
+    .content:has(.live-traffic, #latency-charts-container, .all-clients-header) :is(.page-header, .page-header > div):has(> .page-back-btn) {
+        padding-left: 44px;
+    }
+}
+
 .page-header-suffix {
     margin-left: 0.75rem;
     font-size: 1.1rem;
@@ -770,6 +789,12 @@ h1:focus {
     display: flex;
     align-items: center;
     justify-content: space-between;
+}
+
+.history-subheader {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
 }
 
 .monitoring-chart-header {
@@ -1466,6 +1491,24 @@ a.speed-test-row-link:hover {
     flex-shrink: 0;
     object-fit: contain;
     vertical-align: middle;
+}
+
+/* The nav icon beside a link's text: centered on it, and never squeezed by a flex row. */
+.client-performance-icon {
+    flex: none;
+    vertical-align: middle;
+}
+
+/* Beside a client name in a speed test result row: level with the name and the filter button. The icon is a block, so it
+   is not lowered to the x-height a second time inside its link. */
+td > .client-dashboard-link {
+    display: inline-block;
+    position: relative;
+    top: -1px;
+}
+
+td > .client-dashboard-link .client-performance-icon {
+    display: block;
 }
 
 /* Before a client name in a table cell or a heading. vertical-align: middle centers on the
@@ -2414,6 +2457,7 @@ a.stat-card-link:active {
 #device-status,
 #device-health-charts-container > .card-header,
 #alert-rules-card > .card-header,
+.all-clients-card > .card-header,
 .sites-filter-bar {
     container-type: inline-size;
 }
@@ -4655,7 +4699,8 @@ a.btn-lg {
     box-shadow: 0 0 0 3px rgba(5, 89, 201, 0.2);
 }
 
-select.form-control {
+select.form-control,
+.form-control.all-clients-pick {
     padding-right: 2.5rem;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
@@ -6038,6 +6083,8 @@ input.form-control::-webkit-date-and-time-value {
     .identity-bar.identity-collapsed:has(.signal-gauge) .identity-client-icon {
         width: 40px;
         height: 40px;
+    }
+    .identity-bar.identity-collapsed:has(.signal-gauge) .identity-client-icon-tip {
         margin: 0;
     }
     .identity-bar.identity-collapsed:has(.signal-gauge) .identity-info-icon .identity-text {
@@ -8700,9 +8747,10 @@ a.path-hop.hop-clickable .hop-name {
     cursor: pointer;
 }
 
+/* Every hop's tint sits on a solid color: a line that turns into the next row runs behind the hop. */
 a.path-hop.hop-clickable:hover {
     border-color: var(--primary-light);
-    background: rgba(59, 130, 246, 0.15);
+    background: linear-gradient(rgba(59, 130, 246, 0.15), rgba(59, 130, 246, 0.15)) var(--bg-tertiary);
 }
 
 /* VPN hop icons (Teleport, Tailscale, generic VPN) */
@@ -8718,8 +8766,21 @@ a.path-hop.hop-clickable:hover {
     object-fit: contain;
 }
 
+.vpn-protocol-icon {
+    display: inline-flex;
+    font-size: 24px;
+}
+
+.vpn-protocol-icon.all-clients-type-icon {
+    font-size: 12px;
+}
+
+.all-clients-vpn-icon .vpn-protocol-icon {
+    font-size: 16px;
+}
+
 .path-analysis .path-hop.hop-teleport {
-    background: rgba(168, 85, 247, 0.15);
+    background: linear-gradient(rgba(168, 85, 247, 0.15), rgba(168, 85, 247, 0.15)) var(--bg-inset);
     border-color: rgba(168, 85, 247, 0.3);
 }
 
@@ -8728,7 +8789,7 @@ a.path-hop.hop-clickable:hover {
 }
 
 .path-analysis .path-hop.hop-tailscale {
-    background: rgba(59, 130, 246, 0.15);
+    background: linear-gradient(rgba(59, 130, 246, 0.15), rgba(59, 130, 246, 0.15)) var(--bg-inset);
     border-color: rgba(59, 130, 246, 0.3);
 }
 
@@ -8737,21 +8798,22 @@ a.path-hop.hop-clickable:hover {
 }
 
 .path-analysis .path-hop.hop-wan {
-    background: rgba(125, 211, 252, 0.15);
+    background: linear-gradient(rgba(125, 211, 252, 0.15), rgba(125, 211, 252, 0.15)) var(--bg-inset);
     border-color: rgba(125, 211, 252, 0.3);
 }
 
-.path-analysis .path-hop.hop-wan .hop-icon {
-    color: #7dd3fc;
+.path-analysis .path-hop.hop-wan .hop-icon,
+.wan-test-icon {
+    color: var(--wan-icon-color);
 }
 
 .path-analysis .path-hop.hop-vpn {
-    background: rgba(20, 184, 166, 0.15);
+    background: linear-gradient(rgba(20, 184, 166, 0.15), rgba(20, 184, 166, 0.15)) var(--bg-inset);
     border-color: rgba(20, 184, 166, 0.3);
 }
 
 .path-analysis .path-hop.hop-vpn .hop-icon {
-    color: #2dd4bf;
+    color: var(--vpn-icon-color);
 }
 
 /* Warnings and badges */
@@ -13649,7 +13711,7 @@ h4 > .tooltip-icon-sm {
 }
 
 /* The glyph is an SVG chevron drawn through a mask, so it takes the color it is given:
-   muted at rest, the app blue on the active column. */
+   muted at rest, the accent orange on the active column. Never blue: that is the download arrow beside it. */
 .data-table th.sortable::after,
 .results-table th.sortable::after {
     content: '';
@@ -13666,26 +13728,53 @@ h4 > .tooltip-icon-sm {
 
 .data-table th.sortable.sort-asc::after,
 .results-table th.sortable.sort-asc::after {
-    background-color: var(--primary-color);
+    background-color: var(--accent-color);
     -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M2 7.5 5 4.5 8 7.5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M2 7.5 5 4.5 8 7.5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 .data-table th.sortable.sort-desc::after,
 .results-table th.sortable.sort-desc::after {
-    background-color: var(--primary-color);
+    background-color: var(--accent-color);
     -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M2 4.5 5 7.5 8 4.5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M2 4.5 5 7.5 8 4.5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-/* The sortable header's chevron for a sort control that is not a header (a mobile sort button), in its text color. */
+/* The filter icon beside a column's name. Negative margins: its hit area must not make the header row taller. */
+.column-filter-btn {
+    display: inline-flex;
+    padding: 0.25rem;
+    margin: -0.25rem 0 -0.25rem 0.05rem;
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    line-height: 1;
+    vertical-align: middle;
+    cursor: pointer;
+}
+
+.column-filter-btn:hover,
+.column-filter-btn[aria-expanded="true"] {
+    color: var(--text-primary);
+}
+
+.column-filter-btn.is-active {
+    color: var(--accent-color);
+}
+
+.column-filter-btn.is-active .line-icon {
+    fill: currentColor;
+}
+
+/* The sortable header's chevron for a sort control that is not a header (a mobile sort button). */
 .sort-chevron {
     display: inline-block;
     width: 10px;
     height: 12px;
     margin-left: 0.3rem;
     vertical-align: -1px;
-    background-color: currentColor;
+    background-color: var(--accent-color);
 }
 
 .sort-chevron.sort-asc {
@@ -21426,6 +21515,15 @@ tr.stats-row-filtered {
     }
 }
 /* 2D LAN Flow Map */
+/* All Clients, in the header of both LAN maps. */
+.map-all-clients-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+}
+
 .lan-flow-map-2d-card {
     overflow: hidden;
 }
@@ -23692,30 +23790,40 @@ body.kiosk-mode .status-indicators {
     white-space: nowrap;
 }
 
-.port-stats-scroll-top {
+.table-scroll-top {
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-color: var(--bg-tertiary) transparent;
 }
 
-.port-stats-scroll-top > div {
+.table-scroll-top > div {
     height: 1px;
 }
 
-.port-stats-scroll-top::-webkit-scrollbar {
+/* Set with the bar above it: the last row's line keeps its distance from the table's own scrollbar. */
+.table-responsive.has-top-scroll {
+    padding-bottom: 0.5rem;
+}
+
+/* Port Statistics has this gap from its table's own card. */
+.all-clients-card .table-scroll-top {
+    margin-bottom: 0.5rem;
+}
+
+.table-scroll-top::-webkit-scrollbar {
     height: 10px;
 }
 
-.port-stats-scroll-top::-webkit-scrollbar-track {
+.table-scroll-top::-webkit-scrollbar-track {
     background: transparent;
 }
 
-.port-stats-scroll-top::-webkit-scrollbar-thumb {
+.table-scroll-top::-webkit-scrollbar-thumb {
     background: var(--bg-tertiary);
     border-radius: 3px;
 }
 
-.port-stats-scroll-top::-webkit-scrollbar-thumb:hover {
+.table-scroll-top::-webkit-scrollbar-thumb:hover {
     background: var(--text-muted);
 }
 
@@ -27055,7 +27163,7 @@ body:has(.top-bar-hidden) .btn-fit {
 
 /* ============================================
    Live Traffic (Monitoring - Live View card + /monitoring/live-traffic).
-   lt- classes are this feature's own; nothing else uses the prefix.
+   lt- classes are this feature's own, except the search box, pills, and chips (FilterPillBase), which All Clients shares.
    ============================================ */
 
 /* On a phone the header controls wrap under the description: even space above and below them. */
@@ -28003,7 +28111,7 @@ body:has(.top-bar-hidden) .btn-fit {
     display: inline-flex;
 }
 
-.live-traffic .lt-chip[role="button"] {
+.lt-chip[role="button"] {
     cursor: pointer;
 }
 
@@ -28160,8 +28268,16 @@ body:has(.top-bar-hidden) .btn-fit {
     color: var(--text-secondary);
 }
 
+/* The filter editor: room for both bulk links and Done on one line. */
+@media (min-width: 769px) {
+    .lt-fpop:has(.lt-fpop-bulk) {
+        width: 320px;
+    }
+}
+
 .lt-fpop-bulk {
     display: inline-flex;
+    white-space: nowrap;
     align-items: center;
     gap: 0.4rem;
 }
@@ -28301,8 +28417,13 @@ body:has(.top-bar-hidden) .btn-fit {
         animation: lt-fpop-in 0.1s ease-out;
     }
 
-    /* Hidden until fixed-popover.js pins it, so it never flashes at its host's corner first; it fades in once pinned. */
-    .device-restart-pop:not([style*="fixed"]) {
+    /* Hidden until fixed-popover.js pins it, so it never flashes at its host's corner first; it fades in once pinned.
+       Fixed meanwhile too: absolute, it hangs below the card and gives the document a scrollbar for a moment. */
+    .device-restart-pop:not([style*="fixed"]),
+    .lt-fpop-pinned:not([style*="fixed"]) {
+        position: fixed;
+        top: 0;
+        left: 0;
         visibility: hidden;
         animation: none;
     }
@@ -28569,9 +28690,36 @@ body:has(.top-bar-hidden) .btn-fit {
     stroke-linecap: round;
 }
 
-.lt-clear {
+.lt-clear,
+.lt-fpop-clear {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
     font-size: 0.78rem;
     color: var(--text-secondary);
+}
+
+.lt-clear .line-icon,
+.lt-fpop-clear .line-icon {
+    width: 15px;
+    height: 15px;
+    stroke-width: 1.9;
+}
+
+@media (max-width: 768px) {
+    .lt-clear-text {
+        display: none;
+    }
+
+    /* Alone, the icon is the whole tap target. */
+    .lt-clear:has(.lt-clear-text) {
+        padding: 0.4rem;
+    }
+
+    .lt-clear:has(.lt-clear-text) .line-icon {
+        width: 18px;
+        height: 18px;
+    }
 }
 
 /* FilterPresets: a save button and its slots, compact enough to sit beside filter chips. */
@@ -28921,6 +29069,45 @@ body:has(.top-bar-hidden) .btn-fit {
     text-overflow: ellipsis;
 }
 
+/* Where the fixed columns get narrow, the filter icon sits beside the sort chevron: after the name it would be cut off. */
+@media (max-width: 1700px) {
+    .lt-flows:not(.lt-groups) th:has(.column-filter-btn) {
+        position: relative;
+        padding-right: 1.6rem;
+    }
+
+    .lt-flows:not(.lt-groups) th.sortable:has(.column-filter-btn) {
+        padding-right: 2.5rem;
+    }
+
+    .lt-flows:not(.lt-groups) .column-filter-btn {
+        position: absolute;
+        top: 50%;
+        right: 0.2rem;
+        margin: 0;
+        transform: translateY(-50%);
+    }
+
+    .lt-flows:not(.lt-groups) .sortable .column-filter-btn {
+        right: 1.15rem;
+    }
+}
+
+/* Narrower still, no room for both and the name: the icon takes the chevron's place on a column that is not sorted. */
+@media (max-width: 1450px) {
+    .lt-flows:not(.lt-groups) th.sortable:not(.sort-asc, .sort-desc):has(.column-filter-btn) {
+        padding-right: 1.4rem;
+    }
+
+    .lt-flows:not(.lt-groups) th.sortable:not(.sort-asc, .sort-desc):has(.column-filter-btn)::after {
+        display: none;
+    }
+
+    .lt-flows:not(.lt-groups) .sortable:not(.sort-asc, .sort-desc) .column-filter-btn {
+        right: 0.1rem;
+    }
+}
+
 .lt-flows .lt-flow-row {
     cursor: pointer;
 }
@@ -29115,6 +29302,7 @@ body:has(.top-bar-hidden) .btn-fit {
 /* A heading with Open in Client Performance at its right; the button's negative margins keep the row as
    tall as its neighbors' bare headings. */
 .lt-detail-head {
+    container-type: inline-size;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -29123,6 +29311,29 @@ body:has(.top-bar-hidden) .btn-fit {
 
 .lt-detail-head .monitoring-jump-btn {
     margin: -0.4rem -0.35rem -0.4rem 0;
+}
+
+/* The icon says Client Performance beside it where the column has room, and stands alone where it does not. */
+.lt-detail-head .lt-client-performance {
+    gap: 0.35rem;
+    font-size: 0.8rem;
+    white-space: nowrap;
+}
+
+/* Its tooltip repeats the name beside it, so it shows only where the icon stands alone. */
+.lt-detail-head .lt-client-performance-icon {
+    display: inline-flex;
+    pointer-events: none;
+}
+
+@container (max-width: 245px) {
+    .lt-detail-head .lt-client-performance-name {
+        display: none;
+    }
+
+    .lt-detail-head .lt-client-performance-icon {
+        pointer-events: auto;
+    }
 }
 
 .lt-kv {
@@ -33394,5 +33605,492 @@ tr:hover .hop-loc-edit,
 
     .path-map-sheet .pm-card {
         width: auto;
+    }
+}
+
+/* The compact time slider: under a map, and beside All Clients' pager. */
+.map-time-slider {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.map-time-slider input[type="range"] {
+    width: 140px;
+    height: 4px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: var(--primary-hover);
+    border-radius: 2px;
+    cursor: pointer;
+}
+
+.map-time-slider input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    background: #fff;
+    border-radius: 50%;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.map-time-slider input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    background: #fff;
+    border-radius: 50%;
+    cursor: pointer;
+    border: none;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.map-time-slider .time-label {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    min-width: 60px;
+}
+
+@media (max-width: 768px) {
+    .map-time-slider input[type="range"] {
+        width: 200px;
+        height: 8px;
+    }
+
+    .map-time-slider input[type="range"]::-webkit-slider-thumb {
+        width: 20px;
+        height: 20px;
+    }
+
+    .map-time-slider input[type="range"]::-moz-range-thumb {
+        width: 20px;
+        height: 20px;
+    }
+}
+
+/* Client Performance: every client in one table, on its own page and under Select Your Device. */
+.client-picker-card + .all-clients-card {
+    margin-top: 1rem;
+}
+
+/* This device over Default View, in the space beside the title and description; one row under them on a phone. */
+.page-header-actions.all-clients-actions {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.4rem;
+}
+
+@media (min-width: 769px) {
+    .page-header.all-clients-header {
+        flex-wrap: nowrap;
+        align-items: flex-end;
+    }
+}
+
+@media (max-width: 768px) {
+    /* The same space under this device's row as over it. */
+    .page-header.all-clients-header {
+        margin-bottom: 1rem;
+    }
+
+    .page-header-actions.all-clients-actions {
+        flex: 1 1 100%;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        min-width: 0;
+        margin-top: 1rem;
+    }
+}
+
+.this-device-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: 18rem;
+    min-width: 0;
+    font-size: 0.875rem;
+}
+
+.this-device-link,
+.this-device-link:hover {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.this-device-link .line-icon {
+    color: var(--primary-hover);
+    flex: none;
+    width: 18px;
+    height: 18px;
+}
+
+.this-device-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.all-clients-default-view {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+}
+
+/* Type and Network Device: buttons that read as the page's dropdowns, level with the search beside them. */
+/* The search and the presets keep one line: a preset's note takes its room from the search. */
+.all-clients-search {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1 100 400px;
+    min-width: 360px;
+}
+
+.all-clients-search .lt-search.device-status-search {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.all-clients-search .filter-presets {
+    flex: none;
+    flex-wrap: nowrap;
+}
+
+/* The icon alone: its padding stands in for the gap and the card's edge, so the tabs beside it barely move. */
+.all-clients-tabs-clear {
+    display: inline-flex;
+    flex: none;
+    margin: 0 -0.4rem 0 -0.75rem;
+}
+
+.all-clients-tabs-clear .lt-clear {
+    padding: 0.4rem;
+}
+
+.all-clients-tabs-clear .lt-clear-text {
+    display: none;
+}
+
+.all-clients-tabs-clear .lt-clear .line-icon {
+    width: 18px;
+    height: 18px;
+}
+
+@container (max-width: 960px) {
+    .all-clients-search {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+}
+
+.all-clients-picks {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 0.5rem;
+}
+
+.form-control.all-clients-pick {
+    width: auto;
+    flex: 1 0 auto;
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.form-control.all-clients-pick.is-active {
+    background-color: var(--selected-bg);
+    border-color: var(--selected-edge);
+}
+
+/* A tunnel's mark, in a client icon's box so the names line up. */
+.all-clients-vpn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin-right: 0.4rem;
+    vertical-align: middle;
+    position: relative;
+    top: -1.5px;
+}
+
+.all-clients-type-icon,
+.all-clients-device-icon {
+    flex: none;
+    margin-right: 0.3rem;
+}
+
+/* Tailscale and Teleport in their speed test path colors, WireGuard and OpenVPN in their logos' own. */
+.all-clients-vpn-icon .tailscale-icon,
+.all-clients-type-icon.tailscale-icon {
+    color: var(--primary-light);
+}
+
+.all-clients-vpn-icon .teleport-icon,
+.all-clients-type-icon.teleport-icon {
+    color: var(--purple-light);
+}
+
+/* The logo's white dragon shows through the mark's cutout: its red alone is too dark to read on a card. */
+.all-clients-vpn-icon .no-icon-wireguard,
+.all-clients-type-icon.no-icon-wireguard {
+    color: var(--wireguard-color);
+    background: radial-gradient(circle, #fff 62%, transparent 64%);
+}
+
+.all-clients-vpn-icon .no-icon-openvpn,
+.all-clients-type-icon.no-icon-openvpn {
+    color: var(--openvpn-color);
+}
+
+.all-clients-vpn-icon .vpn-shield-icon {
+    width: 20px;
+    height: 20px;
+}
+
+/* The All Clients page takes up to 1920px on a desktop, as Live Traffic does. Never Select Your Device, which has the
+   same card: that page would widen when the list loads. */
+.content:has(.all-clients-header) {
+    max-width: 1920px;
+}
+
+.all-clients-card .table-responsive {
+    container-type: inline-size;
+    scrollbar-color: var(--bg-tertiary) transparent;
+}
+
+/* The pager stays centered under the table, with the time slider at the right edge. */
+.all-clients-footer {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1rem;
+}
+
+.all-clients-footer .pagination {
+    grid-column: 2;
+    margin-top: 0;
+}
+
+.all-clients-footer .map-time-slider {
+    grid-column: 3;
+    justify-self: end;
+}
+
+@media (max-width: 768px) {
+    .all-clients-footer {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .all-clients-footer .pagination,
+    .all-clients-footer .map-time-slider {
+        grid-column: 1;
+        justify-self: center;
+    }
+
+    /* The width of "30 days", so slider and label read as centered. Never auto: the track would move under the thumb. */
+    .all-clients-footer .map-time-slider .time-label {
+        min-width: 44px;
+    }
+}
+
+.all-clients-table tbody tr {
+    cursor: pointer;
+}
+
+.all-clients-table tbody tr.all-clients-no-page {
+    cursor: default;
+}
+
+.all-clients-table th,
+.all-clients-table td {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+    white-space: nowrap;
+}
+
+.all-clients-table .all-clients-name {
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.all-clients-table .all-clients-name a {
+    color: var(--text-primary);
+}
+
+.all-clients-table .all-clients-name a:hover {
+    color: var(--primary-color);
+}
+
+.all-clients-table .all-clients-name .status-dot {
+    margin-right: 0.5rem;
+}
+
+/* Hide sits past the pill instead of beside it: in a table sized by its contents it would widen the column on hover. */
+.all-clients-table .lt-pill {
+    position: relative;
+}
+
+.all-clients-table .lt-pill-hide {
+    position: absolute;
+    left: 100%;
+    top: calc(50% - 9px);
+}
+
+/* The pill cuts a long device name short, so the cell must not: it would cut Hide off too. */
+.all-clients-table .all-clients-via {
+    max-width: none;
+    overflow: visible;
+}
+
+.all-clients-table .all-clients-via .lt-pill {
+    max-width: 11rem;
+}
+
+/* On the AP's line, never under it: the table scrolls sideways rather than growing a second line per row.
+   The margin holds the AP's Hide button, which shows on hover. */
+.all-clients-table .all-clients-ssid {
+    display: inline-block;
+    max-width: 14rem;
+    margin-left: 1.4rem;
+    vertical-align: middle;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.all-clients-table .band-badge {
+    vertical-align: middle;
+    margin-right: 0.4rem;
+}
+
+/* One width for bands and ports, and an empty one for a tunnel client, so the device names line up. */
+.all-clients-table .all-clients-via .band-badge {
+    display: inline-block;
+    box-sizing: border-box;
+    min-width: 3.9rem;
+    text-align: center;
+}
+
+.all-clients-table th.all-clients-rate {
+    width: 5.5rem;
+    padding-right: 1.25rem;
+}
+
+.all-clients-table th.all-clients-rate::after {
+    right: 0.35rem;
+}
+
+.all-clients-table td.speed-down,
+.all-clients-table td.speed-up {
+    font-variant-numeric: tabular-nums;
+}
+
+.all-clients-table .all-clients-link .lt-recent + .lt-recent {
+    margin-left: 0.5rem;
+}
+
+/* Link speed takes only room to spare: narrower, it would push the live rates out of view. */
+@container (max-width: 1549px) {
+    .all-clients-table .all-clients-link {
+        display: none;
+    }
+}
+
+/* Room to spare on a wide screen goes to the names cut short. */
+@container (min-width: 1500px) {
+    .all-clients-table .all-clients-name {
+        max-width: 22rem;
+    }
+
+    .all-clients-table .all-clients-via .lt-pill {
+        max-width: 18rem;
+    }
+}
+
+/* The page beside the sidebar on a laptop: Network gives its room to the rates. It is still searchable. */
+@container (max-width: 1080px) {
+    .all-clients-table .all-clients-network {
+        display: none;
+    }
+
+    .all-clients-table .all-clients-name {
+        max-width: 10.25rem;
+    }
+
+    .all-clients-table .filter-pill {
+        padding: 0.1rem 0.3rem;
+        font-size: 0.75rem;
+    }
+
+    .all-clients-table .all-clients-via .lt-pill {
+        max-width: 7.5rem;
+    }
+
+    .all-clients-table .all-clients-ssid {
+        max-width: 10rem;
+    }
+
+    /* The same mark is beside the name. */
+    .all-clients-table .all-clients-type-icon {
+        display: none;
+    }
+}
+
+/* Name and all four rates on a phone, with as little sideways scroll as they allow. */
+@media (max-width: 768px) {
+    .data-table.all-clients-table {
+        min-width: 0;
+    }
+
+    .all-clients-table .all-clients-name {
+        max-width: 7.5rem;
+    }
+
+    .all-clients-table .all-clients-name .client-icon,
+    .all-clients-vpn-icon,
+    .all-clients-vpn-icon .vpn-shield-icon {
+        width: 16px;
+        height: 16px;
+    }
+
+    .all-clients-vpn-icon svg {
+        width: 13px;
+        height: 13px;
+    }
+
+    .all-clients-vpn-icon .vpn-protocol-icon {
+        font-size: 13px;
+    }
+
+    .all-clients-picks {
+        flex: 1 1 100%;
+    }
+
+    .all-clients-device-icon {
+        display: none;
+    }
+
+    .all-clients-table th,
+    .all-clients-table td {
+        padding-left: 0.3rem;
+        padding-right: 0.3rem;
+        font-size: 0.75rem;
+    }
+
+    .all-clients-table th.all-clients-rate {
+        width: auto;
+        padding-right: 1rem;
     }
 }

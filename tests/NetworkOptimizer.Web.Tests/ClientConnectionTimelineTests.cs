@@ -53,6 +53,32 @@ public class ClientConnectionTimelineTests
     }
 
     [Fact]
+    public void A_connected_client_with_no_events_in_the_range_lists_its_latest_and_draws_the_whole_range()
+    {
+        ClientConnectionEvent[] old = [Connected(-50, "Office"), Roamed(-30, "Office", "Kitchen", toBand: "6e")];
+
+        var listed = ClientConnectionTimeline.Listed(old, Start, End, connectedNow: true);
+        listed.Should().ContainSingle().Which.Should().BeSameAs(old[1]);
+        var r = ClientConnectionTimeline.Build(listed, Start, End, connectedNow: true);
+        r.Segments.Should().ContainSingle().Which.Should().Match<ClientConnectionTimeline.Segment>(
+            s => s.Ap == "Kitchen" && s.Band == "6e" && s.Start == Start && s.End == End && s.Signal == null);
+        r.Roams.Should().Be(0, "the roam was before the range");
+
+        ClientConnectionTimeline.Listed(old, Start, End, connectedNow: false).Should().BeEmpty();
+        var current = Connected(3, "Office");
+        ClientConnectionTimeline.Listed([.. old, current], Start, End, connectedNow: true).Should().Equal(current);
+    }
+
+    [Fact]
+    public void A_disconnect_before_the_range_draws_nothing_and_counts_nothing()
+    {
+        var r = ClientConnectionTimeline.Build([Disconnected(-5, "Office")], Start, End, connectedNow: true);
+
+        r.Segments.Should().BeEmpty();
+        (r.Disconnects, r.LongestOffline).Should().Be((0, null));
+    }
+
+    [Fact]
     public void A_roam_ends_one_stretch_and_starts_the_next_on_the_new_ap_and_band()
     {
         var r = ClientConnectionTimeline.Build(

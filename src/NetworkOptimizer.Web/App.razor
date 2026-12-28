@@ -155,6 +155,10 @@
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/chart-defaults.js")"></script>
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/page-load-overlay.js")"></script>
     <script src="_framework/blazor.web.js"></script>
+    <script>
+        // A redirect before the first render makes Blazor merge a fresh document over this one, <body> class included.
+        Blazor.addEventListener('enhancedload', applySideMenuMode);
+    </script>
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/scrollRestoration.js")"></script>
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/updateCheck.js")"></script>
     <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/steppedScaleBar.js")"></script>
@@ -487,6 +491,14 @@
             document.addEventListener('touchcancel', end);
         })();
 
+        // A desktop popover's backdrop covers the page, and a fixed element's wheel never reaches the page's own scroll
+        // box: pass it on. On a phone the page stays put under the sheet.
+        document.addEventListener('wheel', function (e) {
+            if (e.ctrlKey || !e.target.classList || !e.target.classList.contains('lt-fpop-backdrop') || window.matchMedia('(max-width: 768px)').matches) return;
+            var box = e.target.closest(window.innerWidth <= 1024 ? '.main-content' : '.page-content');
+            if (box) box.scrollBy({ top: e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.clientHeight : 1), behavior: 'instant' });
+        }, { passive: true });
+
         // The X takes room at the right: a tooltip that has one may draw that much wider before it wraps.
         function withCloseRoom(maxWidth) {
             return String(maxWidth).replace(/(\d+)px\)$/, function (m, px) { return (+px + 24) + 'px)'; });
@@ -697,6 +709,8 @@
         }
         // The app's link-out mark, as on the speed test result rows.
         var tipLinkIcon = ' <svg class="tip-link-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
+        // ClientPerformanceIcon.razor's image, for a card's link that opens Client Performance.
+        var tipClientIcon = ' <img class="tip-link-icon" src="/icons/client-performance.svg" width="14" height="14" alt="">';
         // The same mark for JS-built links elsewhere (Port Statistics), so there is one drawing.
         window.noLinkOutIcon = function (cls) { return tipLinkIcon.trim().replace('tip-link-icon', cls || 'tip-link-icon'); };
         // A Client's Client Performance page, as ClientPerformanceLink.Href builds it: by MAC where known, with
@@ -710,7 +724,7 @@
             return '/client-dashboard?' + parts.join('&');
         };
         function tipLink(href, text) {
-            return '<a href="' + escapeHtml(href) + '">' + escapeHtml(text) + tipLinkIcon + '</a>';
+            return '<a href="' + escapeHtml(href) + '">' + escapeHtml(text) + (href.indexOf('/client-dashboard') === 0 ? tipClientIcon : tipLinkIcon) + '</a>';
         }
         // A copy button for an address or domain on a card; the delegated handler below does the copy.
         var tipCopyIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
@@ -1392,7 +1406,10 @@
             const MIN_DISCONNECT_TIME_MS = 1500; // With no circuit token: only reload if disconnected > 1.5s
             const STUCK_SPINNER_MS = 5000;       // Probe cadence while the spinner is up
             const STUCK_AFTER_MS = 10000;        // Blazor's own retries get this long before we step in
-            const HEALTH_TIMEOUT_MS = 2000;      // Give the liveness probe this long to answer
+            const HEALTH_TIMEOUT_MS = 4000;      // Give the liveness probe this long to answer: a phone on a VPN is slow to wake
+            const REJOIN_TIMEOUT_MS = 8000;      // Blazor.reconnect() has no timeout of its own
+            const MAX_REJOIN_FAILURES = 3;       // Rejoins that fail with the server answering, then reload
+            const RELOAD_RETRY_MS = 30000;       // A reload the OS dropped is asked for again
             const TOKEN_TIMEOUT_MS = 3000;       // Give the circuit token this long to answer
 
             // True when the circuit recorded at the drop answers with its own id.
@@ -1417,19 +1434,32 @@
                 console.info('[reconnect] reload: ' + reason);
                 reloading = true;
                 window.scrollRestoration.reload();
+                setTimeout(function () {
+                    reloading = false;
+                    if (dialogUp()) safeReload(reason + ' (again)');
+                }, RELOAD_RETRY_MS);
             }
 
-            // Stuck-spinner hatch: Blazor's retries back off to 30 s and can stall. Once the spinner has been up
-            // STUCK_AFTER_MS and the server answers, rejoin the circuit ourselves; reload only when the server no
-            // longer holds it. No answer is a restart or outage: Blazor keeps retrying. ?probe= marks these in logs.
-            async function serverAlive() {
+            function dialogUp() {
+                return getComputedStyle(reconnectModal).display !== 'none';
+            }
+
+            // Stuck-spinner hatch: Blazor's retries back off to 30 s and can stall. A server that restarted since the
+            // circuit began does not hold it: reload at once. Otherwise, once the spinner has been up
+            // STUCK_AFTER_MS, rejoin the circuit ourselves; reload only when the server no longer holds it.
+            // No answer is an outage: Blazor keeps retrying. ?probe= marks these in logs.
+            async function serverState() {
                 const ctrl = new AbortController();
                 const t = setTimeout(() => ctrl.abort(), HEALTH_TIMEOUT_MS);
                 try {
                     const resp = await fetch('/api/health?probe=reconnect', { signal: ctrl.signal, cache: 'no-store' });
-                    return resp.ok;
+                    if (!resp.ok) return 'down';
+                    const boot = (await resp.json().catch(() => null))?.boot;
+                    // The run the circuit lived in, never the page's own: HTML from before a restart can start its
+                    // circuit after it. Either one unknown is no restart.
+                    return boot && circuitAtDrop?.boot && boot !== circuitAtDrop.boot ? 'restarted' : 'up';
                 } catch {
-                    return false;
+                    return 'down';
                 } finally {
                     clearTimeout(t);
                 }
@@ -1437,14 +1467,33 @@
 
             function startStuckSpinnerWatch() {
                 if (stuckSpinnerTimer) return;
+                let failures = 0;
+                let rejoining = false;
                 stuckSpinnerTimer = setInterval(async function () {
-                    if (!disconnectedAt || Date.now() - disconnectedAt < STUCK_AFTER_MS) return;
-                    if (!(await serverAlive())) { console.info('[reconnect] stuck spinner: server not answering'); return; }
-                    let rejoined = false;
-                    try { rejoined = await Blazor.reconnect(); } catch (err) { console.info('[reconnect] stuck spinner: Blazor.reconnect threw', err); return; }
-                    console.info('[reconnect] stuck spinner: Blazor.reconnect returned ' + rejoined);
-                    // Rejoined: the dialog hides and the observer checks the circuit.
-                    if (!rejoined) safeReload('stuck spinner rejoin refused');
+                    if (rejoining || !disconnectedAt) return;
+                    const drop = disconnectedAt;
+                    rejoining = true;
+                    try {
+                        const server = await serverState();
+                        if (disconnectedAt !== drop) return;
+                        if (server === 'down') { console.info('[reconnect] stuck spinner: server not answering'); return; }
+                        if (server === 'restarted') { safeReload('server restarted'); return; }
+                        if (Date.now() - drop < STUCK_AFTER_MS) return;
+                        let outcome;
+                        try {
+                            outcome = await Promise.race([
+                                Blazor.reconnect(),
+                                new Promise((_, reject) => setTimeout(() => reject(new Error('rejoin timeout')), REJOIN_TIMEOUT_MS))
+                            ]);
+                        } catch (err) { outcome = err; }
+                        console.info('[reconnect] stuck spinner: Blazor.reconnect gave ' + outcome);
+                        // Rejoined: the dialog hides and the observer checks the circuit.
+                        if (disconnectedAt !== drop || !dialogUp()) return;
+                        if (outcome === false) { safeReload('stuck spinner rejoin refused'); return; }
+                        // Never trust a true with the dialog still up: Blazor answers true for any open socket, even
+                        // one whose circuit never rejoined, and it does not retry again by itself.
+                        if (++failures >= MAX_REJOIN_FAILURES) safeReload('stuck spinner, ' + failures + ' rejoins failed');
+                    } finally { rejoining = false; }
                 }, STUCK_SPINNER_MS);
             }
 

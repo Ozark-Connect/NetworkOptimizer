@@ -20,6 +20,18 @@ public sealed class AccountSearchProvider : IAppSearchProvider
             "month first", "local time", "clock", "utc", "daylight saving", "dst", "timestamps", "dates and times"],
     };
 
+    /// <summary>The Security page's Client Performance card, for the same reason.</summary>
+    internal static readonly AppSearchEntry ClientPerformance = new()
+    {
+        Title = "Client Performance",
+        Area = "Account",
+        Section = "Security",
+        Route = "/account/security",
+        Anchor = "client-performance",
+        Aliases = ["Default View", "All Clients"],
+        Keywords = ["default view", "all clients", "this device", "client list", "default page", "start page"],
+    };
+
     /// <summary>The search box this answers in: the one on the Settings page.</summary>
     public string Area => "Settings";
 
@@ -27,5 +39,5 @@ public sealed class AccountSearchProvider : IAppSearchProvider
     public Task<IReadOnlyList<AppSearchEntry>> GetEntriesAsync(
         AppSearchContext context, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<AppSearchEntry>>(
-            context.User?.Identity?.IsAuthenticated == true ? [TimeZone] : []);
+            context.User?.Identity?.IsAuthenticated == true ? [TimeZone, ClientPerformance] : []);
 }

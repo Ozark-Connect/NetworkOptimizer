@@ -35,6 +35,7 @@
 @inject IApMapAdminService ApMapAdmin
 @inject NetworkOptimizer.Web.Services.Identity.IUserPreferences UserPreferences
 @using NetworkOptimizer.Web.Components.Shared
+@using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic
 @inject IDisplayTimeZone DisplayTime
 @inject ITailscaleDirectory Tailscale
 @inject IClientIcons ClientIcons
@@ -919,6 +920,7 @@
                     }
                 </div>
             </div>
+            <p class="history-subheader">Includes <a href="/client-speedtest">Client Speed Test</a> results</p>
             @if (_history.TotalUnfiltered > 0)
             {
                 <div class="history-search-row">
@@ -949,7 +951,7 @@
                             <th>Device</th>
                             <th class="hide-mobile">
                                 <span class="tooltip-wrapper tooltip-bottom">
-                                    ↓ Mbps
+                                    <span class="lt-recent"><RecentArrow /> Mbps</span>
                                     <span class="tooltip-icon">?</span>
                                     <span class="tooltip-content">
                                         <strong>From Device</strong><br />
@@ -959,7 +961,7 @@
                             </th>
                             <th class="hide-mobile">
                                 <span class="tooltip-wrapper tooltip-bottom">
-                                    ↑ Mbps
+                                    <span class="lt-recent"><RecentArrow Up="true" /> Mbps</span>
                                     <span class="tooltip-icon">?</span>
                                     <span class="tooltip-content">
                                         <strong>To Device</strong><br />
@@ -1005,7 +1007,7 @@
                                         {
                                             <a href="@ClientPerformanceLink.Href(result.ClientMac, result.DeviceHost, "tab=speed&range=30d")" class="client-dashboard-link"
                                                @onclick:stopPropagation data-tooltip="View in Client Performance">
-                                                <LinkOutIcon Size="13" />
+                                                <ClientPerformanceIcon />
                                             </a>
                                         }
                                     }
@@ -1019,14 +1021,14 @@
                                         {
                                             <a href="@ClientPerformanceLink.Href(result.ClientMac, result.DeviceHost, "tab=speed&range=30d")" class="client-dashboard-link"
                                                @onclick:stopPropagation data-tooltip="View in Client Performance">
-                                                <LinkOutIcon Size="13" />
+                                                <ClientPerformanceIcon />
                                             </a>
                                         }
                                     }
                                 </td>
-                                <td class="hide-mobile">@(result.Success && result.DownloadMbps > 0 ? result.DownloadMbps.ToString("F1") : "-")</td>
-                                <td class="hide-mobile">@(result.Success && result.UploadMbps > 0 ? result.UploadMbps.ToString("F1") : "-")</td>
-                                <td class="show-mobile">@(result.Success ? $"{(result.DownloadMbps > 0 ? $"↓{DisplayFormatters.FormatMbpsCompact(result.DownloadMbps)}" : "")}{(result.DownloadMbps > 0 && result.UploadMbps > 0 ? " " : "")}{(result.UploadMbps > 0 ? $"↑{DisplayFormatters.FormatMbpsCompact(result.UploadMbps)}" : "")}" : "-")</td>
+                                <td class="hide-mobile @(result.Success && result.DownloadMbps > 0 ? "speed-down" : null)">@(result.Success && result.DownloadMbps > 0 ? result.DownloadMbps.ToString("F1") : "-")</td>
+                                <td class="hide-mobile @(result.Success && result.UploadMbps > 0 ? "speed-up" : null)">@(result.Success && result.UploadMbps > 0 ? result.UploadMbps.ToString("F1") : "-")</td>
+                                <td class="show-mobile">@if (result.Success) { <SpeedPair Down="result.DownloadMbps" Up="result.UploadMbps" /> } else { <text>-</text> }</td>
                                 <td class="hide-mobile">@result.ParallelStreams</td>
                                 <td class="hide-mobile">
                                     @if (result.Success)

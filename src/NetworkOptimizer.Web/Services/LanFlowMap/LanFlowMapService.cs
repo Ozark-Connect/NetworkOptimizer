@@ -2167,6 +2167,7 @@ public class LanFlowMapService
                 // Same label a connected leaf on this port takes from the name map.
                 SwitchPortName = !string.IsNullOrEmpty(portMap?.FriendlyName) ? portMap.FriendlyName
                     : wired && p.Port is > 0 ? $"Port {p.Port}" : null,
+                SwitchPort = wired && p.Port is > 0 ? p.Port : null,
                 WiredLinkSpeedMbps = portSpeedMbps,
                 // A client the user has placed keeps that position even at instants it was offline;
                 // rebuilding it without one dropped it back to the force layout mid-playback.
@@ -2324,6 +2325,7 @@ public class LanFlowMapService
 
             if (c.IsWired && c.SwitchPort.HasValue)
             {
+                node.SwitchPort = c.SwitchPort;
                 // Primary: SNMP-derived InterfaceNameMap. Gives us ifName for the
                 // SNMP-keyed _portRateLatest path + speed from sysSpeed.
                 if (nameMaps.TryGetValue((parentMac, c.SwitchPort.Value), out var nameMap))
@@ -2430,6 +2432,7 @@ public class LanFlowMapService
                 ToNodeId = nodeId,
                 Kind = LanLinkKind.WiredClient,
             };
+            node.SwitchPort = p.Port;
             if (nameMaps.TryGetValue((parentMac, p.Port), out var nameMap))
             {
                 link.PortKey = PortKey(parentMac, nameMap.IfName);

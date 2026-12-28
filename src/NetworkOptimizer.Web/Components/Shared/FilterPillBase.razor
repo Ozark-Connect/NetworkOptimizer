@@ -1,0 +1,79 @@
+@* The filter pill and filter chip a table's values are filtered with: Live Traffic and All Clients inherit this, so
+   the two read and behave the same. Fragments, not components: a Live table draws about a thousand pills. *@
+@code {
+    /// <summary>
+    /// A value that filters on click, with an x while it is kept and, when <paramref name="hide"/> is given, a hide
+    /// button beside it on hover or focus.
+    /// No data-tooltip here: each one would be a Tippy instance.
+    /// </summary>
+    protected RenderFragment PillButton(string text, string fieldLabel, bool active, Func<MouseEventArgs, Task> toggle,
+        Func<Task>? hide, string? cls = null, RenderFragment? icon = null) => __builder =>
+    {
+        <span class="lt-pill">
+            @* Blurred on pointer up so a click leaves nothing focused in a list that redraws under it. *@
+            <button type="button" class="filter-pill @cls @(active ? "active" : null)" aria-pressed="@(active ? "true" : "false")"
+                    onpointerup="this.blur()" @onclick="toggle" @onclick:stopPropagation>
+                @icon<span class="filter-pill-text">@text</span>
+                @if (active)
+                {
+                    <span class="filter-pill-x" aria-hidden="true">&times;</span>
+                }
+            </button>
+            @if (!active && hide != null)
+            {
+                <button type="button" class="lt-pill-hide" aria-label="@($"Hide {fieldLabel} {text}")" @onclick="hide" @onclick:stopPropagation>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><line x1="5.6" y1="5.6" x2="18.4" y2="18.4" /></svg>
+                </button>
+            }
+        </span>
+    };
+
+    /// <summary>The x that takes a chip away.</summary>
+    protected RenderFragment ChipRemove(string label, Func<Task> remove) => __builder =>
+    {
+        <span class="lt-x" role="button" aria-label="@label" @onclick="remove" @onclick:stopPropagation><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg></span>
+    };
+
+    /// <summary>Values a chip names before "+N".</summary>
+    protected const int ChipValuesShown = 3;
+
+    /// <summary>A filter in effect that only shows and is removed.</summary>
+    protected RenderFragment Chip(string label, IReadOnlyList<string> values, bool exclude, string removeLabel, Func<Task> remove) => __builder =>
+    {
+        <span class="lt-chip @(exclude ? "is-exclude" : null)">@ChipBody(label, values, exclude, removeLabel, remove)</span>
+    };
+
+    /// <summary>A filter chip that opens its editor. Live Traffic draws its own, which also carry hover cards.</summary>
+    protected RenderFragment EditableChip(string id, string label, IReadOnlyList<string> values, bool exclude, bool isOpen,
+        Action open, string removeLabel, Func<Task> remove) => __builder =>
+    {
+        <span id="@id" class="lt-chip @(exclude ? "is-exclude" : null) @(isOpen ? "is-open" : null)" role="button" tabindex="0"
+              aria-label="@($"Edit the {label} filter")" @onclick="open"
+              @onkeydown="e => ChipKeyAsync(e, open, remove)">@ChipBody(label, values, exclude, removeLabel, remove)</span>
+    };
+
+    private static Task ChipKeyAsync(KeyboardEventArgs e, Action open, Func<Task> remove)
+    {
+        if (e.Key is "Delete" or "Backspace") return remove();
+        if (e.Key is "Enter" or " ") open();
+        return Task.CompletedTask;
+    }
+
+    private RenderFragment ChipBody(string label, IReadOnlyList<string> values, bool exclude, string removeLabel, Func<Task> remove) => __builder =>
+    {
+        @(exclude ? $"Not {label}" : label)
+        @for (var i = 0; i < Math.Min(values.Count, ChipValuesShown); i++)
+        {
+            if (i > 0)
+            {
+                <span class="lt-chip-or">or</span>
+            }
+            <b>@values[i]</b>
+        }
+        @if (values.Count > ChipValuesShown)
+        {
+            <span class="lt-chip-or">+@(values.Count - ChipValuesShown)</span>
+        }
+        @ChipRemove(removeLabel, remove)
+    };
+}

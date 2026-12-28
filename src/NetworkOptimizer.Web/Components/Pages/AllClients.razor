@@ -1,0 +1,33 @@
+@page "/client-dashboard/all"
+@attribute [Authorize(Policy = Policies.RequireViewer)]
+@inject SiteContextService SiteContext
+
+<PageTitle>All Clients - Network Optimizer</PageTitle>
+
+<div class="page-header all-clients-header">
+    <PageBackButton />
+    <div>
+        <h1>All Clients</h1>
+        <p class="page-description">Every client on this site, with its live rates. Click one to open it in Client Performance.</p>
+    </div>
+    <div class="page-header-actions all-clients-actions">
+        <ThisDeviceLink />
+        @* The Settings card is on the default site only. Never switch sites to reach it: the account page has it too. *@
+        <AuthorizeView Policy="@Policies.ManageSettings">
+            <Authorized>@DefaultViewLink(SiteContext.IsDefault ? "/settings#ui-display" : AccountLink)</Authorized>
+            <NotAuthorized>@DefaultViewLink(AccountLink)</NotAuthorized>
+        </AuthorizeView>
+    </div>
+</div>
+
+<ConsoleConnectionBanner />
+<AllClientsCard />
+
+@code {
+    private const string AccountLink = "/account/security#client-performance";
+
+    private static RenderFragment DefaultViewLink(string href) => __builder =>
+    {
+        <a href="@href" class="all-clients-default-view"><span><span class="hide-mobile">Change </span>Default View</span> <img src="/images/gear.svg" alt="" width="16" height="16" /></a>
+    };
+}

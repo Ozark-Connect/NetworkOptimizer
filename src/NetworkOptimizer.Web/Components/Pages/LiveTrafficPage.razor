@@ -349,10 +349,10 @@
                                 <thead>
                                     <tr>
                                         <th>#</th>
-                                        @FlowSortHeader(LiveFlowSort.Client, "Client")
-                                        @FlowSortHeader(LiveFlowSort.Destination, "Destination")
-                                        @FlowSortHeader(LiveFlowSort.App, "App")
-                                        @FlowSortHeader(LiveFlowSort.Route, "Route")
+                                        @FlowSortHeader(LiveFlowSort.Client, "Client", LiveTrafficField.Client)
+                                        @FlowSortHeader(LiveFlowSort.Destination, "Destination", LiveTrafficField.Destination)
+                                        @FlowSortHeader(LiveFlowSort.App, "App", LiveTrafficField.App)
+                                        @FlowSortHeader(LiveFlowSort.Route, "Route", LiveTrafficField.Route)
                                         @if (ShowRoundTrip)
                                         {
                                             @FlowSortHeader(LiveFlowSort.RoundTrip, "RTT")
@@ -377,24 +377,7 @@
                                 </tbody>
                             </table>
                         </div>
-                        <div class="lt-mobile-only lt-mobile-sort">
-                            <div class="time-range-selector">
-                                @foreach (var (col, label) in MobileFlowSorts)
-                                {
-                                    var active = FlowSort == col;
-                                    @if (LiveFlowSorts.DescendingOnly(col))
-                                    {
-                                        <button class="time-btn @(active ? "active" : "")" @onclick="() => SetFlowSort(col)">
-                                            <span class="lt-recent">@label <RecentArrow Up="@(col == LiveFlowSort.RecentUp)" /></span>@if (active) { <span class="sort-chevron sort-desc"></span> }
-                                        </button>
-                                    }
-                                    else
-                                    {
-                                        <button class="time-btn @(active ? "active" : "")" @onclick="() => SetFlowSort(col)">@label@if (active) { <span class="sort-chevron @(FlowDesc ? "sort-desc" : "sort-asc")"></span> }</button>
-                                    }
-                                }
-                            </div>
-                        </div>
+                        @MobileSortRow(MobileFlowSorts)
                         <div class="lt-mobile-list lt-flip">
                             @foreach (var f in _view.Flows.Take(40))
                             {
@@ -664,6 +647,8 @@
                     From = _from,
                     To = _to,
                     Sort = _sort,
+                    GroupSort = GroupSort,
+                    GroupDescending = FlowDesc,
                     MaxRows = _historyRows,
                     FacetField = facetField,
                 });
@@ -683,6 +668,7 @@
                     SankeyByFlows = _sankeyByFlows,
                     SankeyHold = ActiveSankeyHold,
                     Sort = FlowSort,
+                    GroupSort = GroupSort,
                     Descending = FlowDesc,
                     FacetField = facetField,
                 });
@@ -737,8 +723,7 @@
 
     private async Task AddFilter(LiveTrafficFilter filter)
     {
-        _filters.RemoveAll(f => f.Field == filter.Field && string.Equals(f.Value, filter.Value, StringComparison.OrdinalIgnoreCase));
-        _filters.Add(filter);
+        ValueFilters<LiveTrafficField>.Add(_filters, filter);
         await FiltersChanged();
     }
 
@@ -916,41 +901,98 @@
     }
 
     private readonly LiveFlowSortState _flowSorts = new();
-    private LiveFlowSort FlowSort => _flowSorts.For(_ended).Sort;
-    private bool FlowDesc => _flowSorts.For(_ended).Descending;
+    private readonly LiveFlowSortState _groupSorts = new();
+    private readonly LiveFlowSortState _historyGroupSorts = NewHistoryGroupSorts();
+
+    /// <summary>History has no rates: its roll-up opens on Data.</summary>
+    private static LiveFlowSortState NewHistoryGroupSorts()
+    {
+        var sorts = new LiveFlowSortState();
+        sorts.Set(ended: false, LiveFlowSort.Total, descending: true);
+        return sorts;
+    }
+
+    /// <summary>The shown table's sort: the flows, or the roll-up, which keeps one of its own across every By.</summary>
+    private LiveFlowSortState Sorts => _groupBy == LiveTrafficGroupBy.Flows ? _flowSorts : _historyMode ? _historyGroupSorts : _groupSorts;
+    private bool SortsEnded => _ended && !_historyMode;
+    private LiveFlowSort FlowSort => Sorts.For(SortsEnded).Sort;
+    private bool FlowDesc => Sorts.For(SortsEnded).Descending;
+    private LiveFlowSort? GroupSort => _groupBy == LiveTrafficGroupBy.Flows ? null : FlowSort;
 
     private static readonly (LiveFlowSort Col, string Label)[] MobileFlowSorts =
         [(LiveFlowSort.Download, "Down"), (LiveFlowSort.Upload, "Up"),
          (LiveFlowSort.RecentDown, "Recent"), (LiveFlowSort.RecentUp, "Recent"), (LiveFlowSort.Total, "Total"), (LiveFlowSort.Started, "Started")];
 
+    private static readonly (LiveFlowSort Col, string Label)[] MobileGroupSorts = [.. MobileFlowSorts[..^1], (LiveFlowSort.Flows, "Flows")];
+
+    private static readonly (LiveFlowSort Col, string Label)[] MobileHistoryGroupSorts = [(LiveFlowSort.Total, "Data"), (LiveFlowSort.Flows, "Flows")];
+
+    /// <summary>A phone's sort buttons, where the list has no column headers.</summary>
+    private RenderFragment MobileSortRow((LiveFlowSort Col, string Label)[] sorts) => __builder =>
+    {
+        <div class="lt-mobile-only lt-mobile-sort">
+            <div class="time-range-selector">
+                @foreach (var (col, label) in sorts)
+                {
+                    var active = FlowSort == col;
+                    @if (LiveFlowSorts.DescendingOnly(col))
+                    {
+                        <button class="time-btn @(active ? "active" : "")" @onclick="() => SetFlowSort(col)">
+                            <span class="lt-recent"><RecentArrow Up="@(col == LiveFlowSort.RecentUp)" /> @label</span>@if (active) { <span class="sort-chevron sort-desc"></span> }
+                        </button>
+                    }
+                    else
+                    {
+                        <button class="time-btn @(active ? "active" : "")" @onclick="() => SetFlowSort(col)">@label@if (active) { <span class="sort-chevron @(FlowDesc ? "sort-desc" : "sort-asc")"></span> }</button>
+                    }
+                }
+            </div>
+        </div>
+    };
+
     /// <summary>Sorts the shown tab (Active or Ended); see <see cref="LiveFlowSortState.Pick"/>.</summary>
     private async Task SetFlowSort(LiveFlowSort col)
     {
-        if (!_flowSorts.Pick(_ended, col)) return;
+        if (!Sorts.Pick(SortsEnded, col)) return;
         WriteUrl();
         await RefreshAsync();
     }
 
-    private RenderFragment FlowSortHeader(LiveFlowSort col, string label) => __builder =>
+    private RenderFragment FlowSortHeader(LiveFlowSort col, string label, LiveTrafficField? filter = null) => __builder =>
     {
         <th class="sortable @(FlowSort == col ? (FlowDesc ? "sort-desc" : "sort-asc") : null)" @onclick="() => SetFlowSort(col)">
             @if (col is LiveFlowSort.Download or LiveFlowSort.Upload)
             {
-                <span class="lt-recent">@label <RecentArrow Up="@(col == LiveFlowSort.Upload)" /></span>
+                <span class="lt-recent"><RecentArrow Up="@(col == LiveFlowSort.Upload)" /> @label</span>
             }
             else
             {
                 @label
             }
+            @if (filter is { } field)
+            {
+                @ColumnFilter(field)
+            }
         </th>
     };
+
+    /// <summary>The filter icon beside a column's name. Its editor hides the column's values when it only hides some by now.</summary>
+    private RenderFragment ColumnFilter(LiveTrafficField field) => __builder =>
+    {
+        var id = $"lt-column-{field}";
+        <ColumnFilterButton Id="@id" Label="@FieldLabel(field)" Active="_filters.Any(f => f.Field == field)" Open="_editor != null && _editorAnchor == id"
+                            OnOpen="() => OpenEditor(field, ValueFilters<LiveTrafficField>.OpensExcluding(_filters, field), fromAdd: true, anchor: id)" />
+    };
+
+    /// <summary>A plain header, with the filter icon.</summary>
+    private RenderFragment FilterHeader(LiveTrafficField field) => @<th>@FieldLabel(field) @ColumnFilter(field)</th>;
 
     /// <summary>Recent Down or Recent Up: descending only, so the active one always reads busiest first.</summary>
     private RenderFragment RecentSortHeader(LiveFlowSort col) => __builder =>
     {
         var up = col == LiveFlowSort.RecentUp;
         <th class="sortable @(FlowSort == col ? "sort-desc" : null)" data-tooltip="@RecentArrow.Tooltip(up)" data-tooltip-hover-only @onclick="() => SetFlowSort(col)">
-            <span class="lt-recent">Recent <RecentArrow Up="up" /></span>
+            <span class="lt-recent"><RecentArrow Up="up" /> Recent</span>
         </th>
     };
 
@@ -984,17 +1026,23 @@
         {
             _from = ReadUnix(query, "from");
             _to = ReadUnix(query, "to");
-            if (query.TryGetValue("sort", out var sort) && Enum.TryParse<LiveHistorySort>(sort.ToString(), true, out var s)) _sort = s;
+            if (_groupBy != LiveTrafficGroupBy.Flows) ReadColumnSort(query, (LiveFlowSort.Total, true));
+            else if (query.TryGetValue("sort", out var sort) && Enum.TryParse<LiveHistorySort>(sort.ToString(), true, out var s)) _sort = s;
         }
         else
         {
             _filters.RemoveAll(f => f.Field == LiveTrafficField.Action);
             // The URL carries Active's sort only: Ended is not in the URL, so a reload lands on Active.
-            var (flowSort, flowDesc) = LiveFlowSorts.Default(ended: false);
-            if (query.TryGetValue("sort", out var sort) && Enum.TryParse<LiveFlowSort>(sort.ToString(), true, out var s)) flowSort = s;
-            if (query.TryGetValue("dir", out var dir)) flowDesc = !string.Equals(dir, "asc", StringComparison.OrdinalIgnoreCase);
-            _flowSorts.Set(ended: false, flowSort, flowDesc);
+            ReadColumnSort(query, LiveFlowSorts.Default(ended: false));
         }
+    }
+
+    private void ReadColumnSort(Dictionary<string, Microsoft.Extensions.Primitives.StringValues> query, (LiveFlowSort Sort, bool Descending) opens)
+    {
+        var (column, descending) = opens;
+        if (query.TryGetValue("sort", out var sort) && Enum.TryParse<LiveFlowSort>(sort.ToString(), true, out var s)) column = s;
+        if (query.TryGetValue("dir", out var dir)) descending = !string.Equals(dir, "asc", StringComparison.OrdinalIgnoreCase);
+        Sorts.Set(ended: false, column, descending);
     }
 
     /// <summary>The chips, the search, and the grouping from a query string: the URL's, or a preset's.</summary>
@@ -1070,12 +1118,17 @@
         {
             if (_from is { } from) parts.Add($"from={new DateTimeOffset(from, TimeSpan.Zero).ToUnixTimeSeconds()}");
             if (_to is { } to) parts.Add($"to={new DateTimeOffset(to, TimeSpan.Zero).ToUnixTimeSeconds()}");
-            if (_sort != LiveHistorySort.Time) parts.Add($"sort={_sort.ToString().ToLowerInvariant()}");
+            if (_groupBy != LiveTrafficGroupBy.Flows) AddColumnSort((LiveFlowSort.Total, true));
+            else if (_sort != LiveHistorySort.Time) parts.Add($"sort={_sort.ToString().ToLowerInvariant()}");
         }
-        else if (_flowSorts.For(ended: false) is var activeSort && activeSort != LiveFlowSorts.Default(ended: false))
+        else AddColumnSort(LiveFlowSorts.Default(ended: false));
+
+        void AddColumnSort((LiveFlowSort, bool) opens)
         {
-            parts.Add($"sort={activeSort.Sort.ToString().ToLowerInvariant()}");
-            parts.Add($"dir={(activeSort.Descending ? "desc" : "asc")}");
+            var active = Sorts.For(ended: false);
+            if (active == opens) return;
+            parts.Add($"sort={active.Sort.ToString().ToLowerInvariant()}");
+            parts.Add($"dir={(active.Descending ? "desc" : "asc")}");
         }
         // The tab's ?site= stays, or a refresh would land on the browser's default site.
         if (SiteContextService.SiteParamOf(AddressBar.Current) is { } site) parts.Add($"site={Uri.EscapeDataString(site)}");
@@ -1104,8 +1157,6 @@
     /// <summary>The field the last view's facets were built for, so the editor knows when its list is current.</summary>
     private LiveTrafficField? _facetsLoadedFor;
     private bool _fieldMenu;
-    /// <summary>Values a chip names before "+N".</summary>
-    private const int ChipValuesShown = 3;
 
     /// <summary>
     /// One chip per field and kind, values in one chip OR. Newest first: a new chip lands beside + Filter,
@@ -1116,6 +1167,9 @@
 
     /// <summary>The editor came from + Filter: it stays under + Filter while open, so ticking never moves it.</summary>
     private bool _editorAtAdd;
+
+    /// <summary>The id of the column's filter icon the editor is pinned to; null when it came from a chip or + Filter.</summary>
+    private string? _editorAnchor;
 
     /// <summary>What "+ Filter" offers: Resolver only filters Live DNS, and Action exists only in History.</summary>
     private IEnumerable<(LiveTrafficField Field, string Icon)> EditableFields
@@ -1136,7 +1190,8 @@
     private RenderFragment Editor((LiveTrafficField Field, bool Exclude) key) => __builder =>
     {
         var facets = (_historyMode ? _history?.Facets : _view?.Facets) ?? Array.Empty<LiveFacetValue>();
-        <FilterChipEditor @key="key" Field="key.Field" Exclude="key.Exclude" Selected="SelectedValues(key)"
+        <FilterChipEditor @key="@((object?)_editorAnchor ?? key)" AnchorId="@_editorAnchor" Label="@FieldLabel(key.Field)" Section="rank => LiveTrafficDisplay.FacetSectionLabel(key.Field, rank)"
+                          Detail="v => LiveTrafficDisplay.FacetDetail(key.Field, v)" Exclude="key.Exclude" Selected="SelectedValues(key)"
                           Facets="facets" Loading="_facetsLoadedFor != key.Field"
                           OnToggle="v => ToggleEditorValueAsync(key, v)" OnSetExclude="ex => SetEditorKindAsync(key, ex)"
                           OnSelectMany="vs => AddEditorValuesAsync(key, vs)" OnClearMany="vs => ClearEditorValuesAsync(key, vs)"
@@ -1144,7 +1199,7 @@
     };
 
     private IReadOnlySet<string> SelectedValues((LiveTrafficField Field, bool Exclude) key) =>
-        _filters.Where(f => f.Field == key.Field && f.Exclude == key.Exclude).Select(f => f.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        ValueFilters<LiveTrafficField>.Selected(_filters, key.Field, key.Exclude);
 
     private async Task ToggleFieldMenu()
     {
@@ -1174,11 +1229,12 @@
     }
 
     /// <summary>Opens the chip's editor, and asks for its field's values at once rather than on the next tick.</summary>
-    private async Task OpenEditor(LiveTrafficField field, bool exclude, bool fromAdd = false)
+    private async Task OpenEditor(LiveTrafficField field, bool exclude, bool fromAdd = false, string? anchor = null)
     {
         _fieldMenu = false;
         _editor = (field, exclude);
         _editorAtAdd = fromAdd;
+        _editorAnchor = anchor;
         _facetsLoadedFor = null;
         await RefreshAsync();
     }
@@ -1193,7 +1249,7 @@
 
     private async Task RemoveChip((LiveTrafficField Field, bool Exclude) key)
     {
-        _filters.RemoveAll(f => f.Field == key.Field && f.Exclude == key.Exclude);
+        ValueFilters<LiveTrafficField>.Clear(_filters, key.Field, key.Exclude);
         if (_editor == key) _editor = null;
         await FiltersChanged();
     }
@@ -1201,12 +1257,7 @@
     /// <summary>Ticks or unticks a value. A value can be in only one kind, so ticking it here drops it from the other.</summary>
     private async Task ToggleEditorValueAsync((LiveTrafficField Field, bool Exclude) key, string value)
     {
-        var removed = _filters.RemoveAll(f => f.Field == key.Field && f.Exclude == key.Exclude && Same(f.Value, value));
-        if (removed == 0)
-        {
-            _filters.RemoveAll(f => f.Field == key.Field && Same(f.Value, value));
-            _filters.Add(new LiveTrafficFilter(key.Field, value, key.Exclude));
-        }
+        ValueFilters<LiveTrafficField>.Toggle(_filters, new LiveTrafficFilter(key.Field, value, key.Exclude));
         await FiltersChanged();
     }
 
@@ -1214,34 +1265,25 @@
     private async Task SetEditorKindAsync((LiveTrafficField Field, bool Exclude) key, bool exclude)
     {
         if (exclude == key.Exclude) return;
-        var moving = _filters.Where(f => f.Field == key.Field && f.Exclude == key.Exclude).Select(f => f.Value).ToList();
-        _filters.RemoveAll(f => f.Field == key.Field && f.Exclude == key.Exclude);
-        foreach (var value in moving.Where(v => !_filters.Any(f => f.Field == key.Field && Same(f.Value, v))))
-            _filters.Add(new LiveTrafficFilter(key.Field, value, exclude));
+        ValueFilters<LiveTrafficField>.SwitchKind(_filters, key.Field, exclude, (field, value, ex) => new LiveTrafficFilter(field, value, ex));
         _editor = (key.Field, exclude);
         await FiltersChanged();
     }
 
     private async Task AddEditorValuesAsync((LiveTrafficField Field, bool Exclude) key, IReadOnlyList<string> values)
     {
-        foreach (var value in values)
-        {
-            _filters.RemoveAll(f => f.Field == key.Field && Same(f.Value, value));
-            _filters.Add(new LiveTrafficFilter(key.Field, value, key.Exclude));
-        }
+        foreach (var value in values) ValueFilters<LiveTrafficField>.Add(_filters, new LiveTrafficFilter(key.Field, value, key.Exclude));
         await FiltersChanged();
     }
 
     /// <summary>The editor's Clear: unticks these values; the editor stays open even when the chip goes.</summary>
     private async Task ClearEditorValuesAsync((LiveTrafficField Field, bool Exclude) key, IReadOnlyList<string> values)
     {
-        _filters.RemoveAll(f => f.Field == key.Field && f.Exclude == key.Exclude && values.Any(v => Same(f.Value, v)));
+        ValueFilters<LiveTrafficField>.Clear(_filters, key.Field, key.Exclude, values);
         // The chip is gone: the editor settles under + Filter, where a re-ticked chip lands, and stays there.
         if (!_filters.Any(f => f.Field == key.Field && f.Exclude == key.Exclude)) _editorAtAdd = true;
         await FiltersChanged();
     }
-
-    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     private RenderFragment FilterBar => __builder =>
     {
@@ -1275,10 +1317,7 @@
             </span>
             @if (_historyMode && (_from != null || _to != null))
             {
-                <span class="lt-chip">
-                    Time <b>@WindowLabel</b>
-                    <span class="lt-x" role="button" aria-label="Clear the time window" @onclick="ClearWindow"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg></span>
-                </span>
+                @Chip("Time", [WindowLabel], false, "Clear the time window", ClearWindow)
             }
             @foreach (var group in ChipGroups())
             {
@@ -1327,7 +1366,7 @@
                         {
                             <span class="lt-chip-or">+@(values.Count - ChipValuesShown)</span>
                         }
-                        <span class="lt-x" role="button" aria-label="Remove filter" @onclick="() => RemoveChip(key)" @onclick:stopPropagation><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg></span>
+                        @ChipRemove("Remove filter", () => RemoveChip(key))
                     </span>
                     @if (_editor == key && !_editorAtAdd)
                     {
@@ -1337,7 +1376,7 @@
             }
             @if (HasFilters)
             {
-                <a href="" class="lt-clear" @onclick="ClearFilters" @onclick:preventDefault>Clear</a>
+                <ClearFiltersLink OnClear="ClearFilters" />
             }
             <FilterPresets Scope="live_traffic" Slots="5" Current="FilterQuery" OnLoad="LoadPresetAsync" Describe="DescribeFilters" ApplyActiveOnStart="!_linkHadFilters" />
             <div class="lt-right">
@@ -1550,7 +1589,11 @@
                                 <tr>
                                     <th></th>
                                     <th class="sortable @(_sort == LiveHistorySort.Time ? "sort-desc" : null)" @onclick="() => SetSort(LiveHistorySort.Time)">Last Seen</th>
-                                    <th>Client</th><th>Destination</th><th>App</th><th>Route</th><th>Action</th>
+                                    @FilterHeader(LiveTrafficField.Client)
+                                    @FilterHeader(LiveTrafficField.Destination)
+                                    @FilterHeader(LiveTrafficField.App)
+                                    @FilterHeader(LiveTrafficField.Route)
+                                    @FilterHeader(LiveTrafficField.Action)
                                     <th class="sortable @(_sort == LiveHistorySort.Data ? "sort-desc" : null)" @onclick="() => SetSort(LiveHistorySort.Data)">Data</th>
                                     <th>Duration</th>
                                 </tr>
@@ -1614,6 +1657,9 @@
         TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), DisplayTime.Zone)
             .ToString(DisplayTime.Format.Time, DisplayFormat.Culture);
 
+    /// <summary>The field the roll-up groups by; the two enums share their names.</summary>
+    private LiveTrafficField GroupField => Enum.Parse<LiveTrafficField>(_groupBy.ToString());
+
     /// <summary>The roll-up table. History has no rates, so it shows flows, blocked, and data instead.</summary>
     private RenderFragment GroupTable(IReadOnlyList<LiveGroupRow> groups, bool history) => __builder =>
     {
@@ -1627,14 +1673,23 @@
                 @if (history)
                 {
                     <colgroup><col style="width:3.2rem"><col style="width:60%"><col style="width:16%"><col style="width:16%"></colgroup>
-                    <thead><tr><th>#</th><th>@_groupBy</th><th>Flows</th><th class="sortable sort-desc">Data</th></tr></thead>
+                    <thead><tr><th>#</th>@FlowSortHeader(LiveFlowSort.Name, FieldLabel(GroupField), GroupField)@FlowSortHeader(LiveFlowSort.Flows, "Flows")@FlowSortHeader(LiveFlowSort.Total, "Data")</tr></thead>
                 }
                 else
                 {
                     <colgroup><col style="width:3.2rem"><col style="width:32%"><col style="width:9%"><col style="width:12%"><col style="width:12%"><col style="width:11%"><col style="width:11%"><col style="width:11%"></colgroup>
-                    <thead><tr><th>#</th><th>@_groupBy</th><th>Flows</th><th class="sortable sort-desc"><span class="lt-recent">Download <RecentArrow /></span></th><th><span class="lt-recent">Upload <RecentArrow Up="true" /></span></th>
-                        <th data-tooltip="@RecentArrow.Tooltip(false)"><span class="lt-recent">Recent <RecentArrow /></span></th>
-                        <th data-tooltip="@RecentArrow.Tooltip(true)"><span class="lt-recent">Recent <RecentArrow Up="true" /></span></th><th>Total</th></tr></thead>
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            @FlowSortHeader(LiveFlowSort.Name, FieldLabel(GroupField), GroupField)
+                            @FlowSortHeader(LiveFlowSort.Flows, "Flows")
+                            @FlowSortHeader(LiveFlowSort.Download, "Download")
+                            @FlowSortHeader(LiveFlowSort.Upload, "Upload")
+                            @RecentSortHeader(LiveFlowSort.RecentDown)
+                            @RecentSortHeader(LiveFlowSort.RecentUp)
+                            @FlowSortHeader(LiveFlowSort.Total, "Total")
+                        </tr>
+                    </thead>
                 }
                 <tbody class="lt-flip">
                     @{ var rank = 0; }
@@ -1675,6 +1730,7 @@
                 </tbody>
             </table>
         </div>
+        @MobileSortRow(history ? MobileHistoryGroupSorts : MobileGroupSorts)
         <div class="lt-mobile-list lt-flip">
             @foreach (var g in groups)
             {

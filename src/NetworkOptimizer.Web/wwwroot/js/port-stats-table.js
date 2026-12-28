@@ -4,6 +4,7 @@
 // isolate a single switch/gateway.
 import { renderStatsTable as renderTable } from './chart-stats.js?v=14';
 import { renderFilterReset } from './chart-filter.js?v=7';
+import { syncTopScroll } from './table-top-scroll.js?v=2';
 
 const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s == null ? '' : String(s); return _esc.innerHTML; }
@@ -39,10 +40,8 @@ let badgesEl = null;
 let tableEl = null;
 let legendEl = null;
 let topScrollEl = null;     // mirror horizontal scrollbar above the table
-let scrollSyncing = null;   // re-entrancy guard for the two scrollbars ('top'|'resp')
 
-// Touch-primary devices scroll the table natively, and the mirror's scroll sync
-// interferes with momentum scrolling, so the top scrollbar is desktop-only.
+// Touch-primary devices have no hover, so no tooltip to keep across a render.
 const IS_TOUCH = typeof window !== 'undefined'
     && window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
 let opts = {};
@@ -379,29 +378,9 @@ function renderTableNow(showAll) {
     syncTopScrollbar();
 }
 
-// Mirror the table's horizontal scroll into a scrollbar above it, so a wide table
-// can be panned without scrolling down to the native bar. The .table-responsive is
-// re-created on every render, so re-measure and (re)wire its listener each time.
+// The .table-responsive is re-created on every render, so the bar is tied to the new one each time.
 function syncTopScrollbar() {
-    if (!topScrollEl) return;
-    if (IS_TOUCH) { topScrollEl.style.display = 'none'; return; }   // native touch scroll only
-    const resp = tableEl && tableEl.querySelector('.table-responsive');
-    const inner = topScrollEl.firstElementChild;
-    if (!resp || !inner) { topScrollEl.style.display = 'none'; return; }
-    const overflow = resp.scrollWidth > resp.clientWidth + 1;
-    topScrollEl.style.display = overflow ? '' : 'none';
-    if (!overflow) return;
-    inner.style.width = resp.scrollWidth + 'px';
-    topScrollEl.scrollLeft = resp.scrollLeft;
-    if (!resp._topSync) {
-        resp._topSync = true;
-        resp.addEventListener('scroll', () => {
-            if (scrollSyncing === 'top' || !topScrollEl) return;   // don't fight the mirror
-            scrollSyncing = 'resp';
-            topScrollEl.scrollLeft = resp.scrollLeft;
-            requestAnimationFrame(() => { scrollSyncing = null; });
-        });
-    }
+    syncTopScroll(topScrollEl, tableEl && tableEl.querySelector('.table-responsive'));
 }
 
 function renderLegend() {
@@ -563,17 +542,6 @@ export function mount(el, mountOpts = {}) {
     tabsEl = container.querySelector('#port-stats-tabs');
     legendEl = container.querySelector('#port-stats-legend');
     topScrollEl = container.querySelector('#port-stats-scroll-top');
-    if (topScrollEl && !IS_TOUCH && !topScrollEl._sync) {
-        topScrollEl._sync = true;
-        topScrollEl.addEventListener('scroll', () => {
-            if (scrollSyncing === 'resp') return;   // don't fight an in-progress table scroll
-            const resp = tableEl && tableEl.querySelector('.table-responsive');
-            if (!resp) return;
-            scrollSyncing = 'top';
-            resp.scrollLeft = topScrollEl.scrollLeft;
-            requestAnimationFrame(() => { scrollSyncing = null; });
-        });
-    }
     renderLegend();
     if (Array.isArray(mountOpts.deviceMeta)) {
         for (const d of mountOpts.deviceMeta) if (d && d.mac && d.name) nameOverrides[d.mac] = d.name;

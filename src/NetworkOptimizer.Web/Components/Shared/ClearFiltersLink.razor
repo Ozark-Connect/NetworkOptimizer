@@ -1,0 +1,6 @@
+@* Ends a row of filter chips: removes them all. The icon alone on a phone. *@
+<a href="" class="lt-clear" aria-label="Clear" @onclick="OnClear" @onclick:preventDefault><AppIcon Name="filter-clear" /><span class="lt-clear-text">Clear</span></a>
+
+@code {
+    [Parameter] public EventCallback OnClear { get; set; }
+}

@@ -24,7 +24,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - **Active Alerts** - top three open alerts, with Acknowledge and Resolve in place; click one to open it on Alerts & Schedule
 - **Security Posture**, **Adaptive SQM**, **Threat Trends**, and **Recent Security Findings** cards; click a finding to open it in Security Audit
   - **Threat Trends**: the last 24 hours of threat events, the line turning amber then red where an hour runs well above the day's normal or carries High or Critical events; hover to read each hour's count and its High and Critical events
-- **WAN Speed Test**, **LAN Speed Test**, and **Wi-Fi Optimizer** summary cards
+- **WAN Speed Test**, **LAN / Client Speed Test**, and **Wi-Fi Optimizer** summary cards
   - Each recent speed test opens its result, expanded, on its page
 - **Device Status** - every device's IP, model, firmware, uptime, clients, and ping
   - Filter by name, type (also AP, router, Wi-Fi, and other common words), IP, model, firmware, or MAC; a tab for each device type on the site (desktop)
@@ -158,6 +158,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Turn off Live Traffic flow and DNS capture per site in Settings - Monitoring - **Live Traffic**; the card still ranks clients by usage (Site Admin)
   - **By** client, app, destination, or route; open a client to see its flows
   - **Detailed View** - every flow through the gateway ranked by current rate, with no row limit (On-Site Agent on the gateway)
+    - A filter icon on each column opens its filter editor; the By client, app, destination, and route views sort by any column
     - **Recent ↓** and **Recent ↑**: each flow's data in the last 5 minutes (or since Live Traffic started), sortable busiest first, also per group and on a client's Live Traffic in Client Performance
     - Click any client, destination, app, route, protocol, or port to filter to it, and again to let it go; hide a value with the button beside it or Alt-click; filters are in the link
       - Several values of one kind match any of them (this client or that one) and share one chip ("Client Laptop or TV"); different kinds all apply
@@ -167,7 +168,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
       - **N clients bypassing** on the Live DNS tile filters to those clients, with Live DNS on **Bypass**
       - **N firewall blocks** on the Active flows tile: your clients' blocked connections in the last 10 minutes; opens History filtered to Blocked
       - An app filter for a service keeps the flows named for their app: HTTPS still lists the Apple or Netflix flows on 443, and takes in QUIC
-      - Save the filters, search, and grouping to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, remembered per user and site
+      - Save the filters, search, and grouping to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, or clear it with another, remembered per user and site
     - Hover a client for its connection, address, and a link to its Client Performance page (Device Stats for the Gateway and UniFi devices); a remote-user VPN or Tailscale client reads as one ("VPN Client (address)")
     - With [Tailscale](#settings) connected, Tailscale clients and destinations show their tailnet names, including WireGuard flows to a device's endpoint
       - A device's busiest endpoint flow reads **Direct**, the rest **Path probe**; flows to Tailscale's relays are named by region (Tailscale DERP (Dallas)) and read **DERP relay** or **STUN**
@@ -411,15 +412,24 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 ## Client Performance
 
 - Detects your own device, or pick any client from the client selector
+- **All Clients** - every client in one table, linked under the client selector and on the LAN maps, and shown under **Select Your Device**
+  - Teleport, Tailscale, and VPN server clients (WireGuard, OpenVPN, L2TP) included, each with its icon and type; WireGuard clients that are not connected too
+  - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, SSID, network, signal, link speed, and live **WAN** and **Total** rates, refreshed every 2 seconds
+  - Tailscale, Teleport, and VPN clients show their rates (with a Gateway agent), and come **Via** the Gateway or the exit node they use
+  - Search by name, type, IP, MAC, vendor, network, SSID, AP, or switch; filter by Wi-Fi or Wired, online or offline; sort by any column
+  - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it; a filter icon on each of those columns, and on **Name**, opens its editor
+  - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client (not for Teleport and VPN server clients)
+  - Save the search and filters to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, or clear it with another, remembered per user and site
+  - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on
 - **Network Path** pings the client every 5 seconds while you watch, from the site's probe vantage, and records it for later diagnosis
   - A **No reply** from a phone or tablet says why: an iPhone or iPad answers only while unlocked
-- The client's UniFi Network icon (custom icons included) beside its name
+- The client's UniFi Network icon (custom icons included) beside its name; its tooltip shows the Device Identification: device, type, vendor, OS, and confidence
 - Live signal gauge, AP TX and RX rates, and live download and upload
 - Wired clients: switch port, link speed, live throughput, and port errors and drops (SNMP)
 - VPN clients (Tailscale, Teleport, One-Click and remote-user VPN, site-to-site) get a simplified view with speed tests and path traces
   - A Tailscale client shows its tailnet name, OS, and owner (or tags), and whether it connects directly or through a DERP relay ([Tailscale](#settings))
-  - The client selector lists the site's Tailscale devices; **Open in Live Traffic** shows a device's flows
+  - The client selector lists the site's Tailscale devices, exit nodes left out; **Open in Live Traffic** shows a device's flows
   - A LAN client that is the tailnet's exit node or subnet router is labeled as one
 - Jump to the client on the Live View; its own Speed Map and Signal Map are built in
 - Rename a client and set or clear its **Fixed IP** in place; a lock in the field shows whether one is set
@@ -429,10 +439,10 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Start Logging** - log a remote client's signal at poll rate without GPS
 - GPS walk test - signal heatmap from your phone while the page is open (HTTPS)
 - **Speed** - live throughput, **Run Speed Test** / **Quick Test**, **WAN Test** when a WAN speed test server is configured, speed and latency history (a point opens its result), result map, and **Test Results** with the client's LAN and WAN tests
-  - **Throughput** history from 1h to 30d: average, peak, WAN share, and speed test marks (InfluxDB), also while the client is offline
+  - **Throughput** history from 1h to 30d: average, peak (up to 24h), WAN share, and speed test marks (InfluxDB), also while the client is offline
   - Under **Live Throughput**: the client's flows through the gateway, their rate, and busiest apps ([On-Site Agent](#on-site-agent))
 - **Signal** - noise, SNR, TX power, radio peers, read-only **Signal Map**, signal history (gaps while offline) and log with TX retries
-- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events, and trace changes
+- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events with their SSID, and trace changes
 - **Data / Apps** - WAN vs LAN + WAN totals, usage chart, and per-application breakdown
   - Rolled up hourly per client and per port, with a 30-day backfill on first run
   - **Live Traffic** - the client's flows right now, ranked by rate, sortable, filterable, with per-flow detail ([On-Site Agent](#on-site-agent))
@@ -905,7 +915,7 @@ Requires Gateway SSH.
 - Download, upload, latency, jitter, and loaded latency (bufferbloat)
 - Packet loss idle and under load in each direction, on the **Packet Loss** chart tab
 - Flags a result as not a valid test when Monitoring saw enough other WAN traffic to explain it (InfluxDB)
-- **WAN History** - speed, latency, loaded latency, and jitter charts, filtered by WAN
+- **WAN History** - speed, latency, loaded latency, and jitter charts, filtered by the WANs tested in the time range
 - Notes, WAN reassignment, **Analyze Path**, and a jump to Live View at the test time
 
 ## Client WAN Test
@@ -926,7 +936,7 @@ Requires Gateway SSH.
   - Each hop shows its client's UniFi Network icon or its device's product image
   - A switch, AP, or gateway hop opens Monitoring - **Device Stats** for that device at the time of the test
 - Runs from the [On-Site Agent](#on-site-agent) at agent sites
-- History with search across any device in the path; firmware versions recorded
+- History with search across any device in the path, [Client Speed Test](#client-speed-test) results included; firmware versions recorded
   - Clients carry their UniFi Network icon, UniFi devices their product image, Tailscale devices the Tailscale icon, Teleport clients the Teleport icon; so does the Dashboard card
 - Parallel streams per device type; one test duration
 

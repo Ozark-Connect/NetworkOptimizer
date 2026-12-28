@@ -19,6 +19,14 @@ internal static class FlexibleJson
         if (!reader.TrySkip())
             throw new JsonException("A value the serializer should have buffered could not be skipped.");
     }
+
+    /// <summary><paramref name="value"/>, with the token that could not be read skipped: an object or array left
+    /// unread makes the serializer fail the whole response.</summary>
+    public static T Unread<T>(ref Utf8JsonReader reader, T value)
+    {
+        SkipValue(ref reader);
+        return value;
+    }
 }
 
 /// <summary>
@@ -34,8 +42,8 @@ public class FlexibleBoolConverter : JsonConverter<bool>
             JsonTokenType.True => true,
             JsonTokenType.False => false,
             JsonTokenType.String => bool.TryParse(reader.GetString(), out var value) && value,
-            JsonTokenType.Number => reader.GetInt32() != 0,
-            _ => false
+            JsonTokenType.Number => reader.GetDouble() != 0,
+            _ => FlexibleJson.Unread(ref reader, false)
         };
     }
 
@@ -57,9 +65,9 @@ public class FlexibleNullableBoolConverter : JsonConverter<bool?>
             JsonTokenType.True => true,
             JsonTokenType.False => false,
             JsonTokenType.String => bool.TryParse(reader.GetString(), out var value) ? value : null,
-            JsonTokenType.Number => reader.GetInt32() != 0,
+            JsonTokenType.Number => reader.GetDouble() != 0,
             JsonTokenType.Null => null,
-            _ => null
+            _ => FlexibleJson.Unread(ref reader, (bool?)null)
         };
     }
 
@@ -87,7 +95,7 @@ public class FlexibleIntConverter : JsonConverter<int?>
             JsonTokenType.String when int.TryParse(reader.GetString(), out var value) => value,
             JsonTokenType.String => null, // Empty string or non-numeric string
             JsonTokenType.Null => null,
-            _ => null
+            _ => FlexibleJson.Unread(ref reader, (int?)null)
         };
     }
 
@@ -114,7 +122,7 @@ public class FlexibleNonNullableIntConverter : JsonConverter<int>
             JsonTokenType.Number when reader.TryGetInt32(out var i) => i,
             JsonTokenType.Number => (int)reader.GetDouble(),
             JsonTokenType.String when int.TryParse(reader.GetString(), out var value) => value,
-            _ => 0,
+            _ => FlexibleJson.Unread(ref reader, 0),
         };
     }
 
@@ -136,7 +144,7 @@ public class FlexibleLongConverter : JsonConverter<long>
             JsonTokenType.Number when reader.TryGetInt64(out var l) => l,
             JsonTokenType.Number => (long)reader.GetDouble(),
             JsonTokenType.String when long.TryParse(reader.GetString(), out var value) => value,
-            _ => 0,
+            _ => FlexibleJson.Unread(ref reader, 0L),
         };
     }
 
@@ -157,7 +165,7 @@ public class FlexibleNullableLongConverter : JsonConverter<long?>
             JsonTokenType.Number when reader.TryGetInt64(out var l) => l,
             JsonTokenType.Number => (long)reader.GetDouble(),
             JsonTokenType.String when long.TryParse(reader.GetString(), out var value) => value,
-            _ => null,
+            _ => FlexibleJson.Unread(ref reader, (long?)null),
         };
     }
 
@@ -190,7 +198,7 @@ public class FlexibleDoubleConverter : JsonConverter<double?>
                 out var value) => value,
             JsonTokenType.String => null, // Empty / non-numeric string
             JsonTokenType.Null => null,
-            _ => null
+            _ => FlexibleJson.Unread(ref reader, (double?)null)
         };
     }
 
@@ -201,6 +209,20 @@ public class FlexibleDoubleConverter : JsonConverter<double?>
         else
             writer.WriteNullValue();
     }
+}
+
+/// <summary>
+/// <see cref="FlexibleDoubleConverter"/> for a non-nullable double: a value that cannot be read is 0.
+/// </summary>
+public class FlexibleNonNullableDoubleConverter : JsonConverter<double>
+{
+    private static readonly FlexibleDoubleConverter Inner = new();
+
+    public override double Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => Inner.Read(ref reader, typeof(double?), options) ?? 0;
+
+    public override void Write(Utf8JsonWriter writer, double value, JsonSerializerOptions options)
+        => writer.WriteNumberValue(value);
 }
 
 /// <summary>

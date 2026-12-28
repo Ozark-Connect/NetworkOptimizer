@@ -781,6 +781,78 @@ public sealed class LiveTrafficStore
             return ActiveRows(DateTime.UtcNow).Where(r => r.TailnetEndpointPeer != null || r.TailnetRole != null).ToList();
     }
 
+    /// <summary>The tailnet device whose WireGuard endpoint the flow goes to, or null.</summary>
+    private TailnetPeer? EndpointPeer(LiveFlow f, string proto, bool wireGuard) =>
+        proto == "udp" && _tailnet.Peer(f.RemoteIp) == null
+            ? _tailnet.PeerAtEndpoint(f.RemoteIp, f.RemotePort, addressAlone: wireGuard) : null;
+
+    /// <summary>
+    /// What each tunnel client is moving now, by the address it was asked for: a VPN server's client by its own
+    /// flows, a Tailscale device by its flows or by the WireGuard flows that carry them. An address no flow names
+    /// is left out: idle, or relayed over DERP, where the Gateway cannot tell whose traffic it is.
+    /// </summary>
+    public IReadOnlyDictionary<string, TunnelClientRates> TunnelRates(IReadOnlyCollection<string> addresses)
+    {
+        lock (_gate)
+        {
+            // A Tailscale device's flows may use any of its addresses; it is asked for by one.
+            var askedAs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var asked in addresses)
+            {
+                askedAs[asked] = asked;
+                foreach (var other in _tailnet.Peer(asked)?.Addresses ?? []) askedAs[other] = asked;
+            }
+
+            var own = new Dictionary<string, TunnelClientRates>(StringComparer.OrdinalIgnoreCase);
+            var carried = new Dictionary<string, TunnelClientRates>(StringComparer.OrdinalIgnoreCase);
+            // The router a device's own flows leave by, else the busiest one it holds a WireGuard flow with.
+            var routers = new Dictionary<string, (TailnetPeer Router, string Ip, bool Routed, long Bytes)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var s in _flows.Values)
+            {
+                var f = s.Last;
+                var proto = (f.Proto ?? "").ToLowerInvariant();
+                var routed = f.Gateway ? null : _tailnet.SnatSource(proto, f.ClientIp, f.ClientPort, f.RemoteIp, f.RemotePort);
+                if (!f.Gateway && askedAs.TryGetValue(routed ?? f.ClientIp, out var client))
+                {
+                    Add(own, client, s.DownBps, s.UpBps, wan: !f.Lan);
+                    if (routed != null) NoteRouter(client, f, routed: true);
+                }
+                // At the far end, the flow's client sends what the tunnel client downloads.
+                if (askedAs.TryGetValue(f.RemoteIp, out var far))
+                    Add(own, far, s.UpBps, s.DownBps, wan: false);
+                else if (EndpointPeer(f, proto, DomainAppCatalog.TailscaleApp(proto, f.ClientPort, f.RemotePort) != null) is { } peer
+                    && peer.Addresses.FirstOrDefault(askedAs.ContainsKey) is { } address)
+                {
+                    Add(carried, askedAs[address], s.UpBps, s.DownBps, wan: false);
+                    NoteRouter(askedAs[address], f, routed: false);
+                }
+            }
+
+            // Never the sum: the WireGuard flows carry the device's own flows, so adding them counts it twice.
+            foreach (var (client, tunnel) in carried)
+                own[client] = own.TryGetValue(client, out var inner)
+                    ? inner with { DownBps = Math.Max(inner.DownBps, tunnel.DownBps), UpBps = Math.Max(inner.UpBps, tunnel.UpBps) }
+                    : tunnel;
+            foreach (var (client, via) in routers)
+                own[client] = own[client] with { Via = via.Router.Name, ViaIp = via.Ip };
+            return own;
+
+            void NoteRouter(string client, LiveFlow f, bool routed)
+            {
+                if (_tailnet.RouterAtLanAddress(f.ClientIp) is not { } router) return;
+                var bytes = f.TotalDownBytes + f.TotalUpBytes;
+                if (!routers.TryGetValue(client, out var held) || (routed, bytes).CompareTo((held.Routed, held.Bytes)) > 0)
+                    routers[client] = (router, f.ClientIp, routed, bytes);
+            }
+        }
+
+        static void Add(Dictionary<string, TunnelClientRates> to, string client, double down, double up, bool wan)
+        {
+            var r = to.GetValueOrDefault(client) ?? new TunnelClientRates(0, 0, null, null);
+            to[client] = new(r.DownBps + down, r.UpBps + up, wan ? (r.WanDownBps ?? 0) + down : r.WanDownBps, wan ? (r.WanUpBps ?? 0) + up : r.WanUpBps);
+        }
+    }
+
     /// <summary>A device's endpoint flow carries its traffic only past this many bytes; probes stay far below.</summary>
     internal const long TailnetDirectMinBytes = 64 * 1024;
 
@@ -927,7 +999,8 @@ public sealed class LiveTrafficStore
                 At = _lastBatchAt == DateTime.MinValue ? null : _lastBatchAt,
                 Flows = (query.Ended ? sorted : SortFlows(Bundle(matching), query.Sort, query.Descending))
                     .Take(Math.Max(1, query.MaxRows)).ToList(),
-                Groups = query.GroupBy == LiveTrafficGroupBy.Flows ? Array.Empty<LiveGroupRow>() : Group(sorted, query.GroupBy),
+                Groups = query.GroupBy == LiveTrafficGroupBy.Flows ? Array.Empty<LiveGroupRow>()
+                    : Group(sorted, query.GroupBy, query.GroupSort, query.Descending),
                 MatchingFlows = matching.Count,
                 MatchingDownBps = matching.Sum(r => r.DownBps),
                 MatchingUpBps = matching.Sum(r => r.UpBps),
@@ -1001,23 +1074,23 @@ public sealed class LiveTrafficStore
     private static readonly string[] QuietProtocols = ["TCP", "UDP", "ICMP"];
 
     /// <summary>The counted values, then every other value in <paramref name="all"/> as Hidden, within the cap.</summary>
-    internal static List<LiveFacetValue> WithHidden(List<LiveFacetValue> counted, IEnumerable<string?> all)
+    internal static List<LiveFacetValue> WithHidden(List<LiveFacetValue> counted, IEnumerable<string?> all, int max = MaxFacetValues)
     {
         var seen = counted.Select(v => v.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var hidden = all.Where(v => !string.IsNullOrEmpty(v) && seen.Add(v!))
             .Order(StringComparer.OrdinalIgnoreCase)
-            .Take(Math.Max(0, MaxFacetValues - counted.Count))
+            .Take(Math.Max(0, max - counted.Count))
             .Select(v => new LiveFacetValue(v!, 0, Hidden: true));
         return counted.Concat(hidden).ToList();
     }
 
-    /// <summary>Distinct values, most frequent first, capped at <see cref="MaxFacetValues"/>.</summary>
-    internal static List<LiveFacetValue> CountFacets(IEnumerable<string?> values) =>
+    /// <summary>Distinct values, most frequent first, capped at <paramref name="max"/>.</summary>
+    internal static List<LiveFacetValue> CountFacets(IEnumerable<string?> values, int max = MaxFacetValues) =>
         values.Where(v => !string.IsNullOrEmpty(v))
             .GroupBy(v => v!, StringComparer.OrdinalIgnoreCase)
             .Select(g => new LiveFacetValue(g.Key, g.Count()))
             .OrderByDescending(v => v.Count).ThenBy(v => v.Value, StringComparer.OrdinalIgnoreCase)
-            .Take(MaxFacetValues)
+            .Take(max)
             .ToList();
 
     /// <summary>The value a chip on <paramref name="field"/> carries for this row: what its pill in the table shows.</summary>
@@ -1085,8 +1158,7 @@ public sealed class LiveTrafficStore
         // A tailnet address at the far end, or, for WireGuard traffic between public endpoints, the peer
         // holding that endpoint: a direct path to it. The address alone matches only on Tailscale's port.
         var wireGuard = DomainAppCatalog.TailscaleApp(proto, f.ClientPort, f.RemotePort) != null;
-        var endpointPeer = peer == null && proto == "udp" && _tailnet.Peer(f.RemoteIp) == null
-            ? _tailnet.PeerAtEndpoint(f.RemoteIp, f.RemotePort, addressAlone: wireGuard) : null;
+        var endpointPeer = peer == null ? EndpointPeer(f, proto, wireGuard) : null;
         var tailnetPeer = peer == null ? _tailnet.Peer(f.RemoteIp) ?? endpointPeer : null;
         // A Tailscale relay server, named by its region from Tailscale's DERP map rather than its host's ASN.
         var derpRegion = peer == null && tailnetPeer == null ? _tailnet.DerpAt(f.RemoteIp) : null;
@@ -1361,8 +1433,9 @@ public sealed class LiveTrafficStore
 
     // ---------------------------------------------------------------- groups, routes, sankey
 
-    /// <summary>Rolls rows up by client, app, destination, or route, busiest first. Live and History share it.</summary>
-    internal static IReadOnlyList<LiveGroupRow> Group(IReadOnlyList<LiveFlowRow> rows, LiveTrafficGroupBy by)
+    /// <summary>Rolls rows up by client, app, destination, or route, busiest first unless a sort is picked. Live and History share it.</summary>
+    internal static IReadOnlyList<LiveGroupRow> Group(IReadOnlyList<LiveFlowRow> rows, LiveTrafficGroupBy by,
+        LiveFlowSort? sort = null, bool descending = true)
     {
         var field = by switch
         {
@@ -1371,7 +1444,7 @@ public sealed class LiveTrafficStore
             LiveTrafficGroupBy.Destination => LiveTrafficField.Destination,
             _ => LiveTrafficField.Route,
         };
-        return rows
+        var groups = rows
             .GroupBy(r => field switch
             {
                 LiveTrafficField.Client => r.ClientName,
@@ -1396,8 +1469,21 @@ public sealed class LiveTrafficStore
                     field == LiveTrafficField.App ? UnnamedSeed(g) : null,
                     g.Sum(r => r.RecentDownBytes), g.Sum(r => r.RecentUpBytes));
             })
-            .OrderByDescending(g => g.DownBps).ThenByDescending(g => g.UpBps).ThenByDescending(g => g.TotalBytes)
-            .ToList();
+            .OrderByDescending(g => g.DownBps).ThenByDescending(g => g.UpBps).ThenByDescending(g => g.TotalBytes);
+        // Stable sorts over the busiest-first order, so equal rows keep it.
+        IOrderedEnumerable<LiveGroupRow> By(Func<LiveGroupRow, double> value) => descending ? groups.OrderByDescending(value) : groups.OrderBy(value);
+        return (sort switch
+        {
+            LiveFlowSort.Download => By(g => g.DownBps),
+            LiveFlowSort.Upload => By(g => g.UpBps),
+            LiveFlowSort.Total => By(g => g.TotalBytes),
+            LiveFlowSort.RecentDown => By(g => g.RecentDownBytes),
+            LiveFlowSort.RecentUp => By(g => g.RecentUpBytes),
+            LiveFlowSort.Flows => By(g => g.Flows),
+            LiveFlowSort.Name => descending ? groups.OrderByDescending(g => g.Name, StringComparer.OrdinalIgnoreCase)
+                : groups.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase),
+            _ => groups,
+        }).ToList();
     }
 
     /// <summary>Name This App's seed for rows that share one bare "UDP 21324" App, scoped to where they went; null otherwise.</summary>

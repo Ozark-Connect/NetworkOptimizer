@@ -1953,20 +1953,7 @@
     private int _lastSpeedTestCount;
 
     // Signal data time slider (same breakpoints as Speed Map)
-    private static readonly (int hours, string label)[] SignalTimeBreakpoints = new[]
-    {
-        (1, "1 hr"),         // 0
-        (4, "4 hrs"),        // 1
-        (24, "24 hrs"),      // 2
-        (72, "3 days"),      // 3
-        (168, "1 week"),     // 4
-        (336, "2 weeks"),    // 5
-        (720, "30 days"),    // 6
-        (2160, "90 days"),   // 7
-        (4320, "6 months"),  // 8
-        (8760, "1 year"),    // 9
-        (0, "All time")      // 10
-    };
+    private static readonly (int hours, string label)[] SignalTimeBreakpoints = TimeSliderStops.All;
     private int _signalSliderValue = 4; // Default to 1 week (index 4)
     private int? _lastSignalTimeFilter;
 
