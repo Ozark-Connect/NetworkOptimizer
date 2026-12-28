@@ -64,6 +64,7 @@
 SUPPORTED_GENERATIONS="14 18"        # PostgreSQL generations of the apps cluster, oldest first
 NETWORK_DB="unifi-network"           # Network app database; its presence gates the offload
 MAX_WAIT=60                          # Seconds to wait for the SSD mount and for PostgreSQL
+UPGRADE_WAIT=1800                    # Seconds to wait for the firmware to upgrade the cluster to a new generation
 STATE_DIR="/data/unifi-pg-ssd"       # eMMC, outside the Ubiquiti-managed /data/postgresql tree
 SYNC_UNIT="unifi-pg-ssd-sync.service"
 SYNC_UNIT_FILE="/etc/systemd/system/$SYNC_UNIT"
@@ -533,6 +534,25 @@ if mountpoint -q "$PG_DATA"; then
     install_sync_unit || fail "Verified SSD bind mount and authority marker, but cannot install $SYNC_UNIT. The eMMC copy will not be synced at shutdown."
     log "Verified SSD bind mount and authority marker. Shutdown sync installed. Nothing else to do."
     exit 0
+fi
+
+# UniFi OS 6.2 upgrades the apps cluster in a oneshot that unifi.service pulls
+# in, after unifi-core. udm-boot starts before that, so this script waits for
+# the upgrade. An exit here would leave Network on the eMMC with backups paused
+# until the next boot, and without a stamp that boot would load the old SSD
+# copy over everything written since.
+if [ -n "$OLD_GEN" ] && [ ! -e "$PG_CLUSTER_DIR/.configured" ]; then
+    UPGRADE_UNIT="postgresql-cluster-$PG_CLUSTER-upgrade.service"
+    log "Waiting for UniFi OS to upgrade the apps cluster from PostgreSQL $OLD_GEN to $PG_GEN (up to ${UPGRADE_WAIT}s)."
+    deadline=$((SECONDS + UPGRADE_WAIT))
+    while [ ! -e "$PG_CLUSTER_DIR/.configured" ]; do
+        if systemctl is-failed --quiet "$UPGRADE_UNIT"; then
+            fail "$UPGRADE_UNIT failed. UniFi OS keeps PostgreSQL $OLD_GEN on the eMMC copy and tries again at the next boot. The $OLD_CLUSTER marker and SSD copy are kept. No services changed."
+        fi
+        [ "$SECONDS" -lt "$deadline" ] || fail "$PG_CLUSTER is not ready after ${UPGRADE_WAIT}s. The $OLD_CLUSTER marker and SSD copy are kept. No services changed. Run this script again after the upgrade finishes."
+        sleep 2
+    done
+    log "The upgrade to PostgreSQL $PG_GEN is complete."
 fi
 
 if [ ! -e "$PG_CLUSTER_DIR/.configured" ] || [ ! -f "$PG_DATA/PG_VERSION" ] || [ -L "$PG_DATA" ]; then

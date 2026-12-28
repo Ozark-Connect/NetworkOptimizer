@@ -90,6 +90,37 @@ public class PerfTweaksDatabaseBackendTests
         return s;
     }
 
+    // The same gateway after UniFi OS 6.2.6 moved the apps cluster to PostgreSQL 18.
+    private static Dictionary<string, string> OffloadedPostgres18Gateway()
+    {
+        var s = OffloadedPostgresGateway();
+        s["PG_GENERATION"] = "18";
+        s["PG_FINDMNT"] = "/dev/md3[/postgresql-18-apps]";
+        s["PG_MARKER"] = $"2026-12-28T14:00:00Z {Ssd}/postgresql-18-apps";
+        return s;
+    }
+
+    [Fact]
+    public void Offloaded18Gateway_IsActive_WithoutAnIssue()
+    {
+        var pg = Parse(OffloadedPostgres18Gateway()).Tweaks["postgresql-ssd"];
+
+        pg.IsActive.Should().BeTrue();
+        pg.IssueDescription.Should().BeNull();
+    }
+
+    [Fact]
+    public void Postgres18Gateway_WhoseOffloadHasNotMoved_IsNotActive_AndReportsTheIssue()
+    {
+        var s = OffloadedPostgres18Gateway();
+        s["PG_FINDMNT"] = "N/A";
+        s["PG_MARKER"] = $"2026-10-05T14:00:00Z {Ssd}/postgresql-14-apps";
+        var pg = Parse(s).Tweaks["postgresql-ssd"];
+
+        pg.IsActive.Should().BeFalse();
+        pg.IssueDescription.Should().Contain("not bind-mounted from the SSD");
+    }
+
     private static PerfTweaksStatus Parse(Dictionary<string, string> sections)
     {
         var output = string.Join("\n", sections.Select(kv => $"---{kv.Key}---\n{kv.Value}"));
