@@ -87,6 +87,17 @@ public static class LiveFlowSorts
     public static bool StartsDescending(LiveFlowSort sort) =>
         sort is not (LiveFlowSort.Name or LiveFlowSort.Client or LiveFlowSort.Destination or LiveFlowSort.App or LiveFlowSort.Route);
 
+    /// <summary>
+    /// A sort the page opens on next time: one that ranks the busiest first. Never the others: the page answers who is
+    /// using the WAN now, and a kept Started or Client sort would bury that. Total favors old flows over busy ones.
+    /// </summary>
+    public static bool Kept(LiveFlowSort sort, bool descending) => descending
+        && sort is LiveFlowSort.Download or LiveFlowSort.Upload or LiveFlowSort.RecentDown or LiveFlowSort.RecentUp;
+
+    /// <summary>The kept sort from its stored name, or null when it is missing or not one that is kept.</summary>
+    public static LiveFlowSort? ParseKept(string? saved) =>
+        Enum.TryParse<LiveFlowSort>(saved, out var sort) && Kept(sort, descending: true) ? sort : null;
+
     /// <summary>Active opens on download rate.</summary>
     public static (LiveFlowSort Sort, bool Descending) Default(bool ended) =>
         ended ? ForEnded(Default(ended: false)) : (LiveFlowSort.Download, true);

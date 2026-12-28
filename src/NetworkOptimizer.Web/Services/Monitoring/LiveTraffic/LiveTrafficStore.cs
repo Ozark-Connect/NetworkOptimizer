@@ -55,9 +55,13 @@ public sealed class LiveTrafficStore
         public double DownBps, UpBps;
         public readonly Queue<(double Down, double Up)> History = new();
         public readonly RecentBytes Recent = new();
+        /// <summary>The name this flow goes by, kept for its life: a later lookup of the address is another connection's.</summary>
+        public DnsLookup? Dns;
+        /// <summary><see cref="Dns"/> is the client's own lookup, not the only name others gave the address.</summary>
+        public bool DnsOwn;
     }
 
-    private sealed record EndedFlow(DateTime EndedAt, LiveFlow Flow, long RecentDown, long RecentUp)
+    private sealed record EndedFlow(DateTime EndedAt, LiveFlow Flow, long RecentDown, long RecentUp, DnsLookup? Dns, bool DnsOwn)
     {
         public bool Heavy => IsHeavy(Flow.TotalDownBytes + Flow.TotalUpBytes);
     }
@@ -65,8 +69,6 @@ public sealed class LiveTrafficStore
     internal static bool IsHeavy(long bytes) => bytes >= HeavyFlowBytes;
 
     private sealed record DnsEntry(DateTime At, LiveDnsEvent Event);
-
-    private sealed record DnsLookup(string ClientIp, string Name, string QType, string ServerIp, double LatencyMs, DateTime At, DateTime Expires);
 
     /// <summary>The response time in ms: microseconds when the agent sends them, else its whole milliseconds.</summary>
     private static double LatencyOf(LiveDnsEvent e) => e.LatencyUs > 0 ? e.LatencyUs / 1000.0 : e.LatencyMs;
@@ -100,7 +102,7 @@ public sealed class LiveTrafficStore
     private static readonly TimeSpan LocalNameKept = TimeSpan.FromHours(1);
     private DateTime _siteAddressesAt = DateTime.MinValue;
     private static readonly TimeSpan SiteAddressesEvery = TimeSpan.FromMinutes(5);
-    private readonly Dictionary<string, DnsLookup> _names = new();
+    private readonly FlowDnsNames _names = new(MaxNames);
     /// <summary>Console records by 5-tuple: the client port tells two connections to one server apart.</summary>
     private readonly Dictionary<(string Client, int ClientPort, string Remote, int Port, string Proto), UniFiMatch> _uniFiFlows = new();
     private readonly Dictionary<string, string> _learnedRoutes = new(StringComparer.OrdinalIgnoreCase);
@@ -186,6 +188,25 @@ public sealed class LiveTrafficStore
             _dnsActive = batch.DnsActive;
             _flowLatencyActive = batch.FlowLatencyActive;
 
+            // Before the flows: a flow takes its name from the lookup that came with it.
+            foreach (var e in batch.Dns)
+            {
+                var at = DateTimeOffset.FromUnixTimeMilliseconds(e.AtUnixMs).UtcDateTime;
+                _dns.AddFirst(new DnsEntry(at, e));
+                while (_dns.Count > MaxDns) _dns.RemoveLast();
+                if (!_gatewayIps.Contains(e.ServerIp) && IsSiteAddress(e.ServerIp))
+                    _siteResolvers[e.ServerIp] = now;
+                if (!e.Answered) continue;
+                foreach (var a in e.Answers)
+                {
+                    if (a.Type is not ("A" or "AAAA")) continue;
+                    var ttl = TimeSpan.FromSeconds(Math.Clamp(a.Ttl, 60, 3600));
+                    // Seen on the server's clock, as a flow's start is: the agent's may be off by minutes.
+                    _names.Note(e.ClientIp, NormalizeMac(e.ClientMac), a.Data, new DnsLookup(e.Name, e.Qtype, e.ServerIp, LatencyOf(e), now, now + ttl));
+                    NoteCacheBlock(a.Data, DomainAppCatalog.CacheApp(e.Name, null), now);
+                }
+            }
+
             foreach (var flow in batch.Flows)
             {
                 if (!_flows.TryGetValue(flow.Key, out var state))
@@ -193,8 +214,13 @@ public sealed class LiveTrafficStore
                     _flows[flow.Key] = state = new FlowState { Last = flow };
                     // The agent ends a flow its reads missed twice; one that comes back is not ended, and
                     // keeps the start it had.
-                    if (RemoveEnded(flow.Key) is { } ended) Resume(flow, ended.Flow, ended.EndedAt, now);
+                    if (RemoveEnded(flow.Key) is { } ended)
+                    {
+                        Resume(flow, ended.Flow, ended.EndedAt, now);
+                        if (!IsNewConnection(flow, ended.Flow)) (state.Dns, state.DnsOwn) = (ended.Dns, ended.DnsOwn);
+                    }
                 }
+                else if (IsNewConnection(flow, state.Last)) (state.Dns, state.DnsOwn) = (null, false);
                 KeepRoundTrip(flow, now);
                 state.Last = flow;
                 state.LastSeen = now;
@@ -208,6 +234,8 @@ public sealed class LiveTrafficStore
             foreach (var state in _flows.Values)
             {
                 state.Recent.Prune(now);
+                // Every batch until its own lookup is found: the lookup can arrive a batch after the flow.
+                if (!state.DnsOwn) (state.Dns, state.DnsOwn) = NameFor(state.Last, state.LastSeen, state.Dns, now);
                 if (state.LastSeen == now) continue;
                 state.DownBps = state.UpBps = 0;
                 state.History.Enqueue((0, 0));
@@ -220,31 +248,30 @@ public sealed class LiveTrafficStore
                 KeepRoundTrip(flow, now);
                 // One row per tuple: the Ended table keys its rows by it.
                 RemoveEnded(flow.Key);
-                _ended.AddFirst(new EndedFlow(now, flow, last?.Recent.Down ?? 0, last?.Recent.Up ?? 0));
+                var (name, own) = last is { DnsOwn: true } ? (last.Dns, true) : NameFor(flow, now, last?.Dns, now);
+                _ended.AddFirst(new EndedFlow(now, flow, last?.Recent.Down ?? 0, last?.Recent.Up ?? 0, name, own));
             }
             CapEnded();
-
-            foreach (var e in batch.Dns)
-            {
-                var at = DateTimeOffset.FromUnixTimeMilliseconds(e.AtUnixMs).UtcDateTime;
-                _dns.AddFirst(new DnsEntry(at, e));
-                while (_dns.Count > MaxDns) _dns.RemoveLast();
-                if (!_gatewayIps.Contains(e.ServerIp) && IsSiteAddress(e.ServerIp))
-                    _siteResolvers[e.ServerIp] = now;
-                if (!e.Answered) continue;
-                foreach (var a in e.Answers)
-                {
-                    if (a.Type is not ("A" or "AAAA")) continue;
-                    if (_names.Count >= MaxNames && !_names.ContainsKey(a.Data)) continue;
-                    var ttl = TimeSpan.FromSeconds(Math.Clamp(a.Ttl, 60, 3600));
-                    _names[a.Data] = new DnsLookup(e.ClientIp, e.Name, e.Qtype, e.ServerIp, LatencyOf(e), at, now + ttl);
-                    NoteCacheBlock(a.Data, DomainAppCatalog.CacheApp(e.Name, null), now);
-                }
-            }
 
             Prune(now);
         }
     }
+
+    /// <summary>
+    /// The name a flow goes by: its client's own lookup, else, off the LAN, the only name the site has for the address.
+    /// Never another client's lookup on the LAN: one opening Network Optimizer renamed every stream to the same reverse
+    /// proxy. Callers hold <c>_gate</c>.
+    /// </summary>
+    private (DnsLookup? Name, bool Own) NameFor(LiveFlow f, DateTime seenAt, DnsLookup? kept, DateTime now)
+    {
+        DateTime? started = f.AgeIsLowerBound ? null : seenAt - TimeSpan.FromSeconds(Math.Max(0, f.AgeSeconds));
+        if (_names.Own(f.ClientIp, NormalizeMac(f.ClientMac), f.RemoteIp, started, now) is { } own) return (own, true);
+        return (kept ?? (f.Lan ? null : _names.Only(f.RemoteIp, now)), false);
+    }
+
+    /// <summary>Counters that went backward are a new connection on the same tuple.</summary>
+    private static bool IsNewConnection(LiveFlow flow, LiveFlow before) =>
+        flow.TotalDownBytes < before.TotalDownBytes || flow.TotalUpBytes < before.TotalUpBytes;
 
     /// <summary>Drops the oldest ended rows past each cap: heavy and light flows count separately. Callers hold <c>_gate</c>.</summary>
     private void CapEnded()
@@ -284,7 +311,7 @@ public sealed class LiveTrafficStore
     internal static void Resume(LiveFlow flow, LiveFlow ended, DateTime endedAt, DateTime now)
     {
         if (now - endedAt > ResumeWindow) return;
-        if (flow.TotalDownBytes < ended.TotalDownBytes || flow.TotalUpBytes < ended.TotalUpBytes) return;
+        if (IsNewConnection(flow, ended)) return;
         var age = ended.AgeSeconds + (long)(now - endedAt).TotalSeconds;
         if (age <= flow.AgeSeconds) return;
         flow.AgeSeconds = age;
@@ -309,11 +336,7 @@ public sealed class LiveTrafficStore
         while (_dns.Last is { } oldestDns && now - oldestDns.Value.At > DnsKept) _dns.RemoveLast();
         foreach (var stale in _siteResolvers.Where(kv => now - kv.Value > SiteResolverKept).Select(kv => kv.Key).ToList())
             _siteResolvers.Remove(stale);
-        if (_names.Count > MaxNames / 2)
-        {
-            foreach (var key in _names.Where(kv => kv.Value.Expires < now).Select(kv => kv.Key).ToList())
-                _names.Remove(key);
-        }
+        _names.Prune(now);
     }
 
     // ---------------------------------------------------------------- viewers and leases
@@ -743,7 +766,7 @@ public sealed class LiveTrafficStore
                 if (hit && m!.App != null) dpi++;
                 if (f.AgeSeconds < 120) { young++; if (hit) youngMatched++; }
                 else { old++; if (hit) oldMatched++; }
-                if (_names.TryGetValue(f.RemoteIp, out var n) && n.Expires > now) dns++;
+                if (s.Dns != null) dns++;
                 if (_orgs.TryGetValue(f.RemoteIp, out var o) && o != null) owner++;
                 if (!(hit && m!.App != null) && NetworkUtilities.GetPortServiceName(f.RemotePort) == null) bare++;
             }
@@ -769,7 +792,7 @@ public sealed class LiveTrafficStore
     /// <summary>The active flows as rows, before the site's custom apps rename any. Callers hold <c>_gate</c>.</summary>
     private List<LiveFlowRow> ActiveRows(DateTime now)
     {
-        var rows = InheritSiblingApps(_flows.Values.Select(s => ToRow(s.Last, s.DownBps, s.UpBps, s.History.ToList(), false, now)
+        var rows = InheritSiblingApps(_flows.Values.Select(s => ToRow(s.Last, s.Dns, s.DownBps, s.UpBps, s.History.ToList(), false, now)
             with { RecentDownBytes = s.Recent.Down, RecentUpBytes = s.Recent.Up }).ToList());
         return MarkTailnetPaths(NameUniFiWebRtc(rows, rows, IsUniFiHost));
     }
@@ -967,7 +990,7 @@ public sealed class LiveTrafficStore
             var all = active;
             if (query.Ended)
             {
-                var ended = InheritSiblingApps(_ended.Select(e => ToRow(e.Flow, 0, 0, Array.Empty<(double, double)>(), true, now, e.EndedAt)
+                var ended = InheritSiblingApps(_ended.Select(e => ToRow(e.Flow, e.Dns, 0, 0, Array.Empty<(double, double)>(), true, now, e.EndedAt)
                     with { RecentDownBytes = e.RecentDown, RecentUpBytes = e.RecentUp }).ToList());
                 all = CustomAppMatcher.Apply(NameUniFiWebRtc(ended, active.Concat(ended).ToList(), IsUniFiHost), _customApps);
             }
@@ -1108,7 +1131,7 @@ public sealed class LiveTrafficStore
 
     // ---------------------------------------------------------------- row building
 
-    private LiveFlowRow ToRow(LiveFlow f, double down, double up, IReadOnlyList<(double, double)> history, bool ended, DateTime now, DateTime? endedAt = null)
+    private LiveFlowRow ToRow(LiveFlow f, DnsLookup? lookup, double down, double up, IReadOnlyList<(double, double)> history, bool ended, DateTime now, DateTime? endedAt = null)
     {
         var proto = f.Proto.ToLowerInvariant();
         _uniFiFlows.TryGetValue((f.ClientIp, f.ClientPort, f.RemoteIp, f.RemotePort, proto), out var match);
@@ -1148,9 +1171,8 @@ public sealed class LiveTrafficStore
         LiveClientInfo? peer = _macByIp.TryGetValue(f.RemoteIp, out var peerMac) && _clientsByMac.TryGetValue(peerMac, out var p) ? p : null;
         string destination;
         string? dnsDetail = null;
-        var hasLookup = _names.TryGetValue(f.RemoteIp, out var lookup) && lookup.Expires > now;
-        if (hasLookup)
-            dnsDetail = $"{lookup!.QType} via {ResolverName(lookup.ServerIp)}" + (lookup.LatencyMs >= 0 ? $", answered in {DisplayFormatters.FormatResponseMs(lookup.LatencyMs)}" : "");
+        if (lookup != null)
+            dnsDetail = $"{lookup.QType} via {ResolverName(lookup.ServerIp)}" + (lookup.LatencyMs >= 0 ? $", answered in {DisplayFormatters.FormatResponseMs(lookup.LatencyMs)}" : "");
         // What the console's records said about this address and port, any client's: a domain and the
         // DPI's app, for a flow with no lookup seen and no record of its own (a long stream).
         var destInfo = !f.Lan && _destinations.TryGetValue((f.RemoteIp, f.RemotePort, proto), out var di) ? di : null;
@@ -1165,7 +1187,7 @@ public sealed class LiveTrafficStore
         if (peer != null) destination = peer.Name;
         else if (tailnetPeer != null) destination = tailnetPeer.Name;
         else if (derpRegion != null) destination = $"Tailscale DERP ({derpRegion.Name})";
-        else if (hasLookup) destination = lookup!.Name;
+        else if (lookup != null) destination = lookup.Name;
         else if (!string.IsNullOrEmpty(consoleDomain)) destination = consoleDomain!;
         else if (remoteSite != null) destination = f.RemoteIp;
         else if (_ptr.TryGetValue(f.RemoteIp, out var ptr) && ptr != null) destination = ptr;
@@ -1183,8 +1205,8 @@ public sealed class LiveTrafficStore
             : FlowNaming.BarePort(protoLabel, f.ClientPort, f.RemotePort);
         // The gateway's DPI first, then the domain the flow went to, then the port, then the site or
         // who owns the address.
-        var hostName = _names.TryGetValue(f.RemoteIp, out var named) && named.Expires > now ? named.Name
-            : consoleDomain ?? (_ptr.TryGetValue(f.RemoteIp, out var ptrName) ? ptrName : null);
+        var hostName = lookup?.Name ?? consoleDomain
+            ?? (_ptr.TryGetValue(f.RemoteIp, out var ptrName) ? ptrName : null);
         // Tailscale's DERP servers, by name or by the address Tailscale's DERP map lists: TCP 443 relays
         // traffic between peers without a direct path; UDP 3478 is STUN, which only finds the public endpoint.
         string? tailnetRole = null;
@@ -2093,7 +2115,7 @@ public sealed class LiveTrafficStore
                 var mac = f.ClientMac.Length > 0 ? NormalizeMac(f.ClientMac) : _macByIp.GetValueOrDefault(f.ClientIp);
                 var remoteMac = _macByIp.GetValueOrDefault(f.RemoteIp);
                 // The name the client asked for (a PTR name is not one, so it is not used).
-                var name = _names.TryGetValue(f.RemoteIp, out var looked) && looked.Expires > now ? looked.Name : null;
+                var name = s.Dns?.Name;
                 var outbound = new LiveTrafficPolicyResolver.FlowQuery(f.ClientIp, mac, f.ClientPort, f.RemoteIp, f.RemotePort, proto, name);
                 var reverse = new LiveTrafficPolicyResolver.FlowQuery(f.RemoteIp, remoteMac, f.RemotePort, f.ClientIp, f.ClientPort, proto);
                 var inbound = !f.Lan && f.RemotePort >= 1024 && NetworkUtilities.GetPortServiceName(f.ClientPort) != null
@@ -2120,9 +2142,8 @@ public sealed class LiveTrafficStore
         var now = DateTime.UtcNow;
         lock (_gate)
         {
-            return _flows.Values.Select(s => s.Last)
+            return _flows.Values.Where(s => s.Dns == null).Select(s => s.Last)
                 .Where(f => !_ptr.ContainsKey(f.RemoteIp) && !_macByIp.ContainsKey(f.RemoteIp)
-                    && !(_names.TryGetValue(f.RemoteIp, out var n) && n.Expires > now)
                     && SiteFor(f.RemoteIp) == null
                     && IPAddress.TryParse(f.RemoteIp, out var a) && NetworkUtilities.IsPublicIpAddress(a))
                 .OrderByDescending(f => f.DownBytes + f.UpBytes)

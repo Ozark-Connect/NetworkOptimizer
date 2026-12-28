@@ -1035,7 +1035,9 @@ public class LiveTrafficStoreTests
     public void InterVlanPeerIsNamedAsTheClientItIs()
     {
         var store = SeededStore();
-        var batch = Batch(Flow("lan", Laptop, "192.0.2.20", "192.0.2.10", 445, "", 1_000_000, 10_000, lan: true));
+        var lan = Flow("lan", Laptop, "192.0.2.20", "192.0.2.10", 445, "", 1_000_000, 10_000, lan: true);
+        lan.AgeSeconds = 0;   // It began with its lookup: a later one would not name it.
+        var batch = Batch(lan);
         var dns = new LiveDnsEvent
         {
             AtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
