@@ -15,7 +15,7 @@
     {
         var slot = i;
         @* Keyed by content: a new element binds a fresh tooltip when the preset or the mode changes. *@
-        <button type="button" @key="(slot, _presets[slot], _saving)" data-slot="@(slot + 1)" class="filter-preset @(_presets[slot] != null ? "is-set" : null) @(slot == _active ? "is-active" : null)"
+        <button type="button" @key="(slot, _presets[slot], _saving, slot == _active)" data-slot="@(slot + 1)" class="filter-preset @(_presets[slot] != null ? "is-set" : null) @(slot == _active ? "is-active" : null)"
                 aria-pressed="@(slot == _active ? "true" : "false")"
                 data-tooltip="@Tooltip(slot)" @onclick="() => ClickAsync(slot)">@(slot + 1)</button>
     }
@@ -32,7 +32,7 @@
     /// <summary>The page's current filters as a string to save; empty when nothing is filtered.</summary>
     [Parameter, EditorRequired] public Func<string> Current { get; set; } = () => "";
 
-    /// <summary>Applies a saved preset to the page.</summary>
+    /// <summary>Applies a saved preset to the page; an empty string clears the page's filters.</summary>
     [Parameter, EditorRequired] public EventCallback<string> OnLoad { get; set; }
 
     /// <summary>A saved preset in words, for its tooltip ("Client NAS, App HTTPS"); without it the tooltip says only the slot.</summary>
@@ -133,7 +133,7 @@
 
     private void ToggleSave() => _saving = !_saving;
 
-    /// <summary>In save mode, stores the current filters in the slot (nothing filtered clears it); otherwise loads the slot.</summary>
+    /// <summary>In save mode, stores the current filters in the slot (nothing filtered clears it); otherwise loads the slot, or clears the filters when the slot is the lit one.</summary>
     private async Task ClickAsync(int slot)
     {
         if (_saving)
@@ -156,6 +156,13 @@
             return;
         }
         if (_presets[slot] is not { } saved) return;
+        // Checked against the filters too: Clear can run before the render that unlights the slot.
+        if (slot == _active && SameFilters(Current(), _activeValue))
+        {
+            await OnLoad.InvokeAsync("");
+            await SetActiveAsync(null);
+            return;
+        }
         // Unlit while loading, so a render mid-load does not read the old slot as left behind.
         _active = null;
         await OnLoad.InvokeAsync(saved);
@@ -180,6 +187,7 @@
     {
         if (_saving) return $"Save the current filters to {slot + 1}";
         if (_presets[slot] is not { } saved) return $"{slot + 1} is empty: click Save, then {slot + 1}";
+        if (slot == _active) return Describe is { } words ? $"{slot + 1}: {words(saved)} (click again to clear)" : $"Click again to clear preset {slot + 1}";
         return Describe is { } describe ? $"{slot + 1}: {describe(saved)}" : $"Load preset {slot + 1}";
     }
 

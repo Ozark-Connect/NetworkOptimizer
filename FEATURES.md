@@ -168,7 +168,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
       - **N clients bypassing** on the Live DNS tile filters to those clients, with Live DNS on **Bypass**
       - **N firewall blocks** on the Active flows tile: your clients' blocked connections in the last 10 minutes; opens History filtered to Blocked
       - An app filter for a service keeps the flows named for their app: HTTPS still lists the Apple or Netflix flows on 443, and takes in QUIC
-      - Save the filters, search, and grouping to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, remembered per user and site
+      - Save the filters, search, and grouping to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, or clear it with another, remembered per user and site
     - Hover a client for its connection, address, and a link to its Client Performance page (Device Stats for the Gateway and UniFi devices); a remote-user VPN or Tailscale client reads as one ("VPN Client (address)")
     - With [Tailscale](#settings) connected, Tailscale clients and destinations show their tailnet names, including WireGuard flows to a device's endpoint
       - A device's busiest endpoint flow reads **Direct**, the rest **Path probe**; flows to Tailscale's relays are named by region (Tailscale DERP (Dallas)) and read **DERP relay** or **STUN**
@@ -419,7 +419,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Search by name, type, IP, MAC, vendor, network, SSID, AP, or switch; filter by Wi-Fi or Wired, online or offline; sort by any column
   - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it; a filter icon on each of those columns, and on **Name**, opens its editor
   - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client (not for Teleport and VPN server clients)
-  - Save the search and filters to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, remembered per user and site
+  - Save the search and filters to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, or clear it with another, remembered per user and site
   - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on
 - **Network Path** pings the client every 5 seconds while you watch, from the site's probe vantage, and records it for later diagnosis

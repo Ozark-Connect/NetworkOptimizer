@@ -176,6 +176,37 @@ public class AllClientsCardRenderTests
         Assert.DoesNotContain("File Server", html);
     }
 
+    [Fact]
+    public async Task TheTabsAlone_ShowClear_SaveToAPreset_AndTheLitSlotTurnsThemOff()
+    {
+        await using var renderer = Create();
+        await renderer.RenderAsync<SampleCard>(new());
+        Assert.DoesNotContain("lt-clear\"", await renderer.HtmlAsync());
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Show offline clients");
+        var html = await renderer.HtmlAsync();
+        await KeepAsync("tabs.html", html);
+        Assert.Contains("lt-clear\"", html);
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Save these filters to a preset");
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "data-slot", "1");
+        html = await renderer.HtmlAsync();
+        Assert.Contains("is-active\" aria-pressed=\"true\" data-tooltip=\"1: Offline (click again to clear)\"", html);
+        Assert.DoesNotContain("Office Laptop", html);
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "data-slot", "1");
+        html = await renderer.HtmlAsync();
+        Assert.Contains("aria-pressed=\"false\" data-tooltip=\"1: Offline\"", html);
+        Assert.Contains("Office Laptop", html);
+        Assert.DoesNotContain("lt-clear\"", html);
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "data-slot", "1");
+        Assert.DoesNotContain("Office Laptop", await renderer.HtmlAsync());
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "class", "lt-clear");
+        Assert.Contains("Office Laptop", await renderer.HtmlAsync());
+    }
+
     private static async Task KeepAsync(string file, string html)
     {
         if (Environment.GetEnvironmentVariable("ALL_CLIENTS_RENDER_DIR") is { Length: > 0 } dir)

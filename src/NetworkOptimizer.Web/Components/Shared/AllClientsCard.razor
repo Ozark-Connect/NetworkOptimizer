@@ -95,7 +95,7 @@
         }
     </div>
     <div class="card-body" @onpointerenter="_hold.PointerIn" @onpointerleave="_hold.PointerOut" @ontouchstart="_hold.Touched">
-        @if (ChipKeys().Any())
+        @if (ChipKeys().Any() || TabsFilter)
         {
             <div class="lt-filterbar">
                 @foreach (var key in ChipKeys())
@@ -106,7 +106,7 @@
                             key.Exclude, _editor == key, () => OpenEditor(key, id), "Remove filter", () => RemoveFiltersAsync(key))
                     </span>
                 }
-                @if (_filters.Count > 0)
+                @if (_filters.Count > 0 || TabsFilter)
                 {
                     <ClearFiltersLink OnClear="ClearFiltersAsync" />
                 }
@@ -581,6 +581,9 @@
         if (_editor == key) CloseEditor();
         return EditAsync(() => Filters.Clear(_filters, key.Field, key.Exclude));
     }
+
+    /// <summary>Whether Wi-Fi / Wired or Online / Offline narrows the table, which Clear undoes with the chips.</summary>
+    private bool TabsFilter => AllClientsTable.EffectiveWired(_rows, _wired) != null || AllClientsTable.EffectiveOnline(_rows, _online) != null;
 
     private Task ClearFiltersAsync()
     {
