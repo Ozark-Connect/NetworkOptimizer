@@ -15,6 +15,7 @@
       "placement": "bottom",
       "explore": true,
       "waitMs": 12000,
+      "scroll": "top",
       "optional": true
     },
     {
