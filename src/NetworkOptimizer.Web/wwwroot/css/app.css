@@ -23784,30 +23784,30 @@ body.kiosk-mode .status-indicators {
     white-space: nowrap;
 }
 
-.port-stats-scroll-top {
+.table-scroll-top {
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-color: var(--bg-tertiary) transparent;
 }
 
-.port-stats-scroll-top > div {
+.table-scroll-top > div {
     height: 1px;
 }
 
-.port-stats-scroll-top::-webkit-scrollbar {
+.table-scroll-top::-webkit-scrollbar {
     height: 10px;
 }
 
-.port-stats-scroll-top::-webkit-scrollbar-track {
+.table-scroll-top::-webkit-scrollbar-track {
     background: transparent;
 }
 
-.port-stats-scroll-top::-webkit-scrollbar-thumb {
+.table-scroll-top::-webkit-scrollbar-thumb {
     background: var(--bg-tertiary);
     border-radius: 3px;
 }
 
-.port-stats-scroll-top::-webkit-scrollbar-thumb:hover {
+.table-scroll-top::-webkit-scrollbar-thumb:hover {
     background: var(--text-muted);
 }
 
@@ -33802,6 +33802,7 @@ tr:hover .hop-loc-edit,
 
 .all-clients-card .table-responsive {
     container-type: inline-size;
+    scrollbar-color: var(--bg-tertiary) transparent;
 }
 
 /* The pager stays centered under the table, with the time slider at the right edge. */

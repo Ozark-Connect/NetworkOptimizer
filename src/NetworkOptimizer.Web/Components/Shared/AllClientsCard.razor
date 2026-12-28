@@ -126,7 +126,8 @@
         }
         else
         {
-            <div class="table-responsive">
+            <div class="table-scroll-top" style="display: none;" @ref="_topScroll"><div></div></div>
+            <div class="table-responsive" @ref="_tableBox">
                 <table class="data-table all-clients-table">
                     <thead>
                         <tr>
@@ -293,8 +294,26 @@
     private sealed record ViewState(string? Search, bool? Wired, AllClientsSort Sort, bool Descending, List<AllClientsFilter>? Filters = null,
         bool? Online = null);
 
+    private ElementReference _topScroll;
+    private ElementReference _tableBox;
+    private string? _topScrollFor;
+
+    /// <summary>Ties the scrollbar above the table to it, once per table: a filter that matches nobody removes both.</summary>
+    private async Task SyncTopScrollAsync()
+    {
+        if (_tableBox.Id == null || _tableBox.Id == _topScrollFor) return;
+        _topScrollFor = _tableBox.Id;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/table-top-scroll.js?v=1");
+            await module.InvokeVoidAsync("syncTopScroll", _topScroll, _tableBox);
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: the scrollbar above the table did not load"); }
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        await SyncTopScrollAsync();
         if (!firstRender) return;
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
         CircuitReconnect.Reconnected += OnCircuitReconnected;
