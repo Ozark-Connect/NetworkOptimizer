@@ -122,26 +122,33 @@
                 @if (degraded > 0) { <span class="shp-chip warning">@degraded degraded</span> }
                 @if (sites.Sum(s => s.PendingApprovals) is var approvals && approvals > 0) { <span class="shp-chip info">@CcFormat.Plural(approvals, "approval", "approvals")</span> }
             </div>
-            <div class="shp-tiles">
-                @foreach (var s in shown)
-                {
-                    var now = Now(s);
-                    var level = s.Online ? SiteHealthSeriesBuilder.Level(now) : "down";
-                    <div class="shp-tile @level" data-tooltip="@TileTip(s)" data-tooltip-distinct>
-                        <a class="shp-row-link" href="@SiteContextService.WithSiteParam("/", s.Slug)" data-site-switch="@s.Slug" aria-label="@s.Name"></a>
-                        <span class="shp-tile-name"><span class="status-dot @(s.Online ? "online" : "offline")"></span>@s.Name</span>
-                        <span class="shp-tile-health health-@(s.Online ? SiteHealthSeriesBuilder.Level(now) : "unknown")">@(s.Online && now is { } n ? F(n) : "--")</span>
-                        <span class="shp-tile-issue hide-mobile">@(ShortIssue(s) ?? "No issues")</span>
-                        @if (s.Rollout is { } r)
-                        {
-                            <a class="shp-chip shp-rollout @r.Tone" href="@SiteContextService.WithSiteParam(r.Href, s.Slug)" data-site-switch="@s.Slug"><span class="shp-chip-dot"></span>@r.Label</a>
-                        }
-                    </div>
-                }
+            <div class="shp-condensed">
+                <div class="shp-tiles">
+                    @foreach (var s in shown)
+                    {
+                        var now = Now(s);
+                        var level = s.Online ? SiteHealthSeriesBuilder.Level(now) : "down";
+                        <div class="shp-tile @level" data-tooltip="@TileTip(s)" data-tooltip-distinct>
+                            <a class="shp-row-link" href="@SiteContextService.WithSiteParam("/", s.Slug)" data-site-switch="@s.Slug" aria-label="@s.Name"></a>
+                            <span class="shp-tile-name"><span class="status-dot @(s.Online ? "online" : "offline")"></span>@s.Name</span>
+                            <span class="shp-tile-health health-@(s.Online ? SiteHealthSeriesBuilder.Level(now) : "unknown")">@(s.Online && now is { } n ? F(n) : "--")</span>
+                            <span class="shp-tile-issue hide-mobile">@(ShortIssue(s) ?? "No issues")</span>
+                            @if (s.Rollout is { } r)
+                            {
+                                <a class="shp-chip shp-rollout @r.Tone" href="@SiteContextService.WithSiteParam(r.Href, s.Slug)" data-site-switch="@s.Slug"><span class="shp-chip-dot"></span>@r.Label</a>
+                            }
+                        </div>
+                    }
+                </div>
+                @* Always rendered: CSS picks how many tiles fit, counts them, and hides this when all do. *@
+                <div class="shp-footer">
+                    <span>Showing <span class="shp-shown"></span> of @sites.Count, worst first.</span>
+                    <a href="/sites">Open site switcher for all @sites.Count</a>
+                </div>
             </div>
         }
 
-        @if (sites.Count > cap)
+        @if (_more && sites.Count > cap)
         {
             <div class="shp-footer">
                 <span>Showing @cap of @sites.Count, worst first.</span>
@@ -154,7 +161,8 @@
 @code {
     private const string ViewPreference = "dashboard.sites.view";
     private const int ExpandedCap = 8;
-    private const int CondensedCap = 12;
+    // The widest row (7) plus one: the extra tile tells the CSS that some sites are not shown.
+    private const int CondensedCap = 8;
 
     private List<SiteHealthSummary>? _sites;
     private List<NetworkOptimizer.Storage.Models.SiteAgent> _agents = [];
