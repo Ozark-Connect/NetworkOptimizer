@@ -45,6 +45,7 @@ window.fpEditor = {
     _heatmapOverlay: null,
     _heatmapRequestId: 0,
     _contourLayer: null,
+    _satelliteOn: false,
     _txPowerOverrides: {},
     _antennaModeOverrides: {},
     _disabledAps: {},
@@ -531,8 +532,13 @@ window.fpEditor = {
             self._scaleBar = SteppedScaleBar.create(m, initSteps);
 
             // Satellite toggle (bottom-left) — added after the scale bar so it stacks above it
+            // The imagery is dimmed over the dark map ground so the heatmap reads on top of it.
+            self._satelliteOn = false;
             if (window.MapSatelliteToggle) {
-                window.MapSatelliteToggle.add(m, osmLayer, mapboxToken || '');
+                window.MapSatelliteToggle.add(m, osmLayer, mapboxToken || '', {
+                    opacity: 0.6,
+                    onChange: function (on) { self._satelliteOn = on; self._restyleHeatmap(); }
+                });
             }
 
             // Collapsible address search (top-right) - jump the floor plan to a street address
@@ -6881,7 +6887,7 @@ window.fpEditor = {
             // Add new overlay first, then remove old - avoids a blank frame between swap
             if (self._heatmapOverlay) m.removeLayer(self._heatmapOverlay);
             self._heatmapOverlay = L.imageOverlay(dataUrl, bounds, {
-                opacity: 0.6, pane: 'heatmapPane', interactive: false
+                opacity: self._heatmapStyle().fill, pane: 'heatmapPane', interactive: false
             }).addTo(m);
 
             // Contour lines using marching squares
@@ -6903,6 +6909,7 @@ window.fpEditor = {
                 return data.data[y * data.width + x];
             }
 
+            var lineStyle = self._heatmapStyle().line;
             thresholds.forEach(function (th) {
                 var segs = [];
                 for (var cy = 0; cy < data.height - 1; cy++) {
@@ -6939,7 +6946,7 @@ window.fpEditor = {
                 }
 
                 segs.forEach(function (s) {
-                    L.polyline(s, { color: th.color, weight: 1, opacity: 0.4, interactive: false, pane: 'wallPane' })
+                    L.polyline(s, L.extend({ color: th.color, interactive: false, pane: 'wallPane' }, lineStyle))
                         .addTo(self._contourLayer);
                 });
 
@@ -6957,6 +6964,19 @@ window.fpEditor = {
             });
         })
         .catch(function (err) { if (err.name !== 'AbortError') console.error('Heatmap error:', err); });
+    },
+
+    // Satellite imagery is busier and brighter than the dark street map, so the shading and lines draw stronger over it.
+    _heatmapStyle: function () {
+        return this._satelliteOn
+            ? { fill: 0.75, line: { weight: 1.5, opacity: 0.7 } }
+            : { fill: 0.6, line: { weight: 1, opacity: 0.4 } };
+    },
+
+    _restyleHeatmap: function () {
+        var style = this._heatmapStyle();
+        if (this._heatmapOverlay) this._heatmapOverlay.setOpacity(style.fill);
+        if (this._contourLayer) this._contourLayer.eachLayer(function (l) { if (l.setStyle) l.setStyle(style.line); });
     },
 
     clearHeatmap: function () {
