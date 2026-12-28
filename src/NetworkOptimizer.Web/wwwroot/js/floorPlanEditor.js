@@ -1706,6 +1706,7 @@ window.fpEditor = {
                     'data-save-method="OnPlannedApOrientationChangedFromJs" data-save-id="' + ap.plannedId + '" data-save-type="planned" ' +
                     'onfocus="this.select()" oninput="fpEditor._syncFacingFromInput(this,\'' + safeMac + '\')" />' +
                     '<span class="fp-ap-popup-deg-suffix">\u00B0</span></span></div>' +
+                    self._apPoseRowsHtml(ap) +
                     txPowerHtml +
                     antennaModeHtml +
                     deleteBtn +
@@ -1733,6 +1734,7 @@ window.fpEditor = {
                     'data-save-method="OnApOrientationChangedFromJs" data-save-id="\'' + safeMac + '\'" data-save-type="real" ' +
                     'onfocus="this.select()" oninput="fpEditor._syncFacingFromInput(this,\'' + safeMac + '\')" />' +
                     '<span class="fp-ap-popup-deg-suffix">\u00B0</span></span></div>' +
+                    self._apPoseRowsHtml(ap) +
                     txPowerHtml +
                     antennaModeHtml +
                     disableApHtml +
@@ -1882,6 +1884,51 @@ window.fpEditor = {
                 self._dotNetRef.invokeMethodAsync(method, id.replace(/'/g, ''), v);
             }
         }, 1100);
+    },
+
+    // Height and Tilt rows of the AP popup. An empty Height is Auto: its placeholder is the mount type's height, and Auto
+    // is lit. Tilt shows for a wall or pole mount only, the one the heatmap tilts.
+    _apPoseRowsHtml: function (ap) {
+        var data = 'data-ap-kind="' + (ap.isPlanned ? 'Planned' : '') + '" data-ap-id="' + (ap.isPlanned ? ap.plannedId : ap.mac) + '" ';
+        var ft = function (m) { return String(Math.round(m / 0.3048 * 10) / 10); };
+        var auto = ap.heightM == null;
+        var html = '<div class="fp-ap-popup-row"><label>Height</label>' +
+            '<span class="fp-ap-popup-deg-wrap"><input type="number" class="fp-ap-popup-deg-input fp-ap-popup-height" min="0" max="9" step="0.1" ' +
+            'aria-label="Height above the floor in feet" value="' + (auto ? '' : ft(ap.heightM)) + '" placeholder="' + ft(ap.autoHeightM) + '" ' + data +
+            'onfocus="this.select()" onchange="fpEditor._saveApHeight(this,this.value)" />' +
+            '<span class="fp-ap-popup-deg-suffix">ft</span></span>' +
+            '<button type="button" class="fp-mode-toggle fp-height-auto" aria-pressed="' + auto + '" ' + data +
+            'data-tooltip="Auto sets the height above the floor from Mount: ' + ft(ap.autoHeightM) + ' ft. Set it only if yours differs. For more than 9 ft, pick a higher Floor." data-tooltip-hover-only ' +
+            'onclick="fpEditor._saveApHeight(this,\'\')"><span class="fp-mode-opt' + (auto ? ' active' : '') + '">Auto</span></button></div>';
+        if (ap.mountType !== 'wall') return html;
+        var tilt = ap.tilt || 0;
+        return html + '<div class="fp-ap-popup-row"><label>Tilt</label>' +
+            '<input type="range" min="-90" max="90" value="' + tilt + '" aria-label="Tilt" ' + data +
+            'oninput="fpEditor._syncTilt(this,false)" onchange="fpEditor._syncTilt(this,true)" />' +
+            '<span class="fp-ap-popup-deg-wrap"><input type="number" class="fp-ap-popup-deg-input" min="-90" max="90" value="' + tilt + '" aria-label="Tilt in degrees" ' + data +
+            'onfocus="this.select()" onchange="fpEditor._syncTilt(this,true)" />' +
+            '<span class="fp-ap-popup-deg-suffix fp-ap-popup-tilt-way">' + this._tiltWay(tilt) + '</span></span></div>';
+    },
+
+    _tiltWay: function (tilt) { return '\u00B0' + (tilt > 0 ? ' down' : tilt < 0 ? ' up' : ''); },
+
+    // Feet from the popup's field, saved in meters. Empty, or no number, is Auto.
+    _saveApHeight: function (el, value) {
+        var ft = parseFloat(value);
+        this._saveApPose(el, 'Height', isFinite(ft) ? Math.max(0, Math.min(9, ft)) * 0.3048 : null);
+    },
+
+    _syncTilt: function (el, save) {
+        var row = el.closest('.fp-ap-popup-row');
+        var v = Math.max(-90, Math.min(90, parseInt(el.value) || 0));
+        row.querySelectorAll('input').forEach(function (i) { i.value = v; });
+        row.querySelector('.fp-ap-popup-tilt-way').textContent = this._tiltWay(v);
+        if (save) this._saveApPose(el, 'Tilt', v);
+    },
+
+    _saveApPose: function (el, field, value) {
+        var kind = el.dataset.apKind, id = el.dataset.apId;
+        this._dotNetRef.invokeMethodAsync('On' + kind + 'Ap' + field + 'ChangedFromJs', kind ? parseInt(id) : id, value);
     },
 
     // Rotate AP direction arrow in realtime (called from facing slider oninput)

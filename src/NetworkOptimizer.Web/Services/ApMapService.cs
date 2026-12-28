@@ -5,6 +5,7 @@ using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Gates;
 using NetworkOptimizer.WiFi.Data;
 using NetworkOptimizer.WiFi.Models;
+using NetworkOptimizer.WiFi.Services;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -37,6 +38,16 @@ public interface IApMapAdminService
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "ap_location")]
     Task SaveApOrientationAsync(string mac, int orientationDeg);
+
+    /// <summary>Sets an AP's tilt in degrees, positive with its face pointing down.</summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "ap_location")]
+    Task SaveApTiltAsync(string mac, int tiltDeg);
+
+    /// <summary>Sets an AP's height above its floor in meters; null goes back to its mount type's height.</summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "ap_location")]
+    Task SaveApHeightAsync(string mac, double? heightM);
 
     /// <summary>Sets how an AP is mounted (ceiling, wall, and so on).</summary>
     [RequireRole(Roles.Operator)]
@@ -110,6 +121,7 @@ public class ApMapService : IApMapAdminService
                 Floor = savedLocation?.Floor,
                 HeightM = savedLocation?.HeightM,
                 OrientationDeg = savedLocation?.OrientationDeg ?? 0,
+                TiltDeg = savedLocation?.TiltDeg ?? 0,
                 MountType = MountTypeHelper.Resolve(savedLocation?.MountType, ap.Model),
                 IsOnline = ap.IsOnline,
                 TotalClients = ap.TotalClients,
@@ -223,6 +235,36 @@ public class ApMapService : IApMapAdminService
         if (existing != null)
         {
             existing.OrientationDeg = orientationDeg;
+            existing.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task SaveApTiltAsync(string mac, int tiltDeg)
+    {
+        var normalizedMac = mac.ToLowerInvariant();
+
+        using var db = CreateSiteDb();
+        var existing = await db.ApLocations.FirstOrDefaultAsync(a => a.ApMac == normalizedMac);
+        if (existing != null)
+        {
+            existing.TiltDeg = PropagationService.ClampTilt(tiltDeg);
+            existing.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task SaveApHeightAsync(string mac, double? heightM)
+    {
+        var normalizedMac = mac.ToLowerInvariant();
+
+        using var db = CreateSiteDb();
+        var existing = await db.ApLocations.FirstOrDefaultAsync(a => a.ApMac == normalizedMac);
+        if (existing != null)
+        {
+            existing.HeightM = PropagationService.ClampApHeight(heightM);
             existing.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
         }

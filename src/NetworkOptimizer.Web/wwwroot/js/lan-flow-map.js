@@ -193,7 +193,7 @@ class MapAOPass extends GTAOPass {
     }
 }
 import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=196';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, desktopBox, clientBox, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=17';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, desktopBox, clientBox, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=18';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -458,6 +458,10 @@ const CABLE_TAPER_M = 2;
 
 // How far below the drawn ceiling a ceiling-mount AP's center sits, in meters: its body hugs the ceiling.
 const CEILING_AP_DROP_M = 0.1;
+
+// Heights by mount type above its floor, in meters.
+// KEEP IN SYNC: PropagationService.DefaultApHeight, so a device is drawn where its signal is modeled from.
+const MOUNT_HEIGHT_M = { ceiling: CEILING_M - CEILING_AP_DROP_M, wall: 2.1, desktop: 0.8 };
 
 // Access technologies (MonitoringPathView's display strings) that reach the gateway over the air.
 const WIRELESS_ACCESS = new Set(['Cellular', 'Satellite', 'Fixed Wireless']);
@@ -1937,10 +1941,7 @@ export class LanFlowMap {
         const positions = new Map();
         const anchors = new Map();
 
-        // Mount height offsets within a floor (in meters, pre-scale).
-        // ceiling = near ceiling, wall = mid-height, desktop = near floor.
         const WALL_H_M = CEILING_M;
-        const mountOffsetM = { ceiling: WALL_H_M * 0.85, wall: WALL_H_M * 0.5, desktop: WALL_H_M * 0.15 };
 
         for (const node of snap.nodes) {
             const p = node.placement;
@@ -1960,7 +1961,7 @@ export class LanFlowMap {
                     const ceilM = node.mountType === 'ceiling' ? this._ceilingAtM(p.x, p.y, p.z + rise) : null;
                     const mountM = ceilM != null ? ceilM - CEILING_AP_DROP_M
                         : Number.isFinite(p.heightM) ? p.heightM
-                        : node.mountType ? (mountOffsetM[node.mountType] || 0)
+                        : node.mountType ? (MOUNT_HEIGHT_M[node.mountType] || 0)
                         : isClient ? WALL_H_M * 0.5
                         : isInfra ? WALL_H_M * 0.15
                         : 0;
@@ -2266,7 +2267,7 @@ export class LanFlowMap {
 
     // Everything a node's body is built from. A body is rebuilt when this changes.
     _bodyKey(node) {
-        return [node.iconUrl, node.model, node.bodySizeM, node.bodyDepth, node.wallFlat, node.mountType, node.orientationDeg].join('|');
+        return [node.iconUrl, node.model, node.bodySizeM, node.bodyDepth, node.wallFlat, node.mountType, node.orientationDeg, node.tiltDeg].join('|');
     }
 
     // A client's icon and class come from a console read that can land after the map has drawn it,
@@ -2277,7 +2278,7 @@ export class LanFlowMap {
             const group = this._nodeMeshes.get(fresh.id);
             const node = group?.userData?.node;
             if (!node) continue;
-            for (const f of ['iconUrl', 'model', 'bodySizeM', 'bodyDepth', 'wallFlat', 'mountType', 'orientationDeg']) node[f] = fresh[f];
+            for (const f of ['iconUrl', 'model', 'bodySizeM', 'bodyDepth', 'wallFlat', 'mountType', 'orientationDeg', 'tiltDeg']) node[f] = fresh[f];
             if (this._bodyKey(node) !== group.userData.bodyKey) this._applyIconBody(group);
         }
     }
@@ -2306,7 +2307,7 @@ export class LanFlowMap {
         if (posed) {
             const heading = node.mountType === 'wall' ? this._wallSquareHeading(group.position, node.orientationDeg) : node.orientationDeg;
             holder.quaternion.copy(poseQuaternion(node.mountType, heading,
-                { round: !!spec.shape.round, box: !!spec.shape.box, stand: node.kind === NODE_KIND.Gateway || isStandMountModel(node.model) }));
+                { round: !!spec.shape.round, box: !!spec.shape.box, stand: node.kind === NODE_KIND.Gateway || isStandMountModel(node.model), tilt: node.tiltDeg }));
         }
         // A big flat panel (a TV) hangs on or stands against a wall: turn it parallel to the nearest one. A
         // network device close to a wall (a rack, a desk switch, a wall AP) locks to it too, its back to
@@ -4880,7 +4881,7 @@ export class LanFlowMap {
         let pos;
         if (p && p.source === PLACEMENT_SOURCE.Anchor && Number.isFinite(scale)
             && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) {
-            const mountM = Number.isFinite(p.heightM) ? p.heightM : CEILING_M * 0.5;
+            const mountM = Number.isFinite(p.heightM) ? p.heightM : MOUNT_HEIGHT_M[node.mountType] ?? CEILING_M * 0.5;
             pos = {
                 x: -p.x * scale,
                 y: (p.z + this._groundOffsetM(p.x, p.y)) * scale + mountM * scale,

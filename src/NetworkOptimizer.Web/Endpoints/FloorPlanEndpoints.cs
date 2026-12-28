@@ -326,6 +326,7 @@ public static class FloorPlanEndpoints
                         OrientationDeg = a.OrientationDeg,
                         MountType = a.MountType,
                         HeightM = a.HeightM,
+                        TiltDeg = a.TiltDeg,
                         AntennaMode = radio.AntennaMode,
                         TxPowerDbm = radio.TxPowerDbm ?? 20,
                         AntennaGainDbi = (radio.Eirp ?? 23) - (radio.TxPowerDbm ?? 20)
@@ -354,6 +355,8 @@ public static class FloorPlanEndpoints
                         Floor = pa.Floor,
                         OrientationDeg = pa.OrientationDeg,
                         MountType = pa.MountType,
+                        HeightM = pa.HeightM,
+                        TiltDeg = pa.TiltDeg,
                         AntennaMode = pa.AntennaMode,
                         TxPowerDbm = txPower,
                         AntennaGainDbi = modeGain
@@ -451,6 +454,10 @@ public static class FloorPlanEndpoints
                 await plannedAdmin.UpdateFloorAsync(id, floor.GetInt32());
             if (body.TryGetValue("orientationDeg", out var deg))
                 await plannedAdmin.UpdateOrientationAsync(id, deg.GetInt32());
+            if (body.TryGetValue("tiltDeg", out var tilt))
+                await plannedAdmin.UpdateTiltAsync(id, tilt.GetInt32());
+            if (body.TryGetValue("heightM", out var height))
+                await plannedAdmin.UpdateHeightAsync(id, height.ValueKind == System.Text.Json.JsonValueKind.Null ? null : height.GetDouble());
             if (body.TryGetValue("mountType", out var mt))
                 await plannedAdmin.UpdateMountTypeAsync(id, mt.GetString() ?? "ceiling");
             if (body.TryGetValue("txPowerDbm", out var tx) && body.TryGetValue("band", out var band))

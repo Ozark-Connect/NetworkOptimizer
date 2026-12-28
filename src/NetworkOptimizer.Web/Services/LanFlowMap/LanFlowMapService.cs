@@ -283,11 +283,11 @@ public class LanFlowMapService
             .Where(m => !string.IsNullOrEmpty(m.MountType))
             .ToDictionary(m => NormalizeMac(m.Mac), m => m.MountType, StringComparer.OrdinalIgnoreCase);
 
-        // Orientation only for APs placed on the map: an unplaced marker's 0 is a default, not a heading
+        // Orientation and tilt only for APs placed on the map: an unplaced marker's 0 is a default, not a heading
         var orientations = markers
             .Where(m => m.Latitude.HasValue && m.Longitude.HasValue)
             .GroupBy(m => NormalizeMac(m.Mac), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().OrientationDeg, StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(g => g.Key, g => (g.First().OrientationDeg, g.First().TiltDeg), StringComparer.OrdinalIgnoreCase);
 
         BuildInfrastructureGraph(topology, anchors, snapshot, nameMaps);
         await ApplyCellularSignalAsync(snapshot);
@@ -298,8 +298,8 @@ public class LanFlowMapService
             mountTypes.TryGetValue(node.Mac, out var mt);
             node.MountType = DrawnMount(node.Kind, mt);
             if (node.MountType == null && node.Kind != LanNodeKind.AccessPoint) continue;
-            if (orientations.TryGetValue(node.Mac, out var deg))
-                node.OrientationDeg = deg;
+            if (orientations.TryGetValue(node.Mac, out var pose))
+                (node.OrientationDeg, node.TiltDeg) = pose;
         }
 
         BuildClientLeaves(topology, anchors, snapshot, nameMaps, rawByMac);

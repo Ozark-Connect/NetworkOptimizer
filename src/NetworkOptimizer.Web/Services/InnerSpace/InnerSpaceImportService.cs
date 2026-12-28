@@ -4,6 +4,7 @@ using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.WiFi.Services;
 
 namespace NetworkOptimizer.Web.Services.InnerSpace;
 
@@ -281,6 +282,7 @@ public sealed class InnerSpaceImportService : IInnerSpaceImportService
                     loc.OrientationDeg = orientation;
                     loc.MountType = ap.MountType ?? loc.MountType;
                     loc.HeightM = ap.HeightM;
+                    if (ap.TiltDeg is { } tilt) loc.TiltDeg = PropagationService.ClampTilt(tilt);
                     loc.UpdatedAt = now;
                     placed++;
                 }
@@ -295,6 +297,8 @@ public sealed class InnerSpaceImportService : IInnerSpaceImportService
                         Floor = floor.FloorNumber,
                         OrientationDeg = orientation,
                         MountType = ap.MountType ?? "ceiling",
+                        HeightM = PropagationService.ClampApHeight(ap.HeightM),
+                        TiltDeg = PropagationService.ClampTilt(ap.TiltDeg ?? 0),
                         AntennaMode = ap.AntennaMode is { Length: <= 20 } mode ? mode : null,
                         SourceRef = sourceRef,
                         CreatedAt = now,

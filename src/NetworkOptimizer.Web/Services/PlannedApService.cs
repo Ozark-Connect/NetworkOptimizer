@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.WiFi.Services;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -37,6 +38,15 @@ public interface IPlannedApAdminService
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "planned_ap")]
     Task UpdateOrientationAsync(int id, int deg);
+
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "planned_ap")]
+    Task UpdateTiltAsync(int id, int tiltDeg);
+
+    /// <summary>Height above its floor in meters; null goes back to its mount type's height.</summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "planned_ap")]
+    Task UpdateHeightAsync(int id, double? heightM);
 
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "planned_ap")]
@@ -130,6 +140,26 @@ public class PlannedApService : IPlannedApAdminService
         var ap = await db.PlannedAps.FindAsync(id);
         if (ap == null) return;
         ap.OrientationDeg = deg;
+        ap.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+    }
+
+    public async Task UpdateTiltAsync(int id, int tiltDeg)
+    {
+        using var db = CreateSiteDb();
+        var ap = await db.PlannedAps.FindAsync(id);
+        if (ap == null) return;
+        ap.TiltDeg = PropagationService.ClampTilt(tiltDeg);
+        ap.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+    }
+
+    public async Task UpdateHeightAsync(int id, double? heightM)
+    {
+        using var db = CreateSiteDb();
+        var ap = await db.PlannedAps.FindAsync(id);
+        if (ap == null) return;
+        ap.HeightM = PropagationService.ClampApHeight(heightM);
         ap.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
     }

@@ -201,6 +201,7 @@ public class PropagationMountPatternTests
             };
             return svc.ComputeSignalAtPoint(ap, Lat0, Lng0 + 0.0001, 1, "5", 5500, new(), null);
         }
-        (At(p) - At(Pattern())).Should().BeApproximately(-20, 0.01f);
+        // The client is half a meter below the AP, so a trace of the upright cut comes in.
+        (At(p) - At(Pattern())).Should().BeApproximately(-20, 0.1f);
     }
 }

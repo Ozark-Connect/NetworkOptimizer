@@ -14,6 +14,18 @@
       "body": "Open **All Clients** for a live table of everything on this Site: what each device is, where it connects, its signal, and its rates.\n\nSort by a rate to find what is busy right now, or filter by device type. **Click a row** to open that client.",
       "placement": "bottom",
       "optional": true
+    },
+    {
+      "id": "ap-height-tilt",
+      "level": "minor",
+      "url": "/wifi-optimizer?tab=floorplan",
+      "selector": "[data-tour=\"signal-map\"]",
+      "title": "AP Height and Tilt",
+      "listLabel": "Aim an outdoor AP on the Signal Map, down to its height and tilt",
+      "body": "**Click an AP** on the Signal Map to set its **Height**, and its **Tilt** when it is on a wall or pole. The heatmap follows as you change them.\n\nHeight is already set from the mount type, so change it only if yours differs. Coverage between buildings is also modeled as open air now.",
+      "placement": "top",
+      "badge": "improved",
+      "optional": true
     }
   ]
 }

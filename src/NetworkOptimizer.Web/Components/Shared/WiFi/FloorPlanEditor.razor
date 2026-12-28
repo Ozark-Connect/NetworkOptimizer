@@ -1608,6 +1608,26 @@
         -webkit-appearance: none;
         margin: 0;
     }
+    /* Height: wide enough for 8.5; its Auto placeholder reads as a value in use, not as an empty field. */
+    .fp-ap-popup-height {
+        width: 2.4rem;
+    }
+    .fp-ap-popup-height::placeholder {
+        color: #94a3b8;
+        opacity: 1;
+    }
+    .fp-height-auto {
+        padding: 0;
+        margin-left: auto;
+        background: none;
+        color: inherit;
+        font-family: inherit;
+    }
+    .fp-ap-popup-tilt-way {
+        min-width: 2.9rem;
+        font-size: 12px;
+    }
+
     .fp-ap-popup-deg-suffix {
         font-size: 14px;
         color: #94a3b8;
@@ -3183,6 +3203,7 @@
             mac = a.Mac, name = a.Name, model = a.Model,
             lat = (double?)a.Latitude, lng = (double?)a.Longitude, floor = a.Floor ?? 1,
             orientation = a.OrientationDeg, mountType = a.MountType,
+            tilt = a.TiltDeg, heightM = PropagationService.ClampApHeight(a.HeightM), autoHeightM = PropagationService.DefaultApHeight(a.MountType),
             online = a.IsOnline, clients = a.TotalClients,
             iconUrl = DeviceIcon.GetIconPath(a.Model) ?? "/images/devices/default-ap.png",
             sameFloor = (a.Floor ?? 1) == _globalActiveFloor,
@@ -3244,6 +3265,7 @@
                 mac = $"planned-{pa.Id}", name = pa.Name, model = pa.Model,
                 lat = (double?)pa.Latitude, lng = (double?)pa.Longitude, floor = pa.Floor,
                 orientation = pa.OrientationDeg, mountType = pa.MountType,
+                tilt = pa.TiltDeg, heightM = PropagationService.ClampApHeight(pa.HeightM), autoHeightM = PropagationService.DefaultApHeight(pa.MountType),
                 online = true, clients = 0,
                 iconUrl = DeviceIcon.GetIconPath(pa.Model) ?? "/images/devices/default-ap.png",
                 sameFloor = pa.Floor == _globalActiveFloor,
@@ -3408,6 +3430,37 @@
         await ApMapSvc.SaveApOrientationAsync(mac, orientationDeg);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
+        await InvokeAsync(async () =>
+        {
+            StateHasChanged();
+            await UpdateApMarkers();
+            if (_showHeatmap) await ComputeHeatmap();
+        });
+    }
+
+    [JSInvokable]
+    public Task OnApTiltChangedFromJs(string mac, int tiltDeg) =>
+        SaveApPoseAsync(() => ApMapSvc.SaveApTiltAsync(mac, tiltDeg), LoadApMarkers);
+
+    /// <summary>heightM null: back to its mount type's height.</summary>
+    [JSInvokable]
+    public Task OnApHeightChangedFromJs(string mac, double? heightM) =>
+        SaveApPoseAsync(() => ApMapSvc.SaveApHeightAsync(mac, heightM), LoadApMarkers);
+
+    [JSInvokable]
+    public Task OnPlannedApTiltChangedFromJs(int plannedId, int tiltDeg) =>
+        SaveApPoseAsync(() => PlannedApAdmin.UpdateTiltAsync(plannedId, tiltDeg), LoadPlannedAps);
+
+    /// <summary>heightM null: back to its mount type's height.</summary>
+    [JSInvokable]
+    public Task OnPlannedApHeightChangedFromJs(int plannedId, double? heightM) =>
+        SaveApPoseAsync(() => PlannedApAdmin.UpdateHeightAsync(plannedId, heightM), LoadPlannedAps);
+
+    private async Task SaveApPoseAsync(Func<Task> save, Func<Task> reload)
+    {
+        await save();
+        HeatmapCache.Invalidate();
+        await reload();
         await InvokeAsync(async () =>
         {
             StateHasChanged();

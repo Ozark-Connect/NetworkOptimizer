@@ -598,6 +598,9 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<int>("OrientationDeg")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("TiltDeg")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("TEXT");
 
@@ -4368,6 +4371,9 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<int>("Floor")
                         .HasColumnType("INTEGER");
 
+                    b.Property<double?>("HeightM")
+                        .HasColumnType("REAL");
+
                     b.Property<double>("Latitude")
                         .HasColumnType("REAL");
 
@@ -4395,6 +4401,9 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<string>("SourceRef")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("TiltDeg")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("TxPower24Dbm")
                         .HasColumnType("INTEGER");
