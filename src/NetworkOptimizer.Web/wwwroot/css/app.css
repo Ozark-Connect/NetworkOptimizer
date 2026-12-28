@@ -21931,17 +21931,22 @@ tr.stats-row-filtered {
 .lan-health .lan-health-back { display: flex; align-items: center; gap: 1.25rem; margin-bottom: 1rem; scroll-margin-top: 1rem; }
 .lan-health .lan-health-back .btn { display: inline-flex; align-items: center; gap: 0.35rem; }
 .lan-health .lan-health-timeline-chart { margin-bottom: 1rem; }
-.lan-health .lan-health-mesh-charts { margin-bottom: 1rem; }
-.lan-health .lan-health-mesh-legend { gap: 0.375rem; margin: 0 0 0.75rem; padding-bottom: 0; }
+.lan-health .lan-health-mesh-charts { position: relative; margin-bottom: 1rem; }
+.lan-health .lan-health-mesh-legend { gap: 0.375rem; margin: 0; padding: 0 5.5rem; }
 .lan-health .lan-health-mesh-legend .wan-filter-badge { font-size: 0.8rem; padding: 0.4rem 0.875rem; }
 .lan-health .lan-health-mesh-legend i { width: 22px; height: 0; }
 @media (max-width: 768px) {
     /* From the left, so the reset has room on the right and a press does not move the chips. */
-    .lan-health .lan-health-mesh-legend { justify-content: flex-start; padding-left: 0; }
+    .lan-health .lan-health-mesh-legend { justify-content: flex-start; margin-bottom: 0.5rem; padding: 0; }
+    .lan-health .lan-health-mesh-legend.wan-filter-badges-reserved { padding-right: 2rem; }
     .lan-health .lan-health-mesh-legend .wan-filter-badge { font-size: 0.7rem; padding: 0.3rem 0.5rem; gap: 0.375rem; }
     .lan-health .lan-health-mesh-legend i { width: 16px; }
 }
 .lan-health .lan-health-mesh-title { font-size: 0.8125rem; color: var(--text-secondary); }
+/* Link speed shares the chips' line, at its left; a phone has no room for both. */
+@media (min-width: 769px) {
+    .lan-health .lan-health-mesh-legend + .lan-health-mesh-title { position: absolute; top: 0; left: 0; line-height: 1.9rem; }
+}
 .lan-health .lan-health-steps { display: flex; flex-direction: column; gap: 1rem; font-size: 0.875rem; }
 .lan-health .lan-health-step { display: flex; flex-direction: column; gap: 0.25rem; }
 .lan-health .lan-health-step-action { color: var(--text-primary); font-weight: 600; }

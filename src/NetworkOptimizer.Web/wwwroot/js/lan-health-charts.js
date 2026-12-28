@@ -211,14 +211,15 @@ export function renderMesh(elId, mesh, changesMs) {
         target.previousElementSibling.hidden = target.hidden = lines.length === 0;
         if (lines.length === 0) { dispose(id); return; }
         const opts = {
-            chart: { type: 'line', height: 170, background: 'transparent', toolbar: { show: false }, zoom: { enabled: false },
+            chart: { type: 'line', height: 150, background: 'transparent', toolbar: { show: false }, zoom: { enabled: false },
                 animations: { enabled: false }, parentHeightOffset: 0 },
             theme: { mode: 'dark' },
             series: lines.map(l => ({ name: name(l), data: l[kind].map(p => ({ x: noTime.toChart(p.t), y: p.v })) })),
             colors: lines.map(color),
             stroke: { width: 2, curve: 'straight', dashArray: lines.map(l => l.child ? 5 : 0) },
             markers: { size: 0, hover: { size: 4 } },
-            grid: { borderColor: '#374151', strokeDashArray: 3 },
+            // Takes back the band ApexCharts keeps over the plot for a title and toolbar this chart does not have.
+            grid: { borderColor: '#374151', strokeDashArray: 3, padding: { top: -20 } },
             xaxis: { type: 'datetime', min: noTime.toChart(mesh.from), max: noTime.toChart(mesh.to), labels: axisLabels(),
                 axisBorder: { show: false }, axisTicks: { show: false } },
             yaxis,
