@@ -21,6 +21,8 @@
     --accent-color: #E56B11;
     --wan-icon-color: #7dd3fc;
     --vpn-icon-color: #2dd4bf;
+    --wireguard-color: #88171a;
+    --openvpn-color: #ea7e20;
     --accent-hover: #F08530;
 
     /* Signal quality - five grades, used by .signal-* and the dashboard gauges */
@@ -33759,7 +33761,7 @@ tr:hover .hop-loc-edit,
     margin-right: 0.3rem;
 }
 
-/* Each tunnel's color in the speed test path. */
+/* Tailscale and Teleport in their speed test path colors, WireGuard and OpenVPN in their logos' own. */
 .all-clients-vpn-icon .tailscale-icon,
 .all-clients-type-icon.tailscale-icon {
     color: var(--primary-light);
@@ -33770,9 +33772,16 @@ tr:hover .hop-loc-edit,
     color: var(--purple-light);
 }
 
-.all-clients-vpn-icon .vpn-protocol-icon,
-.all-clients-type-icon.vpn-protocol-icon {
-    color: var(--vpn-icon-color);
+/* The logo's white dragon shows through the mark's cutout: its red alone is too dark to read on a card. */
+.all-clients-vpn-icon .no-icon-wireguard,
+.all-clients-type-icon.no-icon-wireguard {
+    color: var(--wireguard-color);
+    background: radial-gradient(circle, #fff 62%, transparent 64%);
+}
+
+.all-clients-vpn-icon .no-icon-openvpn,
+.all-clients-type-icon.no-icon-openvpn {
+    color: var(--openvpn-color);
 }
 
 .all-clients-vpn-icon .vpn-shield-icon {
