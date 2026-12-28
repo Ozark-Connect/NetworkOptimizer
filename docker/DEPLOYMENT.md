@@ -622,11 +622,13 @@ volumes:
 
 A host folder works the same way (`- /mnt/backups:/backups`). The folder must already exist: Network Optimizer never creates it, so a share that failed to mount fails the backup instead of filling the container's disk. On Windows, a UNC path (`\\nas\backups`) works directly if the service account can write to it.
 
-**Include the credential key** is on by default. Anyone who can open these backups can read every saved credential. Turn it off and each backup leaves out the credential key, the mounted SSH key files, and the key ring that signs sign-in cookies: a stolen backup then holds no secret readable without the key. Saved credentials, SSH keys, and authenticator app secrets stay encrypted under the key. Account password hashes (PBKDF2, 600,000 iterations) stay in the backup, as does the rest of the configuration. Keep the key in a password manager or vault, apart from the backups: **Download Credential Key** shows it as one line of text (`nok1:...`). Restoring that backup on another install asks for the key; **Restore Without Key** restores everything except saved credentials and Change Control snapshots, and turns off two-factor authentication on every account (passkeys keep working). Back Up has the same checkbox.
+**Include the credential key** is on by default. Anyone who can open these backups can read every saved credential. Turn it off and each backup leaves out the credential key, the mounted SSH key files, and the key ring that signs sign-in cookies: a stolen backup then holds no secret readable without the key. Saved credentials, SSH keys, and authenticator app secrets stay encrypted under the key. Account password hashes (PBKDF2, 600,000 iterations) stay in the backup, as does the rest of the configuration. Keep the key in a password manager or vault, apart from the backups: **Download Credential Key** shows it as one line of text (`nok1:...`). Restoring that backup on another install asks for the key; **Restore Without Key** restores everything except saved credentials and Change Control snapshots, and turns off two-factor authentication on every account (passkeys keep working). Back Up has the same checkbox. To take the key out of the data folder as well, see [Keeping the Credential Key Apart From Your Data](CREDENTIAL-KEY.md).
 
 Anything that sends the key out asks you to verify again first: **Download Credential Key**, **Back Up** with the key included, and a **Scheduled Backup** save that turns the key or the schedule on, or (with the key on) changes where backups go or how the destination signs in. Verify with your passkey or authenticator (your password if the account has neither; your identity provider, signing in again, if you only sign in through it). One verification covers that browser tab for 15 minutes, and each of these actions restarts the clock. Failed attempts count toward the same lockout as sign-in.
 
 #### Automated Backups (host script)
+
+This archives the whole data folder, which holds the credential key unless you [keep it apart](CREDENTIAL-KEY.md). Store these archives somewhere private.
 
 Create backup script:
 ```bash
@@ -1137,30 +1139,11 @@ chmod 700 data/
 
 Network Optimizer encrypts stored secrets (UniFi credentials, gateway SSH passwords and private keys, alert-channel secrets, and identity-provider client secrets) at rest with a per-install key. By default that key lives in the data directory next to the database (`data/.credential_key`), so **a copy of the data volume - including any backup - can decrypt everything.** Treat the data volume accordingly: back it up encrypted, restrict access, and don't sync it to plain cloud storage.
 
-To keep the key off the data volume, point `NO_CREDENTIAL_KEY_FILE` at a path outside it - most cleanly a Docker secret:
+That describes Docker and the native Linux and macOS installs. On Windows, the key is already outside the install's `data` folder.
 
-```yaml
-# docker-compose.yml
-services:
-  network-optimizer:
-    environment:
-      - NO_CREDENTIAL_KEY_FILE=/run/secrets/credential_key
-    secrets:
-      - credential_key
-secrets:
-  credential_key:
-    file: ./credential_key   # created once, kept out of the repo and out of data backups
-```
+**To keep the key apart from your data**, set `NO_CREDENTIAL_KEY_FILE` to a path outside the data volume. See [Keeping the Credential Key Apart From Your Data](CREDENTIAL-KEY.md) for moving the key of an existing install, starting a new one, and fetching the key from a vault at boot.
 
-Create the key once, out of band, before first start:
-
-```bash
-head -c 64 /dev/urandom > credential_key && chmod 600 credential_key
-```
-
-With `NO_CREDENTIAL_KEY_FILE` set, the key is read and never generated: if the file is missing, unreadable, or empty, Network Optimizer **refuses to start** rather than minting a replacement. That is deliberate - a fresh key would start cleanly and leave every stored secret undecryptable. If you want the key generated for you, leave the variable unset and let it live in the data directory.
-
-Now a leak of the data volume no longer includes the key. **Migration note:** to switch an *existing* install to `NO_CREDENTIAL_KEY_FILE`, copy the current `data/.credential_key` bytes into the new location first - a fresh key cannot decrypt already-stored secrets.
+With `NO_CREDENTIAL_KEY_FILE` set, the key is read and never generated: if the file is missing, unreadable, or empty, Network Optimizer **refuses to start** rather than creating a replacement. A new key would start cleanly and leave every stored secret undecryptable.
 
 **Config exports are secret too.** By default a `.nopt` config export bundles the credential key so the imported backup can decrypt its own secrets, and its file-level encryption is light obfuscation rather than a real barrier. So treat `.nopt` files exactly like the data volume - they effectively contain your stored credentials. Clear **Include the credential key** (Back Up and Scheduled Backup) to leave the key out, and keep it apart as described in [Scheduled Backup](#scheduled-backup-built-in). With `NO_CREDENTIAL_KEY_FILE` set, no export carries the key and no restore replaces it.
 
