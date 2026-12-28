@@ -327,9 +327,11 @@
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
         CircuitReconnect.Reconnected += OnCircuitReconnected;
         _ = LoadOwnIpAsync();
-        await RestoreSortAsync();
+        var sortSaved = await RestoreSortAsync();
         // Second on purpose: Back in this tab keeps this tab's sort, whatever another tab chose since.
-        await RestoreViewAsync();
+        var viewSaved = await RestoreViewAsync();
+        // A sort chosen before the browser kept one is in the tab's view only.
+        if (viewSaved && !sortSaved) await SaveSortAsync();
         try { _window = TimeSliderStops.IndexOf(await UserPreferences.GetAsync(WindowKey), DefaultWindowHours); }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not read the time range"); }
         await RefreshAsync();
@@ -649,16 +651,19 @@
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the sort"); }
     }
 
-    private async Task RestoreSortAsync()
+    /// <summary>True when this browser holds a sort, so the tab's own never replaces it.</summary>
+    private async Task<bool> RestoreSortAsync()
     {
         try
         {
             var saved = (await JS.InvokeAsync<string?>("localStorage.getItem", SortKey))?.Split(':');
-            if (saved is not [var name, var direction] || !Enum.TryParse<AllClientsSort>(name, out var sort) || !Enum.IsDefined(sort)) return;
+            if (saved is not [var name, var direction] || !Enum.TryParse<AllClientsSort>(name, out var sort) || !Enum.IsDefined(sort)) return false;
             (_sort, _descending) = (sort, direction == "desc");
             Rebuild();
+            return true;
         }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not restore the sort"); }
+        return false;
     }
 
     private async Task SaveViewAsync()
@@ -671,18 +676,21 @@
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the view"); }
     }
 
-    private async Task RestoreViewAsync()
+    /// <summary>True when this tab held a view.</summary>
+    private async Task<bool> RestoreViewAsync()
     {
         try
         {
             var saved = await JS.InvokeAsync<string?>("sessionStorage.getItem", ViewKey);
-            if (string.IsNullOrEmpty(saved) || JsonSerializer.Deserialize<ViewState>(saved) is not { } view) return;
+            if (string.IsNullOrEmpty(saved) || JsonSerializer.Deserialize<ViewState>(saved) is not { } view) return false;
             (_search, _wired, _sort, _descending, var filters, _online) = view;
             _filters.Clear();
             _filters.AddRange(filters ?? []);
             Rebuild();
+            return true;
         }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not restore the view"); }
+        return false;
     }
 
     private string? SortClass(AllClientsSort sort) => _sort == sort ? (_descending ? "sort-desc" : "sort-asc") : null;
