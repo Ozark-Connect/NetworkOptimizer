@@ -503,7 +503,7 @@
                 @if (_wanSeries.Count > 1)
                 {
                     <div class="wan-filter-badges">
-                        @foreach (var wan in _wanSeries)
+                        @foreach (var wan in WanBadges())
                         {
                             <button class="wan-filter-badge @(wan.IsSelected ? "active" : "inactive")"
                                     @onclick="@((e) => ToggleWanFilter(wan.Key, e))">
@@ -931,6 +931,8 @@
         public List<WanChartDataPoint> DownloadLossData { get; set; } = new();
         public List<WanChartDataPoint> UploadLossData { get; set; } = new();
         public bool IsSelected { get; set; }
+        /// <summary>Whether the time slider's window holds a result of this WAN.</summary>
+        public bool InWindow { get; set; }
     }
 
     private class WanSelectorOption
@@ -942,6 +944,16 @@
     }
 
     private bool IsWanVisible(WanSeriesInfo wan) => wan.IsSelected;
+
+    /// <summary>
+    /// The filter badges: the WANs with a result in the time window. A WAN the reader narrowed to keeps
+    /// its badge without one, or an empty table would show no reason and no way back.
+    /// </summary>
+    private List<WanSeriesInfo> WanBadges()
+    {
+        var narrowed = _wanSeries.Any(w => !w.IsSelected);
+        return _wanSeries.Where(w => w.InWindow || (narrowed && w.IsSelected)).ToList();
+    }
 
     private bool _liveViewLinkEnabled;
 
@@ -1772,8 +1784,11 @@
         var clampedIndex = Math.Clamp(_sliderValue, 0, TimeBreakpoints.Length - 1);
         var shouldDownsample = TimeBreakpoints[clampedIndex].hours is 0 or > 4;
 
+        // Failed results count too when they name their WAN: the table lists them under it.
+        var windowKeys = timeFiltered.Where(r => r.Success || !string.IsNullOrEmpty(r.WanNetworkGroup)).Select(GetWanKey).ToHashSet();
         foreach (var wan in _wanSeries)
         {
+            wan.InWindow = windowKeys.Contains(wan.Key);
             var wanResults = timeFiltered
                 .Where(r => r.Success && GetWanKey(r) == wan.Key)
                 .OrderBy(r => r.TestTime)
@@ -2131,14 +2146,16 @@
         var wan = _wanSeries.FirstOrDefault(w => w.Key == wanKey);
         if (wan == null) return;
 
+        // Judged on the badges on screen: a WAN outside the window must not change what a click does.
+        var badges = WanBadges();
         if (e.CtrlKey || e.MetaKey)
         {
             wan.IsSelected = !wan.IsSelected;
         }
         else
         {
-            var allVis = _wanSeries.All(w => w.IsSelected);
-            var onlyThis = wan.IsSelected && _wanSeries.Where(w => w.Key != wanKey).All(w => !w.IsSelected);
+            var allVis = badges.Count > 1 && badges.All(w => w.IsSelected);
+            var onlyThis = wan.IsSelected && badges.Where(w => w.Key != wanKey).All(w => !w.IsSelected);
 
             if (onlyThis)
                 foreach (var w in _wanSeries) w.IsSelected = true;
@@ -2147,6 +2164,9 @@
             else
                 wan.IsSelected = !wan.IsSelected;
         }
+        // Every badge back on is no filter, so a WAN outside the window comes back with them.
+        if (badges.All(w => w.IsSelected))
+            foreach (var w in _wanSeries) w.IsSelected = true;
 
         await LockCardHeight();
         _historyPage = 1;
