@@ -2510,8 +2510,8 @@ public class ChannelRecommendationService
             var radio2 = ap2.Radios.First(r => r.Band == band);
 
             // Override TX power from live radio data
-            var p1 = ClonePropAp(prop1, radio1);
-            var p2 = ClonePropAp(prop2, radio2);
+            var p1 = PropagationService.OnReachedFloor(ClonePropAp(prop1, radio1), propContext.Buildings);
+            var p2 = PropagationService.OnReachedFloor(ClonePropAp(prop2, radio2), propContext.Buildings);
 
             var segmentsByFloor = _propagationService.PrecomputeWallSegments(propContext.WallsByFloor, p1.Floor, p2.Floor);
 

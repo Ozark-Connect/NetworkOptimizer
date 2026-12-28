@@ -62,6 +62,8 @@ public sealed class ApPlacementSaveTests : IDisposable
         await svc.UpdateHeightAsync(1, 1.8);
         await svc.UpdateTiltAsync(1, 15);
         Saved().Should().Be((1.8, 15));
+        await svc.UpdateHeightAsync(1, 500);
+        Saved().Item1.Should().BeApproximately(18.288, 1e-9);
         await svc.UpdateHeightAsync(1, null);
         Saved().Should().Be((null, 15));
     }

@@ -24,7 +24,7 @@ public class PropagationService
     /// </summary>
     internal static double ResolveApHeight(PropagationAp ap)
     {
-        return ClampApHeight(ap.HeightM) ?? DefaultApHeight(ap.MountType);
+        return ClampApHeight(ap.HeightM, MaxApHeightMeters) ?? DefaultApHeight(ap.MountType);
     }
 
     /// <summary>The height above its floor an AP takes from its mount type when none is set.</summary>
@@ -35,15 +35,40 @@ public class PropagationService
         _ => WallHeights.StandardWallHeightM - 0.1,
     };
 
-    /// <summary>The highest an AP can be set above its floor; higher up is the next floor.</summary>
+    /// <summary>The highest an AP in a building can be set above its floor; higher up is the next floor.</summary>
     public const double MaxApHeightMeters = DefaultFloorHeightMeters;
+
+    /// <summary>The highest an AP outside every building can be set: 60 ft, a tall pole or tower.</summary>
+    public const double MaxOutdoorApHeightMeters = 60 * 0.3048;
+
+    /// <summary>
+    /// The highest an AP at a point can be set above its floor. The taller limit needs a building on the map: with none
+    /// drawn the whole path counts as indoors, where a height past one storey has no meaning.
+    /// </summary>
+    public static double MaxApHeightAt(List<BuildingFloorInfo>? buildings, double lat, double lng, int floor) =>
+        floor >= 1 && buildings is { Count: > 0 } && !buildings.Any(b => b.Geometry.InPlan(lat, lng))
+            ? MaxOutdoorApHeightMeters : MaxApHeightMeters;
+
+    /// <summary>
+    /// The AP as the model reads it: one set higher than a storey outside every building stands on the floor it reaches,
+    /// at the rest of its height, so 13 ft on floor 1 and 4 ft on floor 2 are the same AP. Others come back unchanged.
+    /// </summary>
+    internal static PropagationAp OnReachedFloor(PropagationAp ap, List<BuildingFloorInfo>? buildings)
+    {
+        if (ap.HeightM is not double h || !(h > MaxApHeightMeters)
+            || MaxApHeightAt(buildings, ap.Latitude, ap.Longitude, ap.Floor) <= MaxApHeightMeters)
+            return ap;
+        h = Math.Min(h, MaxOutdoorApHeightMeters);
+        var floors = (int)(h / DefaultFloorHeightMeters);
+        return ap.At(ap.Floor + floors, h - floors * DefaultFloorHeightMeters);
+    }
 
     /// <summary>The steepest tilt from level: straight up or down, as InnerSpace allows.</summary>
     public const int MaxTiltDeg = 90;
 
-    /// <summary>A height as an AP can be given it: on its floor, or null for its mount type's.</summary>
-    public static double? ClampApHeight(double? heightM) =>
-        heightM is double h && double.IsFinite(h) ? Math.Clamp(h, 0, MaxApHeightMeters) : null;
+    /// <summary>A height as an AP can be given it, up to a limit; null for its mount type's.</summary>
+    public static double? ClampApHeight(double? heightM, double maxM = MaxOutdoorApHeightMeters) =>
+        heightM is double h && double.IsFinite(h) ? Math.Clamp(h, 0, maxM) : null;
 
     public static int ClampTilt(int tiltDeg) => Math.Clamp(tiltDeg, -MaxTiltDeg, MaxTiltDeg);
 
@@ -91,6 +116,7 @@ public class PropagationService
         double receiverHeightM = ReceiverHeightMeters)
     {
         var freqMhz = MaterialAttenuation.GetCenterFrequencyMhz(band);
+        aps = aps.Select(ap => OnReachedFloor(ap, buildings)).ToList();
 
         // Log building floor info
         if (buildings != null)
@@ -365,6 +391,8 @@ public class PropagationService
             return false;
 
         var freqMhz = MaterialAttenuation.GetCenterFrequencyMhz(band);
+        ap1 = OnReachedFloor(ap1, buildings);
+        ap2 = OnReachedFloor(ap2, buildings);
 
         // Pre-compute wall segments for the two floors and any between them
         var segmentsByFloor = PrecomputeWallSegments(wallsByFloor, ap1.Floor, ap2.Floor);

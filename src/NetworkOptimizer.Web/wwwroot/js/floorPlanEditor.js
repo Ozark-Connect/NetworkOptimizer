@@ -1892,13 +1892,15 @@ window.fpEditor = {
         var data = 'data-ap-kind="' + (ap.isPlanned ? 'Planned' : '') + '" data-ap-id="' + (ap.isPlanned ? ap.plannedId : ap.mac) + '" ';
         var ft = function (m) { return String(Math.round(m / 0.3048 * 10) / 10); };
         var auto = ap.heightM == null;
+        // One storey in a building, 60 ft outside every building.
+        var tall = ap.maxHeightM > 3, max = tall ? 60 : 9;
         var html = '<div class="fp-ap-popup-row"><label>Height</label>' +
-            '<span class="fp-ap-popup-deg-wrap"><input type="number" class="fp-ap-popup-deg-input fp-ap-popup-height" min="0" max="9" step="0.1" ' +
+            '<span class="fp-ap-popup-deg-wrap"><input type="number" class="fp-ap-popup-deg-input fp-ap-popup-height" min="0" max="' + max + '" step="0.1" ' +
             'aria-label="Height above the floor in feet" value="' + (auto ? '' : ft(ap.heightM)) + '" placeholder="' + ft(ap.autoHeightM) + '" ' + data +
             'onfocus="this.select()" onchange="fpEditor._saveApHeight(this,this.value)" />' +
             '<span class="fp-ap-popup-deg-suffix">ft</span></span>' +
             '<button type="button" class="fp-mode-toggle fp-height-auto" aria-pressed="' + auto + '" ' + data +
-            'data-tooltip="Auto sets the height above the floor from Mount: ' + ft(ap.autoHeightM) + ' ft. Set it only if yours differs. For more than 9 ft, pick a higher Floor." data-tooltip-hover-only ' +
+            'data-tooltip="Auto sets the height above the floor from Mount: ' + ft(ap.autoHeightM) + ' ft. Set it only if yours differs. ' + (tall ? 'On a pole, set its full height above the ground.' : 'For more than 9 ft, pick a higher Floor.') + '" data-tooltip-hover-only ' +
             'onclick="fpEditor._saveApHeight(this,\'\')"><span class="fp-mode-opt' + (auto ? ' active' : '') + '">Auto</span></button></div>';
         if (ap.mountType !== 'wall') return html;
         var tilt = ap.tilt || 0;
@@ -1915,7 +1917,7 @@ window.fpEditor = {
     // Feet from the popup's field, saved in meters. Empty, or no number, is Auto.
     _saveApHeight: function (el, value) {
         var ft = parseFloat(value);
-        this._saveApPose(el, 'Height', isFinite(ft) ? Math.max(0, Math.min(9, ft)) * 0.3048 : null);
+        this._saveApPose(el, 'Height', isFinite(ft) ? Math.max(0, Math.min(parseFloat(el.max), ft)) * 0.3048 : null);
     },
 
     _syncTilt: function (el, save) {

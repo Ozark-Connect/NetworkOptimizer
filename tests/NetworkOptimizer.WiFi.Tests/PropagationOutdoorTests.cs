@@ -176,6 +176,41 @@ public class PropagationOutdoorTests
         ap.TxPowerDbm.Should().Be(20);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void OutsideEveryBuilding_AFullHeightOnFloor1_IsTheFloorItReaches(int viewedFloor)
+    {
+        const double storey = WallHeights.StandardStoreyHeightM;
+        var (buildings, walls) = Building(4, 12);
+        var svc = Service(Beam());
+        float[] Map(int floor, double height)
+        {
+            var ap = Ap(floor, tilt: 10);
+            ap.HeightM = height;
+            return svc.ComputeHeatmap(LatAt(-20), LngAt(-10), LatAt(20), LngAt(40), "5", new() { ap }, walls, viewedFloor, 1, buildings).Data;
+        }
+        Map(1, storey + 1.2).Should().Equal(Map(2, 1.2), (a, b) => Math.Abs(a - b) < 1e-3f);
+        Map(1, 2 * storey + 0.5).Should().Equal(Map(3, 0.5), (a, b) => Math.Abs(a - b) < 1e-3f);
+    }
+
+    [Fact]
+    public void AnApInABuilding_OrWithNoneDrawn_StaysOnItsFloor()
+    {
+        var ap = Ap();
+        ap.HeightM = 6;
+        foreach (var buildings in new List<BuildingFloorInfo>?[] { Building(-3, 8).Buildings, new(), null })
+        {
+            PropagationService.MaxApHeightAt(buildings, ap.Latitude, ap.Longitude, 1).Should().Be(PropagationService.MaxApHeightMeters);
+            PropagationService.OnReachedFloor(ap, buildings).Should().BeSameAs(ap);
+        }
+        PropagationService.ResolveApHeight(ap).Should().Be(PropagationService.MaxApHeightMeters);
+        var outside = Building(20, 30).Buildings;
+        PropagationService.MaxApHeightAt(outside, ap.Latitude, ap.Longitude, 1).Should().Be(PropagationService.MaxOutdoorApHeightMeters);
+        PropagationService.MaxApHeightAt(outside, ap.Latitude, ap.Longitude, -1).Should().Be(PropagationService.MaxApHeightMeters);
+        ap.HeightM.Should().Be(6);
+    }
+
     [Fact]
     public void AnApsHeight_IsItsMountsUntilOneIsSet()
     {

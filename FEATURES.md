@@ -688,7 +688,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Re-import updates the same floors in place, and says first when a floor was edited since
     - Needs the username and password UniFi Console Connection, with Full Admin access to InnerSpace
   - Place real APs with mount and facing; add planned APs from the model catalog
-    - **Height** above the floor in the AP's popup, for real and planned APs: Auto follows the mount type until you set one
+    - **Height** above the floor in the AP's popup, for real and planned APs: Auto follows the mount type until you set one; up to 60 ft for an AP outside every building
     - **Tilt** for a wall or pole mounted AP, up or down; it turns the antenna pattern on the heatmap and in Wi-Fi Optimizer, and leans the AP on the 3D map
   - Open air between buildings loses signal more slowly than rooms do, a signal passes over a building it clears, and one that comes down through a roof loses what the roof takes
     - Right-click an AP, or use its popup, to move it or remove it; Delete removes the AP whose popup is open

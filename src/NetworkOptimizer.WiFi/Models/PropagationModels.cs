@@ -138,6 +138,15 @@ public class PropagationAp
         copy.AntennaMode = antennaMode;
         return copy;
     }
+
+    /// <summary>This AP on another floor at another height. A copy: placements are cached and shared.</summary>
+    public PropagationAp At(int floor, double heightM)
+    {
+        var copy = (PropagationAp)MemberwiseClone();
+        copy.Floor = floor;
+        copy.HeightM = heightM;
+        return copy;
+    }
 }
 
 /// <summary>

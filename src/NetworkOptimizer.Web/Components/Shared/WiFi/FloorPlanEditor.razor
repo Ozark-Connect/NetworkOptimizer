@@ -1885,6 +1885,8 @@
     private bool _mapInitialized;
 
     private List<BuildingDto> _buildings = new();
+    // The same buildings as the heatmap reads them, for an AP's highest Height.
+    private List<BuildingFloorInfo> _buildingInfos = new();
     private List<FloorDto> _floors = new();
     private List<ApMapMarker> _apMarkers = new();
     private int _selectedBuildingId;
@@ -2195,6 +2197,7 @@
         try
         {
             var buildings = await FloorPlanSvc.GetBuildingsAsync();
+            _buildingInfos = HeatmapDataCache.BuildingData(buildings).Buildings;
             _buildings = buildings.Select(b => new BuildingDto
             {
                 Id = b.Id, Name = b.Name,
@@ -3191,6 +3194,8 @@
         return modes.Count > 1 ? modes.ToArray() : null;
     }
 
+    private double MaxHeight(double lat, double lng, int floor) => PropagationService.MaxApHeightAt(_buildingInfos, lat, lng, floor);
+
     private async Task UpdateApMarkers()
     {
         if (!_mapInitialized) return;
@@ -3203,7 +3208,8 @@
             mac = a.Mac, name = a.Name, model = a.Model,
             lat = (double?)a.Latitude, lng = (double?)a.Longitude, floor = a.Floor ?? 1,
             orientation = a.OrientationDeg, mountType = a.MountType,
-            tilt = a.TiltDeg, heightM = PropagationService.ClampApHeight(a.HeightM), autoHeightM = PropagationService.DefaultApHeight(a.MountType),
+            tilt = a.TiltDeg, heightM = PropagationService.ClampApHeight(a.HeightM, MaxHeight(a.Latitude!.Value, a.Longitude!.Value, a.Floor ?? 1)), autoHeightM = PropagationService.DefaultApHeight(a.MountType),
+            maxHeightM = MaxHeight(a.Latitude!.Value, a.Longitude!.Value, a.Floor ?? 1),
             online = a.IsOnline, clients = a.TotalClients,
             iconUrl = DeviceIcon.GetIconPath(a.Model) ?? "/images/devices/default-ap.png",
             sameFloor = (a.Floor ?? 1) == _globalActiveFloor,
@@ -3265,7 +3271,8 @@
                 mac = $"planned-{pa.Id}", name = pa.Name, model = pa.Model,
                 lat = (double?)pa.Latitude, lng = (double?)pa.Longitude, floor = pa.Floor,
                 orientation = pa.OrientationDeg, mountType = pa.MountType,
-                tilt = pa.TiltDeg, heightM = PropagationService.ClampApHeight(pa.HeightM), autoHeightM = PropagationService.DefaultApHeight(pa.MountType),
+                tilt = pa.TiltDeg, heightM = PropagationService.ClampApHeight(pa.HeightM, MaxHeight(pa.Latitude, pa.Longitude, pa.Floor)), autoHeightM = PropagationService.DefaultApHeight(pa.MountType),
+                maxHeightM = MaxHeight(pa.Latitude, pa.Longitude, pa.Floor),
                 online = true, clients = 0,
                 iconUrl = DeviceIcon.GetIconPath(pa.Model) ?? "/images/devices/default-ap.png",
                 sameFloor = pa.Floor == _globalActiveFloor,
