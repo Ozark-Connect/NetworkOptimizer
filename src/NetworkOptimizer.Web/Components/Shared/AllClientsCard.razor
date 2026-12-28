@@ -38,7 +38,9 @@
     return;
 }
 <div class="card all-clients-card">
-    <div class="card-header device-status-header">
+    @* The tour finds All Clients here when Client Performance shows this table instead of its link. The header, not
+       the card: a table taller than the screen cannot be spotlighted. *@
+    <div class="card-header device-status-header" data-tour="@(Title != null ? "all-clients" : null)">
         @if (Title != null)
         {
             <div class="device-status-title"><h2 class="card-title">@Title</h2></div>

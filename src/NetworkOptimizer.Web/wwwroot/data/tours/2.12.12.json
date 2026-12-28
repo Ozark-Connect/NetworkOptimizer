@@ -14,6 +14,7 @@
       "body": "Open **All Clients** for a live table of everything on this Site: what each device is, where it connects, its signal, and its rates.\n\nSort by a rate to find what is busy right now, or filter by device type. **Click a row** to open that client.",
       "placement": "bottom",
       "explore": true,
+      "waitMs": 12000,
       "optional": true
     },
     {
