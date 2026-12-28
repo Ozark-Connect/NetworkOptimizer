@@ -21942,6 +21942,8 @@ tr.stats-row-filtered {
     .lan-health .lan-health-mesh-legend .wan-filter-badge > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-align: left; line-height: 1.2; }
     .lan-health .lan-health-mesh-legend i { flex: none; width: 14px; }
     .lan-health .lan-health-mesh-from { display: none; }
+    /* The charts run into the card's 1rem side padding; ApexCharts keeps its own small margin inside. */
+    .lan-health :is(#lan-health-history, .lan-health-timeline-chart, .lan-health-mesh-speed, .lan-health-mesh-signal) { margin-left: -0.75rem; margin-right: -1rem; }
 }
 .lan-health .lan-health-steps { display: flex; flex-direction: column; gap: 1rem; font-size: 0.875rem; }
 .lan-health .lan-health-step { display: flex; flex-direction: column; gap: 0.25rem; }
