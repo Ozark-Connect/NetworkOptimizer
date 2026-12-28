@@ -329,7 +329,7 @@
 
                                 @* Render the hop *@
                                 var hopClasses = $"path-hop {(hop.IsBottleneck ? "bottleneck" : "")} {GetHopTypeClass(hop.Type)}";
-                                var isClickableClient = hop.Type == HopType.WirelessClient && !string.IsNullOrEmpty(Result?.ClientMac ?? hop.DeviceMac);
+                                var isClickableClient = IsClickableWirelessClient(hop);
                                 var clientLinkMac = Result?.ClientMac ?? hop.DeviceMac;
                                 var deviceStatsHref = isClickableClient ? null : DeviceStatsHref(hop) ?? ClientPerformanceHref(hop);
 
@@ -1039,7 +1039,9 @@
     private string? GetDeviceTooltip(NetworkHop hop)
     {
         var tip = GetDeviceTooltipBody(hop);
-        return DeviceStatsHref(hop) == null ? tip : tip + "<div class='wifi-tooltip-hint'>Click for Device Stats</div>";
+        var opens = DeviceStatsHref(hop) != null ? "Device Stats"
+            : ClientPerformanceHref(hop) != null || (IsClickableWirelessClient(hop) && !HideClientDashboardLink) ? "Client Performance" : null;
+        return opens == null ? tip : tip + $"<div class='wifi-tooltip-hint'>Click for {opens}</div>";
     }
 
     /// <summary>
@@ -1074,6 +1076,9 @@
     private string? WirelessClientHref(string mac, NetworkHop hop) => HideClientDashboardLink
         ? "/wifi-optimizer?tab=client&client=" + Uri.EscapeDataString(mac)
         : ClientPerformanceLink.Href(mac, hop.DeviceIp, "tab=speed&range=30d");
+
+    private bool IsClickableWirelessClient(NetworkHop hop) =>
+        hop.Type == HopType.WirelessClient && !string.IsNullOrEmpty(Result?.ClientMac ?? hop.DeviceMac);
 
     /// <summary>On touch, the first tap opens the tooltip; only for a hop whose tooltip says more than where it links.</summary>
     private string? TapFirst(NetworkHop hop) => string.IsNullOrEmpty(GetDeviceTooltipBody(hop)) ? null : "";
