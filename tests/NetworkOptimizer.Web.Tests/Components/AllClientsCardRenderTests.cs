@@ -42,7 +42,8 @@ public class AllClientsCardRenderTests
         Assert.Matches("""all-clients-link(?:(?!</td>).)*to device(?:(?!</td>).)*2\.9 Gbps(?:(?!</td>).)*from device(?:(?!</td>).)*2\.2 Gbps""", html.ReplaceLineEndings(" "));
         Assert.Contains("Page 1 of 2", html);
         Assert.Contains(">30 days<", html);
-        Assert.Matches("sort-asc[^>]*>Name<", html);
+        Assert.Matches(@"sort-asc[^>]*>\s*Name\s*<", html);
+        Assert.Matches("""Type\s*(?:<!--!-->)*<span class="tooltip-icon tooltip-icon-sm" data-tooltip="Derived from""", html);
 
         await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "printer" }, "aria-label", "Filter clients");
         Assert.Contains("client-offline", await renderer.HtmlAsync());

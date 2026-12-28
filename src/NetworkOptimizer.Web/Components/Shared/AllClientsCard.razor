@@ -131,7 +131,7 @@
                     <thead>
                         <tr>
                             @Header(AllClientsSort.Name, "Name")
-                            @Header(AllClientsSort.Type, "Type", "hide-mobile")
+                            @Header(AllClientsSort.Type, "Type", "hide-mobile", TypeTooltip)
                             @Header(AllClientsSort.Ip, "IP", "hide-mobile")
                             @Header(AllClientsSort.Via, "Via", "hide-mobile")
                             @Header(AllClientsSort.Network, "Network", "hide-mobile all-clients-network")
@@ -602,10 +602,18 @@
 
     private string? SortClass(AllClientsSort sort) => _sort == sort ? (_descending ? "sort-desc" : "sort-asc") : null;
 
-    private RenderFragment Header(AllClientsSort sort, string label, string? css = null) => __builder =>
+    private RenderFragment Header(AllClientsSort sort, string label, string? css = null, string? help = null) => __builder =>
     {
-        <th class="sortable @css @SortClass(sort)" @onclick="() => SetSortAsync(sort)">@label</th>
+        <th class="sortable @css @SortClass(sort)" @onclick="() => SetSortAsync(sort)">
+            @label
+            @if (help != null)
+            {
+                <span class="tooltip-icon tooltip-icon-sm" data-tooltip="@help" @onclick:stopPropagation>?</span>
+            }
+        </th>
     };
+
+    private const string TypeTooltip = "Derived from the client's Deviceprint or icon in UniFi Network, so it may be incorrect";
 
     private const string TotalTooltip = "LAN + WAN traffic combined";
 
