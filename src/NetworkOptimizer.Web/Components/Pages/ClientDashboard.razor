@@ -595,10 +595,12 @@
                             {
                                 <ClientLiveTrafficNote Feed="noteFeed" OnOpen='() => SetActiveTab("data")' />
                             }
-                            @if (_throughputHours != 0 && _throughputSummary is { } ts)
+                            @if (_throughputHours != 0)
                             {
+                                @* Laid out unseen until its figures arrive, so the card keeps its height while a range loads. *@
+                                var ts = _throughputSummary ?? new ThroughputSummary(0, 0, 0, 0, 0, 0);
                                 var wanView = _throughputView == "wan";
-                                <div class="speed-hero-results throughput-summary">
+                                <div class="speed-hero-results throughput-summary @(_throughputSummary == null ? "is-loading" : null)">
                                     @if (!wanView && ts.PeakDownBps is { } peakDown)
                                     {
                                         <div class="speed-metric">
@@ -5709,6 +5711,8 @@
     .live-chart-card .chart-container {
         flex: 1 1 auto;
         position: relative;
+        /* The chart's own height, held while it is taken down for another range. */
+        min-height: 175px;
     }
     /* The Speed tab's section heading: title, the speed test buttons centered, the filter right,
        on one line. Columns are placed explicitly so a heading without buttons keeps its ends. The
@@ -5799,6 +5803,9 @@
         margin-top: 12px;
         padding-top: 12px;
         border-top: 1px solid var(--border-color);
+    }
+    .throughput-summary.is-loading > .speed-metric {
+        visibility: hidden;
     }
     .throughput-summary .speed-value {
         font-size: 1.125rem;
