@@ -8,9 +8,16 @@ namespace NetworkOptimizer.Web.Services.ClientIcons;
 public sealed record ClientFingerprint(string? Device, string? Type, string? Vendor, string? Os, int? Confidence)
 {
     /// <summary>The client's identification, or null when the read says nothing (an offline client's row has none).</summary>
-    [VendorSpecific("UniFi", "dev_id_override and dev_id key fingerprint dev_ids; dev_cat, dev_vendor, and os_name key its other tables")]
+    [VendorSpecific("UniFi", "ai_icon names a custom icon's model and manufacturer; dev_id_override and dev_id key fingerprint dev_ids; dev_cat, dev_vendor, and os_name key its other tables")]
     public static ClientFingerprint? Of(UniFiClientResponse row, UniFiFingerprintDatabase? db)
     {
+        // Never the fingerprint beside a custom icon: UniFi leaves it as it was when the user sets one. With no names it is
+        // still an answer, so it replaces the identification kept from before the icon was set.
+        if (ClientIconSource.Resolve(row)?.SiteOwned == true || ClientIconSource.HasUnreadableAiIcon(row))
+            return new ClientFingerprint(Known(row.AiIcon?.Model), null, Known(row.AiIcon?.Manufacturer), null, null);
+        // A UniFi product seen as a client names itself, and its icon comes from that, not from the fingerprint.
+        if (row.IsUniFiDevice && Known(row.ProductModel) is { } product)
+            return new ClientFingerprint(product, null, null, null, null);
         if (db == null) return null;
         var picked = row.DevIdOverride is > 0 && row.DevIdOverride != row.DevId;
         var entry = (row.DevIdOverride is > 0 ? row.DevIdOverride : row.DevId) is { } id ? db.DevIds.GetValueOrDefault(id.ToString()) : null;

@@ -44,6 +44,39 @@ public class ClientFingerprintTests
         Assert.Equal(new ClientFingerprint("Example Phone 5", "Handheld", "Example Phones", null, 46), ClientFingerprint.Of(row, Db));
     }
 
+    private static UniFiClientResponse WithCustomIcon(string? model, string? manufacturer) => new()
+    {
+        Mac = Mac, DevId = 10, DevIdOverride = 20, DevCat = 1, DevVendor = 43, OsName = 24, Confidence = 90,
+        AiIcon = new UniFiAiIcon
+        {
+            Model = model, Manufacturer = manufacturer,
+            Assets = [new() { Url = "https://image.icon-gen.svc.ui.com/image/v2/0123456789abcdef_rev_A_129x129.png", Width = 129, Height = 129 }],
+        },
+    };
+
+    [Fact]
+    public void ACustomIcon_NamesItsOwnModel_NeverTheDeviceUnderIt()
+    {
+        Assert.Equal(new ClientFingerprint("Wall Server", null, "Acme", null, null), ClientFingerprint.Of(WithCustomIcon("Wall Server", "Acme"), Db));
+    }
+
+    [Fact]
+    public void ACustomIconWithNoNames_ReplacesTheIdentificationKeptFromBefore()
+    {
+        var before = ClientIconRegistry.Identify(new Dictionary<string, ClientFingerprint>(), [new UniFiClientResponse { Mac = Mac, DevId = 20 }], Db);
+        var after = ClientIconRegistry.Identify(before, [WithCustomIcon(null, null)], Db);
+
+        Assert.Equal("<div class='wifi-tooltip-hint'>Change in UniFi Network</div>", ClientFingerprint.TooltipHtml(after[Mac], changeable: true));
+    }
+
+    [Fact]
+    public void AUniFiProduct_ShowsItsProductName()
+    {
+        var row = new UniFiClientResponse { Mac = Mac, ProductLine = "unifi-protect", ProductModel = "AI Key", DevId = 10, DevCat = 1 };
+
+        Assert.Equal(new ClientFingerprint("AI Key", null, null, null, null), ClientFingerprint.Of(row, Db));
+    }
+
     [Fact]
     public void Identify_KeepsTheLastAnswer_WhenAReadSaysNothing()
     {
