@@ -900,20 +900,20 @@ public sealed class LanHealthEngine
     /// a minute across viewers). Findings render times on the viewer's clock; <paramref name="labelZone"/> adds the
     /// zone to each, for alert text, which has no viewer.
     /// </summary>
-    private int? _reportsNewestTestId;
+    private string? _reportsTestStamp;
 
-    /// <summary>The newest stored speed test result's id: one indexed MAX, so a reload can tell a test landed.</summary>
-    private async Task<int?> NewestSpeedTestIdAsync(CancellationToken ct)
+    /// <summary>The newest speed test results' stamp, so a reload can tell a test landed or changed.</summary>
+    private async Task<string?> SpeedTestStampAsync(CancellationToken ct)
     {
         try
         {
             await using var db = await _db(ct);
-            return await db.Iperf3Results.AsNoTracking().MaxAsync(r => (int?)r.Id, ct);
+            return await LanHealthSpeedTests.StampAsync(db, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogDebug(ex, "LAN Health: newest speed test lookup failed for {Site}", _slug);
-            return _reportsNewestTestId;
+            _logger.LogDebug(ex, "LAN Health: speed test stamp lookup failed for {Site}", _slug);
+            return _reportsTestStamp;
         }
     }
 
@@ -923,12 +923,12 @@ public sealed class LanHealthEngine
         // A Change Control change, or a port speed, negotiation or link change made in the console, since
         // the topology was read drops both caches, so the next reload shows it instead of after the 2-minute cache.
         var changed = await ConfigChangedSinceTopologyAsync(ct) || await PortsChangedSinceTopologyAsync(ct);
-        // A speed test that landed since drops the report too, so it shows on its links on the next reload.
-        var newestTest = await NewestSpeedTestIdAsync(ct);
-        if (changed || newestTest != _reportsNewestTestId)
+        // A speed test that landed or changed since drops the report too, so it shows on its links on the next reload.
+        var testStamp = await SpeedTestStampAsync(ct);
+        if (changed || testStamp != _reportsTestStamp)
         {
             lock (_reports) _reports.Clear();
-            _reportsNewestTestId = newestTest;
+            _reportsTestStamp = testStamp;
         }
         lock (_reports)
             if (_reports.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.At < LiveCache) return cached.Report;
@@ -1249,16 +1249,16 @@ public sealed class LanHealthEngine
 
     private List<LanHealthSpeedTests.Test>? _tests;
     private DateTime _testsAt = DateTime.MinValue;
-    private int? _testsNewestId;
+    private string? _testsStamp;
 
     /// <summary>
-    /// LAN speed tests over 90 days (the norms need history), cached a quarter hour unless a newer result has landed,
-    /// so a test just run shows on its links at once.
+    /// LAN speed tests over 90 days (the norms need history), cached a quarter hour unless a result has landed or
+    /// changed, so a test just run shows on its links at once.
     /// </summary>
     private async Task<List<LanHealthSpeedTests.Test>> SpeedTestsAsync(NetworkOptimizerDbContext db, CancellationToken ct)
     {
-        var newestId = await db.Iperf3Results.AsNoTracking().MaxAsync(r => (int?)r.Id, ct);
-        if (_tests != null && DateTime.UtcNow - _testsAt < RunEvery && newestId == _testsNewestId) return _tests;
+        var stamp = await LanHealthSpeedTests.StampAsync(db, ct);
+        if (_tests != null && DateTime.UtcNow - _testsAt < RunEvery && stamp == _testsStamp) return _tests;
         var since = DateTime.UtcNow.AddDays(-90);
         var lan = LanHealthSpeedTests.LanDirections;
         // Without the raw iperf3 JSON: nothing here reads it, and it is most of each row.
@@ -1277,7 +1277,7 @@ public sealed class LanHealthEngine
         // The server the LAN Speed Test runs from: its address on the newest test it ran to a device.
         _serverIp = rows.FirstOrDefault(r => r.Direction == SpeedTestDirection.ServerToDevice && !string.IsNullOrEmpty(r.LocalIp))?.LocalIp ?? _serverIp;
         _testsAt = DateTime.UtcNow;
-        _testsNewestId = newestId;
+        _testsStamp = stamp;
         return _tests;
     }
 
