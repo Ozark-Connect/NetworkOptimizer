@@ -19,6 +19,7 @@
 @inject SystemSettingsService SystemSettings
 @inject FloorPlanService FloorPlanSvc
 @inject IFloorPlanAdminService FloorPlanAdmin
+@* Reads only: a save goes through ApMapAdmin, which checks the role and writes the audit entry. *@
 @inject ApMapService ApMapSvc
 @inject IApMapAdminService ApMapAdmin
 @inject PlannedApService PlannedApSvc
@@ -3323,7 +3324,7 @@
     [JSInvokable]
     public async Task OnApDragEndFromJs(string mac, double lat, double lng)
     {
-        await ApMapSvc.SaveApLocationAsync(mac, lat, lng);
+        await ApMapAdmin.SaveApLocationAsync(mac, lat, lng);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await UpdateApMarkers();
@@ -3399,7 +3400,7 @@
                 apLng >= ob.swLng && apLng <= ob.neLng);
             if (insideSmallerBuilding) continue;
 
-            await ApMapSvc.SaveApLocationAsync(ap.Mac, apLat + dLat, apLng + dLng);
+            await ApMapAdmin.SaveApLocationAsync(ap.Mac, apLat + dLat, apLng + dLng);
         }
         HeatmapCache.Invalidate();
 
@@ -3420,7 +3421,7 @@
     [JSInvokable]
     public async Task OnApFloorChangedFromJs(string mac, int floor)
     {
-        await ApMapSvc.SaveApFloorAsync(mac, floor);
+        await ApMapAdmin.SaveApFloorAsync(mac, floor);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await InvokeAsync(async () =>
@@ -3434,7 +3435,7 @@
     [JSInvokable]
     public async Task OnApOrientationChangedFromJs(string mac, int orientationDeg)
     {
-        await ApMapSvc.SaveApOrientationAsync(mac, orientationDeg);
+        await ApMapAdmin.SaveApOrientationAsync(mac, orientationDeg);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await InvokeAsync(async () =>
@@ -3447,12 +3448,12 @@
 
     [JSInvokable]
     public Task OnApTiltChangedFromJs(string mac, int tiltDeg) =>
-        SaveApPoseAsync(() => ApMapSvc.SaveApTiltAsync(mac, tiltDeg), LoadApMarkers);
+        SaveApPoseAsync(() => ApMapAdmin.SaveApTiltAsync(mac, tiltDeg), LoadApMarkers);
 
     /// <summary>heightM null: back to its mount type's height.</summary>
     [JSInvokable]
     public Task OnApHeightChangedFromJs(string mac, double? heightM) =>
-        SaveApPoseAsync(() => ApMapSvc.SaveApHeightAsync(mac, heightM), LoadApMarkers);
+        SaveApPoseAsync(() => ApMapAdmin.SaveApHeightAsync(mac, heightM), LoadApMarkers);
 
     [JSInvokable]
     public Task OnPlannedApTiltChangedFromJs(int plannedId, int tiltDeg) =>
@@ -3479,7 +3480,7 @@
     [JSInvokable]
     public async Task OnApMountTypeChangedFromJs(string mac, string mountType)
     {
-        await ApMapSvc.SaveApMountTypeAsync(mac, mountType);
+        await ApMapAdmin.SaveApMountTypeAsync(mac, mountType);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await InvokeAsync(async () =>
@@ -3779,7 +3780,7 @@
         var mac = _selectedApForPlacement.Mac;
         _selectedApForPlacement = null;
 
-        await ApMapSvc.SaveApLocationAsync(mac, lat, lng, _globalActiveFloor);
+        await ApMapAdmin.SaveApLocationAsync(mac, lat, lng, _globalActiveFloor);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await InvokeAsync(async () =>
