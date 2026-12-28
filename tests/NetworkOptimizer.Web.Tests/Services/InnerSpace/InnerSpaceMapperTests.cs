@@ -261,6 +261,12 @@ public class InnerSpaceMapperTests
     }
 
     [Theory]
+    [InlineData(1, 0)]
+    [InlineData(0.9238795, 0.3826834)]
+    public void Tilt_OlderFormatOrNeverTurned_IsNone(double w, double z) =>
+        InnerSpaceMapper.Tilt(new InnerSpaceQuaternion { W = w, X = 0, Y = 0, Z = z }, "wall").Should().BeNull();
+
+    [Theory]
     [InlineData("""{}""")]
     [InlineData("""{ "rotation": null }""")]
     [InlineData("""{ "rotation": 90 }""")]

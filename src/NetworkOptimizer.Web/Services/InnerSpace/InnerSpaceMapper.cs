@@ -256,6 +256,9 @@ public static class InnerSpaceMapper
     public static int? Tilt(InnerSpaceQuaternion? pov, string? mount)
     {
         if (mount != "wall" || Unit(pov) is not { } q) return null;
+        // Turned about Z alone, or not at all: InnerSpace's older format, which holds a heading and no tilt. Never read it
+        // as a direction: an AP nobody has turned would come in pointing straight up.
+        if (Math.Abs(q.X) < 1e-6 && Math.Abs(q.Y) < 1e-6) return null;
         var tilt = (int)Math.Round(-Math.Asin(Math.Clamp(LookDirection(q).Y, -1, 1)) * 180 / Math.PI);
         // An AP hung level comes out a degree off after InnerSpace turns it.
         return Math.Abs(tilt) < 2 ? 0 : tilt;
