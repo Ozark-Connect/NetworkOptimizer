@@ -64,8 +64,8 @@
 
     // A late start still wins: it cancels a pending retry and clears the panel. `token` and `id` name the
     // circuit, for App.razor's reconnect check.
-    window.noCircuitStarted = function (token, id) {
-        if (token) window.__noCircuit = { token: token, id: id };
+    window.noCircuitStarted = function (token, id, boot) {
+        if (token) window.__noCircuit = { token: token, id: id, boot: boot };
         started = true;
         clearTimeout(startTimer);
         clearTimeout(reloadTimer);

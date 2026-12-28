@@ -35,6 +35,7 @@ public static class ClientConnectionTimeline
     /// [<paramref name="rangeStart"/>, <paramref name="rangeEnd"/>], all UTC. A stretch already open
     /// when the range starts begins there; one still open when it ends runs to the end, unless
     /// <paramref name="connectedNow"/> is false (its disconnect fell outside what the console kept).
+    /// An event before the range only says where the client was when it started.
     /// <paramref name="bands"/> splits a stretch where the client changed band on the same AP, which
     /// the console logs no event for.
     /// </summary>
@@ -72,7 +73,15 @@ public static class ClientConnectionTimeline
         foreach (var e in events.OrderBy(e => e.Timestamp))
         {
             var at = e.Timestamp.UtcDateTime;
-            if (at < rangeStart || at > rangeEnd) continue;
+            if (at > rangeEnd) continue;
+            if (at < rangeStart)
+            {
+                if (e.Type == ClientConnectionEventType.Unknown) continue;
+                if (e.Type == ClientConnectionEventType.Disconnected) ap = null;
+                else Open(e.ToApName ?? e.ApName, e.ToApMac ?? e.ApMac, e.RadioBand, rangeStart, null, false);
+                first = false;
+                continue;
+            }
             switch (e.Type)
             {
                 case ClientConnectionEventType.Connected:
@@ -108,6 +117,18 @@ public static class ClientConnectionTimeline
         if (offlineSince is { } stillOffline && !connectedNow) offline.Add(rangeEnd - stillOffline);
 
         return new Result(segments, disconnects, roams, offline.Count > 0 ? offline.Max() : null);
+    }
+
+    /// <summary>
+    /// The events to list for a range, newest first. A connected client with none in it gets its latest one from
+    /// before: that is how it came to be connected.
+    /// </summary>
+    public static List<ClientConnectionEvent> Listed(
+        IReadOnlyCollection<ClientConnectionEvent> events, DateTime from, DateTime to, bool connectedNow)
+    {
+        var newest = events.OrderByDescending(e => e.Timestamp).ToList();
+        var listed = newest.Where(e => e.Timestamp >= from && e.Timestamp <= to).ToList();
+        return listed.Count == 0 && connectedNow ? newest.Take(1).ToList() : listed;
     }
 
     /// <summary>Most events the console is asked for, and so the count at which older ones may be missing.</summary>

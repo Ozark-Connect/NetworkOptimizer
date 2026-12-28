@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using NetworkOptimizer.Storage.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
@@ -123,45 +124,58 @@ public class ClientDashboardService
     /// <summary>Context for the database holding this instance's site data.</summary>
     private NetworkOptimizerDbContext CreateSiteDb() => _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
 
-    /// <summary>A device choice for the Client Performance page's manual picker.</summary>
-    public sealed record SelectableClient(string Ip, string Name, bool IsWired, string? Mac = null, bool IsOnline = true);
+    /// <summary>
+    /// A device choice for the Client Performance page's manual picker. <paramref name="Vpn"/> is set for a client that
+    /// arrives over a tunnel, which has no MAC and is neither wired nor on Wi-Fi; <paramref name="VpnProtocol"/> names
+    /// the protocol of a VPN server client, as UniFi writes it, when it is known.
+    /// </summary>
+    public sealed record SelectableClient(string Ip, string Name, bool IsWired, string? Mac = null, bool IsOnline = true, HopType? Vpn = null,
+        string? VpnProtocol = null);
 
     /// <summary>
     /// This site's online clients as picker choices for the Client Performance page. Used on
     /// managed (non-default) sites when the viewer's LAN address can't be discovered - the
     /// browser reaches this central server over the WAN, and the on-site agent's whoami probe
     /// may be unavailable (agent offline, or its certificate untrusted by the browser).
+    /// <paramref name="everyClient"/> is All Clients' list, one entry per client; <paramref name="offlineHours"/> is
+    /// how far back it takes departed clients, 0 for as far as the console remembers.
     /// </summary>
-    public async Task<List<SelectableClient>> GetSelectableClientsAsync()
+    public async Task<List<SelectableClient>> GetSelectableClientsAsync(bool everyClient = false, int offlineHours = 48)
     {
         if (!_connectionService.IsConnected || _connectionService.Client == null)
             return new List<SelectableClient>();
         try
         {
             var online = await GetOnlineSelectableAsync();
+            if (everyClient) online.AddRange(await GetOnlineVpnAsync() ?? []);
 
             // Two days of departed clients too, so a device that dropped yesterday is still pickable.
-            // Not Client Stats' thirty days: in a picker that is noise.
-            var seen = new HashSet<string>(online.Select(c => c.Ip), StringComparer.OrdinalIgnoreCase);
+            // Not Client Stats' thirty days: in a picker that is noise. All Clients has its own time slider.
+            var seen = new HashSet<string>(online.Select(c => ListKey(c.Ip, c.Mac, everyClient)), StringComparer.OrdinalIgnoreCase);
             try
             {
-                var history = await _connectionService.Client.GetClientHistoryAsync(withinHours: 48);
+                var history = await _connectionService.Client.GetClientHistoryAsync(withinHours: offlineHours == 0 ? AllHistoryHours : offlineHours);
                 var byPort = await PresentByPortMacsAsync();
                 foreach (var h in history ?? new List<UniFiClientDetailResponse>())
                 {
-                    if (string.IsNullOrEmpty(h.BestIp) || !seen.Add(h.BestIp)) continue;
+                    if (string.IsNullOrEmpty(h.BestIp) || !seen.Add(ListKey(h.BestIp, h.Mac, everyClient))) continue;
                     online.Add(new SelectableClient(
                         h.BestIp!,
                         ClientNames.For(h) ?? h.BestIp!,
                         h.IsWired,
                         h.Mac,
-                        IsOnline: h.Mac != null && byPort.Contains(h.Mac)));
+                        IsOnline: h.Mac != null && byPort.Contains(h.Mac),
+                        Vpn: VpnKind(h),
+                        VpnProtocol: VpnProtocolName(h)));
                 }
             }
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Client history unavailable for the picker; showing connected clients only");
             }
+            // Only here, never in the refresh: a peer in hand stays listed as offline, like any departed client.
+            if (everyClient) await AddWireGuardPeersAsync(online);
+            if (everyClient) await AddTailscaleAsync(online);
 
             return SortSelectable(online);
         }
@@ -174,12 +188,12 @@ public class ClientDashboardService
 
     /// <summary>
     /// Re-reads the connected clients and merges them over a list already in hand, so an open
-    /// picker's online dots keep up with the network. The 48-hour history is deliberately not
+    /// picker's online dots keep up with the network. The history is deliberately not
     /// re-fetched: the departed clients it supplies are already in <paramref name="known"/>, and
     /// this runs on a timer for as long as the page is open. Returns <paramref name="known"/>
     /// unchanged when the console has nothing to say, rather than emptying the list under the user.
     /// </summary>
-    public async Task<List<SelectableClient>> RefreshSelectableClientsAsync(IReadOnlyList<SelectableClient> known)
+    public async Task<List<SelectableClient>> RefreshSelectableClientsAsync(IReadOnlyList<SelectableClient> known, bool everyClient = false)
     {
         var fallback = known.ToList();
         if (!_connectionService.IsConnected || _connectionService.Client == null)
@@ -190,13 +204,20 @@ public class ClientDashboardService
             if (online.Count == 0)
                 return fallback;
 
-            var seen = new HashSet<string>(online.Select(c => c.Ip), StringComparer.OrdinalIgnoreCase);
+            var vpn = everyClient ? await GetOnlineVpnAsync() : null;
+            online.AddRange(vpn ?? []);
+
+            var seen = new HashSet<string>(online.Select(c => ListKey(c.Ip, c.Mac, everyClient)), StringComparer.OrdinalIgnoreCase);
             var byPort = await PresentByPortMacsAsync();
-            foreach (var k in known)
+            // Tailscale devices come from the tailnet each time, so one removed there leaves the list.
+            foreach (var k in known.Where(k => k.Vpn != HopType.Tailscale))
             {
-                if (seen.Add(k.Ip))
-                    online.Add(k with { IsOnline = k.Mac != null && byPort.Contains(k.Mac) });
+                if (!seen.Add(ListKey(k.Ip, k.Mac, everyClient))) continue;
+                // A failed VPN read says nothing about who left.
+                var keep = everyClient && k.Vpn != null && vpn == null;
+                online.Add(keep ? k : k with { IsOnline = k.Mac != null && byPort.Contains(k.Mac) });
             }
+            if (everyClient) await AddTailscaleAsync(online);
 
             return SortSelectable(online);
         }
@@ -206,6 +227,16 @@ public class ClientDashboardService
             return fallback;
         }
     }
+
+    /// <summary>Ten years: older than any console's client history, which has no way to ask for all of it.</summary>
+    private const int AllHistoryHours = 87_600;
+
+    /// <summary>
+    /// What makes two entries the same choice. A picker chooses an address; All Clients lists clients, where an
+    /// address since leased to another client must not hide the one that had it.
+    /// </summary>
+    internal static string ListKey(string ip, string? mac, bool everyClient) =>
+        everyClient && !string.IsNullOrEmpty(mac) ? mac : ip;
 
     /// <summary>
     /// The console drops a wired client while its port stays up. Its own last placement plus the
@@ -276,6 +307,88 @@ public class ClientDashboardService
                 c.Mac,
                 IsOnline: !(c.IsWired && linkDown.Contains(c.Mac))))
             .ToList();
+    }
+
+    /// <summary>
+    /// Teleport and VPN server clients connected now; null when they could not be read. Both lists on purpose:
+    /// clients/active has Teleport, and VPN clients before Network 11, which moved those to vpn/users.
+    /// Never through <see cref="ClientDisplayNameCache"/>: it keeps only clients with a MAC, and these have none.
+    /// </summary>
+    private async Task<List<SelectableClient>?> GetOnlineVpnAsync()
+    {
+        try
+        {
+            var active = await _connectionService.Client!.GetActiveClientsAsync() ?? [];
+            if (await _connectionService.Client.GetVpnUsersAsync() is not { } vpnUsers) return null;
+            return active.Concat(vpnUsers)
+                .Where(c => VpnKind(c) != null && !string.IsNullOrEmpty(c.BestIp)
+                    && !string.Equals(c.Status, "offline", StringComparison.OrdinalIgnoreCase))
+                .Select(c => new SelectableClient(c.BestIp!, ClientNames.For(c) ?? c.BestIp!, IsWired: false, Vpn: VpnKind(c), VpnProtocol: VpnProtocolName(c)))
+                .DistinctBy(c => c.Ip)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Active VPN clients unavailable for All Clients");
+            return null;
+        }
+    }
+
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "v2 clients/active, clients/history, and vpn/users: type TELEPORT, and VPN for a VPN server's clients; neither has a mac")]
+    private static HopType? VpnKind(UniFiClientDetailResponse client) => client.Type?.ToUpperInvariant() switch
+    {
+        "TELEPORT" => HopType.Teleport,
+        "VPN" => HopType.Vpn,
+        _ => null,
+    };
+
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "vpn_type of a VPN server's client")]
+    private static string? VpnProtocolName(UniFiClientDetailResponse client) => client.VpnType?.ToLowerInvariant() switch
+    {
+        "wireguard-server" => "WireGuard",
+        "openvpn-server" => "OpenVPN",
+        "l2tp-server" => "L2TP",
+        "pptp-server" => "PPTP",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Adds the WireGuard servers' clients that are not connected, whatever the time range: the console does not say
+    /// when one was last on. The other VPN servers' clients are user accounts, with no address of their own to list.
+    /// </summary>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "networkconf vpn_type wireguard-server, and v2 wireguard/{network}/users")]
+    private async Task AddWireGuardPeersAsync(List<SelectableClient> clients)
+    {
+        try
+        {
+            var listed = clients.Select(c => c.Ip).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var servers = (await _connectionService.Client!.GetNetworkConfigsAsync()).Where(n => n.VpnType == "wireguard-server");
+            foreach (var server in servers)
+                foreach (var peer in await _connectionService.Client.GetWireGuardPeersAsync(server.Id))
+                    if (peer.InterfaceIp?.Split('/')[0] is { Length: > 0 } ip && listed.Add(ip))
+                        clients.Add(new SelectableClient(ip, string.IsNullOrWhiteSpace(peer.Name) ? ip : peer.Name, IsWired: false,
+                            IsOnline: false, Vpn: HopType.Vpn, VpnProtocol: "WireGuard"));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "WireGuard clients unavailable for All Clients; showing the connected ones only");
+        }
+    }
+
+    private async Task AddTailscaleAsync(List<SelectableClient> clients)
+    {
+        if (_tailscale == null) return;
+        try { AddTailscale(clients, (await _tailscale.GetReadyAsync(_siteContext.Slug)).Clients); }
+        catch (Exception ex) { _logger.LogDebug(ex, "Tailscale devices unavailable for All Clients"); }
+    }
+
+    /// <summary>Adds the tailnet's client devices, as the client selector lists them: offline ones too, and none whose address is listed.</summary>
+    internal static void AddTailscale(List<SelectableClient> clients, IEnumerable<Tailscale.TailnetPeer> peers)
+    {
+        var listed = clients.Select(c => c.Ip).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var peer in peers)
+            if (peer.ListedAddress is { } ip && listed.Add(ip))
+                clients.Add(new SelectableClient(ip, peer.Name, IsWired: false, IsOnline: peer.Online ?? false, Vpn: HopType.Tailscale));
     }
 
     /// <summary>
@@ -1001,10 +1114,12 @@ public class ClientDashboardService
     }
 
     /// <summary>
-    /// Get speed test results for a client by MAC, within a time range.
+    /// Get speed test results for a client by MAC, within a time range. The raw iperf3 output stays
+    /// behind unless <paramref name="includeRawJson"/>: Client Performance re-reads these every few
+    /// seconds and never shows it.
     /// </summary>
     public async Task<List<Iperf3Result>> GetSpeedResultsAsync(
-        string mac, DateTime from, DateTime to)
+        string mac, DateTime from, DateTime to, bool includeRawJson = false)
     {
         await using var db = CreateSiteDb();
 
@@ -1012,15 +1127,15 @@ public class ClientDashboardService
         // (we SSH to the device and run iperf3), client-initiated, and browser-based.
         // WAN directions (Cloudflare / UWN / OpenSpeedTest WAN) are excluded - this is
         // the client's LAN throughput history, not its internet speed.
-        return await db.Iperf3Results
+        var results = db.Iperf3Results
             .Where(r => (r.Direction == SpeedTestDirection.ServerToDevice
                        || r.Direction == SpeedTestDirection.ClientToServer
                        || r.Direction == SpeedTestDirection.BrowserToServer)
                       && r.ClientMac == mac
                       && r.TestTime >= from
                       && r.TestTime <= to)
-            .OrderByDescending(r => r.TestTime)
-            .ToListAsync();
+            .OrderByDescending(r => r.TestTime);
+        return await (includeRawJson ? results : results.WithoutRawJson(db)).ToListAsync();
     }
 
     /// <summary>
@@ -1037,6 +1152,7 @@ public class ClientDashboardService
                       && r.TestTime >= from
                       && r.TestTime <= to)
             .OrderByDescending(r => r.TestTime)
+            .WithoutRawJson(db)
             .ToListAsync();
     }
 
@@ -1047,7 +1163,7 @@ public class ClientDashboardService
     public async Task<List<Iperf3Result>> GetWanSpeedResultsByHostAsync(string host, DateTime from, DateTime to)
     {
         await using var db = CreateSiteDb();
-        return await WanResultsByHost(db.Iperf3Results, host, from, to).ToListAsync();
+        return await WanResultsByHost(db.Iperf3Results, host, from, to).WithoutRawJson(db).ToListAsync();
     }
 
     /// <summary>The query behind <see cref="GetWanSpeedResultsByHostAsync"/>, newest first.</summary>
@@ -1080,6 +1196,7 @@ public class ClientDashboardService
                       && r.TestTime >= from
                       && r.TestTime <= to)
             .OrderByDescending(r => r.TestTime)
+            .WithoutRawJson(db)
             .ToListAsync();
     }
 
@@ -2045,8 +2162,12 @@ public class ClientDashboardService
     }
 
     /// <summary>How far back the Throughput card reads the live samples, with a peak per window;
-    /// past it, the hourly usage rollup. A week on a busy client's live samples is about a second.</summary>
-    private static readonly TimeSpan RawThroughputHistoryReach = TimeSpan.FromDays(7);
+    /// past it, the hourly usage rollup. Never a week: a roaming client's is millions of samples, seconds
+    /// on a fast host and past the query timeout on a small one.</summary>
+    private static readonly TimeSpan RawThroughputHistoryReach = TimeSpan.FromHours(24);
+
+    /// <summary>Whether the Throughput card has peaks for a range: the hourly rollup keeps bytes alone.</summary>
+    public static bool ThroughputHistoryHasPeaks(TimeSpan span) => span <= RawThroughputHistoryReach;
 
     /// <summary>The Throughput card's window for a range: roughly 120 to 170 points across it.</summary>
     public static TimeSpan ThroughputHistoryWindow(TimeSpan span) =>
@@ -2066,7 +2187,7 @@ public class ClientDashboardService
         var to = DateTime.UtcNow;
         var from = to - span;
         var window = ThroughputHistoryWindow(span);
-        var raw = span <= RawThroughputHistoryReach;
+        var raw = ThroughputHistoryHasPeaks(span);
         var history = new ThroughputHistory { From = from, To = to, WindowMs = window.TotalMilliseconds, HasPeaks = raw };
         if (string.IsNullOrEmpty(client.Mac)) return history;
         try
@@ -2098,6 +2219,10 @@ public class ClientDashboardService
                     return new NetworkOptimizer.Storage.Services.MonitoringInfluxClient.ThroughputWindowPoint(
                         b.Time, b.ToClientBytes * 8 / seconds, b.FromClientBytes * 8 / seconds, 0, 0);
                 }).ToList();
+                // The rollup has no hours for a client on a port without counters. Its own points
+                // still answer, up to a week.
+                if (rows.Count == 0 && client.IsWired && span <= TimeSpan.FromDays(7))
+                    rows = await influx.QueryClientThroughputWindowsAsync("wired_client", client.Mac, from, to, window);
             }
 
             // The WAN share, bucketed on the same epoch-aligned windows. Between the first and last
@@ -2350,12 +2475,11 @@ public class ClientDashboardService
                 ? await influx.QueryPortUsageRollupAsync(client.SwitchMac!, ifNames, from, hourStart)
                 : Array.Empty<NetworkOptimizer.Storage.Services.MonitoringInfluxClient.ByteUsagePoint>())
             : await influx.QueryWifiClientUsageRollupAsync(client.Mac, from, hourStart);
-        if (rolled.Count == 0) return rolled;
         // From the first hour the rollup has not written, so the hour just ended is not a gap for
         // the minutes until its rollup lands - never more than two hours back, which is the scan
-        // the rollup exists to avoid.
-        var topUpFrom = rolled[^1].Time.AddHours(1);
-        if (topUpFrom < hourStart.AddHours(-2)) topUpFrom = hourStart.AddHours(-2);
+        // the rollup exists to avoid. A client with no rolled hour yet just joined: same reach.
+        var topUpFrom = hourStart.AddHours(-2);
+        if (rolled.Count > 0 && rolled[^1].Time.AddHours(1) > topUpFrom) topUpFrom = rolled[^1].Time.AddHours(1);
         var tail = await LanUsageFromCountersAsync(influx, client, ifNames, topUpFrom, to, TimeSpan.FromHours(1));
         return rolled.Concat(tail).ToList();
     }

@@ -16,10 +16,12 @@
                 </td>
             }
             <td @attributes="DestinationCard(f)">
-                @Pill(LiveTrafficField.Destination, f.Destination)
-                @SiteBadge(f)
-                @CacheBadge(f)
-                @PeerBadge(f)
+                <span class="lt-dest-line">
+                    @Pill(LiveTrafficField.Destination, f.Destination)
+                    @SiteBadge(f)
+                    @CacheBadge(f)
+                    @PeerBadge(f)
+                </span>
                 @PortLine(f)
             </td>
             <td>@AppCell(f)</td>
@@ -402,8 +404,15 @@
     private RenderFragment ClientJump(LiveFlowRow f) => __builder =>
     {
         if (!ShowClient || LiveTrafficLinks.Client(f) is not { } href) return;
-        <MonitoringJumpButton Icon="MonitoringJumpButton.JumpIcon.Analyze"
-                              Tooltip="@(f.ClientDeviceMac != null ? "Open in Device Stats" : "Open in Client Performance")" Href="@href" />
+        if (f.ClientDeviceMac != null)
+        {
+            <MonitoringJumpButton Icon="MonitoringJumpButton.JumpIcon.Analyze" Tooltip="Open in Device Stats" Href="@href" />
+        }
+        else
+        {
+            <a class="monitoring-jump-btn lt-client-performance" href="@href" @onclick:stopPropagation
+               aria-label="Open in Client Performance"><span class="lt-client-performance-icon" data-tooltip="Open in Client Performance" data-tooltip-hover-only><ClientPerformanceIcon Size="18" /></span><span class="lt-client-performance-name">Client Performance</span></a>
+        }
     };
 
     private RenderFragment HideActions(LiveFlowRow f) => __builder =>

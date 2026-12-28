@@ -217,4 +217,71 @@ public partial class MonitoringInfluxClient
             })
             .OrderBy(h => h.Hour).ToList();
     }
+
+    /// <summary>
+    /// One mesh child's uplink readings over one window, each a mean: MLO member 0-2, or -1 for the uplink's own fields.
+    /// <see cref="Moved"/> marks a member whose band changed in the window. ParentSignals (on every row of the window) is
+    /// the parent's own signal for the child by radio (ng, na, 6e).
+    /// </summary>
+    public sealed record MeshUplinkWindow(DateTime Start, int Member, string? Radio, bool Moved, double? TxKbps, double? RxKbps,
+        double? SignalDbm, IReadOnlyDictionary<string, double> ParentSignals);
+
+    private static readonly System.Text.RegularExpressions.Regex MeshUplinkChartField =
+        new(@"^uplink_(?:mlo(\d)_)?(tx_rate_kbps|rx_rate_kbps|signal_dbm|radio)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex MeshParentSignalField =
+        new(@"^uplink_parent_(ng|na|6e)_signal_dbm$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>One mesh child's mean uplink rates and signal at both ends per window, oldest first, from the raw bucket.</summary>
+    public async Task<IReadOnlyList<MeshUplinkWindow>> QueryMeshUplinkWindowsAsync(
+        string deviceMac, DateTime from, DateTime to, TimeSpan every, CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(deviceMac)) return Array.Empty<MeshUplinkWindow>();
+        var minutes = Math.Max(1, (int)every.TotalMinutes);
+        async Task<List<(DateTime Start, string Field, object Value)>> Agg(string fn, string fields)
+        {
+            var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""device_health"" and r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))})
+  |> filter(fn: (r) => r._field =~ {fields})
+  |> aggregateWindow(every: {minutes}m, fn: {fn}, createEmpty: false, timeSrc: ""_start"")";
+            var values = new List<(DateTime, string, object)>();
+            await foreach (var record in QueryFluxAsync(flux, ct))
+                if (record.GetTimeInDateTime() is DateTime t && record.GetField() is { } field && record.GetValue() is { } v)
+                    values.Add((ToUtc(t), field, v));
+            return values;
+        }
+        var means = Agg("mean", @"/^uplink_((mlo[0-2]_)?(tx_rate_kbps|rx_rate_kbps|signal_dbm)|parent_(ng|na|6e)_signal_dbm)$/");
+        var firsts = Agg("first", @"/^uplink_mlo[0-2]_radio$/");
+        var lasts = Agg("last", @"/^uplink_mlo[0-2]_radio$/");
+        await Task.WhenAll(means, firsts, lasts);
+
+        static Dictionary<(DateTime Start, int Member, string What), object> ByMember(List<(DateTime Start, string Field, object Value)> rows)
+        {
+            var result = new Dictionary<(DateTime, int, string), object>();
+            foreach (var (start, field, value) in rows)
+                if (MeshUplinkChartField.Match(field) is { Success: true } m)
+                    result[(start, m.Groups[1].Success ? m.Groups[1].Value[0] - '0' : -1, m.Groups[2].Value)] = value;
+            return result;
+        }
+        var parents = new Dictionary<DateTime, Dictionary<string, double>>();
+        foreach (var (start, field, value) in means.Result)
+        {
+            if (MeshParentSignalField.Match(field) is not { Success: true } m || AsDoubleOrNull(value) is not double dbm) continue;
+            if (!parents.TryGetValue(start, out var signals)) parents[start] = signals = [];
+            signals[m.Groups[1].Value] = dbm;
+        }
+        var mean = ByMember(means.Result);
+        var first = ByMember(firsts.Result);
+        var last = ByMember(lasts.Result);
+        return mean.Keys.Select(k => (k.Start, k.Member)).Distinct()
+            .Select(k =>
+            {
+                double? Mean(string what) => AsDoubleOrNull(mean.GetValueOrDefault((k.Start, k.Member, what)));
+                var radio = last.GetValueOrDefault((k.Start, k.Member, "radio")) as string;
+                return new MeshUplinkWindow(k.Start, k.Member, radio, first.GetValueOrDefault((k.Start, k.Member, "radio")) as string != radio,
+                    Mean("tx_rate_kbps"), Mean("rx_rate_kbps"), Mean("signal_dbm"),
+                    parents.GetValueOrDefault(k.Start) ?? (IReadOnlyDictionary<string, double>)new Dictionary<string, double>());
+            })
+            .OrderBy(w => w.Start).ThenBy(w => w.Member).ToList();
+    }
 }

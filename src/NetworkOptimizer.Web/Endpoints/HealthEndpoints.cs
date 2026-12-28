@@ -32,11 +32,17 @@ namespace NetworkOptimizer.Web.Endpoints;
 /// </summary>
 public static class HealthEndpoints
 {
+    /// <summary>
+    /// Differs in every run of the server. A page that lost its connection compares it with the run its circuit
+    /// lived in: after a restart that circuit is gone for good, so it reloads at once instead of trying to rejoin.
+    /// </summary>
+    public static string BootId { get; } = Guid.NewGuid().ToString("N");
+
     public static void Map(WebApplication app)
     {
         // Anonymous by design: container and reverse-proxy health checks run before any session
         // exists, and the response carries no information about the install.
-        app.MapGet("/api/health", () => Results.Ok(new { status = "healthy", timestamp = DateTime.UtcNow }))
+        app.MapGet("/api/health", () => Results.Ok(new { status = "healthy", timestamp = DateTime.UtcNow, boot = BootId }))
             .AllowAnonymous();
     }
 }

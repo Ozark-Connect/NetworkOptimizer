@@ -328,6 +328,84 @@ public class ClientDashboardIdentificationTests
         Assert.Contains(fixture.Api.Requests, p => p.Contains("/wifiman/", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task AllClients_ListsTunnelClientsAsOnline_AndKeepsThemWhenTheyCannotBeRead()
+    {
+        using var fixture = new Fixture();
+        fixture.Ports.Setup(p => p.ListAsync()).ReturnsAsync([]);
+        fixture.Api.Stats.Add(new UniFiClientResponse { Mac = "aa:bb:cc:dd:ee:01", Ip = "192.0.2.20", Name = "Laptop" });
+        fixture.Api.Active.Add(new() { Mac = "", Ip = "198.51.100.8", DisplayName = "Phone", Type = "TELEPORT", Status = "online" });
+        fixture.Api.Active.Add(new() { Mac = "", Ip = "198.51.100.9", DisplayName = "Admin", Type = "VPN", Status = "online" });
+        fixture.Api.History.Add(new() { Mac = "", Ip = "198.51.100.8", DisplayName = "Phone", Type = "TELEPORT", Status = "offline" });
+        fixture.Api.History.Add(new() { Mac = "", Ip = "198.51.100.10", DisplayName = "Tablet", Type = "TELEPORT", Status = "offline" });
+        static string Tunnels(IEnumerable<ClientDashboardService.SelectableClient> clients) => string.Join(",", clients
+            .Where(c => c.Vpn != null).OrderBy(c => c.Name).Select(c => $"{c.Name}:{c.Vpn}:{(c.IsOnline ? "on" : "off")}"));
+
+        var clients = await fixture.Service.GetSelectableClientsAsync(everyClient: true);
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:on,Tablet:Teleport:off", Tunnels(clients));
+
+        fixture.Api.ThrowActive = true;
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:on,Tablet:Teleport:off", Tunnels(await fixture.Service.RefreshSelectableClientsAsync(clients, everyClient: true)));
+
+        fixture.Api.ThrowActive = false;
+        fixture.Api.Active.RemoveAt(0);
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:off,Tablet:Teleport:off", Tunnels(await fixture.Service.RefreshSelectableClientsAsync(clients, everyClient: true)));
+
+        // The selector's own list is unchanged by any of this.
+        Assert.DoesNotContain(await fixture.Service.GetSelectableClientsAsync(), c => c.Name == "Admin");
+    }
+
+    [Fact]
+    public async Task AllClients_ListsVpnServerClientsTheConsoleKeepsOutOfItsActiveList()
+    {
+        using var fixture = new Fixture();
+        fixture.Ports.Setup(p => p.ListAsync()).ReturnsAsync([]);
+        fixture.Api.Stats.Add(new UniFiClientResponse { Mac = "aa:bb:cc:dd:ee:01", Ip = "192.0.2.20", Name = "Laptop" });
+        fixture.Api.Active.Add(new() { Mac = "", Ip = "198.51.100.8", DisplayName = "Phone", Type = "TELEPORT", Status = "online" });
+        fixture.Api.VpnUsers = [new() { Mac = "", Ip = "198.51.100.9", DisplayName = "Admin", Type = "VPN", VpnType = "wireguard-server", Status = "online" }];
+        static string Tunnels(IEnumerable<ClientDashboardService.SelectableClient> clients) => string.Join(",", clients
+            .Where(c => c.Vpn != null).OrderBy(c => c.Name).Select(c => $"{c.Name}:{c.Vpn}:{(c.IsOnline ? "on" : "off")}"));
+
+        var clients = await fixture.Service.GetSelectableClientsAsync(everyClient: true);
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:on", Tunnels(clients));
+
+        Assert.Equal("WireGuard", clients.Single(c => c.Name == "Admin").VpnProtocol);
+
+        // A console error says nothing about who left.
+        fixture.Api.VpnUsersStatus = HttpStatusCode.InternalServerError;
+        Assert.Equal("Admin:Vpn:on,Phone:Teleport:on", Tunnels(await fixture.Service.RefreshSelectableClientsAsync(clients, everyClient: true)));
+
+        // A console without the endpoint still lists its Teleport clients.
+        fixture.Api.VpnUsersStatus = HttpStatusCode.NotFound;
+        Assert.Equal("Phone:Teleport:on", Tunnels(await fixture.Service.GetSelectableClientsAsync(everyClient: true)));
+    }
+
+    [Fact]
+    public async Task AllClients_ListsWireGuardClientsThatAreNotConnected_AsOffline()
+    {
+        using var fixture = new Fixture();
+        fixture.Ports.Setup(p => p.ListAsync()).ReturnsAsync([]);
+        fixture.Api.Stats.Add(new UniFiClientResponse { Mac = "aa:bb:cc:dd:ee:01", Ip = "192.0.2.20", Name = "Laptop" });
+        var on = new UniFiClientDetailResponse { Mac = "", Ip = "198.51.100.9", DisplayName = "Admin", Type = "VPN", VpnType = "wireguard-server", Status = "online" };
+        fixture.Api.VpnUsers = [on];
+        fixture.Api.Networks = [new { _id = "lan", vpn_type = (string?)null }, new { _id = "wg", vpn_type = (string?)"wireguard-server" }];
+        fixture.Api.Peers = [new { name = "Admin", interface_ip = "198.51.100.9" }, new { name = "Tablet", interface_ip = "198.51.100.10" }];
+        static string Tunnels(IEnumerable<ClientDashboardService.SelectableClient> clients) => string.Join(",", clients
+            .Where(c => c.Vpn != null).OrderBy(c => c.Name).Select(c => $"{c.Name}:{c.VpnProtocol}:{(c.IsOnline ? "on" : "off")}"));
+
+        var clients = await fixture.Service.GetSelectableClientsAsync(everyClient: true);
+        Assert.Equal("Admin:WireGuard:on,Tablet:WireGuard:off", Tunnels(clients));
+
+        // One connects and the other leaves; both stay listed, and the peers are not read again.
+        fixture.Api.Requests.Clear();
+        fixture.Api.VpnUsers = [new() { Mac = "", Ip = "198.51.100.10", DisplayName = "Tablet", Type = "VPN", VpnType = "wireguard-server", Status = "online" }];
+        Assert.Equal("Admin:WireGuard:off,Tablet:WireGuard:on", Tunnels(await fixture.Service.RefreshSelectableClientsAsync(clients, everyClient: true)));
+        Assert.DoesNotContain(fixture.Api.Requests, p => p.Contains("/wireguard/", StringComparison.Ordinal));
+
+        // The client selector never asks for them.
+        Assert.DoesNotContain(await fixture.Service.GetSelectableClientsAsync(), c => c.Vpn != null);
+    }
+
     private static UniFiClientDetailResponse Detail(string mac, string? ip, string name,
         string? lastIp = null, bool wired = false) => new()
     {
@@ -388,6 +466,10 @@ public class ClientDashboardIdentificationTests
         public List<UniFiClientDetailResponse> History { get; } = new();
         public List<string> Requests { get; } = new();
         public bool ThrowActive { get; set; }
+        public List<UniFiClientDetailResponse> VpnUsers { get; set; } = new();
+        public object[] Networks { get; set; } = [];
+        public object[] Peers { get; set; } = [];
+        public HttpStatusCode VpnUsersStatus { get; set; } = HttpStatusCode.OK;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -403,6 +485,15 @@ public class ClientDashboardIdentificationTests
                 if (ThrowActive) throw new InvalidOperationException("v2 unavailable");
                 body = Active;
             }
+            else if (path == "/v2/api/site/default/vpn/users")
+            {
+                if (VpnUsersStatus != HttpStatusCode.OK) return Task.FromResult(new HttpResponseMessage(VpnUsersStatus));
+                body = VpnUsers;
+            }
+            else if (path == "/api/s/default/rest/networkconf")
+                body = new { meta = new { rc = "ok" }, data = Networks };
+            else if (path == "/v2/api/site/default/wireguard/wg/users")
+                body = Peers;
             else if (path.StartsWith("/v2/api/site/default/clients/history?withinHours=", StringComparison.Ordinal))
                 body = History;
             else if (path.StartsWith("/v2/api/site/default/wifiman/", StringComparison.Ordinal))

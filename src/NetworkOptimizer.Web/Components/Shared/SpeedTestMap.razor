@@ -256,20 +256,7 @@ else
     private List<NetworkInfo>? _networks;
 
     // Time slider: log scale breakpoints (slider value -> hours, 0 = all time)
-    private static readonly (int hours, string label)[] TimeBreakpoints = new[]
-    {
-        (1, "1 hr"),         // 0
-        (4, "4 hrs"),        // 1
-        (24, "24 hrs"),      // 2
-        (72, "3 days"),      // 3
-        (168, "1 week"),     // 4
-        (336, "2 weeks"),    // 5
-        (720, "30 days"),    // 6
-        (2160, "90 days"),   // 7
-        (4320, "6 months"),  // 8
-        (8760, "1 year"),    // 9
-        (0, "All time")      // 10
-    };
+    private static readonly (int hours, string label)[] TimeBreakpoints = TimeSliderStops.All;
     private int sliderValue = 6; // Default to 30 days (index 6)
 
     // Window the map filters to: the slider when shown, otherwise the host page's filter
@@ -1876,49 +1863,6 @@ else
         gap: 0.75rem;
     }
 
-    .map-time-slider {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-    }
-
-    .map-time-slider input[type="range"] {
-        width: 140px;
-        height: 4px;
-        -webkit-appearance: none;
-        appearance: none;
-        background: var(--primary-hover);
-        border-radius: 2px;
-        cursor: pointer;
-    }
-
-    .map-time-slider input[type="range"]::-webkit-slider-thumb {
-        -webkit-appearance: none;
-        width: 14px;
-        height: 14px;
-        background: #fff;
-        border-radius: 50%;
-        cursor: pointer;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-    }
-
-    .map-time-slider input[type="range"]::-moz-range-thumb {
-        width: 14px;
-        height: 14px;
-        background: #fff;
-        border-radius: 50%;
-        cursor: pointer;
-        border: none;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-    }
-
-    .map-time-slider .time-label {
-        font-size: 0.8rem;
-        color: var(--text-muted);
-        white-space: nowrap;
-        min-width: 60px;
-    }
-
     .map-action-btn {
         margin-left: 0.5rem;
         padding: 0.25rem 0.5rem;
@@ -1980,21 +1924,6 @@ else
 
         .map-time-slider {
             order: 1;
-        }
-
-        .map-time-slider input[type="range"] {
-            width: 200px;
-            height: 8px;
-        }
-
-        .map-time-slider input[type="range"]::-webkit-slider-thumb {
-            width: 20px;
-            height: 20px;
-        }
-
-        .map-time-slider input[type="range"]::-moz-range-thumb {
-            width: 20px;
-            height: 20px;
         }
     }
 

@@ -283,11 +283,11 @@ public class LanFlowMapService
             .Where(m => !string.IsNullOrEmpty(m.MountType))
             .ToDictionary(m => NormalizeMac(m.Mac), m => m.MountType, StringComparer.OrdinalIgnoreCase);
 
-        // Orientation only for APs placed on the map: an unplaced marker's 0 is a default, not a heading
+        // Orientation and tilt only for APs placed on the map: an unplaced marker's 0 is a default, not a heading
         var orientations = markers
             .Where(m => m.Latitude.HasValue && m.Longitude.HasValue)
             .GroupBy(m => NormalizeMac(m.Mac), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().OrientationDeg, StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(g => g.Key, g => (g.First().OrientationDeg, g.First().TiltDeg), StringComparer.OrdinalIgnoreCase);
 
         BuildInfrastructureGraph(topology, anchors, snapshot, nameMaps);
         await ApplyCellularSignalAsync(snapshot);
@@ -298,8 +298,8 @@ public class LanFlowMapService
             mountTypes.TryGetValue(node.Mac, out var mt);
             node.MountType = DrawnMount(node.Kind, mt);
             if (node.MountType == null && node.Kind != LanNodeKind.AccessPoint) continue;
-            if (orientations.TryGetValue(node.Mac, out var deg))
-                node.OrientationDeg = deg;
+            if (orientations.TryGetValue(node.Mac, out var pose))
+                (node.OrientationDeg, node.TiltDeg) = pose;
         }
 
         BuildClientLeaves(topology, anchors, snapshot, nameMaps, rawByMac);
@@ -2167,6 +2167,7 @@ public class LanFlowMapService
                 // Same label a connected leaf on this port takes from the name map.
                 SwitchPortName = !string.IsNullOrEmpty(portMap?.FriendlyName) ? portMap.FriendlyName
                     : wired && p.Port is > 0 ? $"Port {p.Port}" : null,
+                SwitchPort = wired && p.Port is > 0 ? p.Port : null,
                 WiredLinkSpeedMbps = portSpeedMbps,
                 // A client the user has placed keeps that position even at instants it was offline;
                 // rebuilding it without one dropped it back to the force layout mid-playback.
@@ -2324,6 +2325,7 @@ public class LanFlowMapService
 
             if (c.IsWired && c.SwitchPort.HasValue)
             {
+                node.SwitchPort = c.SwitchPort;
                 // Primary: SNMP-derived InterfaceNameMap. Gives us ifName for the
                 // SNMP-keyed _portRateLatest path + speed from sysSpeed.
                 if (nameMaps.TryGetValue((parentMac, c.SwitchPort.Value), out var nameMap))
@@ -2430,6 +2432,7 @@ public class LanFlowMapService
                 ToNodeId = nodeId,
                 Kind = LanLinkKind.WiredClient,
             };
+            node.SwitchPort = p.Port;
             if (nameMaps.TryGetValue((parentMac, p.Port), out var nameMap))
             {
                 link.PortKey = PortKey(parentMac, nameMap.IfName);

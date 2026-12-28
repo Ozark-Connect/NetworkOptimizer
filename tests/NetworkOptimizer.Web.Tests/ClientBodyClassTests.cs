@@ -193,6 +193,20 @@ public class ClientBodyClassTests
     }
 
     [Fact]
+    public void Classify_CollectsTheDeviceType_AndKeepsItWhenALaterReadSaysNothing()
+    {
+        var types = new Dictionary<string, ClientDeviceCategory>();
+        ClientIconRegistry.Classify(new Dictionary<string, ClientBody>(),
+            [new UniFiClientResponse { Mac = "00-11-22-33-44-55", Name = "[TV] Living Room", DevCat = 47 }], fingerprints: null, types);
+        ClientIconRegistry.Classify(new Dictionary<string, ClientBody>(),
+            [new UniFiClientResponse { Mac = "00:11:22:33:44:55" }], fingerprints: null, types);
+
+        var map = new ClientIconMap("site", new Dictionary<string, string>(), categoryByMac: types);
+        Assert.Equal(ClientDeviceCategory.SmartTV, map.CategoryFor("00-11-22-33-44-55"));
+        Assert.Equal(ClientDeviceCategory.Unknown, map.CategoryFor("00:11:22:33:44:66"));
+    }
+
+    [Fact]
     public void Map_AnswersTheSmallestBody_ForAClientItHasNone()
     {
         var laptop = ClientBodyClass.For(ClientDeviceCategory.Laptop);

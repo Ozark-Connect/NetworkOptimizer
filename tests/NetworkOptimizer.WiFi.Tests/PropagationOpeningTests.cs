@@ -70,7 +70,9 @@ public class PropagationOpeningTests
         var ap = Ap();
         ap.Floor = apFloor;
         ap.Longitude = LngAt(0.2);
-        var noSlab = new BuildingFloorInfo { SwLat = 0, SwLng = 0, NeLat = 0, NeLng = 0 };
+        // The same building with every slab open, so only the slab differs (never no building: the path would be outdoors).
+        var noSlab = Box(b.FloorMaterials.Keys.ToArray());
+        noSlab.Openings = b.Footprints.ToDictionary(f => f.Key, f => new List<List<LatLng>> { f.Value });
         var lone = _svc.ComputeSignalAtPoint(ap, Lat0, LngAt(pointEast), 1, "5", 5500, new(), new() { noSlab });
         var inBox = _svc.ComputeSignalAtPoint(ap, Lat0, LngAt(pointEast), 1, "5", 5500, new(), new() { b });
         return lone - inBox;

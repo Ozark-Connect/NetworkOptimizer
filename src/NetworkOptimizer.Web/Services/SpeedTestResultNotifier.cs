@@ -9,7 +9,7 @@ public enum SpeedTestResultKind
 
 /// <summary>
 /// App-wide broadcast that a speed test result was saved or enriched, so live UI (the Dashboard's
-/// LAN Speed Test and WAN Speed Test cards) reloads instead of waiting for a page load. Carries no
+/// LAN / Client Speed Tests and WAN Speed Tests cards) reloads instead of waiting for a page load. Carries no
 /// result data: subscribers re-read through their own gated services. Not the alert bus, which is
 /// single-reader: a second consumer there would take events away from alert processing.
 /// A singleton because publishers and subscribers live in different circuits. Handlers run on the

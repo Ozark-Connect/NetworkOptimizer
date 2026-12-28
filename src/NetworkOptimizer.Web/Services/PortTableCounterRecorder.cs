@@ -98,10 +98,10 @@ public static class PortTableCounterRecorder
                 var speedBps = port.Speed > 0 ? (long)port.Speed * 1_000_000L : 0;
                 var calc = InterfaceRateCalculator.Compute(
                     counterCache.TryGetValue(key, out var prev) ? prev : null,
-                    port.RxBytes, port.TxBytes, now, useHcCounters: true, speedBps);
+                    port.RxBytes, port.TxBytes, now, useHcCounters: true, speedBps, cachedCounters: true);
                 counterCache[key] = calc.NewState;
 
-                // The console refreshes these counters about every 30 s, so most passes hold the
+                // The console refreshes these counters every 30 to 60 s, so most passes hold the
                 // baseline and carry no rate; the live rate stands until the next change.
                 var portId = port.IfName ?? port.PortIdx.ToString();
                 if (calc.RateInBps is { } rateIn && calc.RateOutBps is { } rateOut)

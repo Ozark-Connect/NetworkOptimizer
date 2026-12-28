@@ -1,0 +1,783 @@
+@using System.Text.Json
+@using NetworkOptimizer.Core.Enums
+@using NetworkOptimizer.Core.Helpers
+@using NetworkOptimizer.UniFi.Models
+@using NetworkOptimizer.WiFi.Helpers
+@using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic
+@using NetworkOptimizer.Web.Services.ClientIcons
+@using NetworkOptimizer.Web.Services.Monitoring.BandwidthHogs
+@using NetworkOptimizer.Web.Services.Monitoring.LiveTraffic
+@inject ClientDashboardService DashboardService
+@inject UniFiConnectionService ConnectionService
+@inject BandwidthHogsService Hogs
+@inject ILiveTrafficService LiveTraffic
+@inject NetworkOptimizer.Web.Services.Monitoring.LiveWanScope Wans
+@inject MonitoringLiveStats LiveStats
+@inject IClientIcons ClientIcons
+@inject NetworkOptimizer.Audit.Services.IIeeeOuiDatabase OuiDatabase
+@inject SiteContextService SiteContext
+@inject NetworkOptimizer.Web.Services.Identity.IUserPreferences UserPreferences
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@inject ILogger<AllClientsCard> Logger
+@inject SiteSpeedTestTargetResolver SiteTarget
+@inject CircuitReconnectNotifier CircuitReconnect
+@inherits FilterPillBase
+@using Filters = NetworkOptimizer.Web.Services.ValueFilters<NetworkOptimizer.Web.Services.AllClientsField>
+@implements IDisposable
+
+@{
+    var rows = _rows;
+    var shown = _shown;
+    var pages = Math.Max(1, (shown.Count + PageSize - 1) / PageSize);
+    var current = Math.Clamp(_page, 1, pages);
+}
+@* With no console and nobody to list, ConsoleConnectionBanner above says why: "No clients found" would be wrong. *@
+@if (rows.Count == 0 && (ConnectionService.HasNoConsole || (ConnectionService.IsInitialized && !ConnectionService.IsConnected)))
+{
+    return;
+}
+@* The tour finds All Clients here when Client Performance shows this table instead of its link. *@
+<div class="card all-clients-card" data-tour="@(Title != null ? "all-clients" : null)">
+    <div class="card-header device-status-header">
+        @if (Title != null)
+        {
+            <div class="device-status-title"><h2 class="card-title">@Title</h2></div>
+        }
+        @if (rows.Count > 1)
+        {
+            var wired = AllClientsTable.EffectiveWired(rows, _wired);
+            var wiredCount = rows.Count(r => r.IsWired);
+            var wifiCount = rows.Count(r => r.IsWifi);
+            <div class="device-status-filters">
+                <div class="all-clients-search">
+                    <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_search) ? "" : "is-active")">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                        <input class="form-control" placeholder="Filter by name, type, IP, MAC, or network" aria-label="Filter clients"
+                               value="@_search" @oninput="e => SetSearchAsync(e.Value?.ToString())" @onkeydown="OnSearchKeyAsync" />
+                        <span class="lt-search-hint" aria-hidden="true">Name, type, IP, MAC, or network</span>
+                        @if (!string.IsNullOrWhiteSpace(_search))
+                        {
+                            <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick="() => SetSearchAsync(null)">×</button>
+                        }
+                    </div>
+                    <FilterPresets Scope="all_clients" Slots="5" Current="PresetQuery" OnLoad="LoadPresetAsync" Describe="AllClientsPreset.Describe"
+                                   ApplyActiveOnStart="PresetQuery().Length == 0" />
+                </div>
+                <div class="all-clients-picks">
+                    @foreach (var field in new[] { AllClientsField.Type, AllClientsField.Via })
+                    {
+                        var id = $"all-clients-pick-{field}";
+                        <button type="button" id="@id" class="form-control all-clients-pick @(_filters.Any(f => f.Field == field) ? "is-active" : null)"
+                                aria-haspopup="dialog" aria-expanded="@(_editorAnchor == id ? "true" : "false")" @onclick="() => OpenFromHeader(field, id)">@FieldLabel(field)</button>
+                    }
+                </div>
+                @if (wiredCount > 0 && wifiCount > 0)
+                {
+                    <div class="time-range-selector device-type-tabs">
+                        <button class="time-btn @(wired == false ? "active" : "")" @onclick="() => SetWiredAsync(false)">Wi-Fi<span class="wan-pill-token">@wifiCount</span></button>
+                        <button class="time-btn @(wired == true ? "active" : "")" @onclick="() => SetWiredAsync(true)">Wired<span class="wan-pill-token">@wiredCount</span></button>
+                        <button class="time-btn @(wired == null ? "active" : "")" @onclick="() => SetWiredAsync(null)">All</button>
+                    </div>
+                }
+                @{
+                    var online = AllClientsTable.EffectiveOnline(rows, _online);
+                    var onlineCount = rows.Count(r => r.IsOnline);
+                }
+                @if (onlineCount > 0 && onlineCount < rows.Count)
+                {
+                    <div class="time-range-selector device-type-tabs">
+                        <button class="time-btn @(online == true ? "active" : "")" aria-label="Show online clients" @onclick="() => SetOnlineAsync(true)">Online<span class="wan-pill-token">@onlineCount</span></button>
+                        <button class="time-btn @(online == false ? "active" : "")" aria-label="Show offline clients" @onclick="() => SetOnlineAsync(false)">Offline<span class="wan-pill-token">@(rows.Count - onlineCount)</span></button>
+                        <button class="time-btn @(online == null ? "active" : "")" @onclick="() => SetOnlineAsync(null)">All</button>
+                    </div>
+                }
+                @* Without chips there is no row for Clear, so its icon ends the tabs' row. *@
+                @if (TabsFilter && !ChipKeys().Any())
+                {
+                    <span class="all-clients-tabs-clear" data-tooltip="Clear filter" data-tooltip-hover-only><ClearFiltersLink OnClear="ClearFiltersAsync" /></span>
+                }
+            </div>
+        }
+    </div>
+    <div class="card-body" @onpointerenter="_hold.PointerIn" @onpointerleave="_hold.PointerOut" @ontouchstart="_hold.Touched">
+        @if (ChipKeys().Any())
+        {
+            <div class="lt-filterbar">
+                @foreach (var key in ChipKeys())
+                {
+                    var id = ChipId(key);
+                    <span @key="key" class="lt-chip-anchor">
+                        @EditableChip(id, FieldLabel(key.Field), _filters.Where(f => f.Field == key.Field && f.Exclude == key.Exclude).Select(f => f.Value).ToList(),
+                            key.Exclude, _editor == key, () => OpenEditor(key, id), "Remove filter", () => RemoveFiltersAsync(key))
+                    </span>
+                }
+                @if (_filters.Count > 0 || TabsFilter)
+                {
+                    <ClearFiltersLink OnClear="ClearFiltersAsync" />
+                }
+            </div>
+        }
+        @* A picked network or AP matches nobody until the first live read. *@
+        @if (!_loaded || (!_liveRead && _filters.Count > 0))
+        {
+            <div class="loading-state">
+                <span class="spinner-sm"></span>
+                <span>Loading clients...</span>
+            </div>
+        }
+        else if (rows.Count == 0)
+        {
+            <div class="empty-state"><p>No clients found.</p></div>
+        }
+        else if (shown.Count == 0)
+        {
+            <div class="empty-state"><p>No clients match.</p></div>
+        }
+        else
+        {
+            <div class="table-scroll-top" style="display: none;" @ref="_topScroll"><div></div></div>
+            <div class="table-responsive" @ref="_tableBox">
+                <table class="data-table all-clients-table">
+                    <thead>
+                        <tr>
+                            @Header(AllClientsSort.Name, "Name", filter: AllClientsField.Name)
+                            @Header(AllClientsSort.Type, "Type", "hide-mobile", TypeTooltip, AllClientsField.Type)
+                            @Header(AllClientsSort.Ip, "IP", "hide-mobile")
+                            @Header(AllClientsSort.Via, "Via", "hide-mobile", filter: AllClientsField.Via)
+                            @Header(AllClientsSort.Network, "Network", "hide-mobile all-clients-network", filter: AllClientsField.Network)
+                            @Header(AllClientsSort.Signal, "Signal", "hide-mobile")
+                            @Header(AllClientsSort.LinkSpeed, "Link Speed", "hide-mobile all-clients-link")
+                            @RateHeader(AllClientsSort.WanDown, "WAN", up: false)
+                            @RateHeader(AllClientsSort.WanUp, "WAN", up: true)
+                            @RateHeader(AllClientsSort.Down, "Total", up: false, TotalTooltip)
+                            @RateHeader(AllClientsSort.Up, "Total", up: true, TotalTooltip)
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in shown.Skip((current - 1) * PageSize).Take(PageSize))
+                        {
+                            var href = !row.OpensClientPerformance ? null : IsOwnDevice(row) ? ClientPerformanceDefaultView.OwnDeviceUrl : ClientPerformanceLink.Href(row.Mac, row.Ip);
+                            var live = row.Live;
+                            var shared = live is { PortClientCount: > 1 } ? "Shares its switch port with other clients, so its own rate is not known" : null;
+                            <tr @key="row.Key" class="@(row.IsOnline ? null : "client-offline") @(href == null ? "all-clients-no-page" : null)" @onclick="() => Open(href)">
+                                <td class="all-clients-name">
+                                    <span class="status-dot @(row.IsOnline ? "online" : "offline")" data-tooltip="@(row.IsOnline ? "Online" : "Offline")" data-tooltip-hover-only></span>
+                                    @if (row.Vpn is { } vpn)
+                                    {
+                                        <span class="all-clients-vpn-icon"><VpnIcon Type="vpn" Protocol="@row.VpnProtocol" Size="16" /></span>
+                                    }
+                                    else
+                                    {
+                                        <ClientIcon Url="@_icons.UrlFor(row.Mac)" Size="20" Class="client-icon-inline" />
+                                    }
+                                    @if (href != null)
+                                    {
+                                        <a href="@href" @onclick:stopPropagation>@row.Name</a>
+                                    }
+                                    else
+                                    {
+                                        @row.Name
+                                    }
+                                </td>
+                                <td class="hide-mobile">@Pill(AllClientsField.Type, row)</td>
+                                <td class="hide-mobile">@if (!string.IsNullOrEmpty(row.Ip)) { <code>@row.Ip</code> } else { <text>-</text> }</td>
+                                <td class="hide-mobile all-clients-via">
+                                    @if (live?.Band != null)
+                                    {
+                                        <span class="band-badge @BandClass(live.Band)">@live.Band GHz</span>
+                                    }
+                                    else if (live?.ViaPort != null)
+                                    {
+                                        <span class="band-badge hogs-port-badge" data-tooltip="@live.ViaPortName" data-tooltip-hover-only>@live.ViaPort</span>
+                                    }
+                                    else if (live?.ViaDevice != null)
+                                    {
+                                        <span class="band-badge" aria-hidden="true"></span>
+                                    }
+                                    @Pill(AllClientsField.Via, row)
+                                    @if (!string.IsNullOrEmpty(live?.Ssid))
+                                    {
+                                        <span class="all-clients-ssid" data-tooltip="SSID" data-tooltip-hover-only>@live.Ssid</span>
+                                    }
+                                </td>
+                                <td class="hide-mobile all-clients-network">@Pill(AllClientsField.Network, row)</td>
+                                <td class="hide-mobile">
+                                    @if (live?.SignalDbm is { } dbm)
+                                    {
+                                        <span style="color: @SignalClassification.GetSignalColor(dbm, live.Band)">@dbm dBm</span>
+                                    }
+                                    else
+                                    {
+                                        <text>-</text>
+                                    }
+                                </td>
+                                <td class="hide-mobile all-clients-link">@LinkSpeed(live)</td>
+                                @RateCell(live?.WanDownBps, up: false, null)
+                                @RateCell(live?.WanUpBps, up: true, null)
+                                @RateCell(live?.DownBps, up: false, shared)
+                                @RateCell(live?.UpBps, up: true, shared)
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        @if (_loaded)
+        {
+            <div class="all-clients-footer">
+                @if (pages > 1)
+                {
+                    <div class="pagination">
+                        <button class="btn btn-sm btn-secondary" disabled="@(current <= 1)" @onclick="() => TurnPage(current - 1)"><AppIcon Name="chevron-left" /> Prev</button>
+                        <span class="pagination-info">Page @current of @pages (@shown.Count total)</span>
+                        <button class="btn btn-sm btn-secondary" disabled="@(current >= pages)" @onclick="() => TurnPage(current + 1)">Next <AppIcon Name="chevron-right" /></button>
+                    </div>
+                }
+                <div class="map-time-slider" data-tooltip="How far back to list offline clients" data-tooltip-hover-only>
+                    <input type="range" min="0" max="@(TimeSliderStops.All.Length - 1)" step="1" aria-label="How far back to list offline clients"
+                           @bind="_window" @bind:after="WindowChangedAsync" />
+                    <span class="time-label">@TimeSliderStops.All[_window].label</span>
+                </div>
+            </div>
+        }
+    </div>
+    @* Outside the header: its container query would make it, not the screen, what the phone's bottom sheet is placed in. *@
+    @if (_editor is { } open && _editorAnchor != null)
+    {
+        <FilterChipEditor @key="_editorAnchor" Label="@FieldLabel(open.Field)" AnchorId="@_editorAnchor" AllowTyped="false" MaxShown="LiveTrafficStore.MaxFacetValues" Icon="v => ValueIcon(open.Field, v)" Exclude="open.Exclude"
+                          Selected="Filters.Selected(_filters, open.Field, open.Exclude)"
+                          Facets="AllClientsTable.Facets(_rows, _wired, _search, _filters, open.Field, _online)" Loading="!_loaded || !_liveRead"
+                          OnToggle="v => EditAsync(() => Filters.Toggle(_filters, new AllClientsFilter(open.Field, v, open.Exclude)))"
+                          OnSetExclude="ex => SwitchKindAsync(open, ex)"
+                          OnSelectMany="vs => EditAsync(() => { foreach (var v in vs) Filters.Add(_filters, new AllClientsFilter(open.Field, v, open.Exclude)); })"
+                          OnClearMany="vs => EditAsync(() => Filters.Clear(_filters, open.Field, open.Exclude, vs))"
+                          OnClose="CloseEditor" />
+    }
+</div>
+
+@code {
+    /// <summary>The card's title; null where the page's own heading names the table.</summary>
+    [Parameter] public string? Title { get; set; }
+
+    private const int PageSize = 25;
+    private static readonly TimeSpan RatesEvery = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RosterEvery = TimeSpan.FromSeconds(15);
+
+    private List<ClientDashboardService.SelectableClient> _clients = new();
+    private IReadOnlyDictionary<string, HogClient> _live = new Dictionary<string, HogClient>();
+    private ClientIconMap _icons = ClientIconMap.Empty;
+    private List<AllClientsRow> _rows = new();
+    private List<AllClientsRow> _shown = new();
+    private bool _loaded;
+
+    private const string WindowKey = "all_clients.offline_hours";
+    private const int DefaultWindowHours = 720;
+    private int _window = TimeSliderStops.IndexOf(null, DefaultWindowHours);
+    private int? _listedWindow;
+
+    private string? _gatewayMac;
+    private string? _gatewayName;
+    private Dictionary<string, string?> _viaIcons = new();
+    private List<string> _wanIfNames = new();
+
+    private string? _search;
+    private bool? _wired;
+    private bool? _online;
+
+    private readonly string _viewerId = Guid.NewGuid().ToString("N");
+    private IReadOnlyDictionary<string, TunnelClientRates>? _tunnels;
+    private readonly List<AllClientsFilter> _filters = new();
+    private AllClientsSort _sort = AllClientsSort.Name;
+    private bool _descending;
+    private int _page = 1;
+    /// <summary>The rows around the page the slider was moved on, until the new window's list lands. Null on page 1, which stays.</summary>
+    private List<string>? _spot;
+
+    private readonly LiveOrderHold _hold = new();
+    private System.Threading.Timer? _timer;
+    private DateTime _rosterAt = DateTime.MinValue;
+    private int _refreshing;
+    private bool _disposed;
+    private bool _liveRead;
+
+    private sealed record ViewState(string? Search, bool? Wired, AllClientsSort Sort, bool Descending, List<AllClientsFilter>? Filters = null,
+        bool? Online = null);
+
+    private ElementReference _topScroll;
+    private ElementReference _tableBox;
+    private string? _topScrollFor;
+
+    /// <summary>Ties the scrollbar above the table to it, once per table: a filter that matches nobody removes both.</summary>
+    private async Task SyncTopScrollAsync()
+    {
+        if (_tableBox.Id == null || _tableBox.Id == _topScrollFor) return;
+        _topScrollFor = _tableBox.Id;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/table-top-scroll.js?v=2");
+            await module.InvokeVoidAsync("syncTopScroll", _topScroll, _tableBox);
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: the scrollbar above the table did not load"); }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await SyncTopScrollAsync();
+        if (!firstRender) return;
+        // Checked after the await: a handler added to a card already disposed is never removed.
+        if (_disposed) return;
+        ConnectionService.OnConnectionChanged += OnConnectionChanged;
+        CircuitReconnect.Reconnected += OnCircuitReconnected;
+        _ = LoadOwnIpAsync();
+        var sortSaved = await RestoreSortAsync();
+        // Second on purpose: Back in this tab keeps this tab's sort, whatever another tab chose since.
+        var viewSaved = await RestoreViewAsync();
+        // A sort chosen before the browser kept one is in the tab's view only.
+        if (viewSaved && !sortSaved) await SaveSortAsync();
+        try { _window = TimeSliderStops.IndexOf(await UserPreferences.GetAsync(WindowKey), DefaultWindowHours); }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not read the time range"); }
+        await RefreshAsync();
+        // Checked after the awaits: a timer armed on a card already disposed would poll forever.
+        if (_disposed) return;
+        _timer = new System.Threading.Timer(_ =>
+        {
+            if (_disposed) return;
+            try { _ = InvokeAsync(RefreshAsync); }
+            catch { /* circuit going away */ }
+        }, null, RatesEvery, RatesEvery);
+    }
+
+    /// <summary>The viewer's own address, once their browser has said it.</summary>
+    private string? _ownIp;
+
+    /// <summary>
+    /// The viewer's own row opens the page as their device at once. By its address, the page would load, find that the
+    /// address is theirs, and load a second time. An offline LAN client may only have held the address before.
+    /// </summary>
+    private bool IsOwnDevice(AllClientsRow row) => _ownIp != null && row.Ip == _ownIp && (row.IsOnline || row.Vpn != null);
+
+    private async Task LoadOwnIpAsync()
+    {
+        // On Client Performance itself the own-device link is the page already open: it would do nothing.
+        if (new Uri(Nav.Uri).AbsolutePath != ClientPerformanceDefaultView.AllClientsUrl) return;
+        _ownIp = await ViewerAddress.LookUpAsync(JS, SiteContext, SiteTarget, Logger);
+        if (!_disposed) StateHasChanged();
+    }
+
+    // A new connection can mean a new address, and the old one may be another client's now.
+    private void OnCircuitReconnected()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(() => { _ownIp = null; return LoadOwnIpAsync(); });
+    }
+
+    // The list is due at once when the console connects, not at the next 15-second read.
+    private void OnConnectionChanged()
+    {
+        if (_disposed) return;
+        _rosterAt = DateTime.MinValue;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_disposed || Interlocked.Exchange(ref _refreshing, 1) != 0) return;
+        try
+        {
+            if (DateTime.UtcNow - _rosterAt >= RosterEvery)
+            {
+                _rosterAt = DateTime.UtcNow;
+                await RefreshRosterAsync();
+                if (_disposed) return;
+                StateHasChanged();
+            }
+            var (down, up) = Wans.LiveRates(LiveStats, _gatewayMac, _wanIfNames);
+            var result = await Hogs.GetThroughputAsync(null, down, up, Wans.SelectedKeys.ToList(),
+                Wans.LiveRateHistoryKeys(_gatewayMac, _wanIfNames), CancellationToken.None);
+            _live = result.Clients;
+            _tunnels = await TunnelRatesAsync();
+        }
+        catch (Exception ex)
+        {
+            // Rates a refresh could not renew are not live any more.
+            _live = new Dictionary<string, HogClient>();
+            _tunnels = null;
+            Logger.LogDebug(ex, "All Clients: refresh failed");
+        }
+        finally
+        {
+            _liveRead = true;
+            Interlocked.Exchange(ref _refreshing, 0);
+        }
+        if (_disposed) return;
+        Rebuild();
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// The tunnel clients' rates, which only the Gateway's flows hold. Asked for only while one is online: it keeps the
+    /// agent sending flow detail, as an open Live Traffic page does.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, TunnelClientRates>?> TunnelRatesAsync()
+    {
+        var addresses = _clients.Where(c => c.Vpn != null && c.IsOnline).Select(c => c.Ip).ToList();
+        if (addresses.Count == 0) return null;
+        try { return await LiveTraffic.GetTunnelRatesAsync(_viewerId, addresses); }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "All Clients: tunnel client rates unavailable");
+            return null;
+        }
+    }
+
+    /// <summary>Who is on the site, their icons and types, and the WANs their rates are read against.</summary>
+    private async Task RefreshRosterAsync()
+    {
+        // A picked window reads the departed clients in it once; after that only who is online is renewed.
+        var window = _window;
+        var connected = ConnectionService.IsConnected;
+        var clients = _listedWindow == window
+            ? await DashboardService.RefreshSelectableClientsAsync(_clients, everyClient: true)
+            : await DashboardService.GetSelectableClientsAsync(everyClient: true, TimeSliderStops.All[window].hours);
+        // An empty answer is a console that did not reply: the list in hand stays, and the next pass asks again.
+        if (clients.Count > 0) (_clients, _listedWindow) = (clients, window);
+        // Nobody listed means something only from a connected console.
+        _loaded |= connected || clients.Count > 0;
+        // The slider moved while this was read.
+        if (_window != window) _rosterAt = DateTime.MinValue;
+        Rebuild();
+        if (_spot is { } spot && _listedWindow == window)
+        {
+            _page = AllClientsTable.PageHolding(spot, _shown.Select(r => r.Key).ToList(), PageSize);
+            if (_window == window) _spot = null;
+        }
+        try
+        {
+            _icons = await ClientIcons.GetMapAsync();
+            // Asked until answered, and only of a console that has answered for its clients.
+            if ((_gatewayMac == null || !Wans.Loaded) && _clients.Count > 0)
+                (_gatewayMac, _wanIfNames, _gatewayName) = await Hogs.ResolveEveryWanAsync(Wans);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "All Clients: icons or WANs unavailable");
+        }
+        Rebuild();
+    }
+
+    private void Rebuild()
+    {
+        _rows = AllClientsTable.Build(_clients, _live, _icons, OuiDatabase.GetVendor, _tunnels, _gatewayName);
+        _viaIcons = _rows.Where(r => r.Live?.ViaDevice != null).DistinctBy(r => r.Live!.ViaDevice).ToDictionary(r => r.Live!.ViaDevice!, r => ViaIconUrl(r.Live!));
+        var sorted = AllClientsTable.Sort(AllClientsTable.Filter(_rows, _wired, _search, _filters, _online), _sort, _descending);
+        _shown = _hold.Apply(sorted, r => r.Key, $"{_listedWindow}|{_sort}|{_descending}|{_wired}|{_online}|{_search}|{string.Join(",", _filters)}");
+    }
+
+    private void Open(string? href)
+    {
+        if (href != null) Nav.NavigateTo(href);
+    }
+
+    private async Task SetSortAsync(AllClientsSort sort)
+    {
+        _descending = _sort == sort ? !_descending : AllClientsTable.StartsDescending(sort);
+        _sort = sort;
+        await ViewChangedAsync();
+        await SaveSortAsync();
+    }
+
+    private Task SetSearchAsync(string? search)
+    {
+        _search = search;
+        return ViewChangedAsync();
+    }
+
+    private Task OnSearchKeyAsync(KeyboardEventArgs e) =>
+        e.Key == "Escape" && !string.IsNullOrEmpty(_search) ? SetSearchAsync(null) : Task.CompletedTask;
+
+    private Task SetWiredAsync(bool? wired)
+    {
+        _wired = wired;
+        return ViewChangedAsync();
+    }
+
+    private Task SetOnlineAsync(bool? online)
+    {
+        _online = online;
+        return ViewChangedAsync();
+    }
+
+    private static string FieldLabel(AllClientsField field) => AllClientsPreset.FieldLabel(field);
+
+    /// <summary>The chip whose editor is open, and the id of the control it is pinned to. Null when none is.</summary>
+    private (AllClientsField Field, bool Exclude)? _editor;
+    private string? _editorAnchor;
+
+    private static string ChipId((AllClientsField Field, bool Exclude) key) => $"all-clients-chip-{key.Field}-{(key.Exclude ? "not" : "is")}";
+
+    /// <summary>
+    /// In column order, so a tick never moves a chip. A chip being edited stays when its last value is unticked: its
+    /// editor is pinned to it.
+    /// </summary>
+    private IEnumerable<(AllClientsField Field, bool Exclude)> ChipKeys()
+    {
+        var keys = _filters.Select(f => (f.Field, f.Exclude));
+        if (_editor is { } open && _editorAnchor == ChipId(open)) keys = keys.Append(open);
+        return keys.Distinct().Order();
+    }
+
+    private void OpenEditor((AllClientsField Field, bool Exclude) key, string anchor) => (_editor, _editorAnchor) = (key, anchor);
+
+    /// <summary>A header button opens what the column filters by now: its hidden values when it only hides some.</summary>
+    private void OpenFromHeader(AllClientsField field, string id) =>
+        OpenEditor((field, Filters.OpensExcluding(_filters, field)), id);
+
+    private void CloseEditor() => (_editor, _editorAnchor) = (null, null);
+
+    private Task EditAsync(Action edit)
+    {
+        edit();
+        return ViewChangedAsync();
+    }
+
+    private Task SwitchKindAsync((AllClientsField Field, bool Exclude) open, bool exclude)
+    {
+        if (open.Exclude == exclude) return Task.CompletedTask;
+        Filters.SwitchKind(_filters, open.Field, exclude, (field, value, ex) => new AllClientsFilter(field, value, ex));
+        var key = (open.Field, exclude);
+        OpenEditor(key, _editorAnchor == ChipId(open) ? ChipId(key) : _editorAnchor!);
+        return ViewChangedAsync();
+    }
+
+    /// <summary>The row's value in a column, filtering on click as a Live Traffic value does; "-" with none.</summary>
+    private RenderFragment Pill(AllClientsField field, AllClientsRow row) => __builder =>
+    {
+        if (AllClientsTable.ValueOf(row, field) is not { Length: > 0 } value)
+        {
+            <text>-</text>
+            return;
+        }
+        var kept = _filters.Any(f => !f.Exclude && f.Field == field && Filters.Same(f.Value, value));
+        @PillButton(value, FieldLabel(field), kept,
+            e => e.AltKey ? HideAsync(field, value) : EditAsync(() => Filters.Toggle(_filters, new AllClientsFilter(field, value))),
+            () => HideAsync(field, value), icon: ValueIcon(field, value))
+    };
+
+    /// <summary>A network device's image, or the client icon of an exit node, which is a client itself.</summary>
+    private string? ViaIconUrl(HogClient live) =>
+        _icons.DeviceUrlFor(live.ViaDeviceIp)
+        ?? (live.ViaDevice == _gatewayName ? _icons.GatewayUrl : null)
+        ?? (live.ViaDeviceIp is { } ip ? _icons.UrlFor(_clients.FirstOrDefault(c => c.Ip == ip)?.Mac) : null);
+
+    private RenderFragment? ValueIcon(AllClientsField field, string value) => field switch
+    {
+        AllClientsField.Type => TypeIcon(value),
+        AllClientsField.Via when _viaIcons.GetValueOrDefault(value) is { } url => @<ClientIcon Url="@url" Size="16" Class="all-clients-device-icon" />,
+        _ => null,
+    };
+
+    /// <summary>The mark of a type that is a tunnel with a logo of its own.</summary>
+    private static RenderFragment? TypeIcon(string value) => value switch
+    {
+        "Tailscale" => @<VpnIcon Type="HopType.Tailscale" Size="12" Class="all-clients-type-icon" />,
+        "Teleport" => @<VpnIcon Type="HopType.Teleport" Size="14" Class="all-clients-type-icon" />,
+        "WireGuard" or "OpenVPN" => @<VpnIcon Type="HopType.Vpn" Protocol="@value" Class="all-clients-type-icon" />,
+        _ => null,
+    };
+
+    private Task HideAsync(AllClientsField field, string value) =>
+        EditAsync(() => Filters.Add(_filters, new AllClientsFilter(field, value, Exclude: true)));
+
+    private Task RemoveFiltersAsync((AllClientsField Field, bool Exclude) key)
+    {
+        if (_editor == key) CloseEditor();
+        return EditAsync(() => Filters.Clear(_filters, key.Field, key.Exclude));
+    }
+
+    /// <summary>Whether Wi-Fi / Wired or Online / Offline narrows the table, which Clear undoes with the chips.</summary>
+    private bool TabsFilter => AllClientsTable.EffectiveWired(_rows, _wired) != null || AllClientsTable.EffectiveOnline(_rows, _online) != null;
+
+    private Task ClearFiltersAsync()
+    {
+        _filters.Clear();
+        _wired = null;
+        _online = null;
+        _search = null;
+        return ViewChangedAsync();
+    }
+
+    /// <summary>The filters as FilterPresets saves and compares them.</summary>
+    private string PresetQuery() => new AllClientsPreset(_search, _wired, _online, _filters).ToQuery();
+
+    private Task LoadPresetAsync(string saved)
+    {
+        CloseEditor();
+        (_search, _wired, _online, var filters) = AllClientsPreset.Parse(saved);
+        _filters.Clear();
+        _filters.AddRange(filters);
+        return ViewChangedAsync();
+    }
+
+    private async Task WindowChangedAsync()
+    {
+        _rosterAt = DateTime.MinValue;
+        // Kept from the first of several quick moves: a list between them has already shifted.
+        _spot ??= AllClientsTable.Spot(_shown.Select(r => r.Key).ToList(), _page, PageSize);
+        try { await UserPreferences.SetAsync(WindowKey, TimeSliderStops.All[_window].hours.ToString()); }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the time range"); }
+        // Skipped when a refresh is running; the next one is two seconds away.
+        await RefreshAsync();
+    }
+
+    private void TurnPage(int page) => (_page, _spot) = (page, null);
+
+    private Task ViewChangedAsync()
+    {
+        TurnPage(1);
+        Rebuild();
+        return SaveViewAsync();
+    }
+
+    // This tab only, so Back from a client returns to the same search, filters, and sort. Never the page: the list has
+    // moved on by then, and a table opened again starts at its top.
+    private string ViewKey => SiteContext.ScopeStorageKey("allClientsView");
+
+    // This browser, so a new tab opens in the last sort chosen. Only the sort: a search or filter kept that long would
+    // hide clients from someone who has forgotten it.
+    private string SortKey => SiteContext.ScopeStorageKey("allClientsSort");
+
+    private async Task SaveSortAsync()
+    {
+        // By name, never by number: a column added to the enum would shift every saved sort.
+        try { await JS.InvokeVoidAsync("localStorage.setItem", SortKey, $"{_sort}:{(_descending ? "desc" : "asc")}"); }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the sort"); }
+    }
+
+    /// <summary>True when this browser holds a sort, so the tab's own never replaces it.</summary>
+    private async Task<bool> RestoreSortAsync()
+    {
+        try
+        {
+            var saved = (await JS.InvokeAsync<string?>("localStorage.getItem", SortKey))?.Split(':');
+            if (saved is not [var name, var direction] || !Enum.TryParse<AllClientsSort>(name, out var sort) || !Enum.IsDefined(sort)) return false;
+            (_sort, _descending) = (sort, direction == "desc");
+            Rebuild();
+            return true;
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not restore the sort"); }
+        return false;
+    }
+
+    private async Task SaveViewAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("sessionStorage.setItem", ViewKey,
+                JsonSerializer.Serialize(new ViewState(_search, _wired, _sort, _descending, _filters, _online)));
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the view"); }
+    }
+
+    /// <summary>True when this tab held a view.</summary>
+    private async Task<bool> RestoreViewAsync()
+    {
+        try
+        {
+            var saved = await JS.InvokeAsync<string?>("sessionStorage.getItem", ViewKey);
+            if (string.IsNullOrEmpty(saved) || JsonSerializer.Deserialize<ViewState>(saved) is not { } view) return false;
+            (_search, _wired, _sort, _descending, var filters, _online) = view;
+            _filters.Clear();
+            _filters.AddRange(filters ?? []);
+            Rebuild();
+            return true;
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not restore the view"); }
+        return false;
+    }
+
+    private string? SortClass(AllClientsSort sort) => _sort == sort ? (_descending ? "sort-desc" : "sort-asc") : null;
+
+    private RenderFragment Header(AllClientsSort sort, string label, string? css = null, string? help = null,
+        AllClientsField? filter = null) => __builder =>
+    {
+        <th class="sortable @css @SortClass(sort)" @onclick="() => SetSortAsync(sort)">
+            @label
+            @if (help != null)
+            {
+                <span class="tooltip-icon tooltip-icon-sm" data-tooltip="@help" @onclick:stopPropagation>?</span>
+            }
+            @if (filter is { } field)
+            {
+                var id = $"all-clients-column-{field}";
+                <ColumnFilterButton Id="@id" Label="@FieldLabel(field)" Active="_filters.Any(f => f.Field == field)" Open="_editorAnchor == id"
+                                    OnOpen="() => OpenFromHeader(field, id)" />
+            }
+        </th>
+    };
+
+    private const string TypeTooltip = "Derived from Device Identification or the client's icon in UniFi Network, so it may be incorrect";
+
+    private const string TotalTooltip = "LAN + WAN traffic combined";
+
+    private RenderFragment RateHeader(AllClientsSort sort, string label, bool up, string? tooltip = null) => __builder =>
+    {
+        <th class="sortable all-clients-rate @SortClass(sort)" data-tooltip="@tooltip" data-tooltip-hover-only @onclick="() => SetSortAsync(sort)">
+            <span class="lt-recent"><RecentArrow Up="up" /> @label</span>
+        </th>
+    };
+
+    /// <summary>One speed for a wired client, whose port runs the same both ways; Wi-Fi negotiates each direction.</summary>
+    private static RenderFragment LinkSpeed(HogClient? live) => __builder =>
+    {
+        var down = live?.LinkDownKbps is > 0 and var d ? Speed(d) : null;
+        var up = live?.LinkUpKbps is > 0 and var u ? Speed(u) : null;
+        if (down == null && up == null)
+        {
+            <text>-</text>
+        }
+        else if (live!.IsWired)
+        {
+            <span data-tooltip="Negotiated link speed" data-tooltip-hover-only>@(down ?? up)</span>
+        }
+        else
+        {
+            if (down != null) { <span class="lt-recent" data-tooltip="AP transmit rate (to device)" data-tooltip-hover-only><RecentArrow Up="false" /> @down</span> }
+            if (up != null) { <span class="lt-recent" data-tooltip="AP receive rate (from device)" data-tooltip-hover-only><RecentArrow Up="true" /> @up</span> }
+        }
+
+        static string Speed(long kbps) => DisplayFormatters.FormatLinkSpeed((int)Math.Round(kbps / 1000.0));
+    };
+
+    /// <summary>A live rate; idle reads "0 bps", and "-" is a rate nothing can say.</summary>
+    private static RenderFragment RateCell(double? bps, bool up, string? unknownTooltip) => __builder =>
+    {
+        <td class="@(up ? "speed-up" : "speed-down") @(bps is >= 1 ? null : "lt-muted")">
+            @if (bps == null)
+            {
+                <span data-tooltip="@unknownTooltip">-</span>
+            }
+            else
+            {
+                @(bps >= 1 ? DisplayFormatters.FormatRate(bps.Value) : "0 bps")
+            }
+        </td>
+    };
+
+    private static string BandClass(string band) => band switch
+    {
+        "2.4" => "band-2ghz",
+        "6" => "band-6ghz",
+        _ => "band-5ghz",
+    };
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ConnectionService.OnConnectionChanged -= OnConnectionChanged;
+        CircuitReconnect.Reconnected -= OnCircuitReconnected;
+        _timer?.Dispose();
+        try { _ = LiveTraffic.ReleaseAsync(_viewerId); }
+        catch { /* circuit going away */ }
+    }
+}

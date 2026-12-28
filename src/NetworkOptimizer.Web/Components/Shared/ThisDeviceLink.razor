@@ -1,0 +1,32 @@
+@inject ClientDashboardService Clients
+@inject UniFiConnectionService Connection
+@inject SiteContextService SiteContext
+@inject SiteSpeedTestTargetResolver SiteTarget
+@inject IJSRuntime JS
+@inject ILogger<ThisDeviceLink> Logger
+
+@* The viewer's own device in Client Performance, by its name once the site has said which client it is. *@
+<a href="@ClientPerformanceDefaultView.OwnDeviceUrl" class="this-device-link" aria-label="@(_name == null ? null : $"This device: {_name}")"
+   data-tooltip="View the current device" data-tooltip-hover-only>
+    <AppIcon Name="locate" /><span class="this-device-name">@(_name ?? "This device")</span>
+</a>
+
+@code {
+    private string? _name;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await Connection.WaitForConnectionAsync();
+            if (await ViewerAddress.LookUpAsync(JS, SiteContext, SiteTarget, Logger) is not { } ip) return;
+            var client = await Clients.IdentifyClientAsync(ip);
+            // As Client Performance: a managed site sees only its own LAN, so a tunnel is looked for on the default site.
+            if (client == null && SiteContext.IsDefault) client = await Clients.IdentifyVpnClientAsync(ip);
+            _name = client?.DisplayName;
+            StateHasChanged();
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "This device could not be named"); }
+    }
+}

@@ -6,6 +6,7 @@
 @inject TourService Tours
 @inject SiteContextService SiteContext
 @inject SidebarState Sidebar
+@inject NetworkOptimizer.Web.Services.Identity.ICallerContext Caller
 @inject ILogger<TourHost> Logger
 
 @* Global guided-tour host, rendered once in MainLayout. Owns the offer modal, the
@@ -41,7 +42,8 @@
                 @TimeFormatHelper.Pluralize(_offer.Steps.Count, "step"), about @TimeFormatHelper.Pluralize(Math.Max(1, (int)Math.Ceiling(_offer.Steps.Count * 0.5)), "minute").
                 @if (_offer.DroppedCount > 0)
                 {
-                    <text> Covers the biggest changes - the full list is in Settings - Application.</text>
+                    @* A signed-in user may not reach Settings - Application; every one reaches their account page. *@
+                    <text> Covers the biggest changes - the full list is in @(Caller.Current?.UserId != null ? "Guided Tours on your account's Security page" : "Settings - Application").</text>
                 }
             </p>
             <div class="tour-modal-actions">
@@ -64,6 +66,9 @@
     private bool _autoOfferConsumed;
     private bool _offerCheckInFlight;
     private int _advancing;
+    private bool _stepShown;
+    // The user is off looking at what an Explore step points at.
+    private bool _exploring;
     private bool _disposed;
 
     protected override void OnInitialized()
@@ -93,9 +98,22 @@
         {
             if (_running && !IsExpectedLocation(e.Location))
             {
+                // Only once its card is up: before that, there is nothing to carry the tour on from.
+                if (_stepShown && _offer?.Steps.ElementAtOrDefault(_stepIndex)?.Step.Explore == true)
+                {
+                    _exploring = true;
+                    return;
+                }
+
                 // The user navigated somewhere the tour did not send them. They left for
                 // a reason: exit as "Later", never as completed.
                 await EndTourAsync();
+                return;
+            }
+            if (_running && _exploring)
+            {
+                // Back on the step's page: spotlight it again.
+                await PlayCurrentStepAsync();
                 return;
             }
             await HandleLocationAsync(e.Location, initial: false);
@@ -232,8 +250,9 @@
                     _stepIndex++;
                     break;
                 case "back":
-                    _direction = -1;
-                    _stepIndex--;
+                    // From a page the user explored, Back returns to the step that led there.
+                    _direction = _exploring ? 1 : -1;
+                    if (!_exploring) _stepIndex--;
                     break;
                 case "skip":
                     if (_offer != null)
@@ -281,6 +300,9 @@
                 break;
 
             var resolved = _offer.Steps[_stepIndex];
+            // Cleared before NavigateTo, which raises LocationChanged synchronously.
+            _stepShown = false;
+            _exploring = false;
             _expectedLocation = resolved.NavigateUrl;
             if (!IsExpectedLocation(Navigation.Uri))
                 Navigation.NavigateTo(resolved.NavigateUrl, forceLoad: false);
@@ -300,11 +322,13 @@
                 index = _stepIndex,
                 total = _offer.Steps.Count,
                 hasBack = _stepIndex > 0,
+                explore = resolved.Step.Explore,
                 waitMs = resolved.Step.WaitMs ?? (resolved.Step.Optional ? 5000 : 8000),
             });
 
             if (result == "shown")
             {
+                _stepShown = true;
                 await Tours.RecordStepSeenAsync(resolved.Step.Id);
                 return;
             }
@@ -324,6 +348,8 @@
     private async Task EndTourAsync()
     {
         _running = false;
+        _stepShown = false;
+        _exploring = false;
         _expectedLocation = null;
         Sidebar.Set(false);
         await SafeJsAsync("noTour.end");

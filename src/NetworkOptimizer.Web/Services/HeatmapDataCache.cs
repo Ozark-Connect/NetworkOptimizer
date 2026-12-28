@@ -45,6 +45,18 @@ public sealed class HeatmapDataCache
         var plannedAps = await plannedApSvc.GetAllAsync();
 
         // Pre-parse walls from JSON (avoid re-deserializing on every request)
+        var (wallsByFloor, buildingFloorInfos) = BuildingData(allBuildings);
+
+        var radioFingerprint = ComputeRadioFingerprint(apMarkers);
+        var data = new CachedData(snapshotVersion, allBuildings, wallsByFloor, apMarkers, plannedAps, buildingFloorInfos, radioFingerprint);
+        _cached = data;
+        return data;
+    }
+
+    /// <summary>The walls on each floor number and each building's floors, as the propagation model reads them.</summary>
+    internal static (Dictionary<int, List<PropagationWall>> WallsByFloor, List<BuildingFloorInfo> Buildings) BuildingData(
+        List<NetworkOptimizer.Storage.Models.Building> allBuildings)
+    {
         var wallsByFloor = new Dictionary<int, List<PropagationWall>>();
         var grades = new Dictionary<NetworkOptimizer.Storage.Models.Building, GradePlane>();
         var footprints = new Dictionary<NetworkOptimizer.Storage.Models.Building, Dictionary<int, List<LatLng>>>();
@@ -84,7 +96,11 @@ public sealed class HeatmapDataCache
                 floorWalls.AddRange(CabinetWalls(f.CabinetsJson, f.HeightM));
                 if (floorWalls.Count == 0) continue;
                 // A wall's height band is a share of its floor's height (WallHeights.Resolve).
-                foreach (var w in floorWalls) w.FloorHeightM = f.HeightM;
+                foreach (var w in floorWalls)
+                {
+                    w.FloorHeightM = f.HeightM;
+                    w.ElevationM = building.ElevationM ?? 0;
+                }
                 if (!wallsByFloor.ContainsKey(f.FloorNumber))
                     wallsByFloor[f.FloorNumber] = new List<PropagationWall>();
                 wallsByFloor[f.FloorNumber].AddRange(floorWalls);
@@ -106,13 +122,10 @@ public sealed class HeatmapDataCache
                 Footprints = footprints.GetValueOrDefault(building) ?? new(),
                 ElevationM = building.ElevationM ?? 0,
                 Grade = grades.GetValueOrDefault(building),
+                TopFloorHeightM = WallHeights.WallHeightM(floors.MaxBy(f => f.FloorNumber)!.HeightM),
             };
         }).OfType<BuildingFloorInfo>().ToList();
-
-        var radioFingerprint = ComputeRadioFingerprint(apMarkers);
-        var data = new CachedData(snapshotVersion, allBuildings, wallsByFloor, apMarkers, plannedAps, buildingFloorInfos, radioFingerprint);
-        _cached = data;
-        return data;
+        return (wallsByFloor, buildingFloorInfos);
     }
 
     /// <summary>

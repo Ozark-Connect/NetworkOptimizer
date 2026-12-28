@@ -163,8 +163,9 @@ export function makeBodyMesh(entry, emissiveIntensity) {
  *   desktop: face up, icon-up along the heading.
  * A round body stands upright, except on a ceiling: it hangs upside down, its base against the ceiling.
  * A desktop box stands upright too, face along the heading, except on a wall: its base is against the wall, its face up.
+ * tilt (wall only) leans the device about its side-to-side axis: degrees its face points below level.
  */
-export function poseQuaternion(mount, headingDeg, { round = false, box = false, stand = false } = {}) {
+export function poseQuaternion(mount, headingDeg, { round = false, box = false, stand = false, tilt = 0 } = {}) {
     const t = headingDeg * Math.PI / 180;
     // The map lays out x = -east, z = north.
     const h = new THREE.Vector3(-Math.sin(t), 0, Math.cos(t));
@@ -176,7 +177,9 @@ export function poseQuaternion(mount, headingDeg, { round = false, box = false, 
     else if (mount === 'desktop') { normal = up; iconUp = h; }
     else { normal = up.clone().negate(); iconUp = h; }
     const x = new THREE.Vector3().crossVectors(iconUp, normal);
-    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, iconUp, normal));
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, iconUp, normal));
+    if (mount !== 'wall' || !tilt) return q;
+    return q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3().crossVectors(up, h), tilt * Math.PI / 180));
 }
 
 function _key(url, shape) {

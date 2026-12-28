@@ -23,10 +23,18 @@ public class SettingsSearchIndexTests
     };
 
     [Fact]
-    public void The_account_time_zone_entry_lands_on_its_card()
+    public void The_account_entries_land_on_their_cards()
     {
-        ElementIdsInComponents().Should().Contain(AccountSearchProvider.TimeZone.Anchor!);
+        ElementIdsInComponents().Should().Contain([AccountSearchProvider.TimeZone.Anchor!, AccountSearchProvider.ClientPerformance.Anchor!]);
         AccountSearchProvider.TimeZone.Route.Should().Be("/account/security");
+        AccountSearchProvider.ClientPerformance.Route.Should().Be("/account/security");
+    }
+
+    [Fact]
+    public void The_account_guided_tours_entry_lands_on_its_card()
+    {
+        ElementIdsInComponents().Should().Contain(AccountSearchProvider.GuidedTours.Anchor!);
+        AccountSearchProvider.GuidedTours.Route.Should().Be("/account/security");
     }
 
     [Fact]

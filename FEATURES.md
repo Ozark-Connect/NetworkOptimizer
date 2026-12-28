@@ -24,7 +24,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - **Active Alerts** - top three open alerts, with Acknowledge and Resolve in place; click one to open it on Alerts & Schedule
 - **Security Posture**, **Adaptive SQM**, **Threat Trends**, and **Recent Security Findings** cards; click a finding to open it in Security Audit
   - **Threat Trends**: the last 24 hours of threat events, the line turning amber then red where an hour runs well above the day's normal or carries High or Critical events; hover to read each hour's count and its High and Critical events
-- **WAN Speed Test**, **LAN Speed Test**, and **Wi-Fi Optimizer** summary cards
+- **WAN Speed Tests**, **LAN / Client Speed Tests**, and **Wi-Fi Optimizer** summary cards
   - Each recent speed test opens its result, expanded, on its page
 - **Device Status** - every device's IP, model, firmware, uptime, clients, and ping
   - Filter by name, type (also AP, router, Wi-Fi, and other common words), IP, model, firmware, or MAC; a tab for each device type on the site (desktop)
@@ -55,7 +55,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - **Sites** page - per-site cards with console status, license, agents online, Site Health, and quick switch
   - Each card shows the UniFi Console and the gateway model
   - Over 10 sites: filter by name, Console name, or Gateway model, or to sites that need attention
-- Dashboard **Sites** card - every site's Site Health and top issue, worst first; the top issue opens the page to investigate it on the hour it happened (the offline device in Device Stats, the radio in Wi-Fi Optimizer - Metrics, the link in LAN Health, or Network Performance on the primary WAN or the LAN scope); **Less** / **More** views; click a row to switch to that site; a Firmware Rollout that is scheduled, running, paused, soaking, or reported in the last 24 hours shows on its site and opens Firmware Rollout (a finished one opens its report); a rollout under way or starting within 24 hours ranks its site above degraded sites, below down ones
+- Dashboard **Sites** card - every site's Site Health and top issue, worst first; the top issue opens the page to investigate it on the hour it happened (the offline device in Device Stats, the radio in Wi-Fi Optimizer - Metrics, the link in LAN Health, or Network Performance on the primary WAN or the LAN scope); **Less** (one row of tiles, two on a phone) / **More** views; click a row to switch to that site; hide a site with its eye icon (per user; **Unhide** on the Sites page brings it back; the site you are on always shows), and a hidden site returns with **New issue** while it is offline or unhealthy after a clean 24 hours; a Firmware Rollout that is scheduled, running, paused, soaking, or reported in the last 24 hours shows on its site and opens Firmware Rollout (a finished one opens its report); a rollout under way or starting within 24 hours ranks its site above degraded sites, below down ones
 - Site switcher in the top bar on every page
 - **Add a site** wizard - create the site, connect its console, then set up an [On-Site Agent](#on-site-agent) or skip it; a console this server cannot reach connects through the agent, set up first
 - Onboard a site over an existing site-to-site VPN with no agent
@@ -158,7 +158,9 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Turn off Live Traffic flow and DNS capture per site in Settings - Monitoring - **Live Traffic**; the card still ranks clients by usage (Site Admin)
   - **By** client, app, destination, or route; open a client to see its flows
   - **Detailed View** - every flow through the gateway ranked by current rate, with no row limit (On-Site Agent on the gateway)
+    - A filter icon on each column opens its filter editor; the By client, app, destination, and route views sort by any column
     - **Recent ↓** and **Recent ↑**: each flow's data in the last 5 minutes (or since Live Traffic started), sortable busiest first, also per group and on a client's Live Traffic in Client Performance
+    - Opens on the last Download, Upload, or Recent sort (busiest first) you picked, remembered per browser and site
     - Click any client, destination, app, route, protocol, or port to filter to it, and again to let it go; hide a value with the button beside it or Alt-click; filters are in the link
       - Several values of one kind match any of them (this client or that one) and share one chip ("Client Laptop or TV"); different kinds all apply
       - Click a chip to edit it: every value of that kind with how many flows carry it, search or type one that is not on screen, Include or Exclude
@@ -167,7 +169,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
       - **N clients bypassing** on the Live DNS tile filters to those clients, with Live DNS on **Bypass**
       - **N firewall blocks** on the Active flows tile: your clients' blocked connections in the last 10 minutes; opens History filtered to Blocked
       - An app filter for a service keeps the flows named for their app: HTTPS still lists the Apple or Netflix flows on 443, and takes in QUIC
-      - Save the filters, search, and grouping to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, remembered per user and site
+      - Save the filters, search, and grouping to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, or clear it with another, remembered per user and site
     - Hover a client for its connection, address, and a link to its Client Performance page (Device Stats for the Gateway and UniFi devices); a remote-user VPN or Tailscale client reads as one ("VPN Client (address)")
     - With [Tailscale](#settings) connected, Tailscale clients and destinations show their tailnet names, including WireGuard flows to a device's endpoint
       - A device's busiest endpoint flow reads **Direct**, the rest **Path probe**; flows to Tailscale's relays are named by region (Tailscale DERP (Dallas)) and read **DERP relay** or **STUN**
@@ -255,7 +257,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Sources: UniFi port tables, SNMP, fabric probes, the AP Agent's kernel link log ([AP Telemetry](#ap-telemetry)), the gateway's switch chip ([On-Site Agent](#on-site-agent))
 - **Findings**: Link Flapping, Link Speed Degraded, Link Errors (which end receives them), Broadcast Storm, Network Loop, Discards Under Load, Below Capability, Optics, PoE Power Cycling, Link Speed Keeps Dropping (Config Optimizer's WAN link check, on every wired fabric link)
 - Mesh backhauls and Device Bridges: signal against its own normal (which starts over when an AP comes back at a lower signal after 6 or more hours with no readings, as a moved AP does), parent changes, MLO links lost, and a 5 GHz / 6 GHz signal split wider than band and channel width explain
-- An AP radio's PHY rate falling below its normal: **Mesh Rate Drop** (the backhaul against its own normal on the same channel and width), **MLO Link Rate Drop** (one MLO link low while the other holds), and **AP Rate Drop** (the AP's clients against what the same clients get at the same signal on the site's other APs, on a mesh or wired AP); one detector, so each says when it started, any upgrade, width, or channel change before it, and stays listed as Resolved for 7 days after it clears
+- An AP radio's PHY rate falling below its normal: **Mesh Rate Drop** (the backhaul against its own normal on the same channel and width; after a drop, against its normal before the drop for up to 14 days), **MLO Link Rate Drop** (one MLO link low while the other holds), and **AP Rate Drop** (the AP's clients against what the same clients get at the same signal on the site's other APs, on a mesh or wired AP); one detector, so each says when it started, any upgrade, width, or channel change before it, when a backhaul drop ended and the rate now while it holds just short of normal, and stays listed as Resolved for 7 days after it clears
   - The same finding shows in Wi-Fi Optimizer, linked both ways; on a wired AP it shows in Wi-Fi Optimizer only
 - Mesh backhaul quality UniFi Network does not show: transmit retries and drops in both directions (the child's side through [AP Telemetry](#ap-telemetry)), re-associations, probe loss and latency beyond the parent AP's, signal at both ends and on every MLO link graded for its band, each band's channel and width, and traffic against what the backhaul can carry
 - Backhaul channel changes (DFS or auto channel) explain the drops they cause, and repeated ones are reported
@@ -266,6 +268,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - A link no speed test crossed in the window shows the newest test that did in 30 days, judged against its normal but not scored
   - A link no speed test crossed links the test that would: [LAN Speed Test](#lan-speed-test) to the device behind it, preselected, or a [Client Speed Test](#client-speed-test) from the right side
   - **Timeline** Error bursts show the reading their errors first showed in, the link's peak **Load** each way just before (so errors only at line rate read as such), and the speed test or WAN Speed Test that ran then, linked; context only, never an explanation
+  - A mesh link charts each band's link speed and signal over the range, in the **Mesh Backhaul** card and under the **Timeline** chart when it has events: solid for what the parent sends, dashed for what the child sends; the chips filter both charts
   - Picking a column on the **Timeline** chart highlights its rows in the table, and picking a row highlights its column
 - Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
 - Alerts: **Link Flapping**, **Link Speed Degraded**, **Link Errors**, **Broadcast Storm**, **Unusual Link Utilization**; **Link Problems After Upgrade** when a clean link starts dropping or erroring after Firmware Rollout upgrades a device on it
@@ -411,15 +414,24 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 ## Client Performance
 
 - Detects your own device, or pick any client from the client selector
+- **All Clients** - every client in one table, linked under the client selector, on the LAN maps, and beside the Live Traffic title, and shown under **Select Your Device**
+  - Teleport, Tailscale, and VPN server clients (WireGuard, OpenVPN, L2TP) included, each with its icon and type; WireGuard clients that are not connected too
+  - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, SSID, network, signal, link speed, and live **WAN** and **Total** rates, refreshed every 2 seconds
+  - Tailscale, Teleport, and VPN clients show their rates (with a Gateway agent), and come **Via** the Gateway or the exit node they use
+  - Search by name, type, IP, MAC, vendor, network, SSID, AP, or switch; filter by Wi-Fi or Wired, online or offline; sort by any column, remembered per browser and site
+  - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it; a filter icon on each of those columns, and on **Name**, opens its editor
+  - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client (not for Teleport and VPN server clients)
+  - Save the search and filters to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, or clear it with another, remembered per user and site
+  - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on
 - **Network Path** pings the client every 5 seconds while you watch, from the site's probe vantage, and records it for later diagnosis
   - A **No reply** from a phone or tablet says why: an iPhone or iPad answers only while unlocked
-- The client's UniFi Network icon (custom icons included) beside its name
+- The client's UniFi Network icon (custom icons included) beside its name; its tooltip shows the Device Identification: device, type, vendor, OS, and confidence
 - Live signal gauge, AP TX and RX rates, and live download and upload
 - Wired clients: switch port, link speed, live throughput, and port errors and drops (SNMP)
 - VPN clients (Tailscale, Teleport, One-Click and remote-user VPN, site-to-site) get a simplified view with speed tests and path traces
   - A Tailscale client shows its tailnet name, OS, and owner (or tags), and whether it connects directly or through a DERP relay ([Tailscale](#settings))
-  - The client selector lists the site's Tailscale devices; **Open in Live Traffic** shows a device's flows
+  - The client selector lists the site's Tailscale devices, exit nodes left out; **Open in Live Traffic** shows a device's flows
   - A LAN client that is the tailnet's exit node or subnet router is labeled as one
 - Jump to the client on the Live View; its own Speed Map and Signal Map are built in
 - Rename a client and set or clear its **Fixed IP** in place; a lock in the field shows whether one is set
@@ -429,13 +441,13 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Start Logging** - log a remote client's signal at poll rate without GPS
 - GPS walk test - signal heatmap from your phone while the page is open (HTTPS)
 - **Speed** - live throughput, **Run Speed Test** / **Quick Test**, **WAN Test** when a WAN speed test server is configured, speed and latency history (a point opens its result), result map, and **Test Results** with the client's LAN and WAN tests
-  - **Throughput** history from 1h to 30d: average, peak, WAN share, and speed test marks (InfluxDB), also while the client is offline
+  - **Throughput** history from 1h to 30d: average, peak (up to 24h), WAN share, and speed test marks (InfluxDB), also while the client is offline
   - Under **Live Throughput**: the client's flows through the gateway, their rate, and busiest apps ([On-Site Agent](#on-site-agent))
 - **Signal** - noise, SNR, TX power, radio peers, read-only **Signal Map**, signal history (gaps while offline) and log with TX retries
-- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events, and trace changes
+- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events with their SSID, and trace changes
 - **Data / Apps** - WAN vs LAN + WAN totals, usage chart, and per-application breakdown
   - Rolled up hourly per client and per port, with a 30-day backfill on first run
-  - **Live Traffic** - the client's flows right now, ranked by rate, sortable, filterable, with per-flow detail ([On-Site Agent](#on-site-agent))
+  - **Live Traffic** - the client's flows right now, ranked by rate, sortable, filterable, with per-flow detail and the destination's hover card, **Trace** included ([On-Site Agent](#on-site-agent))
   - Without a gateway agent: the client's flow history from UniFi Network, Allowed or Blocked
   - **Applications** - **Right now**: the client's live apps and rates, click to filter (On-Site Agent)
   - **Live DNS** - the client's lookups, blocked answers, and DNS bypass (On-Site Agent)
@@ -667,7 +679,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - A change made from a wall's popup keeps the walls selected
     - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths), or out from the wall and then along it; a run stops at the wall or same-height cabinet it meets, a run drawn over another takes the other height and lines up with its ends, an island squares to the nearest wall (Shift draws free), and a new run takes the last style, countertop, and color; Width, Depth, Kind, Style, Countertop, Color, and Turn Front per run (Width fills the nearer gap first and keeps an end against a wall or cabinet in place; Depth keeps the back on the wall); the heatmap counts a cabinet only at its height
   - Import buildings from UniFi InnerSpace: LiDAR scans, plans drawn in InnerSpace, and Design Center projects brought into InnerSpace
-    - Walls with their materials, doors and windows (including the windows a scan measures, with sill and head heights), floor images, floor heights, and APs (adopted APs by MAC, the rest as planned APs)
+    - Walls with their materials, doors and windows (including the windows a scan measures, with sill and head heights), floor images, floor heights, and APs with their height, facing, and tilt (adopted APs by MAC, the rest as planned APs)
     - Custom materials named as railings import as guardrails; a custom material's height band becomes the wall's height (Fill Above & Below keeps it full height)
     - Cabinets a scan finds (and its sinks and dishwashers) import as cabinet runs: Base, Upper, or Tall by their height
     - Laid down as a template: drag and rotate on the map, or snap onto an existing building's outline as a new or replaced floor
@@ -676,6 +688,9 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Re-import updates the same floors in place, and says first when a floor was edited since
     - Needs the username and password UniFi Console Connection, with Full Admin access to InnerSpace
   - Place real APs with mount and facing; add planned APs from the model catalog
+    - **Height** above the floor in the AP's popup, for real and planned APs: Auto follows the mount type until you set one; up to 60 ft for an AP outside every building
+    - **Tilt** for a wall or pole mounted AP, up or down; it turns the antenna pattern on the heatmap and in Wi-Fi Optimizer, and leans the AP on the 3D map
+  - Open air between buildings loses signal more slowly than rooms do, a signal passes over a building it clears, and one that comes down through a roof loses what the roof takes
     - Right-click an AP, or use its popup, to move it or remove it; Delete removes the AP whose popup is open
   - Simulate TX power, antenna mode, or a disabled AP before changing anything
   - Walk-test signal markers over the heatmap
@@ -905,7 +920,7 @@ Requires Gateway SSH.
 - Download, upload, latency, jitter, and loaded latency (bufferbloat)
 - Packet loss idle and under load in each direction, on the **Packet Loss** chart tab
 - Flags a result as not a valid test when Monitoring saw enough other WAN traffic to explain it (InfluxDB)
-- **WAN History** - speed, latency, loaded latency, and jitter charts, filtered by WAN
+- **WAN History** - speed, latency, loaded latency, and jitter charts, filtered by the WANs tested in the time range
 - Notes, WAN reassignment, **Analyze Path**, and a jump to Live View at the test time
 
 ## Client WAN Test
@@ -926,7 +941,7 @@ Requires Gateway SSH.
   - Each hop shows its client's UniFi Network icon or its device's product image
   - A switch, AP, or gateway hop opens Monitoring - **Device Stats** for that device at the time of the test
 - Runs from the [On-Site Agent](#on-site-agent) at agent sites
-- History with search across any device in the path; firmware versions recorded
+- History with search across any device in the path, [Client Speed Test](#client-speed-test) results included; firmware versions recorded
   - Clients carry their UniFi Network icon, UniFi devices their product image, Tailscale devices the Tailscale icon, Teleport clients the Teleport icon; so does the Dashboard card
 - Parallel streams per device type; one test duration
 
@@ -1070,6 +1085,7 @@ Requires Gateway SSH.
   - Authenticator secrets and recovery codes stored encrypted under the credential key
 - Signing out ends that login on the server, so a copy of its cookie stops working too; a login stays signed in while used, and ends after 30 days unused
 - Each user's own time zone, time format, and date format, on the account **Security** page
+- Guided tours per user: each user is offered, replays, and turns off tours for themselves, on the account **Security** page
 - Account lockout after 5 failed sign-ins; sign-in attempts rate-limited per address
 - Disabling a user ends their open sessions
 - **Audit Log** - every configuration and device change, filterable, exportable to CSV or JSON

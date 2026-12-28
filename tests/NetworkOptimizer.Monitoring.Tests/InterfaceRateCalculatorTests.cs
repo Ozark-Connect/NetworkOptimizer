@@ -549,4 +549,21 @@ public class InterfaceRateCalculatorTests
         r.RateInBps.Should().BeApproximately(5_001 * 8.0 / 5.0, 1);
         r.RateOutBps.Should().BeApproximately(500_000 * 8.0 / 5.0, 1);
     }
+
+    [Fact]
+    public void CachedCounters_FirstChangeIsTheBaseline_NeverASpike()
+    {
+        const long mbps = 1_000_000 / 8;
+        InterfaceRateCalculator.Result Read(InterfaceRateCalculator.State? prev, long octets, double at) =>
+            InterfaceRateCalculator.Compute(prev, 1000, octets, T0.AddSeconds(at), useHcCounters: true, 1_000_000_000L, cachedCounters: true);
+
+        // 25 Mbps throughout, refreshed once a minute; the first read lands 2 s before a refresh.
+        var first = Read(null, 5000, 0);
+        var held = Read(first.NewState, 5000, 1);
+        var refresh = Read(held.NewState, 5000 + 25 * mbps * 60, 2);
+        refresh.RateOutBps.Should().BeNull("the first read was a minute old, so this delta is not two seconds of traffic");
+        refresh.IsUntrusted.Should().BeFalse("the counters themselves are good and usage reads them");
+
+        Read(refresh.NewState, 5000 + 25 * mbps * 120, 62).RateOutBps.Should().BeApproximately(25_000_000, 1);
+    }
 }

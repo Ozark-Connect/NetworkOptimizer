@@ -19,6 +19,7 @@
 @inject NetworkOptimizer.Web.Services.Authorization.IEffectiveSiteRoleResolver SiteRoles
 @inject SiteRegistryChangeNotifier ChangeNotifier
 @inject NetworkOptimizer.Web.Services.ChangeControl.IChangeControlFleetService Fleet
+@inject NetworkOptimizer.Web.Services.Identity.IUserPreferences UserPreferences
 @inject ILogger<Sites> Logger
 @inject IDisplayTimeZone DisplayTime
 
@@ -161,6 +162,14 @@ else
                         <span class="site-card-agents">@OnlineAgentCount(site.Id)/@AgentCount(site.Id) agents online</span>
                     }
                 </div>
+                @if (_hidden.HiddenAt(site.Slug, site.CreatedAt) != null)
+                {
+                    <div class="site-card-hidden">
+                        <span>Hidden on Dashboard</span>
+                        <button type="button" class="eye-swap site-card-show" aria-label="@($"Unhide {site.Name} on Dashboard")"
+                                @onclick="() => ShowOnDashboardAsync(site.Slug)" @onclick:preventDefault><AppIcon Name="eye-off" Class="eye-now" /><AppIcon Name="eye" Class="eye-next" />Unhide</button>
+                    </div>
+                }
             </a>
         }
 
@@ -183,6 +192,33 @@ else
     private readonly Dictionary<int, string?> _consoleHosts = new();
     // Site Health by slug, from the stored hours (no Influx); absent for a site without Change Control running.
     private Dictionary<string, NetworkOptimizer.Web.Services.ChangeControl.SiteHealth.SiteHealthSummary> _health = new();
+
+    // The sites this user hid on the Dashboard's Sites card. They are all listed here.
+    private DashboardHiddenSites _hidden = DashboardHiddenSites.None;
+
+    private async Task LoadHiddenAsync()
+    {
+        try
+        {
+            _hidden = await DashboardHiddenSites.LoadAsync(UserPreferences);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "The sites hidden on the Dashboard could not load");
+        }
+    }
+
+    private async Task ShowOnDashboardAsync(string slug)
+    {
+        try
+        {
+            _hidden = await DashboardHiddenSites.ShowAsync(UserPreferences, slug);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Could not show site {Site} on the Dashboard again", slug);
+        }
+    }
 
     private async Task LoadHealthAsync()
     {
@@ -220,6 +256,7 @@ else
                 (await SiteManagement.GetSitesAsync()).Where(s => s.Enabled), s => s.Slug);
             _agents = await AgentEnrollment.GetAllAgentsAsync();
             await LoadConsoleHostsAsync();
+            await LoadHiddenAsync();
             await LoadHealthAsync();
 
             // Disposed while the load awaited: a timer started now would never be stopped.

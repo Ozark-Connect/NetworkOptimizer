@@ -1,8 +1,16 @@
 // LAN Health - Score History: hourly site score, with the LAN Health cutover marked.
 // Times on the viewer's clock and format, as every other time chart (display-time.js, window.noTime).
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
+import { bandColor } from './chart-colors.js?v=3';
+import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
+import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 
 const charts = new Map();
+
+// Fixed, so the Timeline and the mesh charts under it start at the same x.
+const meshLabelWidth = { minWidth: 62, maxWidth: 62 };
+// ApexCharts' own, stated because updateOptions keeps the last width when a redraw leaves it out.
+const defaultLabelWidth = { minWidth: 0, maxWidth: 160 };
 
 const axisLabels = () => noTime.timeAxisLabels({ style: { colors: '#9ca3af' } });
 
@@ -50,8 +58,9 @@ export function renderHistory(elId, points, cutoverMs) {
  * and on a linear axis would hide a bucket of four.
  * A click picks the nearest bucket and hands its start to the component (SelectTimelineBucket), which highlights
  * its rows in the table; the selected bucket comes back as selectedMs and draws as a band.
+ * besideMesh gives the axis the mesh charts' label width, so one time sits at one x in all of them.
  */
-export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, dotnet) {
+export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, dotnet, besideMesh) {
     const el = document.getElementById(elId);
     if (!el) return;
     el._timeline = { buckets: buckets || [], dotnet };
@@ -70,7 +79,7 @@ export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, d
     // Whole-number ticks: a nice scale over 0-1 labeled 0, 1, 1.
     const maxStack = Math.max(0, ...(buckets || []).map(b => (b.drops || 0) + (b.explained || 0)));
     const countAxis = { min: 0, ...(maxStack <= 4 ? { max: Math.max(1, maxStack), tickAmount: Math.max(1, maxStack) } : { forceNiceScale: true }),
-        labels: { style: { colors: '#9ca3af' }, formatter: v => Math.round(v) } };
+        labels: { style: { colors: '#9ca3af' }, ...(besideMesh ? meshLabelWidth : defaultLabelWidth), formatter: v => Math.round(v) } };
     const opts = {
         chart: { type: 'line', stacked: true, stackOnlyBar: true, height: hasErrors ? 190 : 160, background: 'transparent', toolbar: { show: false },
             zoom: { enabled: false }, animations: { enabled: false }, parentHeightOffset: 0 },
@@ -110,6 +119,125 @@ export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, d
     const chart = new ApexCharts(el, opts);
     charts.set(elId, chart);
     chart.render();
+}
+
+// The mesh lines switched off, by line key, for the link they were picked on. Both cards draw the same lines, so
+// they share one filter; it lives here so the minute's refresh and a range change keep it.
+let meshHidden = {};
+let meshHiddenFor = null;
+const meshViews = new Map();
+const meshKey = l => `${l.band || 'own'}-${l.child ? 'child' : 'parent'}`;
+const meshShown = l => meshHidden[meshKey(l)] !== false;
+
+function redrawMesh() {
+    for (const [id, view] of meshViews) {
+        if (view.el.isConnected) renderMesh(id, view.mesh, view.changesMs);
+        else meshViews.delete(id);
+    }
+}
+
+/** A chip press as on every Monitoring chart: isolate one line, press it again for all, Ctrl or Cmd for just that one. */
+function onMeshChip(key, single, lines) {
+    const keys = lines.map(meshKey);
+    const shown = k => meshHidden[k] !== false;
+    if (single) meshHidden[key] = !shown(key);
+    else if (shown(key) && keys.every(k => k === key || !shown(k))) meshHidden = {};
+    else if (keys.every(shown)) keys.forEach(k => { meshHidden[k] = k === key; });
+    else meshHidden[key] = !shown(key);
+    redrawMesh();
+}
+
+/**
+ * Draws a mesh backhaul's link speed and signal over the window, one line per band and sending end: the band's color,
+ * solid for what the parent sends and dashed for what the child sends. A signal is therefore the other end's reading.
+ * `mesh` is { parent, child, from, to, lines: [{ band, label, child, speed: [{t, v}], signal: [{t, v}] }] }, v null at a gap.
+ * The chips are the legend and the filter for both charts.
+ */
+export function renderMesh(elId, mesh, changesMs) {
+    const el = document.getElementById(elId);
+    if (!el || !mesh) return;
+    if (!el.firstChild) {
+        for (const [cls, text] of [['legend', ''], ['title', 'Link speed'], ['speed', ''], ['title', 'Signal'], ['signal', '']]) {
+            const part = document.createElement('div');
+            part.className = `lan-health-mesh-${cls}`;
+            part.textContent = text;
+            if (cls === 'speed' || cls === 'signal') part.id = `${elId}-${cls}`;
+            el.appendChild(part);
+        }
+    }
+    meshViews.set(elId, { el, mesh, changesMs });
+    const link = `${mesh.parent}|${mesh.child}`;
+    if (meshHiddenFor !== link) { meshHidden = {}; meshHiddenFor = link; }
+    // A line that is gone from the range takes its entry along, and the isolated line leaving brings the rest back.
+    const live = new Set(mesh.lines.map(meshKey));
+    const isolated = Object.keys(meshHidden).some(k => !live.has(k) && meshHidden[k] !== false);
+    for (const k of Object.keys(meshHidden)) if (!live.has(k)) delete meshHidden[k];
+    if (isolated && !mesh.lines.some(meshShown)) meshHidden = {};
+    const name = l => `${l.label ? `${l.label} from` : 'From'} ${l.child ? mesh.child : mesh.parent}`;
+    const color = l => l.band ? bandColor(l.band) : '#9ca3af';
+    const legend = el.firstChild;
+    legend.classList.add('wan-filter-badges');
+    if (!legend._delegated) {
+        legend._delegated = true;
+        legend.addEventListener('click', e => {
+            const chip = e.target.closest('button[data-line]');
+            if (chip) onMeshChip(chip.dataset.line, e.ctrlKey || e.metaKey, meshViews.get(elId).mesh.lines);
+        });
+        const lines = () => meshViews.get(elId)?.mesh.lines ?? [];
+        attachSeriesFocus(el, {
+            chips: legend, chipKey: 'line', ids: () => lines().map(meshKey),
+            seriesOf: k => { const l = lines().find(x => meshKey(x) === k); return l ? [el._meshName(l)] : []; },
+            isShown: k => meshHidden[k] !== false,
+        });
+    }
+    el._meshName = name;
+    legend.replaceChildren(...mesh.lines.map(l => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = `wan-filter-badge ${meshShown(l) ? 'active' : 'inactive'}`;
+        item.dataset.line = meshKey(l);
+        const sample = document.createElement('i');
+        sample.style.borderTop = `2px ${l.child ? 'dashed' : 'solid'} ${color(l)}`;
+        // textContent: a device name is the site's own text, never markup.
+        item.append(sample, document.createTextNode(name(l)));
+        return item;
+    }));
+    // Last: the chips above replace the row's content, the reset included.
+    renderFilterReset(legend, isFiltered(meshHidden), () => { meshHidden = {}; redrawMesh(); });
+    const draw = (kind, yaxis, format) => {
+        const id = `${elId}-${kind}`;
+        const target = document.getElementById(id);
+        const lines = mesh.lines.filter(l => meshShown(l) && l[kind].some(p => p.v != null));
+        target.previousElementSibling.hidden = target.hidden = lines.length === 0;
+        if (lines.length === 0) { dispose(id); return; }
+        const opts = {
+            chart: { type: 'line', height: 150, background: 'transparent', toolbar: { show: false }, zoom: { enabled: false },
+                animations: { enabled: false }, parentHeightOffset: 0 },
+            theme: { mode: 'dark' },
+            series: lines.map(l => ({ name: name(l), data: l[kind].map(p => ({ x: noTime.toChart(p.t), y: p.v })) })),
+            colors: lines.map(color),
+            stroke: { width: 2, curve: 'straight', dashArray: lines.map(l => l.child ? 5 : 0) },
+            markers: { size: 0, hover: { size: 4 } },
+            // Takes back the band ApexCharts keeps over the plot for a title and toolbar this chart does not have.
+            grid: { borderColor: '#374151', strokeDashArray: 3, padding: { top: -20 } },
+            xaxis: { type: 'datetime', min: noTime.toChart(mesh.from), max: noTime.toChart(mesh.to), labels: axisLabels(),
+                axisBorder: { show: false }, axisTicks: { show: false } },
+            yaxis,
+            tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter(false) }, y: { formatter: v => v == null ? '-' : format(v) } },
+            dataLabels: { enabled: false },
+            legend: { show: false },
+            annotations: { xaxis: (changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4 })) },
+        };
+        const existing = charts.get(id);
+        if (existing && existing.el === target) { existing.updateOptions(opts, true, false); return; }
+        if (existing) { existing.destroy(); charts.delete(id); }
+        const chart = new ApexCharts(target, opts);
+        charts.set(id, chart);
+        chart.render();
+    };
+    const labels = formatter => ({ style: { colors: '#9ca3af' }, ...meshLabelWidth, formatter });
+    draw('speed', { min: 0, tickAmount: 4, forceNiceScale: true, labels: labels(formatBpsAxis) }, formatBps);
+    draw('signal', { tickAmount: 4, forceNiceScale: true, labels: labels(v => `${Math.round(v)} dBm`) }, v => `${Math.round(v)} dBm`);
 }
 
 /** The selected-item color, resolved: an SVG fill attribute takes no var(). */

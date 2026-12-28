@@ -1548,7 +1548,7 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
     public async Task<IReadOnlyList<ClientWanPoint>> QueryClientWanUsageAsync(
         string clientMac, DateTime from, DateTime to, TimeSpan bucket, CancellationToken ct = default)
     {
-        if (!IsConfigured) return Array.Empty<ClientWanPoint>();
+        if (!IsConfigured || IsEmptyRange(from, to)) return Array.Empty<ClientWanPoint>();
         var mac = NormalizeMac(clientMac);
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
@@ -1643,7 +1643,7 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
         }
         // A playback window entirely inside the rolled hours has no raw stretch; Flux rejects an
         // empty range rather than returning nothing.
-        if (rolledThrough >= to)
+        if (IsEmptyRange(rolledThrough, to))
             return totals.Select(kv => new ClientWanTotal(kv.Key, kv.Value.Down, kv.Value.Up)).ToList();
         var rawFlux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(rolledThrough)}, stop: {ToFluxInstant(to)})
@@ -1737,7 +1737,7 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
         var rawStart = rawFrom.HasValue && rawFrom.Value > from ? rawFrom.Value : from;
         // A playback window that ends before the rolled edge has no raw stretch; Flux rejects an
         // empty range rather than returning nothing.
-        if (rawStart < to)
+        if (!IsEmptyRange(rawStart, to))
         {
             var rawFlux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(rawStart)}, stop: {ToFluxInstant(to)})
@@ -5352,7 +5352,7 @@ union(tables: [means, chan])
         TimeSpan bucket,
         CancellationToken ct = default)
     {
-        if (!IsConfigured) return Array.Empty<ByteUsagePoint>();
+        if (!IsConfigured || IsEmptyRange(from, to)) return Array.Empty<ByteUsagePoint>();
         var mac = NormalizeMac(clientMac);
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
@@ -5386,7 +5386,7 @@ union(tables: [means, chan])
         TimeSpan bucket,
         CancellationToken ct = default)
     {
-        if (!IsConfigured || ifNames.Count == 0) return Array.Empty<ByteUsagePoint>();
+        if (!IsConfigured || IsEmptyRange(from, to) || ifNames.Count == 0) return Array.Empty<ByteUsagePoint>();
         var mac = NormalizeMac(deviceMac);
         var ifFilter = string.Join(" or ", ifNames.Select(n => $@"r.if_name == {FluxLiteral.Quote(n)}"));
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
@@ -5696,7 +5696,7 @@ union(tables: [means, chan])
     public async Task<IReadOnlyList<ClientByteTotal>> QueryAllWifiClientByteUsageAsync(
         DateTime from, DateTime to, CancellationToken ct = default)
     {
-        if (!IsConfigured) return Array.Empty<ClientByteTotal>();
+        if (!IsConfigured || IsEmptyRange(from, to)) return Array.Empty<ClientByteTotal>();
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
   |> filter(fn: (r) => r._measurement == ""wifi_client"")
@@ -5740,7 +5740,7 @@ union(tables: [means, chan])
     public async Task<IReadOnlyList<PortByteTotal>> QueryAllPortByteUsageAsync(
         DateTime from, DateTime to, CancellationToken ct = default)
     {
-        if (!IsConfigured) return Array.Empty<PortByteTotal>();
+        if (!IsConfigured || IsEmptyRange(from, to)) return Array.Empty<PortByteTotal>();
         // Per-field, no pivot: this is the one query that reads EVERY interface's samples, and
         // pivoting millions of raw rows to pair the two fields doubled its cost. The guards work
         // per field, which also recovers one-directional flows the paired both-nonzero guard
@@ -6061,6 +6061,9 @@ union(tables: [
     /// Each window is capped at the link's speed (its highest speed_bps there). A rate is a counter
     /// delta over the poll interval, and a switch that refreshes its counters slower than the poll
     /// stores single samples well past line rate. Wi-Fi rates need no cap: none exceeds its PHY.
+    ///
+    /// A switch's counters can refresh once a minute, so a window can hold reads of the port and no
+    /// rate. It takes the next rate, which averages the time since the counters last changed.
     /// </summary>
     public async Task<IReadOnlyList<ThroughputWindowPoint>> QueryInterfaceRateWindowsAsync(
         string deviceMac, IReadOnlyCollection<string> ifNames, DateTime from, DateTime to, TimeSpan window, CancellationToken ct = default)
@@ -6081,13 +6084,15 @@ union(tables: [
   base |> aggregateWindow(every: {every}, fn: mean, createEmpty: false, timeSrc: ""_start"") |> map(fn: (r) => ({{r with s: if r._field == ""rate_out_bps"" then ""tx_mean"" else ""rx_mean""}})),
   base |> aggregateWindow(every: {every}, fn: max, createEmpty: false, timeSrc: ""_start"") |> map(fn: (r) => ({{r with s: if r._field == ""rate_out_bps"" then ""tx_max"" else ""rx_max""}})),
   speed |> aggregateWindow(every: {every}, fn: max, createEmpty: false, timeSrc: ""_start"") |> map(fn: (r) => ({{r with s: ""cap"", _value: float(v: r._value)}}))])";
-        return await ReadThroughputWindowsAsync(flux, ct);
+        return await ReadThroughputWindowsAsync(flux, ct, window);
     }
 
     /// <summary>Assembles rows tagged <c>s</c> = tx_mean / tx_max / rx_mean / rx_max into one point
     /// per window. Several rows for one window and statistic (alternative series) keep the largest.
-    /// A <c>cap</c> row (link speed) bounds the window's figures; a window without one is uncapped.</summary>
-    private async Task<IReadOnlyList<ThroughputWindowPoint>> ReadThroughputWindowsAsync(string flux, CancellationToken ct)
+    /// A <c>cap</c> row (link speed) bounds the window's figures; a window without one is uncapped.
+    /// With <paramref name="fillWindow"/>, see <see cref="AssembleThroughputWindows"/>.</summary>
+    private async Task<IReadOnlyList<ThroughputWindowPoint>> ReadThroughputWindowsAsync(
+        string flux, CancellationToken ct, TimeSpan? fillWindow = null)
     {
         var byTime = new Dictionary<DateTime, double[]>();
         await foreach (var record in QueryFluxAsync(flux, ct))
@@ -6106,10 +6111,41 @@ union(tables: [
             };
             if (slot < 0) continue;
             var t = ToUtc(time.Value);
-            // [5] marks a window that has a rate at all: link speed alone (a port that is down) is no point.
+            // [5] marks a window that has a rate at all.
             if (!byTime.TryGetValue(t, out var v)) byTime[t] = v = new double[6];
             v[slot] = Math.Max(v[slot], value.Value);
             if (slot < 4) v[5] = 1;
+        }
+        return AssembleThroughputWindows(byTime, fillWindow);
+    }
+
+    /// <summary>The longest a rate reaches back over windows that read the port and found its counters
+    /// unchanged. Past it the port was down or idle, and the windows stay empty.</summary>
+    private static readonly TimeSpan MaxRateReach = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Windows of [tx_mean, rx_mean, tx_max, rx_max, link speed, has a rate] to points in time order.
+    /// With <paramref name="fillWindow"/>, a window with link speed but no rate takes the next rate, up
+    /// to <see cref="MaxRateReach"/> back. Never across a window with no reads: nothing was recorded there.
+    /// </summary>
+    internal static IReadOnlyList<ThroughputWindowPoint> AssembleThroughputWindows(
+        Dictionary<DateTime, double[]> byTime, TimeSpan? fillWindow)
+    {
+        if (fillWindow is { } window)
+        {
+            DateTime? following = null, ratedAt = null;
+            foreach (var t in byTime.Keys.OrderByDescending(k => k).ToList())
+            {
+                var v = byTime[t];
+                if (v[5] > 0) ratedAt = t;
+                else if (ratedAt is { } r && following - t == window && r - t <= MaxRateReach)
+                {
+                    Array.Copy(byTime[r], v, 4);
+                    v[5] = 1;
+                }
+                else ratedAt = null;
+                following = t;
+            }
         }
         double Cap(double[] v, int i) => v[4] > 0 ? Math.Min(v[i], v[4]) : v[i];
         return byTime.Where(kv => kv.Value[5] > 0)
@@ -6621,6 +6657,13 @@ union(tables: [
     /// </summary>
     private static string ToFluxInstant(DateTime t) =>
         t.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
+
+    /// <summary>
+    /// Whether <see cref="ToFluxInstant"/> leaves nothing between the two. Flux rejects an empty range, and
+    /// a top-up from the last whole hour is one for the first second after it.
+    /// </summary>
+    private static bool IsEmptyRange(DateTime from, DateTime to) =>
+        string.CompareOrdinal(ToFluxInstant(from), ToFluxInstant(to)) >= 0;
 
     /// <summary>
     /// The window as a Flux duration, exactly. Rendering it in whole units truncated anything that was

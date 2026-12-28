@@ -57,6 +57,190 @@ public class RadioRateDetectorTests
         RadioRateDetector.Detect(clients, uplink, [], Now).Single().ClearedAt.Should().Be(fixedAt);
     }
 
+    /// <summary>Low from 9 AM to 2 PM today, then <paramref name="after"/> up to now (the 8 PM hour is the latest).</summary>
+    private static RadioRateFinding PartRecovered(Func<DateTime, long?> after, IReadOnlyList<RadioClientHour>? clients = null, DateTime? now = null) =>
+        RadioRateDetector.Detect(clients ?? [], Uplink(h => h < Now.Date.AddHours(9) ? null : h < Now.Date.AddHours(14) ? 1_600_000 : after(h)), [], now ?? Now)
+            .Should().ContainSingle().Subject;
+
+    [Fact]
+    public void UplinkHoldingNearNormal_StaysOpen_ButItsTextEndsTheDropAndGivesTheRateNow()
+    {
+        var f = PartRecovered(_ => 3_300_000);
+        f.ClearedAt.Should().BeNull("it is still short of normal, so clearing it would hide that");
+        f.UplinkHold!.From.Should().Be(Now.Date.AddHours(14));
+        RadioRateText.Body(f, FindingText.Utc, Now).Split('\n').Should().Equal(
+            $"Degraded: {FindingText.Utc.Time(Now.Date.AddHours(9))} - {FindingText.Utc.Time(Now.Date.AddHours(14))} (5 hours)",
+            "6 GHz mesh low: 1.6 Gbps, 37% of normal 4.3 Gbps",
+            "6 GHz mesh now: 3.3 Gbps, 76% of normal",
+            "5 GHz mesh: normal");
+    }
+
+    [Theory]
+    [InlineData(2_500_000, 14)] // above half but well short of normal: still degraded
+    [InlineData(3_300_000, 19)] // near normal for two hours only
+    public void UplinkNotHeldNearNormal_ReadsDegradedSince(long kbps, int from)
+    {
+        var f = PartRecovered(h => h.Hour >= from ? kbps : 2_500_000);
+        f.UplinkHold.Should().BeNull();
+        RadioRateText.Body(f, FindingText.Utc, Now).Should().StartWith($"Degraded since {FindingText.Utc.Time(Now.Date.AddHours(9))}")
+            .And.NotContain(" now:").And.NotContain(" low:");
+    }
+
+    [Fact]
+    public void UplinkThatDropsAgainBeforeItClears_IsTheSameFinding_DegradedSinceItsFirstDrop()
+    {
+        var f = PartRecovered(h => h.Hour >= 18 ? 1_600_000 : 3_300_000);
+        f.Start.Should().Be(Now.Date.AddHours(9));
+        f.ClearedAt.Should().BeNull();
+        f.UplinkHold.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(3_300_000, 14)] // near normal from 2 PM: the span it showed while open
+    [InlineData(2_500_000, 19)] // short of normal until the hour it cleared
+    public void ClearedFinding_EndsTheDropWhereTheUplinkCameBackNearNormal(long before, int endHour)
+    {
+        var f = PartRecovered(h => h.Hour >= 19 ? null : before);
+        f.ClearedAt.Should().Be(Now.Date.AddHours(19), "when it clears does not move");
+        var body = RadioRateText.Body(f, FindingText.Utc, Now);
+        body.Should().StartWith($"Degraded: {FindingText.Utc.Time(Now.Date.AddHours(9))} - {FindingText.Utc.Time(Now.Date.AddHours(endHour))} (");
+        body.Should().Contain("6 GHz mesh: 1.6 Gbps").And.NotContain(" now:");
+    }
+
+    [Fact]
+    public void UplinkWithNoRecentHour_ClaimsNoRateNow() =>
+        PartRecovered(_ => 3_300_000, now: Now.AddHours(2)).UplinkHold.Should().BeNull();
+
+    [Theory]
+    [InlineData(3_020_000, 14, false)] // just under 70%
+    [InlineData(3_030_000, 14, true)]  // just over
+    [InlineData(3_300_000, 18, true)]  // the third hour in a row
+    public void UplinkHold_StartsAt70PercentForThreeHours(long kbps, int from, bool held) =>
+        (PartRecovered(h => h.Hour >= from ? kbps : 2_500_000).UplinkHold != null).Should().Be(held);
+
+    /// <summary>Five low hours <paramref name="daysAgo"/> days before now, then <paramref name="after"/> of normal ever since.</summary>
+    private static RadioRateFinding? StuckAfterADrop(double after, double daysAgo)
+    {
+        var drop = Now.AddHours(-Math.Round(daysAgo * 24));
+        return RadioRateDetector.Detect([], Uplink(h => h < drop ? null : h < drop.AddHours(5) ? 1_600_000 : (long)(4_323_600 * after), days: 25), [], Now).SingleOrDefault();
+    }
+
+    [Theory]
+    [InlineData(0.78)]
+    [InlineData(0.55)]
+    [InlineData(0.36)]
+    public void UplinkStuckShortOfNormal_StaysOpenAgainstItsNormalBeforeTheDrop_For14Days(double stuckAt)
+    {
+        foreach (var days in new[] { 5, 9, 11, 13.9 })
+        {
+            var f = StuckAfterADrop(stuckAt, days);
+            f.Should().NotBeNull($"{days} days in");
+            f!.ClearedAt.Should().BeNull($"{days} days in, nothing got better");
+            f.UplinkNormalKbps.Should().Be(4_323_600);
+        }
+        var over = StuckAfterADrop(stuckAt, 16)!;
+        over.ClearedAt.Should().Be(Now.AddDays(-2), "after 14 days the lower rate is its normal");
+        StuckAfterADrop(stuckAt, 22).Should().BeNull("a cleared finding leaves after 7 days");
+    }
+
+    [Fact]
+    public void UplinkStuckShortOfNormal_ShowsTheRateNowAgainstTheNormalBeforeTheDrop() =>
+        RadioRateText.Body(StuckAfterADrop(0.78, 10)!, FindingText.Utc, Now).Should().Contain("6 GHz mesh now: 3.4 Gbps, 78% of normal");
+
+    [Fact]
+    public void UplinkBackAfterDaysShortOfNormal_Clears_WhenItIsReallyBack()
+    {
+        var drop = Now.Date.AddDays(-9).AddHours(9);
+        var back = Now.Date.AddDays(-1).AddHours(12);
+        RadioRateDetector.Detect([], Uplink(h => h < drop || h >= back ? null : h < drop.AddHours(5) ? 1_600_000 : 3_300_000, days: 25), [], Now)
+            .Should().ContainSingle().Which.ClearedAt.Should().Be(back);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(6)]
+    [InlineData(8)]
+    [InlineData(11)]
+    public void BothBandsLowForDays_IsNeitherBandsOwnDrop(int daysAgo)
+    {
+        var moved = Now.Date.AddDays(-daysAgo).AddHours(9);
+        var uplink = Uplink(_ => null, days: 25).Select(u => u.Hour < moved ? u : u with { PeakKbps = (long)(u.PeakKbps * 0.45) }).ToList();
+        RadioRateDetector.Detect([], uplink, [], Now).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(100, 1)] // one hour while it is stuck
+    [InlineData(0, 3)]   // the hours that confirm the drop
+    public void UplinkStuckShortOfNormal_StaysOpen_WhenHoursNameNoChannel(int from, int hours)
+    {
+        var drop = Now.Date.AddDays(-6).AddHours(9);
+        var uplink = Uplink(h => h < drop ? null : h < drop.AddHours(5) ? 1_600_000 : 3_300_000, days: 25)
+            .Select(u => u.Band == Six && u.Hour >= drop.AddHours(from) && u.Hour < drop.AddHours(from + hours) ? u with { Channel = null } : u).ToList();
+        RadioRateDetector.Detect([], uplink, [], Now).Should().ContainSingle().Which.ClearedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public void ADropOnANewChannel_IsHeldToo_WhileOneOnTheOldChannelNeverCameBack()
+    {
+        var first = Now.Date.AddDays(-12).AddHours(9);
+        var moved = first.AddDays(3);
+        var second = Now.Date.AddDays(-5).AddHours(9);
+        var uplink = Uplink(h => h < first || h >= moved && h < second ? null : h < first.AddHours(5) || h >= second && h < second.AddHours(5) ? 1_600_000 : 3_300_000, days: 25)
+            .Select(u => u.Band == Six && u.Hour >= moved ? u with { Channel = 37 } : u).ToList();
+        var f = RadioRateDetector.Detect([], uplink, [], Now).Should().ContainSingle().Subject;
+        f.Start.Should().Be(second);
+        f.ClearedAt.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(16)]
+    public void OneLowHourAfterAFindingCleared_DoesNotReopenIt(int daysAgo)
+    {
+        var drop = Now.Date.AddDays(-daysAgo).AddHours(9);
+        var found = RadioRateDetector.Detect([], Uplink(h => h >= drop && h < drop.AddHours(5) || h == Now.AddHours(-2) ? 1_600_000 : null, days: 25), [], Now);
+        if (daysAgo > 7) found.Should().BeEmpty();
+        else found.Should().ContainSingle().Which.ClearedAt.Should().Be(drop.AddHours(5));
+    }
+
+    [Fact]
+    public void PartnerStuckShortOfNormalForDays_DoesNotHideADropOnTheOtherBand()
+    {
+        var drop = Now.Date.AddDays(-8).AddHours(9);
+        var uplink = Uplink(h => h < drop ? null : h < drop.AddHours(5) ? 1_600_000 : 3_300_000, days: 25)
+            .Select(u => u.Band == RadioBand.Band5GHz && u.Hour >= Now.Date.AddHours(9) ? u with { PeakKbps = 600_000 } : u).ToList();
+        RadioRateDetector.Detect([], uplink, [], Now).Select(f => f.Band).Should().BeEquivalentTo([Six, RadioBand.Band5GHz]);
+    }
+
+    [Fact]
+    public void UplinkHold_StartsOverAfterAnHourWithNoReading()
+    {
+        var gap = Now.Date.AddHours(16);
+        var uplink = Uplink(h => h < Now.Date.AddHours(9) ? null : h < Now.Date.AddHours(14) ? 1_600_000 : 3_300_000).Where(h => h.Hour != gap).ToList();
+        RadioRateDetector.Detect([], uplink, [], Now).Single().UplinkHold!.From.Should().Be(gap.AddHours(1));
+    }
+
+    [Fact]
+    public void ClearedFindingItsClientsConfirmed_EndsWhereTheyCameBack_NotWhereTheUplinkDid()
+    {
+        var low = Now.Date.AddDays(-1);
+        var uplink = Uplink(h => h >= low.AddHours(9) && h < low.AddHours(14) ? 1_600_000 : null);
+        var back = Now.Date.AddHours(11);
+        var clients = Reference(Phone).Concat(Reference(Laptop)).Concat(new[] { Phone, Laptop }.SelectMany(c => new[]
+            { Hour(low.AddHours(10), Ap, c, 1_185_000), Hour(back, Ap, c, 2_400_000) })).ToList();
+        var f = RadioRateDetector.Detect(clients, uplink, [], Now).Should().ContainSingle().Subject;
+        f.ClearedAt.Should().Be(back);
+        f.DropEndedAt.Should().Be(back);
+    }
+
+    [Fact]
+    public void ClientsThatConfirmedItToo_KeepItDegraded_WhileTheUplinkHoldsNearNormal()
+    {
+        var clients = Reference(Phone).Concat(Reference(Laptop))
+            .Append(Hour(Now.Date.AddHours(10), Ap, Phone, 1_185_000)).Append(Hour(Now.Date.AddHours(10), Ap, Laptop, 1_185_000)).ToList();
+        PartRecovered(_ => 3_300_000, clients).UplinkHold.Should().BeNull();
+    }
+
     [Fact]
     public void ADropAfterAnEarlierOneCleared_IsANewFinding_WithItsOwnStartAndFirmware()
     {

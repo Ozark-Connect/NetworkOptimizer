@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.UniFi;
@@ -23,6 +24,19 @@ public static class LanHealthSpeedTests
 
     /// <summary>A WAN Speed Test, from the server, the Gateway, a client, or a browser.</summary>
     public static bool IsWanDirection(SpeedTestDirection d) => !LanDirections.Contains(d);
+
+    /// <summary>
+    /// A fingerprint of the newest results. Never the newest id alone: an iperf3 client's second direction merges into the
+    /// row its first one saved, and the path is analyzed seconds after the save, both under the same id.
+    /// </summary>
+    internal static async Task<string> StampAsync(NetworkOptimizerDbContext db, CancellationToken ct)
+    {
+        // The newest ten only: older rows are settled, and the quarter-hour cache picks up a late path-analysis retry.
+        var newest = await db.Iperf3Results.AsNoTracking().OrderByDescending(r => r.Id).Take(10)
+            .Select(r => new { r.Id, r.DownloadBitsPerSecond, r.UploadBitsPerSecond, r.DeviceName, Path = r.PathAnalysisJson == null ? 0 : r.PathAnalysisJson.Length })
+            .ToListAsync(ct);
+        return string.Join('|', newest.Select(r => FormattableString.Invariant($"{r.Id},{r.DownloadBitsPerSecond},{r.UploadBitsPerSecond},{r.DeviceName},{r.Path}")));
+    }
 
     /// <summary>
     /// Tests from stored results; failed tests, tests without a path, and external tests are dropped. An external test (a

@@ -288,6 +288,34 @@ public sealed class MonitoringInfluxFluxGoldenTests : IDisposable
         }
     }
 
+    // The queries write whole seconds, and Flux rejects a range whose ends are the same second.
+    [Theory]
+    [InlineData(549, 0)]
+    [InlineData(1000, 6)]
+    public async Task A_top_up_from_the_hour_is_not_sent_until_it_holds_a_second(int millisecondsPastTheHour, int expected)
+    {
+        var client = await ConfiguredClientAsync();
+        try
+        {
+            lock (_queries) _queries.Clear();
+            const string mac = "aa:bb:cc:dd:ee:ff";
+            var now = From.AddMilliseconds(millisecondsPastTheHour);
+            var hour = TimeSpan.FromHours(1);
+            await client.QueryClientWanUsageAsync(mac, From, now, hour);
+            await client.QueryWifiClientByteUsageAsync(mac, From, now, hour);
+            await client.QueryPortByteUsageAsync(mac, new[] { "Port 1" }, From, now, hour);
+            await client.QueryAllWifiClientByteUsageAsync(From, now);
+            await client.QueryAllPortByteUsageAsync(From, now);
+            await client.QueryAllClientWanUsageAsync(From, now);
+
+            lock (_queries) _queries.Should().HaveCount(expected);
+        }
+        finally
+        {
+            await client.DisposeOwnedAsync();
+        }
+    }
+
     private async Task<string> CaptureAsync(MonitoringInfluxClient client, MethodInfo method, bool fillOptional)
     {
         lock (_queries) _queries.Clear();

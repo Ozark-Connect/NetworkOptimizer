@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 39;
+    public const int Version = 40;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -390,97 +390,11 @@ public sealed class LanHealthEngine
             Reboots = reboots,
             PortInsightsAvailable = PortInsightsAvailable,
         };
-        var hours = topology.Links
-            .Select(l => LanHealthEvidenceBuilder.BuildHour(l, inputs, topology.DownstreamToLink, topology.SubtreeAps, Version))
-            .ToList();
-        // First: it can move errors out of a drop into their own Error burst, which the load read then times.
-        await AttachDropStepsAsync(hour, to, topology, hours, ct);
-        await AttachBurstLoadAsync(hour, to, topology, hours, ct);
+        var hours = await LanHealthHourBuilder.BuildAsync(topology.Links, inputs, topology.DownstreamToLink, topology.SubtreeAps, Version,
+            (mac, start, end, fields, keys) => influx.QueryLanPortRawAsync(mac, start, end, fields, ct, keys), _logger, ct);
         var rows = hours.Select(h => h.Row).ToList();
         await MarkMeshSignalBasisAsync(hour, to, topology, rows, rebootsTask.Result, ct);
         return rows;
-    }
-
-    /// <summary>
-    /// Times the unexplained drops on access ports (<see cref="LanHealthRestarts.AttachSteps"/>). One raw read per upstream
-    /// device, on those ports only, so many clients restarting in one hour stay a few queries.
-    /// </summary>
-    private async Task AttachDropStepsAsync(DateTime hour, DateTime to, Topology topology, List<LanHealthEvidenceBuilder.LinkHour> hours, CancellationToken ct)
-    {
-        var influx = _influx();
-        var dropped = hours.Where(h => LanHealthRestarts.Eligible(h.Evidence.Link) && h.Incidents.Any(LanHealthRestarts.IsDrop));
-        foreach (var device in dropped.GroupBy(h => h.Evidence.Link.Upstream.DeviceMac))
-        {
-            try
-            {
-                var keys = device.SelectMany(h => LanHealthEvidenceBuilder.PortKeys(h.Evidence.Link.Upstream, topology.NameMap)).Distinct().ToList();
-                if (device.Key.Length == 0 || keys.Count == 0) continue;
-                // Past the hour at both ends: a drop on its first reading needs the one before, and one at its end the speed after.
-                var raw = await influx.QueryLanPortRawAsync(device.Key, hour - LanHealthRestarts.ReadBefore, to + LanHealthRestarts.SettleAfter, LanHealthRestarts.Fields, ct, keys);
-                var samples = raw.Select(r => LanHealthBurstLoad.Sample(r.Time, device.Key, r.IfName, r.PortId, r.Field, r.Value)).ToList();
-                foreach (var h in device)
-                {
-                    if (!LanHealthRestarts.AttachSteps(h.Evidence.Link, h.Incidents, samples, topology.NameMap, hour, to)) continue;
-                    h.Row.ErrorBursts = h.Incidents.Where(i => !i.IsExplained && i.Kind == IncidentKind.ErrorBurst).Sum(i => i.Count);
-                    h.Row.IncidentsJson = LanHealthEvidenceBuilder.StoredIncidents(h.Incidents);
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogDebug(ex, "LAN Health: drop times on {Device} failed", device.Key);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Times each Error burst to the reading its counter rose at, with the link's load just before, from raw readings
-    /// of that link's ports only. Up to <see cref="LanHealthBurstLoad.MaxLinksPerHour"/> links an hour.
-    /// </summary>
-    private async Task AttachBurstLoadAsync(DateTime hour, DateTime to, Topology topology, List<LanHealthEvidenceBuilder.LinkHour> hours, CancellationToken ct)
-    {
-        var influx = _influx();
-        var links = 0;
-        foreach (var h in hours.Where(h => h.Incidents.Any(i => i.Kind == IncidentKind.ErrorBurst)))
-        {
-            if (++links > LanHealthBurstLoad.MaxLinksPerHour) break;
-            var link = h.Evidence.Link;
-            try
-            {
-                // From a little before the hour, so a rise at its first reading has the reading before it.
-                var errors = await ReadEndsAsync(influx, link, hour - LanHealthBurstLoad.LeadIn, to, LanHealthEvidenceBuilder.ReceiveErrorFields, topology.NameMap, ct);
-                var rises = new Dictionary<LinkSide, List<LanHealthBurstLoad.Rise>>();
-                foreach (var side in h.Incidents.Where(i => i.Kind == IncidentKind.ErrorBurst).Select(LanHealthBurstLoad.SideOf).OfType<LinkSide>().Distinct())
-                    rises[side] = LanHealthBurstLoad.Rises(link, side, errors, topology.NameMap).Where(r => r.At >= hour && r.At < to).ToList();
-                var all = rises.Values.SelectMany(r => r).ToList();
-                if (all.Count == 0) continue;
-                var (from, until) = LanHealthBurstLoad.RateSpan(all);
-                var rates = await ReadEndsAsync(influx, link, from, until, LanHealthBurstLoad.RateFields, topology.NameMap, ct);
-                if (LanHealthBurstLoad.Attach(link, h.Incidents, rises, rates, topology.NameMap))
-                    h.Row.IncidentsJson = LanHealthEvidenceBuilder.StoredIncidents(h.Incidents);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogDebug(ex, "LAN Health: Error burst load for {Link} failed", link.Id);
-            }
-        }
-    }
-
-    /// <summary>Raw readings of <paramref name="fields"/> on the link's own ports, as one-sample windows.</summary>
-    private static async Task<List<MonitoringInfluxClient.PortFieldStats>> ReadEndsAsync(MonitoringInfluxClient influx, LinkRecord link,
-        DateTime from, DateTime to, IReadOnlyList<string> fields, IReadOnlyDictionary<(string, string), int> nameMap, CancellationToken ct)
-    {
-        var samples = new List<MonitoringInfluxClient.PortFieldStats>();
-        var ends = new List<(LinkEnd End, string? Extra)> { (link.Upstream, null) };
-        if (link.Kind == LinkKind.FabricWired) ends.Add((link.Downstream, LanHealthEvidenceBuilder.DownstreamExtraIfName(link)));
-        foreach (var (end, extra) in ends)
-        {
-            if (!end.IsUniFi || end.DeviceMac.Length == 0) continue;
-            var keys = LanHealthEvidenceBuilder.PortKeys(end, nameMap, extra);
-            if (keys.Count == 0) continue;
-            var raw = await influx.QueryLanPortRawAsync(end.DeviceMac, from, to, fields, ct, keys);
-            samples.AddRange(raw.Select(r => LanHealthBurstLoad.Sample(r.Time, end.DeviceMac, r.IfName, r.PortId, r.Field, r.Value)));
-        }
-        return samples;
     }
 
     /// <summary>How far back a booted device's previous firmware is looked up.</summary>
@@ -986,20 +900,20 @@ public sealed class LanHealthEngine
     /// a minute across viewers). Findings render times on the viewer's clock; <paramref name="labelZone"/> adds the
     /// zone to each, for alert text, which has no viewer.
     /// </summary>
-    private int? _reportsNewestTestId;
+    private string? _reportsTestStamp;
 
-    /// <summary>The newest stored speed test result's id: one indexed MAX, so a reload can tell a test landed.</summary>
-    private async Task<int?> NewestSpeedTestIdAsync(CancellationToken ct)
+    /// <summary>The newest speed test results' stamp, so a reload can tell a test landed or changed.</summary>
+    private async Task<string?> SpeedTestStampAsync(CancellationToken ct)
     {
         try
         {
             await using var db = await _db(ct);
-            return await db.Iperf3Results.AsNoTracking().MaxAsync(r => (int?)r.Id, ct);
+            return await LanHealthSpeedTests.StampAsync(db, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogDebug(ex, "LAN Health: newest speed test lookup failed for {Site}", _slug);
-            return _reportsNewestTestId;
+            _logger.LogDebug(ex, "LAN Health: speed test stamp lookup failed for {Site}", _slug);
+            return _reportsTestStamp;
         }
     }
 
@@ -1009,12 +923,12 @@ public sealed class LanHealthEngine
         // A Change Control change, or a port speed, negotiation or link change made in the console, since
         // the topology was read drops both caches, so the next reload shows it instead of after the 2-minute cache.
         var changed = await ConfigChangedSinceTopologyAsync(ct) || await PortsChangedSinceTopologyAsync(ct);
-        // A speed test that landed since drops the report too, so it shows on its links on the next reload.
-        var newestTest = await NewestSpeedTestIdAsync(ct);
-        if (changed || newestTest != _reportsNewestTestId)
+        // A speed test that landed or changed since drops the report too, so it shows on its links on the next reload.
+        var testStamp = await SpeedTestStampAsync(ct);
+        if (changed || testStamp != _reportsTestStamp)
         {
             lock (_reports) _reports.Clear();
-            _reportsNewestTestId = newestTest;
+            _reportsTestStamp = testStamp;
         }
         lock (_reports)
             if (_reports.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.At < LiveCache) return cached.Report;
@@ -1335,16 +1249,16 @@ public sealed class LanHealthEngine
 
     private List<LanHealthSpeedTests.Test>? _tests;
     private DateTime _testsAt = DateTime.MinValue;
-    private int? _testsNewestId;
+    private string? _testsStamp;
 
     /// <summary>
-    /// LAN speed tests over 90 days (the norms need history), cached a quarter hour unless a newer result has landed,
-    /// so a test just run shows on its links at once.
+    /// LAN speed tests over 90 days (the norms need history), cached a quarter hour unless a result has landed or
+    /// changed, so a test just run shows on its links at once.
     /// </summary>
     private async Task<List<LanHealthSpeedTests.Test>> SpeedTestsAsync(NetworkOptimizerDbContext db, CancellationToken ct)
     {
-        var newestId = await db.Iperf3Results.AsNoTracking().MaxAsync(r => (int?)r.Id, ct);
-        if (_tests != null && DateTime.UtcNow - _testsAt < RunEvery && newestId == _testsNewestId) return _tests;
+        var stamp = await LanHealthSpeedTests.StampAsync(db, ct);
+        if (_tests != null && DateTime.UtcNow - _testsAt < RunEvery && stamp == _testsStamp) return _tests;
         var since = DateTime.UtcNow.AddDays(-90);
         var lan = LanHealthSpeedTests.LanDirections;
         // Without the raw iperf3 JSON: nothing here reads it, and it is most of each row.
@@ -1363,7 +1277,7 @@ public sealed class LanHealthEngine
         // The server the LAN Speed Test runs from: its address on the newest test it ran to a device.
         _serverIp = rows.FirstOrDefault(r => r.Direction == SpeedTestDirection.ServerToDevice && !string.IsNullOrEmpty(r.LocalIp))?.LocalIp ?? _serverIp;
         _testsAt = DateTime.UtcNow;
-        _testsNewestId = newestId;
+        _testsStamp = stamp;
         return _tests;
     }
 
@@ -1489,6 +1403,49 @@ public sealed class LanHealthEngine
     /// <summary>The ids of the site's mesh links; empty until the topology is known.</summary>
     public async Task<HashSet<string>> GetMeshLinkIdsAsync(CancellationToken ct) =>
         await GetTopologyAsync(ct) is { } topology ? topology.Links.Where(l => l.IsMesh).Select(l => l.Id).ToHashSet() : [];
+
+    private static readonly TimeSpan MeshBackhaulTimeout = TimeSpan.FromSeconds(10);
+    private readonly SemaphoreSlim _meshBackhaulGate = new(1, 1);
+    private readonly Dictionary<(string LinkId, int Hours), (DateTime NextAt, IReadOnlyList<MeshBackhaulLine> Lines)> _meshBackhaul = [];
+
+    /// <summary>
+    /// A mesh link's link speed and signal over the last hours, for its charts. Cached across viewers for a minute, or
+    /// ten on the long ranges, whose points move slowly and read far more samples. A failed read serves the last result.
+    /// </summary>
+    public async Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct)
+    {
+        if ((await GetTopologyAsync(ct))?.Links.FirstOrDefault(l => l.Id == linkId) is not { IsMesh: true } link) return [];
+        // One read at a time on purpose: viewers of the same link then share it instead of each querying InfluxDB.
+        await _meshBackhaulGate.WaitAsync(ct);
+        try
+        {
+            var now = DateTime.UtcNow;
+            var key = (linkId, hours);
+            if (_meshBackhaul.TryGetValue(key, out var cached) && now < cached.NextAt) return cached.Lines;
+            foreach (var old in _meshBackhaul.Where(c => now - c.Value.NextAt > TimeSpan.FromHours(1)).Select(c => c.Key).ToList()) _meshBackhaul.Remove(old);
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(MeshBackhaulTimeout);
+                var every = MeshBackhaulSeries.Window(hours);
+                // On the window grid InfluxDB uses, so the first point is a whole window.
+                var start = now.AddHours(-hours);
+                var from = new DateTime(start.Ticks - start.Ticks % every.Ticks, DateTimeKind.Utc);
+                var windows = await _influx().QueryMeshUplinkWindowsAsync(link.Downstream.DeviceMac, from, now, every, timeout.Token);
+                var lines = MeshBackhaulSeries.Build(link, windows, from, now, every);
+                _meshBackhaul[key] = (now + (hours <= 48 ? LiveCache : TimeSpan.FromMinutes(10)), lines);
+                return lines;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogDebug(ex, "LAN Health: mesh backhaul history unavailable for {Site}", _slug);
+                var last = cached.Lines ?? [];
+                _meshBackhaul[key] = (now + RadioRateRetryAfter, last);
+                return last;
+            }
+        }
+        finally { _meshBackhaulGate.Release(); }
+    }
 
     /// <summary>The first hour LAN Health rolled up (the Site Health cutover), once known; read without waiting.</summary>
     public DateTime? CutoverAt { get; private set; }

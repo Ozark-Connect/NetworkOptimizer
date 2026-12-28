@@ -125,6 +125,28 @@ public class PropagationAp
     /// Used to select variant antenna pattern (e.g., "U7-Outdoor:omni").
     /// </summary>
     public string? AntennaMode { get; set; }
+
+    /// <summary>Degrees a wall or pole mounted AP's face points below level (negative: above). Other mounts ignore it.</summary>
+    public int TiltDeg { get; set; }
+
+    /// <summary>This placement with one radio's power, gain, and antenna mode. A copy: placements are cached and shared.</summary>
+    public PropagationAp WithRadio(int txPowerDbm, int antennaGainDbi, string? antennaMode)
+    {
+        var copy = (PropagationAp)MemberwiseClone();
+        copy.TxPowerDbm = txPowerDbm;
+        copy.AntennaGainDbi = antennaGainDbi;
+        copy.AntennaMode = antennaMode;
+        return copy;
+    }
+
+    /// <summary>This AP on another floor at another height. A copy: placements are cached and shared.</summary>
+    public PropagationAp At(int floor, double heightM)
+    {
+        var copy = (PropagationAp)MemberwiseClone();
+        copy.Floor = floor;
+        copy.HeightM = heightM;
+        return copy;
+    }
 }
 
 /// <summary>
@@ -151,6 +173,10 @@ public class PropagationWall
     /// <summary>The floor's ceiling height in meters when stored (FloorPlan.HeightM); set by the loader, never stored here.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public double? FloorHeightM { get; set; }
+
+    /// <summary>The elevation of the wall's building above the site datum (Building.ElevationM); set by the loader, never stored here.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double ElevationM { get; set; }
 
     /// <summary>
     /// Set by the loader on a crawl space's outline (the wall a <see cref="GradePlane"/> was fitted from): below each
@@ -351,6 +377,63 @@ public class BuildingFloorInfo
     /// has none (the ground is level with floor 1).
     /// </summary>
     public GradePlane? Grade { get; set; }
+
+    /// <summary>The top floor's height, its ceiling framing included (WallHeights.WallHeightM): where the roof sits.</summary>
+    public double TopFloorHeightM { get; set; } = Data.WallHeights.StandardStoreyHeightM;
+
+    private BuildingGeometry? _geometry;
+
+    /// <summary>The outlines a ray is tested against, built on first use from the properties above.</summary>
+    internal BuildingGeometry Geometry => _geometry ??= new BuildingGeometry(this);
+}
+
+/// <summary>
+/// A building's floors, lowest first, each with the outline a ray enters it through: its own, else another floor's, else
+/// the building's bounds (walls drawn without closing the outline).
+/// </summary>
+internal sealed class BuildingGeometry
+{
+    public readonly (int Number, List<LatLng> Outline)[] Floors;
+    private readonly double _swLat, _swLng, _neLat, _neLng;
+
+    public BuildingGeometry(BuildingFloorInfo b)
+    {
+        var bounds = new List<LatLng>
+        {
+            new() { Lat = b.SwLat, Lng = b.SwLng }, new() { Lat = b.SwLat, Lng = b.NeLng },
+            new() { Lat = b.NeLat, Lng = b.NeLng }, new() { Lat = b.NeLat, Lng = b.SwLng },
+        };
+        var drawn = b.Footprints.Where(f => f.Value.Count >= 4).OrderBy(f => f.Key).Select(f => f.Value).ToList();
+        Floors = b.FloorMaterials.Keys.OrderBy(n => n)
+            .Select(n => (n, b.Footprints.TryGetValue(n, out var own) && own.Count >= 4 ? own : drawn.FirstOrDefault() ?? bounds))
+            .ToArray();
+        var points = Floors.SelectMany(f => f.Outline).DefaultIfEmpty(bounds[0]).ToList();
+        (_swLat, _swLng) = (points.Min(p => p.Lat), points.Min(p => p.Lng));
+        (_neLat, _neLng) = (points.Max(p => p.Lat), points.Max(p => p.Lng));
+    }
+
+    /// <summary>A cheap first test: whether the ray meets the building's bounds.</summary>
+    public bool MayCross(in Services.PropagationService.Ray r)
+    {
+        if (Math.Max(r.ApLat, r.RxLat) < _swLat || Math.Min(r.ApLat, r.RxLat) > _neLat
+            || Math.Max(r.ApLng, r.RxLng) < _swLng || Math.Min(r.ApLng, r.RxLng) > _neLng)
+            return false;
+        // All four corners on one side of the ray's line: it passes beside them.
+        var (dLat, dLng) = (r.RxLat - r.ApLat, r.RxLng - r.ApLng);
+        var a = dLng * (_swLat - r.ApLat) - dLat * (_swLng - r.ApLng);
+        var b = dLng * (_swLat - r.ApLat) - dLat * (_neLng - r.ApLng);
+        var c = dLng * (_neLat - r.ApLat) - dLat * (_swLng - r.ApLng);
+        var d = dLng * (_neLat - r.ApLat) - dLat * (_neLng - r.ApLng);
+        return !(a > 0 && b > 0 && c > 0 && d > 0) && !(a < 0 && b < 0 && c < 0 && d < 0);
+    }
+
+    /// <summary>Whether a point is inside any floor's outline, whatever its height.</summary>
+    public bool InPlan(double lat, double lng)
+    {
+        foreach (var f in Floors)
+            if (Data.StairFootprint.Contains(f.Outline, lat, lng)) return true;
+        return false;
+    }
 }
 
 /// <summary>

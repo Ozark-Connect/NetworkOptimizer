@@ -45,6 +45,7 @@ window.fpEditor = {
     _heatmapOverlay: null,
     _heatmapRequestId: 0,
     _contourLayer: null,
+    _satelliteOn: false,
     _txPowerOverrides: {},
     _antennaModeOverrides: {},
     _disabledAps: {},
@@ -531,8 +532,13 @@ window.fpEditor = {
             self._scaleBar = SteppedScaleBar.create(m, initSteps);
 
             // Satellite toggle (bottom-left) — added after the scale bar so it stacks above it
+            // The imagery is dimmed over the dark map ground so the heatmap reads on top of it.
+            self._satelliteOn = false;
             if (window.MapSatelliteToggle) {
-                window.MapSatelliteToggle.add(m, osmLayer, mapboxToken || '');
+                window.MapSatelliteToggle.add(m, osmLayer, mapboxToken || '', {
+                    opacity: 0.6,
+                    onChange: function (on) { self._satelliteOn = on; self._restyleHeatmap(); }
+                });
             }
 
             // Collapsible address search (top-right) - jump the floor plan to a street address
@@ -1706,6 +1712,7 @@ window.fpEditor = {
                     'data-save-method="OnPlannedApOrientationChangedFromJs" data-save-id="' + ap.plannedId + '" data-save-type="planned" ' +
                     'onfocus="this.select()" oninput="fpEditor._syncFacingFromInput(this,\'' + safeMac + '\')" />' +
                     '<span class="fp-ap-popup-deg-suffix">\u00B0</span></span></div>' +
+                    self._apPoseRowsHtml(ap) +
                     txPowerHtml +
                     antennaModeHtml +
                     deleteBtn +
@@ -1733,6 +1740,7 @@ window.fpEditor = {
                     'data-save-method="OnApOrientationChangedFromJs" data-save-id="\'' + safeMac + '\'" data-save-type="real" ' +
                     'onfocus="this.select()" oninput="fpEditor._syncFacingFromInput(this,\'' + safeMac + '\')" />' +
                     '<span class="fp-ap-popup-deg-suffix">\u00B0</span></span></div>' +
+                    self._apPoseRowsHtml(ap) +
                     txPowerHtml +
                     antennaModeHtml +
                     disableApHtml +
@@ -1882,6 +1890,53 @@ window.fpEditor = {
                 self._dotNetRef.invokeMethodAsync(method, id.replace(/'/g, ''), v);
             }
         }, 1100);
+    },
+
+    // Height and Tilt rows of the AP popup. An empty Height is Auto: its placeholder is the mount type's height, and Auto
+    // is lit. Tilt shows for a wall or pole mount only, the one the heatmap tilts.
+    _apPoseRowsHtml: function (ap) {
+        var data = 'data-ap-kind="' + (ap.isPlanned ? 'Planned' : '') + '" data-ap-id="' + (ap.isPlanned ? ap.plannedId : ap.mac) + '" ';
+        var ft = function (m) { return String(Math.round(m / 0.3048 * 10) / 10); };
+        var auto = ap.heightM == null;
+        // One storey in a building, 60 ft outside every building.
+        var tall = ap.maxHeightM > 3, max = tall ? 60 : 9;
+        var html = '<div class="fp-ap-popup-row"><label>Height</label>' +
+            '<span class="fp-ap-popup-deg-wrap"><input type="number" class="fp-ap-popup-deg-input fp-ap-popup-height" min="0" max="' + max + '" step="0.1" ' +
+            'aria-label="Height above the floor in feet" value="' + (auto ? '' : ft(ap.heightM)) + '" placeholder="' + ft(ap.autoHeightM) + '" ' + data +
+            'onfocus="this.select()" onchange="fpEditor._saveApHeight(this,this.value)" />' +
+            '<span class="fp-ap-popup-deg-suffix">ft</span></span>' +
+            '<button type="button" class="fp-mode-toggle fp-height-auto" aria-pressed="' + auto + '" ' + data +
+            'data-tooltip="Auto sets the height above the floor from Mount: ' + ft(ap.autoHeightM) + ' ft. Set it only if yours differs. ' + (tall ? 'On a pole, set its full height above the ground.' : 'For more than 9 ft, pick a higher Floor.') + '" data-tooltip-hover-only ' +
+            'onclick="fpEditor._saveApHeight(this,\'\')"><span class="fp-mode-opt' + (auto ? ' active' : '') + '">Auto</span></button></div>';
+        if (ap.mountType !== 'wall') return html;
+        var tilt = ap.tilt || 0;
+        return html + '<div class="fp-ap-popup-row"><label>Tilt</label>' +
+            '<input type="range" min="-90" max="90" value="' + tilt + '" aria-label="Tilt" ' + data +
+            'oninput="fpEditor._syncTilt(this,false)" onchange="fpEditor._syncTilt(this,true)" />' +
+            '<span class="fp-ap-popup-deg-wrap"><input type="number" class="fp-ap-popup-deg-input" min="-90" max="90" value="' + tilt + '" aria-label="Tilt in degrees" ' + data +
+            'onfocus="this.select()" onchange="fpEditor._syncTilt(this,true)" />' +
+            '<span class="fp-ap-popup-deg-suffix fp-ap-popup-tilt-way">' + this._tiltWay(tilt) + '</span></span></div>';
+    },
+
+    _tiltWay: function (tilt) { return '\u00B0' + (tilt > 0 ? ' down' : tilt < 0 ? ' up' : ''); },
+
+    // Feet from the popup's field, saved in meters. Empty, or no number, is Auto.
+    _saveApHeight: function (el, value) {
+        var ft = parseFloat(value);
+        this._saveApPose(el, 'Height', isFinite(ft) ? Math.max(0, Math.min(parseFloat(el.max), ft)) * 0.3048 : null);
+    },
+
+    _syncTilt: function (el, save) {
+        var row = el.closest('.fp-ap-popup-row');
+        var v = Math.max(-90, Math.min(90, parseInt(el.value) || 0));
+        row.querySelectorAll('input').forEach(function (i) { i.value = v; });
+        row.querySelector('.fp-ap-popup-tilt-way').textContent = this._tiltWay(v);
+        if (save) this._saveApPose(el, 'Tilt', v);
+    },
+
+    _saveApPose: function (el, field, value) {
+        var kind = el.dataset.apKind, id = el.dataset.apId;
+        this._dotNetRef.invokeMethodAsync('On' + kind + 'Ap' + field + 'ChangedFromJs', kind ? parseInt(id) : id, value);
     },
 
     // Rotate AP direction arrow in realtime (called from facing slider oninput)
@@ -6832,7 +6887,7 @@ window.fpEditor = {
             // Add new overlay first, then remove old - avoids a blank frame between swap
             if (self._heatmapOverlay) m.removeLayer(self._heatmapOverlay);
             self._heatmapOverlay = L.imageOverlay(dataUrl, bounds, {
-                opacity: 0.6, pane: 'heatmapPane', interactive: false
+                opacity: self._heatmapStyle().fill, pane: 'heatmapPane', interactive: false
             }).addTo(m);
 
             // Contour lines using marching squares
@@ -6854,6 +6909,7 @@ window.fpEditor = {
                 return data.data[y * data.width + x];
             }
 
+            var lineStyle = self._heatmapStyle().line;
             thresholds.forEach(function (th) {
                 var segs = [];
                 for (var cy = 0; cy < data.height - 1; cy++) {
@@ -6890,7 +6946,7 @@ window.fpEditor = {
                 }
 
                 segs.forEach(function (s) {
-                    L.polyline(s, { color: th.color, weight: 1, opacity: 0.4, interactive: false, pane: 'wallPane' })
+                    L.polyline(s, L.extend({ color: th.color, interactive: false, pane: 'wallPane' }, lineStyle))
                         .addTo(self._contourLayer);
                 });
 
@@ -6908,6 +6964,19 @@ window.fpEditor = {
             });
         })
         .catch(function (err) { if (err.name !== 'AbortError') console.error('Heatmap error:', err); });
+    },
+
+    // Satellite imagery is busier and brighter than the dark street map, so the shading and lines draw stronger over it.
+    _heatmapStyle: function () {
+        return this._satelliteOn
+            ? { fill: 0.75, line: { weight: 1.5, opacity: 0.7 } }
+            : { fill: 0.6, line: { weight: 1, opacity: 0.4 } };
+    },
+
+    _restyleHeatmap: function () {
+        var style = this._heatmapStyle();
+        if (this._heatmapOverlay) this._heatmapOverlay.setOpacity(style.fill);
+        if (this._contourLayer) this._contourLayer.eachLayer(function (l) { if (l.setStyle) l.setStyle(style.line); });
     },
 
     clearHeatmap: function () {

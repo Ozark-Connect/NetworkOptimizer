@@ -30,6 +30,9 @@ public class ApMapMarker
     /// <summary>AP orientation in degrees (0-359, 0 = North, clockwise)</summary>
     public int OrientationDeg { get; set; }
 
+    /// <summary>Degrees the AP's face points below level on a wall or pole (negative: above).</summary>
+    public int TiltDeg { get; set; }
+
     /// <summary>Mount type: "ceiling", "wall", or "desktop"</summary>
     public string MountType { get; set; } = "ceiling";
 

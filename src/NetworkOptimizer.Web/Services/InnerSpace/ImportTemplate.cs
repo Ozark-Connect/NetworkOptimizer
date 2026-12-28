@@ -68,6 +68,9 @@ public sealed class ImportAp
 
     /// <summary>Direction in degrees, 0 = up on the plan (north at rotation 0), clockwise.</summary>
     public int OrientationDeg { get; set; }
+
+    /// <summary>Degrees a wall-mounted AP's face points below level (negative: above); null when the source has none.</summary>
+    public int? TiltDeg { get; init; }
 }
 
 /// <summary>The floor image of an imported floor, in local meters.</summary>

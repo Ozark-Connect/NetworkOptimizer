@@ -25,6 +25,11 @@ else if (Type == HopType.Tailscale)
         <ellipse opacity="0.2" cx="17.13" cy="17.51" rx="2.45" ry="2.44" fill="currentColor" />
     </svg>
 }
+else if (Type == HopType.Vpn && Protocol != null && NetworkOptimizer.UniFi.DpiCatalog.IconsForName(Protocol).Class is { } mark && mark.StartsWith("no-icon", StringComparison.Ordinal))
+{
+    @* The mark Live Traffic draws for the same protocol. *@
+    <i class="vpn-icon vpn-protocol-icon @mark @Class" aria-hidden="true"></i>
+}
 else if (Type == HopType.Vpn)
 {
     <img src="/icons/shield-v2.png" alt="VPN" class="vpn-icon vpn-shield-icon" />
@@ -34,7 +39,10 @@ else if (Type == HopType.Vpn)
     /// <summary>The VPN hop type to render. Non-VPN types render nothing.</summary>
     [Parameter] public HopType Type { get; set; }
 
-    /// <summary>SVG icon size in px (Tailscale/Teleport). The shield PNG is sized via CSS.</summary>
+    /// <summary>The VPN's protocol ("WireGuard", "OpenVPN"), when known: its own mark is drawn instead of the shield.</summary>
+    [Parameter] public string? Protocol { get; set; }
+
+    /// <summary>SVG icon size in px (Tailscale/Teleport). The shield PNG and the protocol marks are sized via CSS.</summary>
     [Parameter] public int Size { get; set; } = 24;
 
     /// <summary>Extra CSS class on the Tailscale or Teleport icon, for placement beside other content.</summary>

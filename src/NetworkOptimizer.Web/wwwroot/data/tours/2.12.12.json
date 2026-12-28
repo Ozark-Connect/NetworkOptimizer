@@ -1,0 +1,46 @@
+{
+  "id": "2.12.12",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.12",
+  "summary": "Your whole network's clients at a glance",
+  "steps": [
+    {
+      "id": "all-clients",
+      "level": "major",
+      "url": "/client-dashboard?view=device",
+      "selector": "[data-tour=\"all-clients\"]",
+      "title": "All Clients",
+      "listLabel": "See every client's live LAN and WAN rates in one table",
+      "body": "**All Clients** is a live table of everything on this Site: what each device is, where it connects, its signal, and its rates.\n\nSort by a rate to find what is busy right now, or filter by device type. **Click a row** to open that client.",
+      "placement": "bottom",
+      "explore": true,
+      "waitMs": 12000,
+      "scroll": "top",
+      "optional": true
+    },
+    {
+      "id": "ap-height-tilt",
+      "level": "minor",
+      "url": "/wifi-optimizer?tab=floorplan",
+      "selector": "[data-tour=\"signal-map\"]",
+      "title": "AP Height and Tilt",
+      "listLabel": "Aim an outdoor AP on the Signal Map, down to its height and tilt",
+      "body": "**Click an AP** on the Signal Map to set its **Height**, and its **Tilt** when it is on a wall or pole. The heatmap follows as you change them.\n\nHeight is already set from the mount type, so change it only if yours differs. Coverage between buildings is also modeled as open air now.",
+      "placement": "top",
+      "badge": "improved",
+      "optional": true
+    },
+    {
+      "id": "hide-site",
+      "level": "minor",
+      "url": "/",
+      "selector": "[data-tour=\"dashboard-sites\"]",
+      "title": "Hide a Site",
+      "listLabel": "Hide planned or noisy sites from your Dashboard",
+      "body": "Click the **eye** on a site to hide it from your Dashboard. It comes back with **New issue** if it goes offline or unhealthy after a day without trouble.",
+      "placement": "bottom",
+      "requires": ["multi-site"],
+      "optional": true
+    }
+  ]
+}

@@ -58,7 +58,7 @@ public class MethodSecurityInterceptorTests
         public void Log(AuditEvent auditEvent) => Events.Add(auditEvent);
     }
 
-    private static ServiceProvider Build(CapturingAudit audit)
+    private static ServiceProvider Build(IAuditLogger audit)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -79,6 +79,58 @@ public class MethodSecurityInterceptorTests
         var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, "u1"), new(ClaimTypes.Name, "tester") };
         claims.AddRange(roles.Select(r => new Claim(ClaimTypes.Role, r)));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
+    }
+
+    [Fact]
+    public void Details_That_Cannot_Be_Serialized_Still_Make_An_Event()
+    {
+        var made = AuditEventBuilder.FromSystem("settings", "widget.changed", details: new { value = double.NaN });
+        made.Action.Should().Be("widget.changed");
+        made.DetailsJson.Should().Contain("detailsError");
+    }
+
+    private sealed class ThrowingForwarder : IAuditForwarder
+    {
+        public int Calls;
+        public Task ForwardAsync(IReadOnlyList<AuditEvent> events, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Calls);
+            throw new InvalidOperationException("settings read fault");
+        }
+    }
+
+    [Fact]
+    public async Task A_Forwarding_Fault_Never_Stops_The_Audit_Writer()
+    {
+        // No database: a persist fault is caught too, and an escaped error would end the writer and stop the app.
+        var forwarder = new ThrowingForwarder();
+        using var writer = new AuditWriterService(null!, new AuditRetentionOptions(), forwarder,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AuditWriterService>.Instance);
+        await writer.StartAsync(default);
+        for (var sent = 1; sent <= 2; sent++)
+        {
+            writer.Log(new AuditEvent());
+            for (var i = 0; i < 200 && Volatile.Read(ref forwarder.Calls) < sent; i++) await Task.Delay(25);
+            forwarder.Calls.Should().Be(sent);
+        }
+        writer.ExecuteTask!.IsCompleted.Should().BeFalse();
+        await writer.StopAsync(default);
+    }
+
+    private sealed class ThrowingAudit : IAuditLogger
+    {
+        public void Log(AuditEvent auditEvent) => throw new InvalidOperationException("audit fault");
+    }
+
+    [Fact]
+    public async Task An_Audit_Fault_Never_Fails_The_Action()
+    {
+        await using var provider = Build(new ThrowingAudit());
+        using var scope = provider.CreateScope();
+        scope.ServiceProvider.GetRequiredService<ICallerContext>()
+            .SetUser(CallerInfo.ForUser(User(Roles.Admin), "203.0.113.5", "test-agent", "corr-1"));
+        var act = () => scope.ServiceProvider.GetRequiredService<IWidgetService>().ApplyAsync("x");
+        await act.Should().NotThrowAsync();
     }
 
     [Fact]

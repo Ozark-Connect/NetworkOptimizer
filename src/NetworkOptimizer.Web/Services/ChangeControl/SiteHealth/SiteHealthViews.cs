@@ -44,8 +44,11 @@ public sealed class SiteHealthSeries
 /// <summary>A site on the Dashboard Sites panel and the Sites page.</summary>
 public sealed class SiteHealthSummary
 {
+    public int SiteId { get; init; }
     public string Slug { get; init; } = "";
     public string Name { get; init; } = "";
+    /// <summary>When the site was added (UTC).</summary>
+    public DateTime CreatedAt { get; init; }
     public bool Online { get; init; }
     public bool AgentOffline { get; init; }
     /// <summary>"Console up", "Agent online", "Agent offline", "Console unreachable".</summary>

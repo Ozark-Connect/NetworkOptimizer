@@ -146,6 +146,13 @@ public class TourStep
     [JsonPropertyName("scroll")]
     public string? Scroll { get; set; }
 
+    /// <summary>
+    /// True when the step invites the user to open what it points at (a link to a page). Leaving the step's
+    /// page then keeps the tour running: the card waits in the corner until Next. Absent, it ends the tour.
+    /// </summary>
+    [JsonPropertyName("explore")]
+    public bool Explore { get; set; }
+
     [JsonIgnore]
     public bool IsImproved => string.Equals(Badge, "improved", StringComparison.OrdinalIgnoreCase);
 

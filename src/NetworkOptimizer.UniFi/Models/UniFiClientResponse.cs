@@ -9,43 +9,56 @@ namespace NetworkOptimizer.UniFi.Models;
 public class UniFiClientResponse
 {
     [JsonPropertyName("_id")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string Id { get; set; } = string.Empty;
 
     [JsonPropertyName("mac")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string Mac { get; set; } = string.Empty;
 
     [JsonPropertyName("site_id")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string SiteId { get; set; } = string.Empty;
 
     [JsonPropertyName("is_guest")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool IsGuest { get; set; }
 
     [JsonPropertyName("is_wired")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool IsWired { get; set; }
 
     [JsonPropertyName("oui")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string Oui { get; set; } = string.Empty;
 
     [JsonPropertyName("hostname")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string Hostname { get; set; } = string.Empty;
 
     [JsonPropertyName("name")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string Name { get; set; } = string.Empty;
 
     [JsonPropertyName("ip")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string Ip { get; set; } = string.Empty;
 
     [JsonPropertyName("network")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string Network { get; set; } = string.Empty;
 
     [JsonPropertyName("network_id")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string NetworkId { get; set; } = string.Empty;
 
     // Virtual network override (client assigned to different VLAN than SSID's native network)
     [JsonPropertyName("virtual_network_override_enabled")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool VirtualNetworkOverrideEnabled { get; set; }
 
     [JsonPropertyName("virtual_network_override_id")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? VirtualNetworkOverrideId { get; set; }
 
     /// <summary>
@@ -53,6 +66,7 @@ public class UniFiClientResponse
     /// This is the most reliable indicator of VLAN assignment.
     /// </summary>
     [JsonPropertyName("vlan")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Vlan { get; set; }
 
     /// <summary>
@@ -66,21 +80,27 @@ public class UniFiClientResponse
             : NetworkId;
 
     [JsonPropertyName("use_fixedip")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool UseFixedIp { get; set; }
 
     [JsonPropertyName("fixed_ip")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? FixedIp { get; set; }
 
     [JsonPropertyName("local_dns_record_enabled")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool LocalDnsRecordEnabled { get; set; }
 
     [JsonPropertyName("local_dns_record")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? LocalDnsRecord { get; set; }
 
     [JsonPropertyName("network_members_group_ids")]
+    [JsonConverter(typeof(FlexibleStringListConverter))]
     public List<string>? NetworkMembersGroupIds { get; set; }
 
     [JsonPropertyName("last_ip")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? LastIp { get; set; }
 
     /// <summary>
@@ -94,15 +114,19 @@ public class UniFiClientResponse
 
     // Connection info
     [JsonPropertyName("ap_mac")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? ApMac { get; set; }
 
     [JsonPropertyName("sw_mac")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? SwMac { get; set; }
 
     [JsonPropertyName("sw_port")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? SwPort { get; set; }
 
     [JsonPropertyName("sw_depth")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? SwDepth { get; set; }
 
     /// <summary>
@@ -110,90 +134,118 @@ public class UniFiClientResponse
     /// separates a quiet client from one that negotiated and left without being torn down.
     /// </summary>
     [JsonPropertyName("idletime")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long IdleTime { get; set; }
 
     [JsonPropertyName("uptime")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long Uptime { get; set; }
 
     [JsonPropertyName("last_seen")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long LastSeen { get; set; }
 
     [JsonPropertyName("first_seen")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long FirstSeen { get; set; }
 
     // Wireless-specific
     [JsonPropertyName("essid")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Essid { get; set; }
 
     [JsonPropertyName("bssid")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Bssid { get; set; }
 
     [JsonPropertyName("channel")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Channel { get; set; }
 
     [JsonPropertyName("channel_width")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? ChannelWidth { get; set; }
 
     [JsonPropertyName("radio")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Radio { get; set; }
 
     [JsonPropertyName("radio_proto")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? RadioProto { get; set; }
 
     [JsonPropertyName("rssi")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Rssi { get; set; }
 
     [JsonPropertyName("signal")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Signal { get; set; }
 
     [JsonPropertyName("noise")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Noise { get; set; }
 
     // Traffic stats
     [JsonPropertyName("tx_bytes")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long TxBytes { get; set; }
 
     [JsonPropertyName("rx_bytes")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long RxBytes { get; set; }
 
     [JsonPropertyName("tx_packets")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long TxPackets { get; set; }
 
     [JsonPropertyName("rx_packets")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long RxPackets { get; set; }
 
     [JsonPropertyName("tx_rate")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long TxRate { get; set; }
 
     [JsonPropertyName("rx_rate")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long RxRate { get; set; }
 
     [JsonPropertyName("tx_bytes-r")]
+    [JsonConverter(typeof(FlexibleNonNullableDoubleConverter))]
     public double TxBytesRate { get; set; }
 
     [JsonPropertyName("rx_bytes-r")]
+    [JsonConverter(typeof(FlexibleNonNullableDoubleConverter))]
     public double RxBytesRate { get; set; }
 
     [JsonPropertyName("wired-tx_bytes")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long WiredTxBytes { get; set; }
 
     [JsonPropertyName("wired-rx_bytes")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
     public long WiredRxBytes { get; set; }
 
     [JsonPropertyName("wired-tx_bytes-r")]
+    [JsonConverter(typeof(FlexibleNonNullableDoubleConverter))]
     public double WiredTxBytesRate { get; set; }
 
     [JsonPropertyName("wired-rx_bytes-r")]
+    [JsonConverter(typeof(FlexibleNonNullableDoubleConverter))]
     public double WiredRxBytesRate { get; set; }
 
     // QoS and experience
     [JsonPropertyName("qos_policy_applied")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool QosPolicyApplied { get; set; }
 
     [JsonPropertyName("satisfaction")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Satisfaction { get; set; }
 
     [JsonPropertyName("anomalies")]
+    [JsonConverter(typeof(FlexibleNonNullableIntConverter))]
     public int Anomalies { get; set; }
 
     /// <summary>
@@ -206,15 +258,19 @@ public class UniFiClientResponse
 
     // User info
     [JsonPropertyName("user_id")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? UserId { get; set; }
 
     [JsonPropertyName("usergroup_id")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? UsergroupId { get; set; }
 
     [JsonPropertyName("noted")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool Noted { get; set; }
 
     [JsonPropertyName("note")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Note { get; set; }
 
     // Device fingerprinting (all nullable as API can return null)
@@ -236,12 +292,19 @@ public class UniFiClientResponse
     [JsonConverter(typeof(FlexibleIntConverter))]
     public int? DevId { get; set; }
 
+    /// <summary>How sure UniFi is of <see cref="DevId"/>, 0 to 100.</summary>
+    [JsonPropertyName("confidence")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
+    public int? Confidence { get; set; }
+
     /// <summary>Icon GUID of a Ubiquiti product seen as a client (a Protect camera, an AI Key).</summary>
     [JsonPropertyName("icon_filename")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? IconFilename { get; set; }
 
     /// <summary>The custom icon the user set for this client in UniFi Network, if any.</summary>
     [JsonPropertyName("ai_icon")]
+    [JsonConverter(typeof(FlexibleObjectConverter<UniFiAiIcon>))]
     public UniFiAiIcon? AiIcon { get; set; }
 
     [JsonPropertyName("dev_family")]
@@ -262,13 +325,16 @@ public class UniFiClientResponse
 
     // Blocked/allowed status
     [JsonPropertyName("blocked")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool Blocked { get; set; }
 
     // Wi-Fi 7 MLO (Multi-Link Operation)
     [JsonPropertyName("is_mlo")]
+    [JsonConverter(typeof(FlexibleNullableBoolConverter))]
     public bool? IsMlo { get; set; }
 
     [JsonPropertyName("mlo_details")]
+    [JsonConverter(typeof(FlexibleObjectListConverter<MloLinkDetail>))]
     public List<MloLinkDetail>? MloDetails { get; set; }
 
     // AP Lock settings
@@ -277,6 +343,7 @@ public class UniFiClientResponse
     /// When true, the client will not roam to other APs.
     /// </summary>
     [JsonPropertyName("fixed_ap_enabled")]
+    [JsonConverter(typeof(FlexibleNullableBoolConverter))]
     public bool? FixedApEnabled { get; set; }
 
     /// <summary>
@@ -284,6 +351,7 @@ public class UniFiClientResponse
     /// Only relevant when FixedApEnabled is true.
     /// </summary>
     [JsonPropertyName("fixed_ap_mac")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? FixedApMac { get; set; }
 
     /// <summary>
@@ -291,6 +359,7 @@ public class UniFiClientResponse
     /// High values indicate a mobile device that moves around.
     /// </summary>
     [JsonPropertyName("roam_count")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? RoamCount { get; set; }
 
     /// <summary>
@@ -300,6 +369,7 @@ public class UniFiClientResponse
     /// Null for ordinary clients.
     /// </summary>
     [JsonPropertyName("unifi_device_info_from_ucore")]
+    [JsonConverter(typeof(FlexibleObjectConverter<UniFiUcoreDeviceInfo>))]
     public UniFiUcoreDeviceInfo? UnifiDeviceInfoFromUcore { get; set; }
 
     /// <summary>
@@ -308,12 +378,14 @@ public class UniFiClientResponse
     /// separate from the ucore block. Null for ordinary clients.
     /// </summary>
     [JsonPropertyName("product_line")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? ProductLine { get; set; }
 
     /// <summary>
     /// UniFi product name for a UniFi device client, e.g. "AI Key", "CloudKey+". Null for ordinary clients.
     /// </summary>
     [JsonPropertyName("product_model")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? ProductModel { get; set; }
 
     /// <summary>
@@ -364,14 +436,17 @@ public class UniFiUcoreDeviceInfo
 {
     /// <summary>Friendly device name as configured in the owning app, e.g. "[Camera] Front Door".</summary>
     [JsonPropertyName("name")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Name { get; set; }
 
     /// <summary>Product line, e.g. "PROTECT", "NETWORK", "UNAS".</summary>
     [JsonPropertyName("product_line")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? ProductLine { get; set; }
 
     /// <summary>Short product/model name, e.g. "UVC G6 Pro Bullet".</summary>
     [JsonPropertyName("product_shortname")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? ProductShortname { get; set; }
 
     /// <summary>
@@ -379,6 +454,7 @@ public class UniFiUcoreDeviceInfo
     /// <c>icon_filename</c>; others set it only here.
     /// </summary>
     [JsonPropertyName("icon_filename")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? IconFilename { get; set; }
 }
 
@@ -388,42 +464,55 @@ public class UniFiUcoreDeviceInfo
 public class MloLinkDetail
 {
     [JsonPropertyName("mac")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Mac { get; set; }
 
     [JsonPropertyName("radio")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Radio { get; set; }  // "ng", "na", "6e"
 
     [JsonPropertyName("radio_name")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? RadioName { get; set; }  // "wifi0", "wifi1", "wifi2"
 
     [JsonPropertyName("radio_proto")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? RadioProto { get; set; }  // "be" for Wi-Fi 7
 
     [JsonPropertyName("channel")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Channel { get; set; }
 
     [JsonPropertyName("channel_width")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? ChannelWidth { get; set; }  // 20, 40, 80, 160, 320
 
     [JsonPropertyName("signal")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Signal { get; set; }  // dBm
 
     [JsonPropertyName("noise")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Noise { get; set; }  // dBm
 
     [JsonPropertyName("rssi")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Rssi { get; set; }
 
     [JsonPropertyName("nss")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Nss { get; set; }  // Number of spatial streams
 
     [JsonPropertyName("tx_rate")]
+    [JsonConverter(typeof(FlexibleNullableLongConverter))]
     public long? TxRate { get; set; }  // Kbps
 
     [JsonPropertyName("rx_rate")]
+    [JsonConverter(typeof(FlexibleNullableLongConverter))]
     public long? RxRate { get; set; }  // Kbps
 
     [JsonPropertyName("satisfaction")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Satisfaction { get; set; }
 
     /// <summary>

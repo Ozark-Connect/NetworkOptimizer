@@ -16,6 +16,9 @@ public sealed record TailnetPeer
     /// <summary>The owner's login name; null for a tagged device.</summary>
     public string? User { get; init; }
     public IReadOnlyList<string> Addresses { get; init; } = [];
+
+    /// <summary>The address a client list shows and opens it by: IPv4 when it has one.</summary>
+    public string? ListedAddress => Addresses.FirstOrDefault(a => !a.Contains(':')) ?? Addresses.FirstOrDefault();
     public IReadOnlyList<string> Tags { get; init; } = [];
 
     /// <summary>Whether the device serves as an exit node (a default route).</summary>
@@ -83,6 +86,7 @@ public sealed class TailnetSnapshot
     {
         Peers = peers;
         Self = self;
+        Clients = peers.Where(p => !p.IsExitNode).ToList();
         ReadAt = readAt;
         Connected = connected;
         _derp = derp;
@@ -145,6 +149,12 @@ public sealed class TailnetSnapshot
 
     /// <summary>The node whose local status was read, when one was.</summary>
     public TailnetPeer? Self { get; }
+
+    /// <summary>
+    /// The devices a client list shows. Exit nodes and <see cref="Self"/> are left out on purpose: they carry the tailnet,
+    /// and nobody tests one as a client. Never <see cref="Peers"/> there: an exit node is one until its own agent is read.
+    /// </summary>
+    public IReadOnlyList<TailnetPeer> Clients { get; }
 
     /// <summary>When the device list was last read, UTC; null for <see cref="Empty"/>.</summary>
     public DateTime? ReadAt { get; }

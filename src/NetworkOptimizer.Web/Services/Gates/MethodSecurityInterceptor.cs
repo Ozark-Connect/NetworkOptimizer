@@ -25,6 +25,7 @@ public sealed class MethodSecurityInterceptor : AsyncInterceptorBase
     private readonly IAuditContext _auditContext;
     private readonly IEffectiveSiteRoleResolver _siteRoles;
     private readonly SiteContextService _siteContext;
+    private readonly ILogger<MethodSecurityInterceptor> _logger;
 
     public MethodSecurityInterceptor(
         ICallerContext caller,
@@ -32,7 +33,8 @@ public sealed class MethodSecurityInterceptor : AsyncInterceptorBase
         IAuditLogger audit,
         IAuditContext auditContext,
         IEffectiveSiteRoleResolver siteRoles,
-        SiteContextService siteContext)
+        SiteContextService siteContext,
+        ILogger<MethodSecurityInterceptor> logger)
     {
         _caller = caller;
         _authz = authz;
@@ -40,6 +42,7 @@ public sealed class MethodSecurityInterceptor : AsyncInterceptorBase
         _auditContext = auditContext;
         _siteRoles = siteRoles;
         _siteContext = siteContext;
+        _logger = logger;
     }
 
     /// <inheritdoc />
@@ -113,7 +116,9 @@ public sealed class MethodSecurityInterceptor : AsyncInterceptorBase
         }
         finally
         {
-            EmitAudit(caller, auditAttr, siteSlug, outcome);
+            // The action has already run: a fault in its audit entry must not report it as failed, nor hide its own error.
+            try { EmitAudit(caller, auditAttr, siteSlug, outcome); }
+            catch (Exception ex) { _logger.LogError(ex, "Could not write the audit event for {Action}.", auditAttr.Action); }
         }
     }
 

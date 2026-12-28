@@ -1035,7 +1035,9 @@ public class LiveTrafficStoreTests
     public void InterVlanPeerIsNamedAsTheClientItIs()
     {
         var store = SeededStore();
-        var batch = Batch(Flow("lan", Laptop, "192.0.2.20", "192.0.2.10", 445, "", 1_000_000, 10_000, lan: true));
+        var lan = Flow("lan", Laptop, "192.0.2.20", "192.0.2.10", 445, "", 1_000_000, 10_000, lan: true);
+        lan.AgeSeconds = 0;   // It began with its lookup: a later one would not name it.
+        var batch = Batch(lan);
         var dns = new LiveDnsEvent
         {
             AtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -1454,6 +1456,37 @@ public class LiveTrafficStoreTests
 
         var wanOnly = store.BuildView(Query() with { WanOnly = true }, LiveTrafficState.Live);
         wanOnly.Flows.Should().NotContain(f => f.RouteKind == LiveRouteKind.Lan);
+    }
+
+    [Theory]
+    [InlineData(null, true, "Fiber WAN,LAN,LTE WAN")]
+    [InlineData(LiveFlowSort.Download, false, "LTE WAN,LAN,Fiber WAN")]
+    [InlineData(LiveFlowSort.Upload, true, "LAN,LTE WAN,Fiber WAN")]
+    [InlineData(LiveFlowSort.Flows, true, "LTE WAN,Fiber WAN,LAN")]
+    [InlineData(LiveFlowSort.Name, false, "Fiber WAN,LAN,LTE WAN")]
+    [InlineData(LiveFlowSort.Name, true, "LTE WAN,LAN,Fiber WAN")]
+    public void GroupsSortByThePickedColumn_BusiestFirstWithNone(LiveFlowSort? sort, bool descending, string expected)
+    {
+        LiveFlowRow Row(string route, double down, double up) => new() { Key = $"{route}{down}{up}", Route = route, DownBps = down, UpBps = up };
+        var rows = new[] { Row("LTE WAN", 10, 15), Row("LTE WAN", 10, 15), Row("LAN", 200, 90), Row("Fiber WAN", 900, 5) };
+
+        LiveTrafficStore.Group(rows, LiveTrafficGroupBy.Route, sort, descending).Select(g => g.Name)
+            .Should().Equal(expected.Split(','));
+    }
+
+    [Fact]
+    public void ARollUpKeepsBusiestFirst_WhenOnlyTheFlowsAreSorted()
+    {
+        var store = SeededStore();
+        store.Ingest(Batch(
+            Flow("a", Laptop, "192.0.2.20", "203.0.113.5", 443, "eth4", 1000, 10),
+            Flow("b", Nas, "192.0.2.10", "203.0.113.6", 443, "eth4", 3000, 10)));
+        var query = Query() with { GroupBy = LiveTrafficGroupBy.Client, Sort = LiveFlowSort.Client, Descending = false };
+
+        var busiest = store.BuildView(query, LiveTrafficState.Live).Groups;
+        busiest.Should().BeInDescendingOrder(g => g.DownBps).And.HaveCount(2);
+        store.BuildView(query with { GroupSort = LiveFlowSort.Download }, LiveTrafficState.Live).Groups
+            .Should().BeInAscendingOrder(g => g.DownBps);
     }
 
     [Fact]
@@ -1910,6 +1943,36 @@ public class LiveTrafficStoreTests
         rows["routed"].ClientIp.Should().Be("100.100.1.2");
         rows["routed"].ClientVia.Should().Be("Tailscale through NAS");
         rows["own"].ClientName.Should().Be("NAS", "the router's own traffic stays its own");
+    }
+
+    [Fact]
+    public void TunnelRatesAreInTheTunnelClientsFrameAndNeverCountItsCarrierTwice()
+    {
+        var store = SeededStore();
+        store.SetTailnet(new TailnetSnapshot(
+            [
+                new TailnetPeer { Name = "phone", Addresses = ["100.100.1.2", "fd7a:115c:a1e0::2"], Endpoints = ["203.0.113.40:41641"] },
+                new TailnetPeer { Name = "relayed", Addresses = ["100.100.1.3"] },
+                new TailnetPeer { Name = "tablet", Addresses = ["100.100.1.4"], Endpoints = ["203.0.113.41:41641"] },
+            ],
+            new TailnetPeer { Name = "nas", Addresses = ["100.100.1.1"], IsExitNode = true, LanAddresses = ["192.0.2.10"] },
+            [new TailnetSnatEntry("tcp", "100.100.1.2", 51515, "203.0.113.5", 443, "192.0.2.10", 50000)]), true);
+        store.Ingest(Batch(
+            // The exit node sends the phone 1.2 MB over WireGuard, 1 MB of it from this web server.
+            Flow("carrier", Nas, "192.0.2.10", "203.0.113.40", 41641, "eth4", 20_000, 1_200_000, proto: "udp"),
+            Flow("routed", Nas, "192.0.2.10", "203.0.113.5", 443, "eth4", 1_000_000, 10_000),
+            Flow("carrier2", Nas, "192.0.2.10", "203.0.113.41", 41641, "eth4", 5_000, 90_000, proto: "udp"),
+            // A WireGuard server's client: browsing, and a LAN client copying to it.
+            Flow("wan", "", "198.51.100.9", "203.0.113.9", 443, "eth4", 400_000, 40_000),
+            Flow("lan", Laptop, "192.0.2.20", "198.51.100.9", 445, "", 1_000, 100_000, lan: true)));
+
+        var rates = store.TunnelRates(["100.100.1.2", "100.100.1.3", "100.100.1.4", "198.51.100.9"]);
+        var perByte = rates["198.51.100.9"].WanDownBps!.Value / 400_000;
+
+        rates["100.100.1.2"].Should().Be(new TunnelClientRates(1_200_000 * perByte, 20_000 * perByte, 1_000_000 * perByte, 10_000 * perByte, "nas", "192.0.2.10"));
+        rates["198.51.100.9"].Should().Be(new TunnelClientRates(500_000 * perByte, 41_000 * perByte, 400_000 * perByte, 40_000 * perByte));
+        rates["100.100.1.4"].WanDownBps.Should().BeNull("only its encrypted tunnel is seen");
+        rates.Should().NotContainKey("100.100.1.3", "a device no flow names is unknown, not idle");
     }
 
     [Fact]

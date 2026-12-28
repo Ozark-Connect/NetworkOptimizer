@@ -36,6 +36,9 @@ public class ApLocation
     /// 3D map repositioning. Null = derive height from MountType / device kind (legacy).</summary>
     public double? HeightM { get; set; }
 
+    /// <summary>Degrees the AP's face points below level on a wall or pole (negative: above).</summary>
+    public int TiltDeg { get; set; }
+
     /// <summary>When this location was last updated</summary>
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

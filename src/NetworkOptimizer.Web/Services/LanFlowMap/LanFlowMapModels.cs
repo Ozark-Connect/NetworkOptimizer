@@ -128,6 +128,9 @@ public class LanNode
     /// </summary>
     public int? OrientationDeg { get; set; }
 
+    /// <summary>Degrees a placed AP's face points below level on a wall or pole (negative: above). 0 for every other node.</summary>
+    public int TiltDeg { get; set; }
+
     /// <summary>A client body's longest side on the 3D map at closest zoom, in metres (<see cref="ClientIcons.ClientBody"/>). Null for every other node.</summary>
     public double? BodySizeM { get; set; }
 
@@ -220,6 +223,11 @@ public class LanNode
     /// from the parent switch's UniFi port_table. Lets the tooltip show "via Port 7"
     /// without the user having to cross-reference the topology.</summary>
     public string? SwitchPortName { get; set; }
+
+    /// <summary>For wired clients: the port's number on the parent switch. Server-side only, for lists that name
+    /// the port by number.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? SwitchPort { get; set; }
 
     /// <summary>For wired clients: the parent switch port's negotiated link speed
     /// in Mbps. Surfaces as "1000 Mbps" / "2.5 Gbps" in the tooltip.</summary>

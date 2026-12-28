@@ -12,9 +12,11 @@ public class UniFiAiIcon
     public string? IconId { get; set; }
 
     [JsonPropertyName("manufacturer")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Manufacturer { get; set; }
 
     [JsonPropertyName("model")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Model { get; set; }
 
     /// <summary>The icon rendered at each size; every URL carries a revision token.</summary>

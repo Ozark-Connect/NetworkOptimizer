@@ -21,7 +21,7 @@
 <div class="page-header">
     <PageBackButton />
     <h1>Security</h1>
-    <p class="page-description">Date and time, password, two-factor authentication, and passkeys for your account.</p>
+    <p class="page-description">Date and time, password, two-factor authentication, passkeys, and guided tours for your account.</p>
 </div>
 
 @* Only when the passkey really is the sole way in: the role demands a second factor, a passkey
@@ -44,6 +44,12 @@
         <div class="card-header"><span class="card-title">Date &amp; Time</span></div>
         <div class="card-body">
             <PersonalTimeZoneField />
+        </div>
+    </div>
+    <div class="card" id="client-performance">
+        <div class="card-header"><span class="card-title">Client Performance</span></div>
+        <div class="card-body">
+            <ClientPerformanceViewField />
         </div>
     </div>
 }
@@ -240,6 +246,13 @@
     </div>
 </div>
 
+@* Tour state is per user, and Settings - Application is a Global Admin's alone. Hidden while the
+   session is confined to replacing an administrator-set password. *@
+@if (!_passwordChangeRequired)
+{
+    <GuidedToursCard />
+}
+
 <div class="card danger-zone">
     <div class="card-header"><span class="card-title">Sign out everywhere</span></div>
     <div class="card-body">
@@ -345,6 +358,7 @@
     protected override async Task OnInitializedAsync()
     {
         _enrollError = Enroll == "failed";
+        var toClientPerformance = new Uri(Navigation.Uri).Fragment == "#" + ClientPerformanceId;
         var principal = (await AuthState.GetAuthenticationStateAsync()).User;
         _user = await CurrentUser.GetAsync(principal);
         if (_user is not null)
@@ -403,6 +417,7 @@
                 Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(
                     new Dictionary<string, object?> { ["enroll"] = null, ["mfa"] = null, ["pw"] = null }), replace: true);
         }
+        _scrollToClientPerformance = toClientPerformance && !_passwordChangeRequired;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -431,7 +446,21 @@
             _scrollToSetup = false;
             await ScrollToMfaSetupAsync();
         }
+        else if (_scrollToClientPerformance)
+        {
+            _scrollToClientPerformance = false;
+            // Past ScrollRestoration's scroll to the top of a new page.
+            await Task.Delay(300);
+            try { await JS.InvokeVoidAsync("noHighlightTarget", ClientPerformanceId); }
+            catch (JSDisconnectedException) { }
+        }
     }
+
+    /// <summary>The card All Clients' Default View link opens.</summary>
+    private const string ClientPerformanceId = "client-performance";
+
+    /// <summary>Set once the load is done: the cards above fill in then, and would move an earlier landing.</summary>
+    private bool _scrollToClientPerformance;
 
     private const string MfaSetupId = "mfa-setup";
 

@@ -97,12 +97,16 @@ public class UniFiFirmwareWarningsTests
     }
 
     [Fact]
-    public void TryParse_WithAFieldOfTheWrongKind_ReturnsNull()
+    public void TryParse_WithAFieldOfTheWrongKind_ReadsThatFieldAsNull_AndTheRest()
     {
         var json = """
-        {"meta":{"rc":"ok"},"data":[{"has_upgradable_devices":{"unexpected":"object"}}]}
+        {"meta":{"rc":"ok"},"data":[{"has_upgradable_devices":{"unexpected":"object"},"eol_device_count":3}]}
         """;
 
-        UniFiFirmwareWarnings.TryParse(json).Should().BeNull();
+        var warnings = UniFiFirmwareWarnings.TryParse(json);
+
+        warnings.Should().NotBeNull();
+        warnings!.HasUpgradableDevices.Should().BeNull();
+        warnings.EolDeviceCount.Should().Be(3);
     }
 }

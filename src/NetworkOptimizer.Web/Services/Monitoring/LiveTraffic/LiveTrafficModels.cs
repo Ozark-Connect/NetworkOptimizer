@@ -4,7 +4,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LiveTraffic;
 public enum LiveTrafficField { Client, Destination, App, Route, Resolver, Protocol, Port, Action }
 
 /// <summary>One filter chip: keep only matching rows, or with <see cref="Exclude"/>, drop them.</summary>
-public sealed record LiveTrafficFilter(LiveTrafficField Field, string Value, bool Exclude = false);
+public sealed record LiveTrafficFilter(LiveTrafficField Field, string Value, bool Exclude = false) : IValueFilter<LiveTrafficField>;
 
 /// <summary>
 /// One client, for a page that is about that client (Client Performance). A row is the client's when
@@ -54,6 +54,8 @@ public sealed record LiveTrafficQuery
     /// <summary>The Flows table's sort column; on Ended, a rate column (none is carried) lists most recently ended first.</summary>
     public LiveFlowSort Sort { get; init; } = LiveFlowSort.Download;
     public bool Descending { get; init; } = true;
+    /// <summary>The roll-up's own sort, by <see cref="Descending"/>; null lists the busiest first whatever <see cref="Sort"/> says.</summary>
+    public LiveFlowSort? GroupSort { get; init; }
     /// <summary>The field a chip editor is open on: the view carries its values (<see cref="LiveTrafficView.Facets"/>).</summary>
     public LiveTrafficField? FacetField { get; init; }
 }
@@ -72,8 +74,8 @@ public sealed record LiveFacetValue(string Value, int Count, bool Idle = false, 
     public int Rank => Hidden ? 1 : Offline ? 3 : Idle ? 2 : 0;
 }
 
-/// <summary>The Flows table's sortable columns.</summary>
-public enum LiveFlowSort { Download, Upload, Total, Started, Client, Destination, App, Route, RecentDown, RecentUp, RoundTrip }
+/// <summary>The Flows table's sortable columns, and the two only a roll-up has: its Name and its Flows count.</summary>
+public enum LiveFlowSort { Download, Upload, Total, Started, Client, Destination, App, Route, RecentDown, RecentUp, RoundTrip, Name, Flows }
 
 /// <summary>How the Flows table's columns sort when picked.</summary>
 public static class LiveFlowSorts
@@ -83,7 +85,18 @@ public static class LiveFlowSorts
 
     /// <summary>Text columns start A to Z; numbers and times start largest or newest first.</summary>
     public static bool StartsDescending(LiveFlowSort sort) =>
-        sort is not (LiveFlowSort.Client or LiveFlowSort.Destination or LiveFlowSort.App or LiveFlowSort.Route);
+        sort is not (LiveFlowSort.Name or LiveFlowSort.Client or LiveFlowSort.Destination or LiveFlowSort.App or LiveFlowSort.Route);
+
+    /// <summary>
+    /// A sort the page opens on next time: one that ranks the busiest first. Never the others: the page answers who is
+    /// using the WAN now, and a kept Started or Client sort would bury that. Total favors old flows over busy ones.
+    /// </summary>
+    public static bool Kept(LiveFlowSort sort, bool descending) => descending
+        && sort is LiveFlowSort.Download or LiveFlowSort.Upload or LiveFlowSort.RecentDown or LiveFlowSort.RecentUp;
+
+    /// <summary>The kept sort from its stored name, or null when it is missing or not one that is kept.</summary>
+    public static LiveFlowSort? ParseKept(string? saved) =>
+        Enum.TryParse<LiveFlowSort>(saved, out var sort) && Kept(sort, descending: true) ? sort : null;
 
     /// <summary>Active opens on download rate.</summary>
     public static (LiveFlowSort Sort, bool Descending) Default(bool ended) =>
@@ -142,6 +155,14 @@ public sealed class LiveFlowSortState
 
 /// <summary>Whether Live Traffic can run on this site, and why not.</summary>
 public enum LiveTrafficState { Live, Starting, NoGatewayAgent, AgentNeedsUpdate, NoConntrack, MonitoringOff, AwaitingAgent, TurnedOff }
+
+/// <summary>
+/// What a client that arrives over a tunnel is moving, in its own frame; the totals hold the WAN part, which is
+/// null when no internet flow named the client. A Tailscale
+/// device's <see cref="Via"/> is the site's exit node or subnet router it is using, by tailnet name and LAN address.
+/// </summary>
+public sealed record TunnelClientRates(double DownBps, double UpBps, double? WanDownBps, double? WanUpBps,
+    string? Via = null, string? ViaIp = null);
 
 /// <summary>One flow row, enriched and in the client's frame (download is toward the client).</summary>
 public sealed record LiveFlowRow
@@ -419,6 +440,9 @@ public sealed record LiveHistoryQuery
     public DateTime? From { get; init; }
     public DateTime? To { get; init; }
     public LiveHistorySort Sort { get; init; } = LiveHistorySort.Time;
+    /// <summary>The roll-up's sort; null lists the most data first.</summary>
+    public LiveFlowSort? GroupSort { get; init; }
+    public bool GroupDescending { get; init; } = true;
     public int MaxRows { get; init; } = 200;
     /// <summary>The field a chip editor is open on, as <see cref="LiveTrafficQuery.FacetField"/>.</summary>
     public LiveTrafficField? FacetField { get; init; }
