@@ -278,7 +278,7 @@
     private List<Iperf3Result> _recentSpeedTests = new();
     /// <summary>The site's tailnet, which names a Tailscale device that has no device name of its own.</summary>
     private TailnetSnapshot _tailnet = TailnetSnapshot.Empty;
-    /// <summary>The site's client icons, for the LAN / Client Speed Test card. Empty until loaded.</summary>
+    /// <summary>The site's client icons, for the LAN / Client Speed Tests card. Empty until loaded.</summary>
     private ClientIconMap _clientIcons = ClientIconMap.Empty;
     private List<Iperf3Result> _recentWanTests = new();
     private int? _wifiHealthScore;
@@ -695,7 +695,7 @@
         <div class="card-stack">
             <div class="card clickable-card" @onclick="@(() => NavigationManager.NavigateTo("/wan-speedtest"))">
                 <div class="card-header">
-                    <a href="/wan-speedtest" class="card-title-link" @onclick:stopPropagation><h2 class="card-title">WAN Speed Test</h2></a>
+                    <a href="/wan-speedtest" class="card-title-link" @onclick:stopPropagation><h2 class="card-title">WAN Speed Tests</h2></a>
                     <a href="/wan-speedtest" class="card-action" @onclick:stopPropagation>View All →</a>
                 </div>
                 <div class="card-body">
@@ -732,7 +732,7 @@
             </div>
             <div class="card clickable-card" @onclick="@(() => NavigationManager.NavigateTo("/speedtest#test-history"))">
                 <div class="card-header">
-                    <a href="/speedtest" class="card-title-link" @onclick:stopPropagation><h2 class="card-title">LAN / Client Speed Test</h2></a>
+                    <a href="/speedtest" class="card-title-link" @onclick:stopPropagation><h2 class="card-title">LAN / Client Speed Tests</h2></a>
                     <a href="/speedtest#test-history" class="card-action" @onclick:stopPropagation>View All →</a>
                 </div>
                 <div class="card-body">
@@ -1285,7 +1285,7 @@
     }
 
     /// <summary>
-    /// Reloads the LAN / Client Speed Test or WAN Speed Test card when this site saves or enriches a result.
+    /// Reloads the LAN / Client Speed Tests or WAN Speed Tests card when this site saves or enriches a result.
     /// Runs on the saving thread, so it marshals to the dispatcher and never throws back into the save.
     /// </summary>
     private async void OnSpeedTestResultSaved(string siteSlug, SpeedTestResultKind kind)

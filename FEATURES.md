@@ -24,7 +24,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - **Active Alerts** - top three open alerts, with Acknowledge and Resolve in place; click one to open it on Alerts & Schedule
 - **Security Posture**, **Adaptive SQM**, **Threat Trends**, and **Recent Security Findings** cards; click a finding to open it in Security Audit
   - **Threat Trends**: the last 24 hours of threat events, the line turning amber then red where an hour runs well above the day's normal or carries High or Critical events; hover to read each hour's count and its High and Critical events
-- **WAN Speed Test**, **LAN / Client Speed Test**, and **Wi-Fi Optimizer** summary cards
+- **WAN Speed Tests**, **LAN / Client Speed Tests**, and **Wi-Fi Optimizer** summary cards
   - Each recent speed test opens its result, expanded, on its page
 - **Device Status** - every device's IP, model, firmware, uptime, clients, and ping
   - Filter by name, type (also AP, router, Wi-Fi, and other common words), IP, model, firmware, or MAC; a tab for each device type on the site (desktop)
