@@ -21475,6 +21475,15 @@ tr.stats-row-filtered {
     }
 }
 /* 2D LAN Flow Map */
+/* All Clients, in the header of both LAN maps. */
+.map-all-clients-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+}
+
 .lan-flow-map-2d-card {
     overflow: hidden;
 }
