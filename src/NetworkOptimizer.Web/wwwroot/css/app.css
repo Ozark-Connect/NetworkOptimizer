@@ -20,6 +20,7 @@
     --primary-hover: #2E79C4;
     --accent-color: #E56B11;
     --wan-icon-color: #7dd3fc;
+    --vpn-icon-color: #2dd4bf;
     --accent-hover: #F08530;
 
     /* Signal quality - five grades, used by .signal-* and the dashboard gauges */
@@ -8804,7 +8805,7 @@ a.path-hop.hop-clickable:hover {
 }
 
 .path-analysis .path-hop.hop-vpn .hop-icon {
-    color: #2dd4bf;
+    color: var(--vpn-icon-color);
 }
 
 /* Warnings and badges */
@@ -33756,6 +33757,22 @@ tr:hover .hop-loc-edit,
 .all-clients-device-icon {
     flex: none;
     margin-right: 0.3rem;
+}
+
+/* Each tunnel's color in the speed test path. */
+.all-clients-vpn-icon .tailscale-icon,
+.all-clients-type-icon.tailscale-icon {
+    color: var(--primary-light);
+}
+
+.all-clients-vpn-icon .teleport-icon,
+.all-clients-type-icon.teleport-icon {
+    color: var(--purple-light);
+}
+
+.all-clients-vpn-icon .vpn-protocol-icon,
+.all-clients-type-icon.vpn-protocol-icon {
+    color: var(--vpn-icon-color);
 }
 
 .all-clients-vpn-icon .vpn-shield-icon {
