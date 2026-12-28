@@ -24326,11 +24326,26 @@ a.shp-issue {
     color: var(--danger-color);
 }
 
+/* Less view: one row of tiles, two on a phone. The counter counts only the tiles shown. */
+.shp-condensed {
+    container-type: inline-size;
+}
+
 .shp-tiles {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 0.6rem;
-    padding: 0.75rem 1.25rem 1rem;
+    padding: 0.75rem 1.25rem;
+    counter-reset: shp-shown;
+}
+
+.shp-shown::before {
+    content: counter(shp-shown);
+}
+
+.shp-condensed .shp-footer {
+    display: none;
+    padding-top: 0;
 }
 
 .shp-tile {
@@ -24345,6 +24360,7 @@ a.shp-issue {
     color: var(--text-primary);
     text-decoration: none;
     min-height: 44px;
+    counter-increment: shp-shown;
 }
 
 .shp-tile:hover {
@@ -24397,6 +24413,37 @@ a.shp-issue {
     color: var(--text-secondary);
 }
 
+/* One row: as many tiles as fit at 170px or wider. Each step hides the rest, and the footer shows
+   only when a tile is hidden. */
+@media (min-width: 769px) {
+    .shp-tile:nth-child(n+8) { display: none; }
+    .shp-tiles:has(> :nth-child(8)) + .shp-footer { display: flex; }
+
+    @container (max-width: 1287px) {
+        .shp-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+        .shp-tile:nth-child(n+7) { display: none; }
+        .shp-tiles:has(> :nth-child(7)) + .shp-footer { display: flex; }
+    }
+
+    @container (max-width: 1107px) {
+        .shp-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+        .shp-tile:nth-child(n+6) { display: none; }
+        .shp-tiles:has(> :nth-child(6)) + .shp-footer { display: flex; }
+    }
+
+    @container (max-width: 928px) {
+        .shp-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        .shp-tile:nth-child(n+5) { display: none; }
+        .shp-tiles:has(> :nth-child(5)) + .shp-footer { display: flex; }
+    }
+
+    @container (max-width: 748px) {
+        .shp-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .shp-tile:nth-child(n+4) { display: none; }
+        .shp-tiles:has(> :nth-child(4)) + .shp-footer { display: flex; }
+    }
+}
+
 @media (max-width: 768px) {
     .shp-header {
         padding: 0.75rem 1rem;
@@ -24433,8 +24480,11 @@ a.shp-issue {
 
     .shp-tiles {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        padding: 0.75rem 1rem 1rem;
+        padding: 0.75rem 1rem;
     }
+
+    .shp-tile:nth-child(n+5) { display: none; }
+    .shp-tiles:has(> :nth-child(5)) + .shp-footer { display: flex; }
 
     .shp-count-chips {
         padding: 0.75rem 1rem 0;
@@ -24442,6 +24492,10 @@ a.shp-issue {
 
     .shp-footer {
         padding: 0.65rem 1rem;
+    }
+
+    .shp-condensed .shp-footer {
+        padding-top: 0;
     }
 }
 
