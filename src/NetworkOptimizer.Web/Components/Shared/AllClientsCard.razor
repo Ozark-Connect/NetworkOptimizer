@@ -211,9 +211,9 @@
                 @if (pages > 1)
                 {
                     <div class="pagination">
-                        <button class="btn btn-sm btn-secondary" disabled="@(current <= 1)" @onclick="() => _page = current - 1"><AppIcon Name="chevron-left" /> Prev</button>
+                        <button class="btn btn-sm btn-secondary" disabled="@(current <= 1)" @onclick="() => TurnPage(current - 1)"><AppIcon Name="chevron-left" /> Prev</button>
                         <span class="pagination-info">Page @current of @pages (@shown.Count total)</span>
-                        <button class="btn btn-sm btn-secondary" disabled="@(current >= pages)" @onclick="() => _page = current + 1">Next <AppIcon Name="chevron-right" /></button>
+                        <button class="btn btn-sm btn-secondary" disabled="@(current >= pages)" @onclick="() => TurnPage(current + 1)">Next <AppIcon Name="chevron-right" /></button>
                     </div>
                 }
                 <div class="map-time-slider" data-tooltip="How far back to list offline clients" data-tooltip-hover-only>
@@ -273,6 +273,8 @@
     private AllClientsSort _sort = AllClientsSort.Name;
     private bool _descending;
     private int _page = 1;
+    /// <summary>The rows around the page the slider was moved on, until the new window's list lands. Null on page 1, which stays.</summary>
+    private List<string>? _spot;
 
     private readonly LiveOrderHold _hold = new();
     private System.Threading.Timer? _timer;
@@ -403,6 +405,11 @@
         // The slider moved while this was read.
         if (_window != window) _rosterAt = DateTime.MinValue;
         Rebuild();
+        if (_spot is { } spot && _listedWindow == window)
+        {
+            _page = AllClientsTable.PageHolding(spot, _shown.Select(r => r.Key).ToList(), PageSize);
+            if (_window == window) _spot = null;
+        }
         try
         {
             _icons = await ClientIcons.GetMapAsync();
@@ -422,7 +429,7 @@
         _rows = AllClientsTable.Build(_clients, _live, _icons, OuiDatabase.GetVendor, _tunnels, _gatewayName);
         _viaIcons = _rows.Where(r => r.Live?.ViaDevice != null).DistinctBy(r => r.Live!.ViaDevice).ToDictionary(r => r.Live!.ViaDevice!, r => ViaIconUrl(r.Live!));
         var sorted = AllClientsTable.Sort(AllClientsTable.Filter(_rows, _wired, _search, _filters, _online), _sort, _descending);
-        _shown = _hold.Apply(sorted, r => r.Key, $"{_sort}|{_descending}|{_wired}|{_online}|{_search}|{string.Join(",", _filters)}");
+        _shown = _hold.Apply(sorted, r => r.Key, $"{_listedWindow}|{_sort}|{_descending}|{_wired}|{_online}|{_search}|{string.Join(",", _filters)}");
     }
 
     private void Open(string? href)
@@ -558,16 +565,19 @@
     private async Task WindowChangedAsync()
     {
         _rosterAt = DateTime.MinValue;
-        await ViewChangedAsync();
+        // Kept from the first of several quick moves: a list between them has already shifted.
+        _spot ??= AllClientsTable.Spot(_shown.Select(r => r.Key).ToList(), _page, PageSize);
         try { await UserPreferences.SetAsync(WindowKey, TimeSliderStops.All[_window].hours.ToString()); }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: could not save the time range"); }
         // Skipped when a refresh is running; the next one is two seconds away.
         await RefreshAsync();
     }
 
+    private void TurnPage(int page) => (_page, _spot) = (page, null);
+
     private Task ViewChangedAsync()
     {
-        _page = 1;
+        TurnPage(1);
         Rebuild();
         return SaveViewAsync();
     }

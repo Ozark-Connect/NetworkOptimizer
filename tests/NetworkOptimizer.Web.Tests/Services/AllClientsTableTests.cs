@@ -300,4 +300,26 @@ public class AllClientsTableTests
         Assert.Equal(["a", "b", "c"], hold.Apply(["c", "b", "a"], s => s, "q"));
         Assert.Equal(["c", "b", "a"], hold.Apply(["c", "b", "a"], s => s, "other"));
     }
+
+    [Fact]
+    public void Spot_FollowsThePagesRows_WhenTheListGrowsOrShrinks()
+    {
+        // Two rows a page, on page 2: c and d.
+        var spot = AllClientsTable.Spot(["a", "b", "c", "d", "e"], page: 2, pageSize: 2)!;
+
+        Assert.Equal(3, AllClientsTable.PageHolding(spot, ["a", "a1", "b", "b1", "c", "d", "e"], 2));
+        Assert.Equal(1, AllClientsTable.PageHolding(spot, ["a", "c", "e"], 2));
+        // Its own rows are gone: the next one after them, else the nearest before.
+        Assert.Equal(2, AllClientsTable.PageHolding(spot, ["a", "b", "e"], 2));
+        Assert.Equal(2, AllClientsTable.PageHolding(spot, ["x", "a", "b"], 2));
+        Assert.Equal(1, AllClientsTable.PageHolding(spot, [], 2));
+    }
+
+    [Fact]
+    public void Spot_IsNothingOnTheFirstPage_AndReadsAPagePastTheEndAsTheLast()
+    {
+        Assert.Null(AllClientsTable.Spot(["a", "b", "c"], page: 1, pageSize: 2));
+        Assert.Null(AllClientsTable.Spot([], page: 4, pageSize: 2));
+        Assert.Equal(["c", "b", "a"], AllClientsTable.Spot(["a", "b", "c"], page: 9, pageSize: 2));
+    }
 }

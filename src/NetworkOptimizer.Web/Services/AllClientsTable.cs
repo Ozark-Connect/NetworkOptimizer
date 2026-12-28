@@ -179,4 +179,23 @@ public static class AllClientsTable
         };
         return sorted.ThenBy(r => r.Name, text).ThenBy(r => r.Key, StringComparer.Ordinal).ToList();
     }
+
+    /// <summary>
+    /// The keys to find a page again by once the list changes: its own rows and those after, then the ones before,
+    /// nearest first. Null on page 1, which is the top of whatever list there is.
+    /// </summary>
+    public static List<string>? Spot(IReadOnlyList<string> keys, int page, int pageSize)
+    {
+        var start = (Math.Clamp(page, 1, Math.Max(1, (keys.Count + pageSize - 1) / pageSize)) - 1) * pageSize;
+        return start == 0 ? null : [.. keys.Skip(start), .. keys.Take(start).Reverse()];
+    }
+
+    /// <summary>The page holding the first of a <see cref="Spot"/>'s rows that is still listed; 1 when none is.</summary>
+    public static int PageHolding(IReadOnlyList<string> spot, IReadOnlyList<string> keys, int pageSize)
+    {
+        var places = keys.Select((key, i) => (key, i)).ToDictionary(p => p.key, p => p.i);
+        foreach (var key in spot)
+            if (places.TryGetValue(key, out var at)) return at / pageSize + 1;
+        return 1;
+    }
 }
