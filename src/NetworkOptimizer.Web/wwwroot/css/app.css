@@ -34038,12 +34038,13 @@ tr:hover .hop-loc-edit,
         padding: 0 0.6rem;
     }
 
-    .all-clients-picks-toggle[aria-expanded="true"] {
-        color: var(--text-primary);
-        border-color: var(--primary-hover);
+    /* The .btn classes outrank the button's hover, which a phone keeps after the tap that opens it. */
+    .btn.btn-secondary.all-clients-picks-toggle[aria-expanded="true"] {
+        background: var(--selected-bg);
+        box-shadow: var(--selected-edge);
     }
 
-    /* As a column's filter icon. Never a background: a tapped button keeps its hover on a phone, which covers it. */
+    /* Orange as a column's filter icon, since blue says the buttons are open. */
     .all-clients-picks-toggle.is-active {
         color: var(--accent-color);
     }
@@ -34065,7 +34066,7 @@ tr:hover .hop-loc-edit,
 
 .form-control.all-clients-pick.is-active {
     background-color: var(--selected-bg);
-    border-color: var(--selected-edge);
+    box-shadow: var(--selected-edge);
 }
 
 /* A tunnel's mark, in a client icon's box so the names line up. */
