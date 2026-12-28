@@ -33673,6 +33673,11 @@ tr:hover .hop-loc-edit,
 }
 
 @media (max-width: 768px) {
+    /* The same space under this device's row as over it. */
+    .page-header.all-clients-header {
+        margin-bottom: 1rem;
+    }
+
     .page-header-actions.all-clients-actions {
         flex: 1 1 100%;
         flex-direction: row;
@@ -33680,7 +33685,7 @@ tr:hover .hop-loc-edit,
         justify-content: space-between;
         gap: 1rem;
         min-width: 0;
-        margin-top: 0.5rem;
+        margin-top: 1rem;
     }
 }
 
