@@ -29358,6 +29358,7 @@ body:has(.top-bar-hidden) .btn-fit {
 
 .lt-kv {
     display: grid;
+    align-items: baseline;
     grid-template-columns: max-content 1fr;
     gap: 0.3rem 0.9rem;
     font-size: 0.8rem;
@@ -29375,6 +29376,11 @@ body:has(.top-bar-hidden) .btn-fit {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* A pill's text level with the text beside it ("UDP 41641 to 64957"). */
+.lt-kv dd .lt-pill {
+    vertical-align: baseline;
 }
 
 /* The destination address: dotted, like an abbr, so its hover card is findable. */
