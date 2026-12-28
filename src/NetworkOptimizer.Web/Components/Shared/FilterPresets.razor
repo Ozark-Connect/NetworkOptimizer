@@ -17,7 +17,7 @@
         @* Keyed by content: a new element binds a fresh tooltip when the preset or the mode changes. *@
         <button type="button" @key="(slot, _presets[slot], _saving, slot == _active)" data-slot="@(slot + 1)" class="filter-preset @(_presets[slot] != null ? "is-set" : null) @(slot == _active ? "is-active" : null)"
                 aria-pressed="@(slot == _active ? "true" : "false")"
-                data-tooltip="@Tooltip(slot)" @onclick="() => ClickAsync(slot)">@(slot + 1)</button>
+                data-tooltip="@Tooltip(slot)" data-tooltip-html="@(slot == _active && !_saving)" @onclick="() => ClickAsync(slot)">@(slot + 1)</button>
     }
     @if (_note != null)
     {
@@ -187,7 +187,9 @@
     {
         if (_saving) return $"Save the current filters to {slot + 1}";
         if (_presets[slot] is not { } saved) return $"{slot + 1} is empty: click Save, then {slot + 1}";
-        if (slot == _active) return Describe is { } words ? $"{slot + 1}: {words(saved)} (click again to clear)" : $"Click again to clear preset {slot + 1}";
+        // Only the lit slot's tooltip is HTML, so only its text is encoded here: client names are in it.
+        if (slot == _active)
+            return $"<div>{System.Net.WebUtility.HtmlEncode(Describe is { } words ? $"{slot + 1}: {words(saved)}" : $"Preset {slot + 1}")}</div><div class='wifi-tooltip-hint'>Click again to clear</div>";
         return Describe is { } describe ? $"{slot + 1}: {describe(saved)}" : $"Load preset {slot + 1}";
     }
 

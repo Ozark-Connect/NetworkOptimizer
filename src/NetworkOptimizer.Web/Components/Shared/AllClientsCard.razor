@@ -94,7 +94,7 @@
                 @* Without chips there is no row for Clear, so its icon ends the tabs' row. *@
                 @if (TabsFilter && !ChipKeys().Any())
                 {
-                    <span class="all-clients-tabs-clear" data-tooltip="Show all clients"><ClearFiltersLink OnClear="ClearFiltersAsync" /></span>
+                    <span class="all-clients-tabs-clear" data-tooltip="Clear filter" data-tooltip-hover-only><ClearFiltersLink OnClear="ClearFiltersAsync" /></span>
                 }
             </div>
         }

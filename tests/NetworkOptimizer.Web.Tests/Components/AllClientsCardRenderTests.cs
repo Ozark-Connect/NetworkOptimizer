@@ -194,7 +194,7 @@ public class AllClientsCardRenderTests
         await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Save these filters to a preset");
         await renderer.RaiseAsync("onclick", new MouseEventArgs(), "data-slot", "1");
         html = await renderer.HtmlAsync();
-        Assert.Contains("is-active\" aria-pressed=\"true\" data-tooltip=\"1: Offline (click again to clear)\"", html);
+        Assert.Matches("is-active\" aria-pressed=\"true\" data-tooltip=\"[^\"]*1: Offline[^\"]*Click again to clear[^\"]*\" data-tooltip-html", html);
         Assert.DoesNotContain("Office Laptop", html);
 
         await renderer.RaiseAsync("onclick", new MouseEventArgs(), "data-slot", "1");
