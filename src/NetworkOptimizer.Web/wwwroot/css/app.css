@@ -8735,9 +8735,10 @@ a.path-hop.hop-clickable .hop-name {
     cursor: pointer;
 }
 
+/* Every hop's tint sits on a solid color: a line that turns into the next row runs behind the hop. */
 a.path-hop.hop-clickable:hover {
     border-color: var(--primary-light);
-    background: rgba(59, 130, 246, 0.15);
+    background: linear-gradient(rgba(59, 130, 246, 0.15), rgba(59, 130, 246, 0.15)) var(--bg-tertiary);
 }
 
 /* VPN hop icons (Teleport, Tailscale, generic VPN) */
@@ -8767,7 +8768,7 @@ a.path-hop.hop-clickable:hover {
 }
 
 .path-analysis .path-hop.hop-teleport {
-    background: rgba(168, 85, 247, 0.15);
+    background: linear-gradient(rgba(168, 85, 247, 0.15), rgba(168, 85, 247, 0.15)) var(--bg-inset);
     border-color: rgba(168, 85, 247, 0.3);
 }
 
@@ -8776,7 +8777,7 @@ a.path-hop.hop-clickable:hover {
 }
 
 .path-analysis .path-hop.hop-tailscale {
-    background: rgba(59, 130, 246, 0.15);
+    background: linear-gradient(rgba(59, 130, 246, 0.15), rgba(59, 130, 246, 0.15)) var(--bg-inset);
     border-color: rgba(59, 130, 246, 0.3);
 }
 
@@ -8785,7 +8786,7 @@ a.path-hop.hop-clickable:hover {
 }
 
 .path-analysis .path-hop.hop-wan {
-    background: rgba(125, 211, 252, 0.15);
+    background: linear-gradient(rgba(125, 211, 252, 0.15), rgba(125, 211, 252, 0.15)) var(--bg-inset);
     border-color: rgba(125, 211, 252, 0.3);
 }
 
@@ -8794,7 +8795,7 @@ a.path-hop.hop-clickable:hover {
 }
 
 .path-analysis .path-hop.hop-vpn {
-    background: rgba(20, 184, 166, 0.15);
+    background: linear-gradient(rgba(20, 184, 166, 0.15), rgba(20, 184, 166, 0.15)) var(--bg-inset);
     border-color: rgba(20, 184, 166, 0.3);
 }
 
