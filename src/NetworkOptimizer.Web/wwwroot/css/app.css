@@ -24589,6 +24589,7 @@ a.shp-issue {
     .offline > .shp-issue-cell > .shp-hide,
     .shp-tile:hover .shp-hide,
     .shp-row:hover .shp-hide,
+    .shp-hide.is-hidden,
     .shp-hide:focus-visible { opacity: 1; }
 }
 
