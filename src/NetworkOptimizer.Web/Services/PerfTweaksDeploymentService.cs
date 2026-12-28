@@ -28,11 +28,10 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // Highest UniFi OS version the perf tweaks + SGMII+ module are verified against, one
     // ceiling per gateway line because the UXG and UCG lines receive UniFi OS 6 releases on
     // different schedules (6.0.5 shipped for the UXG-Fiber only; 6.0.7 for the UCG-Fiber).
-    // 6.1.12 verified on the UCG-Fiber and UCG-Max images (static): every UCG-Fiber module and
-    // device tree byte-identical to 6.1.11, two IPv6 tunnel kernel functions changed off the
-    // SGMII+ path, tweak dependencies unchanged on both models; 6.1.11 was live-verified on two
-    // production UCG-Fibers (unifi-perf-tweaks docs/compat-6.1.12.md, compat-6.1.11.md).
-    private static readonly Version MaxSupportedFirmware = new(6, 1, 12);
+    // 6.2.6 verified on the UCG-Fiber and UCG-Max images (static), with the 08 that waits for the
+    // firmware's PostgreSQL 14 to 18 upgrade; the upgrade itself was rehearsed in a container with
+    // the 6.2.6 scripts and units (unifi-perf-tweaks docs/compat-6.2.6.md).
+    private static readonly Version MaxSupportedFirmware = new(6, 2, 6);
     // 6.1.13 verified on the UXG-Fiber and UXG-Max images (static); 6.1.11 was live-verified on a
     // production UXG-Fiber (unifi-perf-tweaks docs/compat-6.1.13.md, compat-6.1.11.md).
     private static readonly Version MaxSupportedFirmwareUxg = new(6, 1, 13);
@@ -152,7 +151,11 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // mongodb-ssd Remove. Its last output line is a machine-readable RESULT= line.
     private const string DecommissionScript = "mongodb-ssd-decommission.sh";
     private const string PgRevertScript = "postgresql-ssd-revert.sh";
-    private const string PgSsdDirName = "postgresql-14-apps";
+
+    // PostgreSQL generation of the apps cluster. UniFi OS defines the cluster only for the generation
+    // it runs: 14 up to 6.1.x, 18 from 6.2.6. The same test as 08 makes, for use in a gateway command.
+    private const string PgGenerationProbe = "G=14; [ -e /etc/default/postgresql/18-apps ] && G=18; ";
+    private static string PgSsdDirName(string generation) => $"postgresql-{generation}-apps";
 
     /// <summary>
     /// PerfTweakSetting row recording that this app decommissioned the MongoDB SSD tweak, so a
@@ -165,7 +168,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // the stop leaves the services stopped for investigation, as the doc requires.
     //
     // 08 installs unifi-pg-ssd-sync.service, whose stop action (shutdown-sync.sh) copies the SSD
-    // PGDATA to the eMMC at shutdown and writes the 14-apps.emmc-synced stamp. The revert removes
+    // PGDATA to the eMMC at shutdown and writes the <cluster>.emmc-synced stamp. The revert removes
     // all three. The stamp goes with the marker. The unit goes last, with the lock released: its
     // stop action waits up to 30 s for the same lock before it finds no marker and copies nothing.
     //
@@ -174,9 +177,16 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     internal const string PgRevertScriptContent = """
         #!/bin/bash
         set -euo pipefail
-        PG_DATA=/data/postgresql/14/apps/data
+        # The generation the firmware runs: 14 up to UniFi OS 6.1.x, 18 from 6.2.6.
+        GEN=14
+        OTHER=18
+        if [ -e /etc/default/postgresql/18-apps ]; then
+            GEN=18
+            OTHER=14
+        fi
+        PG_DATA=/data/postgresql/$GEN/apps/data
         STATE_DIR=/data/unifi-pg-ssd
-        MARKER="$STATE_DIR/14-apps.ssd-active"
+        MARKER="$STATE_DIR/$GEN-apps.ssd-active"
         ARCHIVE="/data/on_boot.d.disabled/postgresql-$(date +%Y%m%d%H%M%S)-$$"
         retire_hooks() {
             if [ -f /data/on_boot.d/08-postgresql-ssd-offload.sh ]; then
@@ -186,11 +196,17 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             rm -f /data/on_boot.d/09-postgresql-ssd-backup.sh /etc/cron.d/postgresql-ssd-backup
         }
         remove_shutdown_sync() {
-            rm -f "$STATE_DIR/14-apps.emmc-synced"
+            rm -f "$STATE_DIR/$GEN-apps.emmc-synced"
             systemctl stop unifi-pg-ssd-sync.service 2>/dev/null || true
             rm -f /etc/systemd/system/unifi-pg-ssd-sync.service "$STATE_DIR/shutdown-sync.sh"
             systemctl daemon-reload || true
         }
+        # 08 has not finished the move between generations: the SSD copy of the other one may be the
+        # only current data, so nothing is retired.
+        if [ -f "$STATE_DIR/$OTHER-apps.ssd-active" ]; then
+            echo "The SSD copy still belongs to $OTHER-apps, but UniFi OS runs $GEN-apps. Run 08-postgresql-ssd-offload.sh first. Nothing was changed." >&2
+            exit 1
+        fi
         # 08 never migrated (no marker, no bind): PostgreSQL already runs on the eMMC.
         if [ ! -f "$MARKER" ] && ! mountpoint -q "$PG_DATA"; then
             remove_shutdown_sync
@@ -202,13 +218,13 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         SSD_PG_DIR=$(awk '{print $2}' "$MARKER")
         test -n "$SSD_PG_DIR"
         test -f "$SSD_PG_DIR/global/pg_control"
-        test "$(cat "$SSD_PG_DIR/PG_VERSION")" = 14
+        test "$(cat "$SSD_PG_DIR/PG_VERSION")" = "$GEN"
         exec 9>/run/postgresql-ssd-offload.lock
         flock -n 9
         systemctl stop unifi.service
-        systemctl stop postgresql@14-apps.service
+        systemctl stop "postgresql@$GEN-apps.service"
         test ! -e "$PG_DATA/postmaster.pid"
-        case "$(systemctl is-active postgresql@14-apps.service)" in
+        case "$(systemctl is-active "postgresql@$GEN-apps.service")" in
             inactive|failed) ;;
             *) echo "Cluster not stopped; aborting" >&2; exit 1 ;;
         esac
@@ -230,13 +246,13 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         mv -T "$PG_DATA" "$OLD_DATA"
         mv -T "$NEW_DATA" "$PG_DATA"
         sync -f "$PG_DATA"
-        rm -f "$MARKER" "$STATE_DIR/14-apps.emmc-synced"
+        rm -f "$MARKER" "$STATE_DIR/$GEN-apps.emmc-synced"
         sync -f "$STATE_DIR"
-        systemctl start postgresql@14-apps.service
+        systemctl start "postgresql@$GEN-apps.service"
         runuser -u postgres -- psql -X -w -v ON_ERROR_STOP=1 -h /var/run/postgresql -p 5434 \
             -d unifi-network -Atc 'SELECT 1;'
         systemctl start unifi.service
-        systemctl is-active --quiet postgresql@14-apps.service
+        systemctl is-active --quiet "postgresql@$GEN-apps.service"
         systemctl is-active --quiet unifi.service
         exec 9>&-
         remove_shutdown_sync
@@ -358,15 +374,17 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 "echo '---UNIFI_ACTIVE---'; systemctl is-active unifi 2>/dev/null || echo 'inactive'; " +
                 "echo '---DB_MODE---'; p=$(pgrep -o -x unifi); [ -n \"$p\" ] && tr '\\0' '\\n' < /proc/$p/cmdline | sed -n 's/^-Dunifi\\.active\\.db\\.mode=//p' | head -1; echo; " +
                 "echo '---MONGOD_RUNNING---'; pgrep -x mongod >/dev/null && echo 'yes' || echo 'no'; " +
-                "echo '---PG_APPS_UNIT---'; systemctl is-active postgresql@14-apps 2>/dev/null || echo 'inactive'; " +
+                PgGenerationProbe + "echo '---PG_GENERATION---'; echo $G; " +
+                "echo '---PG_APPS_UNIT---'; systemctl is-active postgresql@$G-apps 2>/dev/null || echo 'inactive'; " +
                 "echo '---PG_NETWORK_TABLES---'; timeout 5 runuser -u postgres -- psql -X -w -h /var/run/postgresql -p 5434 -d unifi-network -Atc \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')\" 2>/dev/null || echo 'N/A'; " +
                 "echo '---PG_OTHER_DBS---'; timeout 5 runuser -u postgres -- psql -X -w -h /var/run/postgresql -p 5434 -d postgres -Atc \"SELECT count(*) FROM pg_database WHERE datname NOT IN ('postgres','template0','template1','unifi-network')\" 2>/dev/null || echo 'N/A'; " +
                 // PostgreSQL SSD
                 $"echo '---PG_BOOT_SCRIPT---'; test -f {OnBootDir}/08-postgresql-ssd-offload.sh && echo 'exists' || echo 'missing'; " +
-                "echo '---PG_FINDMNT---'; findmnt -no SOURCE /data/postgresql/14/apps/data 2>/dev/null || echo 'N/A'; " +
-                "echo '---PG_MARKER---'; cat /data/unifi-pg-ssd/14-apps.ssd-active 2>/dev/null || echo 'missing'; " +
+                "echo '---PG_FINDMNT---'; findmnt -no SOURCE /data/postgresql/$G/apps/data 2>/dev/null || echo 'N/A'; " +
+                // On 18, a 14 marker means 08 has not moved the offload yet.
+                "echo '---PG_MARKER---'; cat /data/unifi-pg-ssd/$G-apps.ssd-active 2>/dev/null || cat /data/unifi-pg-ssd/14-apps.ssd-active 2>/dev/null || echo 'missing'; " +
                 "echo '---PG_SYNC_UNIT---'; systemctl is-active unifi-pg-ssd-sync.service 2>/dev/null || echo 'inactive'; " +
-                $"echo '---PG_SSD_SIZE---'; du -sh /volume1/{PgSsdDirName} /volume/*/{PgSsdDirName} 2>/dev/null | head -1 | cut -f1 || echo 'N/A'; " +
+                "echo '---PG_SSD_SIZE---'; du -sh /volume1/postgresql-$G-apps /volume/*/postgresql-$G-apps 2>/dev/null | head -1 | cut -f1 || echo 'N/A'; " +
                 $"echo '---PG_BACKUP_SCRIPT---'; test -f {OnBootDir}/09-postgresql-ssd-backup.sh && echo 'exists' || echo 'missing'; " +
                 "echo '---PG_BACKUP_CRON---'; test -f /etc/cron.d/postgresql-ssd-backup && echo 'exists' || echo 'missing'; " +
                 "echo '---PG_BACKUP_AT---'; for a in /volume1/unifi-pg-backup/unifi-pg.tar /volume/*/unifi-pg-backup/unifi-pg.tar; do [ -f \"$a\" ] && timeout 5 tar -xOf \"$a\" ./completed-at 2>/dev/null && break; done || echo 'N/A'; " +
@@ -717,12 +735,13 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         var pgStatus = new TweakDeploymentStatus { Id = "postgresql-ssd" };
         pgStatus.BootScriptDeployed = GetSection(sections, "PG_BOOT_SCRIPT").Contains("exists");
         var pgSource = GetSection(sections, "PG_FINDMNT").Trim();
-        var pgBound = pgSource.EndsWith($"[/{PgSsdDirName}]", StringComparison.Ordinal);
+        var pgSsdDir = PgSsdDirName(GetSection(sections, "PG_GENERATION").Trim() == "18" ? "18" : "14");
+        var pgBound = pgSource.EndsWith($"[/{pgSsdDir}]", StringComparison.Ordinal);
         var markerRaw = GetSection(sections, "PG_MARKER").Trim();
         var markerPresent = markerRaw.Length > 0 && markerRaw != "missing";
         var markerFields = markerRaw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var markerTarget = markerFields.Length >= 2 ? markerFields[1] : null;
-        var expectedTarget = status.SsdMountPath != null ? $"{status.SsdMountPath}/{PgSsdDirName}" : null;
+        var expectedTarget = status.SsdMountPath != null ? $"{status.SsdMountPath}/{pgSsdDir}" : null;
         var markerOk = markerPresent && markerTarget != null && markerTarget == expectedTarget;
         pgStatus.RuntimeDetected = pgBound || markerPresent;
         if (pgStatus.BootScriptDeployed || pgStatus.RuntimeDetected)

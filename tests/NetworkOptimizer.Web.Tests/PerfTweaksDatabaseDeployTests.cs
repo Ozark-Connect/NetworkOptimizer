@@ -208,9 +208,9 @@ public class PerfTweaksDatabaseDeployTests : IDisposable
         script.Should().Contain("systemctl stop unifi-pg-ssd-sync.service");
         script.Should().Contain("rm -f /etc/systemd/system/unifi-pg-ssd-sync.service \"$STATE_DIR/shutdown-sync.sh\"");
         // The stamp goes with the marker, before PostgreSQL starts on the eMMC copy.
-        var markerRemoved = script.IndexOf("rm -f \"$MARKER\" \"$STATE_DIR/14-apps.emmc-synced\"", StringComparison.Ordinal);
+        var markerRemoved = script.IndexOf("rm -f \"$MARKER\" \"$STATE_DIR/$GEN-apps.emmc-synced\"", StringComparison.Ordinal);
         markerRemoved.Should().BeGreaterThan(0);
-        markerRemoved.Should().BeLessThan(script.IndexOf("systemctl start postgresql@14-apps.service", StringComparison.Ordinal));
+        markerRemoved.Should().BeLessThan(script.IndexOf("systemctl start \"postgresql@$GEN-apps.service\"", StringComparison.Ordinal));
     }
 
     // The unit's stop action waits up to 30 s for the lock the revert holds. So the revert stops
@@ -238,6 +238,20 @@ public class PerfTweaksDatabaseDeployTests : IDisposable
 
         firstCall.Should().BeGreaterThan(0);
         firstCall.Should().BeLessThan(earlyExit);
+    }
+
+    // After UniFi OS moved the cluster to 18, a Remove that still read the 14 marker would report
+    // "not offloaded", retire the hooks, and leave the next boot on old eMMC data.
+    [Fact]
+    public void PgRevert_FollowsTheGenerationTheFirmwareRuns_AndRefusesAnUnfinishedMove()
+    {
+        var script = PerfTweaksDeploymentService.PgRevertScriptContent;
+        var refusal = script.IndexOf("if [ -f \"$STATE_DIR/$OTHER-apps.ssd-active\" ]", StringComparison.Ordinal);
+
+        script.Should().Contain("if [ -e /etc/default/postgresql/18-apps ]");
+        script.Should().NotContain("14-apps").And.NotContain("/postgresql/14/");
+        refusal.Should().BeGreaterThan(0);
+        refusal.Should().BeLessThan(script.IndexOf("Not offloaded", StringComparison.Ordinal));
     }
 
     // On a console, stopping postgresql.service stops every cluster and the services that depend
