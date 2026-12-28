@@ -1489,6 +1489,18 @@ a.speed-test-row-link:hover {
     vertical-align: middle;
 }
 
+/* Beside a client name in a speed test result row: level with the name and the filter button. The icon is a block, so it
+   is not lowered to the x-height a second time inside its link. */
+td > .client-dashboard-link {
+    display: inline-block;
+    position: relative;
+    top: -1px;
+}
+
+td > .client-dashboard-link .client-performance-icon {
+    display: block;
+}
+
 /* Before a client name in a table cell or a heading. vertical-align: middle centers on the
    x-height, which reads low beside capitalized names; 1.5px up matches the Tailscale mark. */
 .client-icon-inline {
