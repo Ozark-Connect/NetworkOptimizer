@@ -21942,11 +21942,6 @@ tr.stats-row-filtered {
     .lan-health .lan-health-mesh-legend .wan-filter-badge { font-size: 0.7rem; padding: 0.3rem 0.5rem; gap: 0.375rem; }
     .lan-health .lan-health-mesh-legend i { width: 16px; }
 }
-.lan-health .lan-health-mesh-title { font-size: 0.8125rem; color: var(--text-secondary); }
-/* Link speed shares the chips' line, at its left; a phone has no room for both. */
-@media (min-width: 769px) {
-    .lan-health .lan-health-mesh-legend + .lan-health-mesh-title { position: absolute; top: 0; left: 0; line-height: 1.9rem; }
-}
 .lan-health .lan-health-steps { display: flex; flex-direction: column; gap: 1rem; font-size: 0.875rem; }
 .lan-health .lan-health-step { display: flex; flex-direction: column; gap: 0.25rem; }
 .lan-health .lan-health-step-action { color: var(--text-primary); font-weight: 600; }
