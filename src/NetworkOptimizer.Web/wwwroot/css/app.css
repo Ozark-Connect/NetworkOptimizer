@@ -21797,9 +21797,11 @@ tr.stats-row-filtered {
     cursor: pointer;
     pointer-events: auto;
 }
+/* The box is the 2D map's own color, so its left padding reads as a gap after the link's label. */
 .lan-health-map-layer .lan-health-map-badge {
     position: absolute;
     margin-left: 0;
+    padding-left: 0;
     transform: translateY(-50%);
 }
 .lan-flow-map-link-label .lan-health-map-badge.is-healthy { display: none; }
