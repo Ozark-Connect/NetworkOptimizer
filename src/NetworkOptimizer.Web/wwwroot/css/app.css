@@ -34250,6 +34250,20 @@ tr:hover .hop-loc-edit,
     font-size: 0.7rem;
 }
 
+/* A picked band keeps its own color, only stronger: the blue of other picked values would read as 5 GHz. */
+.all-clients-table .all-clients-via .band-badge.band-2ghz { --band: var(--band-24-color); }
+.all-clients-table .all-clients-via .band-badge.band-5ghz { --band: var(--band-5-color); }
+.all-clients-table .all-clients-via .band-badge.band-6ghz { --band: var(--band-6-color); }
+
+.all-clients-table .all-clients-via .filter-pill.band-badge.active {
+    background: color-mix(in srgb, var(--band) 42%, transparent);
+    color: color-mix(in srgb, var(--band) 45%, white);
+}
+
+.all-clients-table .all-clients-via .filter-pill.band-badge:hover {
+    border-color: var(--band);
+}
+
 .all-clients-table th.all-clients-rate {
     width: 5.5rem;
     padding-right: 1.25rem;
