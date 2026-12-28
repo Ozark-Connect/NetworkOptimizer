@@ -419,6 +419,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Search by name, type, IP, MAC, vendor, network, SSID, AP, or switch; filter by Wi-Fi or Wired, online or offline; sort by any column
   - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it; a filter icon on each of those columns, and on **Name**, opens its editor
   - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client (not for Teleport and VPN server clients)
+  - Save the search and filters to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, remembered per user and site
   - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on
 - **Network Path** pings the client every 5 seconds while you watch, from the site's probe vantage, and records it for later diagnosis
@@ -935,7 +936,7 @@ Requires Gateway SSH.
   - Each hop shows its client's UniFi Network icon or its device's product image
   - A switch, AP, or gateway hop opens Monitoring - **Device Stats** for that device at the time of the test
 - Runs from the [On-Site Agent](#on-site-agent) at agent sites
-- History with search across any device in the path; firmware versions recorded
+- History with search across any device in the path, [Client Speed Test](#client-speed-test) results included; firmware versions recorded
   - Clients carry their UniFi Network icon, UniFi devices their product image, Tailscale devices the Tailscale icon, Teleport clients the Teleport icon; so does the Dashboard card
 - Parallel streams per device type; one test duration
 

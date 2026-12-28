@@ -152,6 +152,30 @@ public class AllClientsCardRenderTests
         Assert.DoesNotContain("Office Laptop", html);
     }
 
+    [Fact]
+    public async Task APreset_BringsBackEveryFilterItWasSavedWith()
+    {
+        await using var renderer = Create();
+        await renderer.RenderAsync<SampleCard>(new());
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Show online clients");
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Hide Network IoT");
+        await renderer.RaiseAsync("oninput", new ChangeEventArgs { Value = "laptop" }, "aria-label", "Filter clients");
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Save these filters to a preset");
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "data-slot", "2");
+        Assert.Contains("Online, Not Network IoT, Search", await renderer.HtmlAsync());
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "class", "lt-clear");
+        Assert.Contains("Sensor 01", await renderer.HtmlAsync());
+
+        await renderer.RaiseAsync("onclick", new MouseEventArgs(), "data-slot", "2");
+        var html = await renderer.HtmlAsync();
+        Assert.Matches("""is-exclude[^>]*>\s*Not Network\s*<b>IoT</b>""", html);
+        Assert.Contains("value=\"laptop\"", html);
+        Assert.Contains("Office Laptop", html);
+        Assert.DoesNotContain("Sensor 01", html);
+        Assert.DoesNotContain("File Server", html);
+    }
+
     private static async Task KeepAsync(string file, string html)
     {
         if (Environment.GetEnvironmentVariable("ALL_CLIENTS_RENDER_DIR") is { Length: > 0 } dir)

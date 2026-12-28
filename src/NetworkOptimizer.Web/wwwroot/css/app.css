@@ -791,6 +791,12 @@ h1:focus {
     justify-content: space-between;
 }
 
+.history-subheader {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+}
+
 .monitoring-chart-header {
     min-height: 59px;
     flex-wrap: wrap;
@@ -33736,6 +33742,32 @@ tr:hover .hop-loc-edit,
 }
 
 /* Type and Network Device: buttons that read as the page's dropdowns, level with the search beside them. */
+/* The search and the presets keep one line: a preset's note takes its room from the search. */
+.all-clients-search {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1 100 400px;
+    min-width: 360px;
+}
+
+.all-clients-search .lt-search.device-status-search {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.all-clients-search .filter-presets {
+    flex: none;
+    flex-wrap: nowrap;
+}
+
+@container (max-width: 960px) {
+    .all-clients-search {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+}
+
 .all-clients-picks {
     display: flex;
     flex: 0 0 auto;

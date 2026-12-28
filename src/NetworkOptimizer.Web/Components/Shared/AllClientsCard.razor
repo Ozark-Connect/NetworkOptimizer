@@ -49,15 +49,19 @@
             var wiredCount = rows.Count(r => r.IsWired);
             var wifiCount = rows.Count(r => r.IsWifi);
             <div class="device-status-filters">
-                <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_search) ? "" : "is-active")">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
-                    <input class="form-control" placeholder="Filter by name, type, IP, MAC, or network" aria-label="Filter clients"
-                           value="@_search" @oninput="e => SetSearchAsync(e.Value?.ToString())" @onkeydown="OnSearchKeyAsync" />
-                    <span class="lt-search-hint" aria-hidden="true">Name, type, IP, MAC, or network</span>
-                    @if (!string.IsNullOrWhiteSpace(_search))
-                    {
-                        <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick="() => SetSearchAsync(null)">×</button>
-                    }
+                <div class="all-clients-search">
+                    <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_search) ? "" : "is-active")">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                        <input class="form-control" placeholder="Filter by name, type, IP, MAC, or network" aria-label="Filter clients"
+                               value="@_search" @oninput="e => SetSearchAsync(e.Value?.ToString())" @onkeydown="OnSearchKeyAsync" />
+                        <span class="lt-search-hint" aria-hidden="true">Name, type, IP, MAC, or network</span>
+                        @if (!string.IsNullOrWhiteSpace(_search))
+                        {
+                            <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick="() => SetSearchAsync(null)">×</button>
+                        }
+                    </div>
+                    <FilterPresets Scope="all_clients" Slots="5" Current="PresetQuery" OnLoad="LoadPresetAsync" Describe="AllClientsPreset.Describe"
+                                   ApplyActiveOnStart="PresetQuery().Length == 0" />
                 </div>
                 <div class="all-clients-picks">
                     @foreach (var field in new[] { AllClientsField.Type, AllClientsField.Via })
@@ -491,8 +495,7 @@
         return ViewChangedAsync();
     }
 
-    /// <summary>The Via column's filter says what its values are: the AP or switch each client is on.</summary>
-    private static string FieldLabel(AllClientsField field) => field == AllClientsField.Via ? "Network Device" : field.ToString();
+    private static string FieldLabel(AllClientsField field) => AllClientsPreset.FieldLabel(field);
 
     /// <summary>The chip whose editor is open, and the id of the control it is pinned to. Null when none is.</summary>
     private (AllClientsField Field, bool Exclude)? _editor;
@@ -585,6 +588,18 @@
         _wired = null;
         _online = null;
         _search = null;
+        return ViewChangedAsync();
+    }
+
+    /// <summary>The filters as FilterPresets saves and compares them.</summary>
+    private string PresetQuery() => new AllClientsPreset(_search, _wired, _online, _filters).ToQuery();
+
+    private Task LoadPresetAsync(string saved)
+    {
+        CloseEditor();
+        (_search, _wired, _online, var filters) = AllClientsPreset.Parse(saved);
+        _filters.Clear();
+        _filters.AddRange(filters);
         return ViewChangedAsync();
     }
 
