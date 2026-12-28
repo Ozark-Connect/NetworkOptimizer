@@ -26,6 +26,18 @@
       "placement": "top",
       "badge": "improved",
       "optional": true
+    },
+    {
+      "id": "hide-site",
+      "level": "minor",
+      "url": "/",
+      "selector": "[data-tour=\"dashboard-sites\"]",
+      "title": "Hide a Site",
+      "listLabel": "Hide planned or noisy sites from your Dashboard",
+      "body": "Click the **eye** on a site to hide it from your Dashboard. It comes back with **New issue** if it goes offline or unhealthy after a day without trouble.",
+      "placement": "bottom",
+      "requires": ["multi-site"],
+      "optional": true
     }
   ]
 }
