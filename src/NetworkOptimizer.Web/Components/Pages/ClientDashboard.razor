@@ -838,7 +838,16 @@
                                                     <td class="show-mobile">@RenderRateShort(r.WifiTxRateKbps, "speed-down") / @RenderRateShort(r.WifiRxRateKbps, "speed-up")</td>
                                                 }
                                                 <td class="hide-mobile">@(r.PingMs.HasValue ? $"{r.PingMs.Value:F1} ms" : "-")</td>
-                                                <td class="hide-mobile">@(wan ? "WAN" : r.Direction == SpeedTestDirection.BrowserToServer ? "Browser" : "iperf3")</td>
+                                                <td class="hide-mobile">
+                                                    @if (wan)
+                                                    {
+                                                        <AppIcon Name="globe" /> <text>WAN</text>
+                                                    }
+                                                    else
+                                                    {
+                                                        @(r.Direction == SpeedTestDirection.BrowserToServer ? "Browser" : "iperf3")
+                                                    }
+                                                </td>
                                                 <td class="expand-chevron"><span>@(_expandedResultId == r.Id ? "▲" : "▼")</span></td>
                                             </tr>
                                             @* Always rendered, so the standard expand-wrapper can animate it open and shut. *@
