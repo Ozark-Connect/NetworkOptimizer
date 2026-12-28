@@ -33828,6 +33828,17 @@ tr:hover .hop-loc-edit,
         grid-column: 1;
         justify-self: center;
     }
+
+    /* The track itself sits centered under the pager, with its label in the space beside it. */
+    .all-clients-footer .map-time-slider {
+        justify-self: stretch;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    }
+
+    .all-clients-footer .map-time-slider input[type="range"] {
+        grid-column: 2;
+    }
 }
 
 .all-clients-table tbody tr {
