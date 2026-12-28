@@ -22,6 +22,9 @@ public sealed record AllClientsRow(string? Mac, string? Ip, string Name, bool Is
 {
     public string Key => Mac ?? Ip ?? Name;
 
+    /// <summary>Client Performance has nothing to show for the Gateway's own VPN and Teleport clients.</summary>
+    public bool OpensClientPerformance => Vpn is not (HopType.Vpn or HopType.Teleport);
+
     /// <summary>Neither wired nor over a tunnel.</summary>
     public bool IsWifi => !IsWired && Vpn == null;
 

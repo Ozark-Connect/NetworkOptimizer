@@ -146,10 +146,10 @@
                     <tbody>
                         @foreach (var row in shown.Skip((current - 1) * PageSize).Take(PageSize))
                         {
-                            var href = IsOwnDevice(row) ? ClientPerformanceDefaultView.OwnDeviceUrl : ClientPerformanceLink.Href(row.Mac, row.Ip);
+                            var href = !row.OpensClientPerformance ? null : IsOwnDevice(row) ? ClientPerformanceDefaultView.OwnDeviceUrl : ClientPerformanceLink.Href(row.Mac, row.Ip);
                             var live = row.Live;
                             var shared = live is { PortClientCount: > 1 } ? "Shares its switch port with other clients, so its own rate is not known" : null;
-                            <tr @key="row.Key" class="@(row.IsOnline ? null : "client-offline")" @onclick="() => Open(href)">
+                            <tr @key="row.Key" class="@(row.IsOnline ? null : "client-offline") @(href == null ? "all-clients-no-page" : null)" @onclick="() => Open(href)">
                                 <td class="all-clients-name">
                                     <span class="status-dot @(row.IsOnline ? "online" : "offline")" data-tooltip="@(row.IsOnline ? "Online" : "Offline")" data-tooltip-hover-only></span>
                                     @if (row.Vpn is { } vpn)
@@ -160,7 +160,14 @@
                                     {
                                         <ClientIcon Url="@_icons.UrlFor(row.Mac)" Size="20" Class="client-icon-inline" />
                                     }
-                                    <a href="@href" @onclick:stopPropagation>@row.Name</a>
+                                    @if (href != null)
+                                    {
+                                        <a href="@href" @onclick:stopPropagation>@row.Name</a>
+                                    }
+                                    else
+                                    {
+                                        @row.Name
+                                    }
                                 </td>
                                 <td class="hide-mobile">@Pill(AllClientsField.Type, row)</td>
                                 <td class="hide-mobile">@if (!string.IsNullOrEmpty(row.Ip)) { <code>@row.Ip</code> } else { <text>-</text> }</td>

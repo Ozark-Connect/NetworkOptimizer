@@ -172,6 +172,8 @@ public class ClientDashboardService
             {
                 _logger.LogDebug(ex, "Client history unavailable for the picker; showing connected clients only");
             }
+            // Only here, never in the refresh: a peer in hand stays listed as offline, like any departed client.
+            if (everyClient) await AddWireGuardPeersAsync(online);
             if (everyClient) await AddTailscaleAsync(online);
 
             return SortSelectable(online);
@@ -348,6 +350,29 @@ public class ClientDashboardService
         "pptp-server" => "PPTP",
         _ => null,
     };
+
+    /// <summary>
+    /// Adds the WireGuard servers' clients that are not connected, whatever the time range: the console does not say
+    /// when one was last on. The other VPN servers' clients are user accounts, with no address of their own to list.
+    /// </summary>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "networkconf vpn_type wireguard-server, and v2 wireguard/{network}/users")]
+    private async Task AddWireGuardPeersAsync(List<SelectableClient> clients)
+    {
+        try
+        {
+            var listed = clients.Select(c => c.Ip).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var servers = (await _connectionService.Client!.GetNetworkConfigsAsync()).Where(n => n.VpnType == "wireguard-server");
+            foreach (var server in servers)
+                foreach (var peer in await _connectionService.Client.GetWireGuardPeersAsync(server.Id))
+                    if (peer.InterfaceIp?.Split('/')[0] is { Length: > 0 } ip && listed.Add(ip))
+                        clients.Add(new SelectableClient(ip, string.IsNullOrWhiteSpace(peer.Name) ? ip : peer.Name, IsWired: false,
+                            IsOnline: false, Vpn: HopType.Vpn, VpnProtocol: "WireGuard"));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "WireGuard clients unavailable for All Clients; showing the connected ones only");
+        }
+    }
 
     private async Task AddTailscaleAsync(List<SelectableClient> clients)
     {

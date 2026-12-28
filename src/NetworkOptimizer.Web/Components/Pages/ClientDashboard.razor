@@ -3696,11 +3696,7 @@
 
         _traceHistory = traceTask.Result;
 
-        // Filter connection events to the selected time range
-        _connectionEvents = eventsTask.Result
-            .Where(e => e.Timestamp >= from && e.Timestamp <= to)
-            .OrderByDescending(e => e.Timestamp)
-            .ToList();
+        _connectionEvents = ClientConnectionTimeline.Listed(eventsTask.Result, from, to, connectedNow: _client?.IsOffline != true);
 
         await LoadBandHistoryAsync(from, to);
 

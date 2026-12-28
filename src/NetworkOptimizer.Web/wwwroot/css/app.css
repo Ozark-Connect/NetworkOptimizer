@@ -33834,6 +33834,10 @@ tr:hover .hop-loc-edit,
     cursor: pointer;
 }
 
+.all-clients-table tbody tr.all-clients-no-page {
+    cursor: default;
+}
+
 .all-clients-table th,
 .all-clients-table td {
     padding-left: 0.5rem;

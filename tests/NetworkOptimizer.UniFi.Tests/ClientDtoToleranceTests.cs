@@ -14,7 +14,7 @@ public class ClientDtoToleranceTests
     public static TheoryData<Type> Dtos => new()
     {
         typeof(UniFiClientResponse), typeof(UniFiUcoreDeviceInfo), typeof(MloLinkDetail),
-        typeof(UniFiClientDetailResponse), typeof(ClientFingerprintData),
+        typeof(UniFiClientDetailResponse), typeof(ClientFingerprintData), typeof(UniFiWireGuardPeer),
     };
 
     [Theory]
