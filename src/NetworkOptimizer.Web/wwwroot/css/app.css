@@ -24092,7 +24092,8 @@ body.kiosk-mode .status-indicators {
 }
 
 .site-card {
-    display: block;
+    display: flex;
+    flex-direction: column;
     padding: 1rem;
     cursor: pointer;
     border: 1px solid transparent;
@@ -24157,15 +24158,17 @@ body.kiosk-mode .status-indicators {
     font-weight: 600;
 }
 
+/* Sinks to the card's foot, with the hidden line under it, so both line up across a row of cards. */
 .site-card-footer {
     display: flex;
-    margin-top: 0.75rem;
+    margin-top: auto;
+    padding-top: 0.75rem;
     color: var(--text-secondary);
     font-size: 0.8rem;
 }
 
 .site-card-add {
-    display: flex;
+    flex-direction: row;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
