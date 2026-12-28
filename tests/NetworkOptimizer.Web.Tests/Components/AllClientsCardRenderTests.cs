@@ -107,7 +107,6 @@ public class AllClientsCardRenderTests
         html = await renderer.HtmlAsync();
         await KeepAsync("chips.html", html);
         Assert.DoesNotContain("all-clients-tabs-clear", html);
-        Assert.DoesNotContain("lt-filterbar hide-mobile", html);
         Assert.Matches("""is-exclude[^>]*>\s*Not Network\s*<b>IoT</b>""", html);
         Assert.Contains("Office Laptop", html);
         Assert.DoesNotContain("Sensor 01", html);
@@ -188,9 +187,9 @@ public class AllClientsCardRenderTests
         await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Show offline clients");
         var html = await renderer.HtmlAsync();
         await KeepAsync("tabs.html", html);
-        // Alone, Clear has two places: the tabs' row on a phone, its own row elsewhere.
+        // Without chips, Clear ends the tabs' row and takes no row of its own.
         Assert.Contains("all-clients-tabs-clear", html);
-        Assert.Contains("lt-filterbar hide-mobile", html);
+        Assert.DoesNotContain("lt-filterbar", html);
 
         await renderer.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Save these filters to a preset");
         await renderer.RaiseAsync("onclick", new MouseEventArgs(), "data-slot", "1");

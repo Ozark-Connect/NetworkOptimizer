@@ -91,18 +91,18 @@
                         <button class="time-btn @(online == null ? "active" : "")" @onclick="() => SetOnlineAsync(null)">All</button>
                     </div>
                 }
-                @* A phone has no row to spare for Clear alone, so it ends the tabs' row there. *@
+                @* Without chips there is no row for Clear, so its icon ends the tabs' row. *@
                 @if (TabsFilter && !ChipKeys().Any())
                 {
-                    <span class="all-clients-tabs-clear"><ClearFiltersLink OnClear="ClearFiltersAsync" /></span>
+                    <span class="all-clients-tabs-clear" data-tooltip="Clear"><ClearFiltersLink OnClear="ClearFiltersAsync" /></span>
                 }
             </div>
         }
     </div>
     <div class="card-body" @onpointerenter="_hold.PointerIn" @onpointerleave="_hold.PointerOut" @ontouchstart="_hold.Touched">
-        @if (ChipKeys().Any() || TabsFilter)
+        @if (ChipKeys().Any())
         {
-            <div class="lt-filterbar @(ChipKeys().Any() ? null : "hide-mobile")">
+            <div class="lt-filterbar">
                 @foreach (var key in ChipKeys())
                 {
                     var id = ChipId(key);

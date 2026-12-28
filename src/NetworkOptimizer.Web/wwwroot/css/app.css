@@ -33761,8 +33761,24 @@ tr:hover .hop-loc-edit,
     flex-wrap: nowrap;
 }
 
+/* The icon alone: its padding stands in for the gap and the card's edge, so the tabs beside it barely move. */
 .all-clients-tabs-clear {
+    display: inline-flex;
+    flex: none;
+    margin: 0 -0.4rem 0 -0.75rem;
+}
+
+.all-clients-tabs-clear .lt-clear {
+    padding: 0.4rem;
+}
+
+.all-clients-tabs-clear .lt-clear-text {
     display: none;
+}
+
+.all-clients-tabs-clear .lt-clear .line-icon {
+    width: 18px;
+    height: 18px;
 }
 
 @container (max-width: 960px) {
@@ -34060,12 +34076,6 @@ tr:hover .hop-loc-edit,
 
     .all-clients-picks {
         flex: 1 1 100%;
-    }
-
-    /* The icon's own padding stands in for the gap and the card's edge, which leaves the tabs their width. */
-    .all-clients-tabs-clear {
-        display: inline-flex;
-        margin: 0 -0.4rem 0 -0.75rem;
     }
 
     .all-clients-device-icon {
