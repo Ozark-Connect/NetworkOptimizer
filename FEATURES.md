@@ -55,7 +55,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - **Sites** page - per-site cards with console status, license, agents online, Site Health, and quick switch
   - Each card shows the UniFi Console and the gateway model
   - Over 10 sites: filter by name, Console name, or Gateway model, or to sites that need attention
-- Dashboard **Sites** card - every site's Site Health and top issue, worst first; the top issue opens the page to investigate it on the hour it happened (the offline device in Device Stats, the radio in Wi-Fi Optimizer - Metrics, the link in LAN Health, or Network Performance on the primary WAN or the LAN scope); **Less** (one row of tiles, two on a phone) / **More** views; click a row to switch to that site; hide a site with its eye icon (per user; **Show** on the Sites page brings it back), and a hidden site returns with **New issue** while it is offline or unhealthy after a clean 24 hours; a Firmware Rollout that is scheduled, running, paused, soaking, or reported in the last 24 hours shows on its site and opens Firmware Rollout (a finished one opens its report); a rollout under way or starting within 24 hours ranks its site above degraded sites, below down ones
+- Dashboard **Sites** card - every site's Site Health and top issue, worst first; the top issue opens the page to investigate it on the hour it happened (the offline device in Device Stats, the radio in Wi-Fi Optimizer - Metrics, the link in LAN Health, or Network Performance on the primary WAN or the LAN scope); **Less** (one row of tiles, two on a phone) / **More** views; click a row to switch to that site; hide a site with its eye icon (per user; **Unhide** on the Sites page brings it back; the site you are on always shows), and a hidden site returns with **New issue** while it is offline or unhealthy after a clean 24 hours; a Firmware Rollout that is scheduled, running, paused, soaking, or reported in the last 24 hours shows on its site and opens Firmware Rollout (a finished one opens its report); a rollout under way or starting within 24 hours ranks its site above degraded sites, below down ones
 - Site switcher in the top bar on every page
 - **Add a site** wizard - create the site, connect its console, then set up an [On-Site Agent](#on-site-agent) or skip it; a console this server cannot reach connects through the agent, set up first
 - Onboard a site over an existing site-to-site VPN with no agent
@@ -679,7 +679,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - A change made from a wall's popup keeps the walls selected
     - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths), or out from the wall and then along it; a run stops at the wall or same-height cabinet it meets, a run drawn over another takes the other height and lines up with its ends, an island squares to the nearest wall (Shift draws free), and a new run takes the last style, countertop, and color; Width, Depth, Kind, Style, Countertop, Color, and Turn Front per run (Width fills the nearer gap first and keeps an end against a wall or cabinet in place; Depth keeps the back on the wall); the heatmap counts a cabinet only at its height
   - Import buildings from UniFi InnerSpace: LiDAR scans, plans drawn in InnerSpace, and Design Center projects brought into InnerSpace
-    - Walls with their materials, doors and windows (including the windows a scan measures, with sill and head heights), floor images, floor heights, and APs (adopted APs by MAC, the rest as planned APs)
+    - Walls with their materials, doors and windows (including the windows a scan measures, with sill and head heights), floor images, floor heights, and APs with their height, facing, and tilt (adopted APs by MAC, the rest as planned APs)
     - Custom materials named as railings import as guardrails; a custom material's height band becomes the wall's height (Fill Above & Below keeps it full height)
     - Cabinets a scan finds (and its sinks and dishwashers) import as cabinet runs: Base, Upper, or Tall by their height
     - Laid down as a template: drag and rotate on the map, or snap onto an existing building's outline as a new or replaced floor
@@ -688,6 +688,9 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Re-import updates the same floors in place, and says first when a floor was edited since
     - Needs the username and password UniFi Console Connection, with Full Admin access to InnerSpace
   - Place real APs with mount and facing; add planned APs from the model catalog
+    - **Height** above the floor in the AP's popup, for real and planned APs: Auto follows the mount type until you set one; up to 60 ft for an AP outside every building
+    - **Tilt** for a wall or pole mounted AP, up or down; it turns the antenna pattern on the heatmap and in Wi-Fi Optimizer, and leans the AP on the 3D map
+  - Open air between buildings loses signal more slowly than rooms do, a signal passes over a building it clears, and one that comes down through a roof loses what the roof takes
     - Right-click an AP, or use its popup, to move it or remove it; Delete removes the AP whose popup is open
   - Simulate TX power, antenna mode, or a disabled AP before changing anything
   - Walk-test signal markers over the heatmap

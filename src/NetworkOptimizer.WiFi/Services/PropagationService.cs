@@ -5,8 +5,8 @@ using NetworkOptimizer.WiFi.Models;
 namespace NetworkOptimizer.WiFi.Services;
 
 /// <summary>
-/// Computes RF signal propagation heatmaps using ITU-R P.1238 indoor path loss,
-/// wall attenuation, antenna patterns, and multi-floor support.
+/// Computes RF signal propagation heatmaps: ITU-R P.1238 path loss indoors and 3GPP TR 38.901 outdoors, wall, floor, and
+/// roof attenuation where the ray crosses each at its height, and antenna patterns turned by facing and tilt.
 /// </summary>
 public class PropagationService
 {
@@ -24,17 +24,61 @@ public class PropagationService
     /// </summary>
     internal static double ResolveApHeight(PropagationAp ap)
     {
-        if (ap.HeightM is double h && double.IsFinite(h)) return Math.Clamp(h, 0, DefaultFloorHeightMeters);
-        return ap.MountType switch
-        {
-            "wall" => 2.1,
-            "desktop" => 0.8,
-            _ => WallHeights.StandardWallHeightM - 0.1,
-        };
+        return ClampApHeight(ap.HeightM, MaxApHeightMeters) ?? DefaultApHeight(ap.MountType);
     }
+
+    /// <summary>The height above its floor an AP takes from its mount type when none is set.</summary>
+    public static double DefaultApHeight(string? mountType) => mountType switch
+    {
+        "wall" => 2.1,
+        "desktop" => 0.8,
+        _ => WallHeights.StandardWallHeightM - 0.1,
+    };
+
+    /// <summary>The highest an AP in a building can be set above its floor; higher up is the next floor.</summary>
+    public const double MaxApHeightMeters = DefaultFloorHeightMeters;
+
+    /// <summary>The highest an AP outside every building can be set: 60 ft, a tall pole or tower.</summary>
+    public const double MaxOutdoorApHeightMeters = 60 * 0.3048;
+
+    /// <summary>
+    /// The highest an AP at a point can be set above its floor. The taller limit needs a building on the map: with none
+    /// drawn the whole path counts as indoors, where a height past one storey has no meaning.
+    /// </summary>
+    public static double MaxApHeightAt(List<BuildingFloorInfo>? buildings, double lat, double lng, int floor) =>
+        floor >= 1 && buildings is { Count: > 0 } && !buildings.Any(b => b.Geometry.InPlan(lat, lng))
+            ? MaxOutdoorApHeightMeters : MaxApHeightMeters;
+
+    /// <summary>
+    /// The AP as the model reads it: one set higher than a storey outside every building stands on the floor it reaches,
+    /// at the rest of its height, so 13 ft on floor 1 and 4 ft on floor 2 are the same AP. Others come back unchanged.
+    /// </summary>
+    internal static PropagationAp OnReachedFloor(PropagationAp ap, List<BuildingFloorInfo>? buildings)
+    {
+        if (ap.HeightM is not double h || !(h > MaxApHeightMeters)
+            || MaxApHeightAt(buildings, ap.Latitude, ap.Longitude, ap.Floor) <= MaxApHeightMeters)
+            return ap;
+        h = Math.Min(h, MaxOutdoorApHeightMeters);
+        var floors = (int)(h / DefaultFloorHeightMeters);
+        return ap.At(ap.Floor + floors, h - floors * DefaultFloorHeightMeters);
+    }
+
+    /// <summary>The steepest tilt from level: straight up or down, as InnerSpace allows.</summary>
+    public const int MaxTiltDeg = 90;
+
+    /// <summary>A height as an AP can be given it, up to a limit; null for its mount type's.</summary>
+    public static double? ClampApHeight(double? heightM, double maxM = MaxOutdoorApHeightMeters) =>
+        heightM is double h && double.IsFinite(h) ? Math.Clamp(h, 0, maxM) : null;
+
+    public static int ClampTilt(int tiltDeg) => Math.Clamp(tiltDeg, -MaxTiltDeg, MaxTiltDeg);
 
     // ITU-R P.1238 indoor path loss exponent (2.8 for residential/office at 5 GHz)
     private const double IndoorPathLossExponent = 2.8;
+
+    // 3GPP TR 38.901 UMi street canyon, line of sight: 21 log10(d) up to the breakpoint, 40 log10(d) past it. Walls,
+    // floors, and roofs are charged apart, so the open-air figure is the right one between buildings.
+    private const double OutdoorPathLossExponent = 2.1;
+    private const double BeyondBreakpointExponent = 4.0;
 
     /// <summary>
     /// What a client reads below the field strength at an isotropic antenna: a phone's antenna is
@@ -72,6 +116,7 @@ public class PropagationService
         double receiverHeightM = ReceiverHeightMeters)
     {
         var freqMhz = MaterialAttenuation.GetCenterFrequencyMhz(band);
+        aps = aps.Select(ap => OnReachedFloor(ap, buildings)).ToList();
 
         // Log building floor info
         if (buildings != null)
@@ -330,7 +375,7 @@ public class PropagationService
     /// <summary>
     /// Check if two APs interfere on a given band based on propagation modeling.
     /// Returns true if either AP's signal at the other's location is above the threshold.
-    /// Uses the same ITU-R P.1238 model as the floor plan heatmap.
+    /// Uses the same model as the floor plan heatmap.
     /// </summary>
     public bool DoApsInterfere(
         PropagationAp ap1, PropagationAp ap2,
@@ -346,15 +391,11 @@ public class PropagationService
             return false;
 
         var freqMhz = MaterialAttenuation.GetCenterFrequencyMhz(band);
+        ap1 = OnReachedFloor(ap1, buildings);
+        ap2 = OnReachedFloor(ap2, buildings);
 
-        // Pre-compute wall segments for relevant floors
-        var relevantFloors = new HashSet<int> { ap1.Floor, ap2.Floor };
-        var segmentsByFloor = new Dictionary<int, List<WallSegment>>();
-        foreach (var floor in relevantFloors)
-        {
-            if (wallsByFloor.TryGetValue(floor, out var floorWalls))
-                segmentsByFloor[floor] = PrecomputeWallSegments(floorWalls);
-        }
+        // Pre-compute wall segments for the two floors and any between them
+        var segmentsByFloor = PrecomputeWallSegments(wallsByFloor, ap1.Floor, ap2.Floor);
 
         // Compute signal in both directions
         // The "point" is the other AP: its height, not a client's (two ceiling APs pass over a wall hung below them).
@@ -391,8 +432,8 @@ public class PropagationService
         // Floor separation (US residential: no floor 0 means B1 is directly below 1st)
         var floorSeparation = Math.Abs(ap.Floor - activeFloor);
         var spansZero = Math.Min(ap.Floor, activeFloor) < 0 && Math.Max(ap.Floor, activeFloor) > 0;
-        if (spansZero && !HasFloorZero(buildings, pointLat, pointLng, ap))
-            floorSeparation--;
+        var hasZero = !spansZero || HasFloorZero(buildings, pointLat, pointLng, ap);
+        if (!hasZero) floorSeparation--;
         // The ray's heights, from the base of the lower of the two floors: a wall with a height band (a half wall, a
         // ceiling-hung wall, a guardrail) attenuates only where the ray crosses it inside that band, and a slab not at
         // all where the ray passes through a stair's opening in it.
@@ -411,13 +452,22 @@ public class PropagationService
 
         // 3D distance from the two ends' real heights (floors apart, each end's height over its floor or the grade, and
         // the ground's elevation under each: a raised building's, or between buildings their elevations blended).
-        var rise = zRx - zAp + ElevationAt(buildings, pointLat, pointLng) - ElevationAt(buildings, ap.Latitude, ap.Longitude);
+        var ray = new Ray(ap.Latitude, ap.Longitude, zAp + ElevationAt(buildings, ap.Latitude, ap.Longitude),
+            pointLat, pointLng, zRx + ElevationAt(buildings, pointLat, pointLng));
+        var rise = ray.ZRx - ray.ZAp;
         var verticalDistance = Math.Abs(rise);
         var distance3d = Math.Sqrt(distance2d * distance2d + verticalDistance * verticalDistance);
         if (distance3d < 0.1) distance3d = 0.1;
 
-        // Indoor path loss (ITU-R P.1238): uses higher exponent than free-space for realistic indoor falloff
-        var fspl = 10 * IndoorPathLossExponent * Math.Log10(distance3d) + 20 * Math.Log10(freqMhz) - 27.55;
+        // Levels count storeys with no gap where there is no floor 0, from the lower of the two ends' floors.
+        int Level(int f) => !hasZero && f < 0 ? f + 1 : f;
+        var lowest = Math.Min(Level(ap.Floor), Level(activeFloor));
+
+        var indoorM = distance3d * IndoorShare(ray, buildings, hasZero, lowest);
+        // Two-ray breakpoint, 4 h1 h2 / wavelength, from each end's height above the ground.
+        double AboveGround(int floor, double height) => Math.Max(0.5, Math.Max(0, floor - 1) * DefaultFloorHeightMeters + height);
+        var breakpointM = 4 * AboveGround(ap.Floor, ResolveApHeight(ap)) * AboveGround(activeFloor, receiverHeightM) * freqMhz / 299.792458;
+        var pathLoss = DistanceLoss(distance3d, indoorM, breakpointM) + 20 * Math.Log10(freqMhz) - 27.55;
 
         // IW, Wall and round mesh APs stand upright on a desk (same as wall-mounted)
         var effectiveMount = ap.MountType == "desktop" && IsStandMountModel(ap.Model) ? "wall" : ap.MountType;
@@ -426,6 +476,8 @@ public class PropagationService
         // Azimuth angle from AP to point, adjusted for AP orientation.
         // Pattern data is indexed CCW (Ubiquiti convention) for all mount types.
         var azimuth = CalculateBearing(ap.Latitude, ap.Longitude, pointLat, pointLng);
+        // Every pattern lookup below reads the ray as the tilted AP sees it; the path itself does not change.
+        if (ap.TiltDeg != 0 && ap.MountType == "wall") (azimuth, distance2d, rise) = Tilt(ap, azimuth, distance2d, rise);
         var azimuthDeg = (int)((ap.OrientationDeg - azimuth + 360) % 360);
 
         // Desktop (non-native): flipping the AP rotates the pattern 180°.
@@ -468,7 +520,7 @@ public class PropagationService
         {
             // From the two ends' real heights, on the AP's own floor too (a ceiling AP looks down at a client under it).
             // angleFromVertical: 0 = straight down/up, 90 = horizon
-            var angleFromVertical = (int)(Math.Atan2(distance2d, verticalDistance) * 180.0 / Math.PI);
+            var angleFromVertical = (int)(Math.Atan2(distance2d, Math.Abs(rise)) * 180.0 / Math.PI);
             // Target below AP → looking down (near 0), target above → looking up (near 180)
             var targetAbove = rise > 0;
             elevationDeg = targetAbove ? 180 - angleFromVertical : angleFromVertical;
@@ -502,7 +554,7 @@ public class PropagationService
                 effectiveMount == "ceiling" ? -rise : rise);
             elGain = 0f;
         }
-        else if (needSwap && effectiveMount == "wall" && floorSeparation > 0)
+        else if (needSwap && effectiveMount == "wall")
         {
             azGain = WallMountGain(ap, band, azimuthDeg, distance2d, rise);
             elGain = 0f;
@@ -532,23 +584,19 @@ public class PropagationService
         }
         var antennaGain = azGain + elGain;
 
-        // Wall attenuation via ray-casting
-        // For same-floor: check active floor walls
-        // For cross-floor: check both AP's floor walls and active floor walls
-        // (signal must pass through walls on AP's floor before going through the floor,
-        //  then through walls on the active floor to reach the observation point)
+        // Wall attenuation via ray-casting, on every floor from one end's to the other's: a floor's walls count only
+        // where the ray is at that floor's height, so a ray never pays two floors' walls at one crossing.
         var wallLoss = 0.0;
-        if (segmentsByFloor.TryGetValue(activeFloor, out var activeFloorSegments))
+        foreach (var (floor, floorSegments) in segmentsByFloor)
         {
-            wallLoss += ComputeWallLoss(ap.Latitude, ap.Longitude, pointLat, pointLng, band, activeFloorSegments, zAp, zRx, rxBase);
+            var level = Level(floor) - lowest;
+            if (level < 0 || level > floorSeparation) continue;
+            wallLoss += ComputeWallLoss(ray, band, floorSegments, level * DefaultFloorHeightMeters, level == 0);
         }
-        if (floorSeparation > 0 && segmentsByFloor.TryGetValue(ap.Floor, out var apFloorSegments))
-        {
-            wallLoss += ComputeWallLoss(ap.Latitude, ap.Longitude, pointLat, pointLng, band, apFloorSegments, zAp, zRx, apBase);
-        }
+        var roofLoss = ComputeRoofLoss(ray, buildings, band, hasZero, lowest);
 
-        // Signal = TX power + antenna gain - FSPL - wall loss - floor loss - receiver deficit
-        var signal = ap.TxPowerDbm + ap.AntennaGainDbi + antennaGain - fspl - wallLoss - floorLoss - receiverDeficitDb;
+        // Signal = TX power + antenna gain - path loss - wall, floor, and roof loss - receiver deficit
+        var signal = ap.TxPowerDbm + ap.AntennaGainDbi + antennaGain - pathLoss - wallLoss - floorLoss - roofLoss - receiverDeficitDb;
 
         return (float)signal;
     }
@@ -586,6 +634,10 @@ public class PropagationService
             // Both AP and point are outdoors
             return 0.0;
         }
+
+        // The ray's heights over this building's own floor 1 (another building's end may stand on other ground).
+        zAp += ElevationAt(buildings, ap.Latitude, ap.Longitude) - building.ElevationM;
+        zRx += ElevationAt(buildings, pointLat, pointLng) - building.ElevationM;
 
         // Sum attenuation for each floor crossed between AP floor and active floor.
         // The physical barrier between floor N and N+1 is the slab at floor N+1,
@@ -633,28 +685,193 @@ public class PropagationService
         return totalLoss;
     }
 
-    // zAp, zRx: the ray's two heights; floorBase: the base height of the floor these segments stand on (same frame).
-    private double ComputeWallLoss(
-        double apLat, double apLng,
-        double pointLat, double pointLng,
-        string band,
-        List<WallSegment> wallSegments,
-        double zAp, double zRx, double floorBase)
+    /// <summary>
+    /// A straight path between the two ends. Heights are in meters from the base of the lower end's floor, each end's
+    /// ground elevation included.
+    /// </summary>
+    internal readonly record struct Ray(double ApLat, double ApLng, double ZAp, double RxLat, double RxLng, double ZRx)
+    {
+        public double ZAt(double t) => ZAp + t * (ZRx - ZAp);
+    }
+
+    /// <summary>
+    /// Loss over distance beyond the first meter's. The part of the path inside buildings adds the indoor clutter the
+    /// open air lacks, so a path wholly indoors is exactly P.1238's 28 log10(d). Built from lengths alone, it reads the
+    /// same from either end and never falls as the path grows.
+    /// </summary>
+    internal static double DistanceLoss(double distanceM, double indoorM, double breakpointM)
+    {
+        var cluttered = Math.Max(indoorM, Math.Min(distanceM, 1));
+        var outdoorM = distanceM - indoorM;
+        return 10 * OutdoorPathLossExponent * Math.Log10(distanceM)
+            + 10 * (IndoorPathLossExponent - OutdoorPathLossExponent) * Math.Log10(cluttered)
+            + (outdoorM > breakpointM ? 10 * (BeyondBreakpointExponent - OutdoorPathLossExponent) * Math.Log10(outdoorM / breakpointM) : 0);
+    }
+
+    /// <summary>
+    /// The share of the ray (0 to 1) inside buildings: within a floor's outline and between that floor and the one above
+    /// it or the roof. A building an end stands in or above in plan counts to any height (an AP placed on a floor the
+    /// building lacks is mounted high in it).
+    /// </summary>
+    internal static double IndoorShare(in Ray ray, List<BuildingFloorInfo>? buildings, bool hasZero, int lowestLevel)
+    {
+        // Indoors on purpose with no building drawn: most such maps are a home whose plan was never traced, and reading
+        // it as open air would predict coverage and interference far past what its walls allow.
+        if (buildings == null || buildings.Count == 0) return 1;
+
+        Span<double> starts = stackalloc double[MaxSpans], ends = stackalloc double[MaxSpans];
+        var count = 0;
+        foreach (var b in buildings)
+        {
+            var g = b.Geometry;
+            if (!g.MayCross(ray)) continue;
+            var upperInPlan = UpperEndInPlan(ray, g);
+            for (var i = 0; i < g.Floors.Length; i++)
+            {
+                var f = g.Floors[i];
+                var (bottom, top) = Storey(b, g, i, hasZero, lowestLevel);
+                if (i == 0) bottom = double.NegativeInfinity;
+                if (i == g.Floors.Length - 1 && upperInPlan) top = double.PositiveInfinity;
+                if (ClipHeight(ray, bottom, top) is not { } range) continue;
+                AddSpansInside(f.Outline, ray, range.From, range.To, starts, ends, ref count);
+            }
+        }
+
+        // The union: two buildings drawn over each other count once.
+        var span = 0.0;
+        starts[..count].Sort(ends[..count]);
+        var reached = 0.0;
+        for (var i = 0; i < count; i++)
+        {
+            var from = Math.Max(starts[i], reached);
+            if (ends[i] <= from) continue;
+            span += ends[i] - from;
+            reached = ends[i];
+        }
+        return Math.Min(span, 1);
+    }
+
+    private const int MaxSpans = 64;
+    private const int MaxCrossings = 64;
+
+    /// <summary>
+    /// A roof's loss for each building the ray enters or leaves through its top: over the walls, which then cost nothing.
+    /// None for a building the upper end stands above in plan: that AP is mounted high in it, not over its roof.
+    /// </summary>
+    private static double ComputeRoofLoss(in Ray ray, List<BuildingFloorInfo>? buildings, string band, bool hasZero, int lowestLevel)
+    {
+        if (buildings == null || ray.ZAp == ray.ZRx) return 0;
+        var loss = 0.0;
+        foreach (var b in buildings)
+        {
+            var g = b.Geometry;
+            if (!g.MayCross(ray) || UpperEndInPlan(ray, g)) continue;
+            for (var i = 0; i < g.Floors.Length; i++)
+            {
+                if (g.Floors[i].Number < 1) continue;
+                var (_, top) = Storey(b, g, i, hasZero, lowestLevel);
+                var t = (top - ray.ZAp) / (ray.ZRx - ray.ZAp);
+                if (t <= 0 || t >= 1) continue;
+                var lat = ray.ApLat + t * (ray.RxLat - ray.ApLat);
+                var lng = ray.ApLng + t * (ray.RxLng - ray.ApLng);
+                if (!StairFootprint.Contains(g.Floors[i].Outline, lat, lng)) continue;
+                // Under the next floor it is that floor's slab, which ComputeFloorLoss charges.
+                if (i + 1 < g.Floors.Length && StairFootprint.Contains(g.Floors[i + 1].Outline, lat, lng)) continue;
+                loss += MaterialAttenuation.GetAttenuation(RoofMaterial, band);
+            }
+        }
+        return loss;
+    }
+
+    // A framed and decked roof costs what a wood floor does (an estimate; roof coverings are not modeled).
+    private const string RoofMaterial = "floor_wood";
+
+    private static bool UpperEndInPlan(in Ray ray, BuildingGeometry g) =>
+        ray.ZAp >= ray.ZRx ? g.InPlan(ray.ApLat, ray.ApLng) : g.InPlan(ray.RxLat, ray.RxLng);
+
+    // A floor's bottom and top in the ray's frame. The top floor ends at the roof.
+    private static (double Bottom, double Top) Storey(BuildingFloorInfo b, BuildingGeometry g, int i, bool hasZero, int lowestLevel)
+    {
+        double Base(int f) => ((!hasZero && f < 0 ? f + 1 : f) - lowestLevel) * DefaultFloorHeightMeters + b.ElevationM;
+        var bottom = Base(g.Floors[i].Number);
+        var top = i + 1 < g.Floors.Length ? Base(g.Floors[i + 1].Number) : bottom + Math.Max(b.TopFloorHeightM, DefaultFloorHeightMeters);
+        return (bottom, top);
+    }
+
+    // The part of the ray between two heights, as fractions along it. Null when it has none.
+    private static (double From, double To)? ClipHeight(in Ray ray, double bottom, double top)
+    {
+        var dz = ray.ZRx - ray.ZAp;
+        if (Math.Abs(dz) < 1e-9) return ray.ZAp >= bottom && ray.ZAp <= top ? (0, 1) : null;
+        var a = (bottom - ray.ZAp) / dz;
+        var b = (top - ray.ZAp) / dz;
+        var from = Math.Max(0, Math.Min(a, b));
+        var to = Math.Min(1, Math.Max(a, b));
+        return to > from ? (from, to) : null;
+    }
+
+    // Adds the parts of the ray between from and to that lie inside an outline.
+    private static void AddSpansInside(List<LatLng> outline, in Ray ray, double from, double to,
+        Span<double> starts, Span<double> ends, ref int count)
+    {
+        Span<double> cuts = stackalloc double[MaxCrossings];
+        var n = 0;
+        cuts[n++] = from;
+        for (int i = 0, j = outline.Count - 1; i < outline.Count && n < MaxCrossings - 1; j = i++)
+        {
+            if (TryIntersect(ray.ApLat, ray.ApLng, ray.RxLat, ray.RxLng, outline[j].Lat, outline[j].Lng, outline[i].Lat, outline[i].Lng, out var t)
+                && t > from && t < to)
+                cuts[n++] = t;
+        }
+        cuts[n++] = to;
+        cuts[..n].Sort();
+        for (var i = 0; i + 1 < n && count < starts.Length; i++)
+        {
+            var mid = (cuts[i] + cuts[i + 1]) / 2;
+            if (cuts[i + 1] <= cuts[i]
+                || !StairFootprint.Contains(outline, ray.ApLat + mid * (ray.RxLat - ray.ApLat), ray.ApLng + mid * (ray.RxLng - ray.ApLng)))
+                continue;
+            starts[count] = cuts[i];
+            ends[count++] = cuts[i + 1];
+        }
+    }
+
+    /// <summary>
+    /// The ray's bearing, level distance, and rise as an AP tilted about its level side-to-side axis sees them: turned so
+    /// the AP's face is level again. A positive tilt points the face down.
+    /// </summary>
+    private static (double Bearing, double Distance2d, double Rise) Tilt(PropagationAp ap, double bearing, double distance2d, double rise)
+    {
+        var fromFace = (bearing - ap.OrientationDeg) * Math.PI / 180;
+        var tilt = ClampTilt(ap.TiltDeg) * Math.PI / 180;
+        var forward = distance2d * Math.Cos(fromFace);
+        var side = distance2d * Math.Sin(fromFace);
+        var tiltedForward = forward * Math.Cos(tilt) - rise * Math.Sin(tilt);
+        var tiltedRise = forward * Math.Sin(tilt) + rise * Math.Cos(tilt);
+        var tiltedBearing = ap.OrientationDeg + Math.Atan2(side, tiltedForward) * 180 / Math.PI;
+        return ((tiltedBearing % 360 + 360) % 360, Math.Sqrt(tiltedForward * tiltedForward + side * side), tiltedRise);
+    }
+
+    // floorBase: the base height of the floor these segments stand on, in the ray's frame. lowestFloor: under that floor
+    // is the ground, not another storey.
+    private static double ComputeWallLoss(in Ray ray, string band, List<WallSegment> wallSegments, double floorBase, bool lowestFloor)
     {
         var totalLoss = 0.0;
 
         foreach (var wall in wallSegments)
         {
+            if (!TryIntersect(ray.ApLat, ray.ApLng, ray.RxLat, ray.RxLng, wall.Lat1, wall.Lng1, wall.Lat2, wall.Lng2, out var t))
+                continue;
+            var z = ray.ZAt(t) - floorBase - wall.ElevationM;
+            // Over the wall, or on the storey under it. Never less than a storey tall: AP heights reach that far, and a
+            // ray under a low ceiling is still in the room.
+            if (z > Math.Max(wall.FloorHeightM, DefaultFloorHeightMeters) || (z < 0 && !lowestFloor))
+                continue;
             if (!wall.Banded)
             {
-                // Full-height walls, doors, and windows: the plain 2D test.
-                if (LineSegmentsIntersect(apLat, apLng, pointLat, pointLng, wall.Lat1, wall.Lng1, wall.Lat2, wall.Lng2))
-                    totalLoss += MaterialAttenuation.GetAttenuation(wall.Material, band);
+                totalLoss += MaterialAttenuation.GetAttenuation(wall.Material, band);
                 continue;
             }
-            if (!TryIntersect(apLat, apLng, pointLat, pointLng, wall.Lat1, wall.Lng1, wall.Lat2, wall.Lng2, out var t))
-                continue;
-            var z = zAp + t * (zRx - zAp) - floorBase;
             if (z >= wall.Bottom && z <= wall.Top)
                 totalLoss += MaterialAttenuation.GetAttenuation(wall.Material, band);
             else if (wall.Earth && z < wall.Bottom)
@@ -667,22 +884,29 @@ public class PropagationService
     }
 
     /// <summary>
-    /// <see cref="LineSegmentsIntersect"/> that also gives where: t along the first segment (0 at its start, 1 at its end).
+    /// Tests whether two 2D segments cross, by the cross-product method, and where: t along the first (0 at its start,
+    /// 1 at its end).
     /// </summary>
     private static bool TryIntersect(
         double ax1, double ay1, double ax2, double ay2,
         double bx1, double by1, double bx2, double by2, out double t)
     {
-        var d1 = CrossProduct(bx1, by1, bx2, by2, ax1, ay1);
-        var d2 = CrossProduct(bx1, by1, bx2, by2, ax2, ay2);
+        t = 0;
+        // The second segment's ends against the first's line: most walls lie to one side of the ray and stop here.
         var d3 = CrossProduct(ax1, ay1, ax2, ay2, bx1, by1);
         var d4 = CrossProduct(ax1, ay1, ax2, ay2, bx2, by2);
-        t = 0;
-        if (!(((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))))
-            return false;
+        if (!((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return false;
+        var d1 = CrossProduct(bx1, by1, bx2, by2, ax1, ay1);
+        var d2 = CrossProduct(bx1, by1, bx2, by2, ax2, ay2);
+        if (!((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))) return false;
         t = d1 / (d1 - d2);
         return true;
     }
+
+    /// <summary>Wall segments for the floors from one end's to the other's.</summary>
+    internal Dictionary<int, List<WallSegment>> PrecomputeWallSegments(Dictionary<int, List<PropagationWall>> wallsByFloor, int floorA, int floorB) =>
+        wallsByFloor.Where(kv => kv.Key >= Math.Min(floorA, floorB) && kv.Key <= Math.Max(floorA, floorB))
+            .ToDictionary(kv => kv.Key, kv => PrecomputeWallSegments(kv.Value));
 
     internal List<WallSegment> PrecomputeWallSegments(List<PropagationWall> walls)
     {
@@ -737,6 +961,8 @@ public class PropagationService
                     HostMaterial = host,
                     HostBottom = hostBottom * floorH,
                     HostTop = hostTop * floorH,
+                    FloorHeightM = floorH,
+                    ElevationM = wall.ElevationM,
                     Earth = wall.BelowGrade && (kind is WallKind.Wall or WallKind.Door) && bottom > 0,
                 });
             }
@@ -764,27 +990,6 @@ public class PropagationService
                 Math.Sin(lat1Rad) * Math.Cos(lat2Rad) * Math.Cos(dLng);
 
         return (Math.Atan2(x, y) * 180.0 / Math.PI + 360) % 360;
-    }
-
-    /// <summary>
-    /// Test if two 2D line segments intersect using cross-product method.
-    /// </summary>
-    private static bool LineSegmentsIntersect(
-        double ax1, double ay1, double ax2, double ay2,
-        double bx1, double by1, double bx2, double by2)
-    {
-        var d1 = CrossProduct(bx1, by1, bx2, by2, ax1, ay1);
-        var d2 = CrossProduct(bx1, by1, bx2, by2, ax2, ay2);
-        var d3 = CrossProduct(ax1, ay1, ax2, ay2, bx1, by1);
-        var d4 = CrossProduct(ax1, ay1, ax2, ay2, bx2, by2);
-
-        if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
-            ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0)))
-        {
-            return true;
-        }
-
-        return false;
     }
 
     private static double CrossProduct(double ax, double ay, double bx, double by, double cx, double cy)
@@ -848,7 +1053,7 @@ public class PropagationService
     }
 
     /// <summary>
-    /// Pattern gain of a ceiling-native AP on a wall toward another floor: its Elevation 0 deg cut lies level and its
+    /// Pattern gain of a ceiling-native AP on a wall: its Elevation 0 deg cut lies level and its
     /// Elevation 90 deg cut upright, blended by how far the ray leans from level, seen from the front of the AP.
     /// Never the azimuth cut (it lies in the wall), and never the sum of the two cuts: both hold the face's own gain.
     /// </summary>
@@ -1020,6 +1225,10 @@ public class PropagationService
         /// </summary>
         public string? HostMaterial;
         public double HostBottom, HostTop;
+        /// <summary>The height of the floor the segment stands on, ceiling framing included.</summary>
+        public double FloorHeightM;
+        /// <summary>The elevation of the segment's building above the site datum.</summary>
+        public double ElevationM;
         /// <summary>A crawl space outline's segment: below its Bottom is earth (<see cref="EarthLossDb"/>).</summary>
         public bool Earth;
     }

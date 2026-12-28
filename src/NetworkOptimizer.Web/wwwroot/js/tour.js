@@ -177,8 +177,21 @@ window.noTour = (function () {
         try { active.dotNetRef.invokeMethodAsync('TourAdvance', action); } catch { }
     }
 
+    // An explore step whose target is gone: the user followed it to another page. The card waits in the
+    // corner, with no dim, until they press Next.
+    function park(parked) {
+        active.parked = parked;
+        active.overlay.classList.toggle('tour-overlay-parked', parked);
+        if (!parked) return;
+        active.overlay.classList.add('tour-overlay-clear');
+        active.card.style.left = Math.max(10, window.innerWidth - active.card.offsetWidth - 10) + 'px';
+        active.card.style.top = Math.max(10, window.innerHeight - active.card.offsetHeight - 10) + 'px';
+    }
+
     function position() {
-        if (!active || !active.target || !document.contains(active.target)) return;
+        if (!active || !active.target) return;
+        if (active.explore) park(!active.target.getClientRects().length);
+        if (active.parked || !document.contains(active.target)) return;
         // A page that finishes loading after the spotlight lands can collapse the section out from
         // under it - Adaptive SQM opens its WAN cards, then closes the ones that turn out to have a
         // saved config. Reopen on the drift tick; the once-per-step rule keeps a section the user
@@ -362,9 +375,11 @@ window.noTour = (function () {
             overlay.appendChild(card);
             document.body.appendChild(overlay);
 
-            active = { dotNetRef, overlay, spots, card, target: el, placement: opts.placement, opened, cleanup: [] };
+            active = { dotNetRef, overlay, spots, card, target: el, placement: opts.placement, explore: !!opts.explore, parked: false, opened, cleanup: [] };
 
             const onKey = e => {
+                // On a page the user went to explore, Escape belongs to that page.
+                if (active && active.parked) return;
                 if (e.key === 'Escape') { e.stopPropagation(); invoke('escape'); }
             };
             document.addEventListener('keydown', onKey, true);

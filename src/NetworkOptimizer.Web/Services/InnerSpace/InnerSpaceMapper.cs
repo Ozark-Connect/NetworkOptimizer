@@ -167,6 +167,7 @@ public static class InnerSpaceMapper
                 Position = pos,
                 HeightM = d.Position[0].Z is > 0 ? d.Position[0].Z / ppm.Value : null,
                 OrientationDeg = Azimuth(d.Rotation?.Pov),
+                TiltDeg = Tilt(d.Rotation?.Pov, NormalizeMount(d.Mount)),
             });
         }
         floor.Aps.AddRange(aps.Where(a => a.Mac != null || !aps.Any(m => m.Mac != null
@@ -233,31 +234,48 @@ public static class InnerSpaceMapper
     }
 
     /// <summary>
-    /// Clockwise degrees from plan-up. A wall-mounted or tilted AP faces where its antenna boresight
-    /// (local +Z, out of the face) points once rotated, read in the plan. An AP lying flat on a
-    /// ceiling or floor has a vertical boresight and no facing from it, so it keeps InnerSpace's
-    /// integration azimuth: the Z angle of the quaternion (three.js XYZ order) less 90.
+    /// Clockwise degrees from plan-up. A wall-mounted AP faces where its antenna looks, read in the plan. An AP lying
+    /// flat on a ceiling or floor looks straight down or up and has no facing from it, so it keeps InnerSpace's
+    /// integration azimuth: the Z angle of the quaternion (three.js XYZ order) less 90. 0 for a rotation that is none.
     /// </summary>
-    public static int Azimuth(InnerSpaceQuaternion? q)
+    public static int Azimuth(InnerSpaceQuaternion? pov)
     {
-        if (q == null) return 0;
+        if (Unit(pov) is not { } q) return 0;
+        var look = LookDirection(q);
+        // Plan up is the scene's -Z: compass = atan2(east, north).
+        var deg = Math.Sqrt(look.X * look.X + look.Z * look.Z) > 0.25
+            ? Math.Atan2(look.X, -look.Z) * 180 / Math.PI
+            : Math.Atan2(2 * (q.W * q.Z - q.X * q.Y), 1 - 2 * (q.Y * q.Y + q.Z * q.Z)) * 180 / Math.PI - 90;
+        return (int)Math.Round((deg % 360 + 360) % 360) % 360;
+    }
 
-        // v' = v + w t + q × t, with t = 2 (q × v), for v = (0, 0, 1).
-        double tx = 2 * q.Y, ty = -2 * q.X, tz = 0;
-        var bx = q.W * tx + (q.Y * tz - q.Z * ty);
-        var by = q.W * ty + (q.Z * tx - q.X * tz);
-        if (Math.Sqrt(bx * bx + by * by) > 0.5)
-        {
-            // Plan y is up (north at rotation 0): compass = atan2(east, north).
-            var compass = Math.Atan2(bx, by) * 180 / Math.PI;
-            return (int)Math.Round((compass % 360 + 360) % 360) % 360;
-        }
+    /// <summary>
+    /// InnerSpace's Tilt Angle of a wall-mounted AP: degrees its antenna looks below level. Null for another mount (its
+    /// Tilt Angle there is measured from the ceiling, which we do not model) and for a rotation that is none.
+    /// </summary>
+    public static int? Tilt(InnerSpaceQuaternion? pov, string? mount)
+    {
+        if (mount != "wall" || Unit(pov) is not { } q) return null;
+        // Turned about Z alone, or not at all: InnerSpace's older format, which holds a heading and no tilt. Never read it
+        // as a direction: an AP nobody has turned would come in pointing straight up.
+        if (Math.Abs(q.X) < 1e-6 && Math.Abs(q.Y) < 1e-6) return null;
+        var tilt = (int)Math.Round(-Math.Asin(Math.Clamp(LookDirection(q).Y, -1, 1)) * 180 / Math.PI);
+        // An AP hung level comes out a degree off after InnerSpace turns it.
+        return Math.Abs(tilt) < 2 ? 0 : tilt;
+    }
 
-        var m12 = 2 * (q.X * q.Y - q.W * q.Z);
-        var m11 = 1 - 2 * (q.Y * q.Y + q.Z * q.Z);
-        var z = Math.Atan2(-m12, m11) * 180 / Math.PI;
-        var deg = z - 90;
-        return (int)Math.Round(((deg % 360) + 360) % 360) % 360;
+    // The way an antenna looks: InnerSpace's local +Y, turned by the rotation. Its scene is Y up. Never local +Z: on an
+    // upright AP that points at the floor whichever way the AP faces.
+    private static (double X, double Y, double Z) LookDirection((double X, double Y, double Z, double W) q) =>
+        (2 * (q.X * q.Y - q.W * q.Z), 1 - 2 * (q.X * q.X + q.Z * q.Z), 2 * (q.Y * q.Z + q.W * q.X));
+
+    // A rotation as a unit quaternion. Null when a part is missing, unreadable, or they make no rotation: the AP then
+    // imports without a facing or tilt, and never fails the plan.
+    private static (double X, double Y, double Z, double W)? Unit(InnerSpaceQuaternion? q)
+    {
+        if (q is not { X: { } x, Y: { } y, Z: { } z, W: { } w }) return null;
+        var length = Math.Sqrt(x * x + y * y + z * z + w * w);
+        return length is > 0.9 and < 1.1 ? (x / length, y / length, z / length, w / length) : null;
     }
 
     private static void Transform(ImportFloor floor, double rotationRad, Vec2 offset)
@@ -646,7 +664,7 @@ public static class InnerSpaceMapper
             copy.Aps.Add(new ImportAp
             {
                 Name = a.Name, Model = a.Model, Mac = a.Mac, MountType = a.MountType, AntennaMode = a.AntennaMode,
-                Position = a.Position, HeightM = a.HeightM, OrientationDeg = a.OrientationDeg,
+                Position = a.Position, HeightM = a.HeightM, OrientationDeg = a.OrientationDeg, TiltDeg = a.TiltDeg,
             });
         foreach (var f in footprints) copy.Footprints.Add(f.ToList());
         foreach (var c in cabinets)

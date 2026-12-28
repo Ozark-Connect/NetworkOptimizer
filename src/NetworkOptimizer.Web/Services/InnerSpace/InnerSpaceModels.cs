@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NetworkOptimizer.Core;
+using NetworkOptimizer.UniFi.Models;
 
 namespace NetworkOptimizer.Web.Services.InnerSpace;
 
@@ -68,10 +69,10 @@ public sealed class InnerSpacePoint
 /// <summary>A rotation quaternion.</summary>
 public sealed class InnerSpaceQuaternion
 {
-    [JsonPropertyName("x")] public double X { get; set; }
-    [JsonPropertyName("y")] public double Y { get; set; }
-    [JsonPropertyName("z")] public double Z { get; set; }
-    [JsonPropertyName("w")] public double W { get; set; }
+    [JsonPropertyName("x"), JsonConverter(typeof(FlexibleDoubleConverter))] public double? X { get; set; }
+    [JsonPropertyName("y"), JsonConverter(typeof(FlexibleDoubleConverter))] public double? Y { get; set; }
+    [JsonPropertyName("z"), JsonConverter(typeof(FlexibleDoubleConverter))] public double? Z { get; set; }
+    [JsonPropertyName("w"), JsonConverter(typeof(FlexibleDoubleConverter))] public double? W { get; set; }
 }
 
 /// <summary>Floor image and alignment of one plan (<c>type: map</c>).</summary>
@@ -132,7 +133,8 @@ public sealed class InnerSpaceDeviceShape
     [JsonPropertyName("productId")] public string ProductId { get; set; } = "";
     [JsonPropertyName("title")] public string Title { get; set; } = "";
     [JsonPropertyName("position")] public List<InnerSpacePoint> Position { get; set; } = new();
-    [JsonPropertyName("rotation")] public InnerSpaceDeviceRotation? Rotation { get; set; }
+    [JsonPropertyName("rotation"), JsonConverter(typeof(FlexibleObjectConverter<InnerSpaceDeviceRotation>))]
+    public InnerSpaceDeviceRotation? Rotation { get; set; }
     [JsonPropertyName("mount")] public string? Mount { get; set; }
     [JsonPropertyName("antenna")] public string? Antenna { get; set; }
     [JsonPropertyName("meta")] public InnerSpaceDeviceMeta? Meta { get; set; }
@@ -141,8 +143,11 @@ public sealed class InnerSpaceDeviceShape
 /// <summary>Mount orientation (<c>base</c>) and antenna direction (<c>pov</c>).</summary>
 public sealed class InnerSpaceDeviceRotation
 {
-    [JsonPropertyName("base")] public InnerSpaceQuaternion? Base { get; set; }
-    [JsonPropertyName("pov")] public InnerSpaceQuaternion? Pov { get; set; }
+    [JsonPropertyName("base"), JsonConverter(typeof(FlexibleObjectConverter<InnerSpaceQuaternion>))]
+    public InnerSpaceQuaternion? Base { get; set; }
+
+    [JsonPropertyName("pov"), JsonConverter(typeof(FlexibleObjectConverter<InnerSpaceQuaternion>))]
+    public InnerSpaceQuaternion? Pov { get; set; }
 }
 
 /// <summary>Live data on an adopted device; absent on a placeholder.</summary>

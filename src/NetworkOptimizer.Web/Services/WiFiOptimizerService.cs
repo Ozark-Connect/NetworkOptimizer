@@ -826,7 +826,8 @@ public class WiFiOptimizerService : IWiFiScanService
                             Floor = a.Floor ?? 1,
                             OrientationDeg = a.OrientationDeg,
                             MountType = a.MountType,
-                            HeightM = a.HeightM
+                            HeightM = a.HeightM,
+                            TiltDeg = a.TiltDeg
                         }),
                     WallsByFloor = cached.WallsByFloor,
                     Buildings = cached.BuildingFloorInfos
@@ -2014,7 +2015,8 @@ public class WiFiOptimizerService : IWiFiScanService
                                 Floor = a.Floor ?? 1,
                                 OrientationDeg = a.OrientationDeg,
                                 MountType = a.MountType,
-                                HeightM = a.HeightM
+                                HeightM = a.HeightM,
+                                TiltDeg = a.TiltDeg
                             }),
                         WallsByFloor = cached.WallsByFloor,
                         Buildings = cached.BuildingFloorInfos

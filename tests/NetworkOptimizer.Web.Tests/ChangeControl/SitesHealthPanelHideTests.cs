@@ -3,9 +3,11 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
+using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.Web.Components.Shared;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ChangeControl;
@@ -58,6 +60,18 @@ public class SitesHealthPanelHideTests
         html.Should().NotContain("Site 8");
     }
 
+    [Theory]
+    [InlineData("less")]
+    [InlineData("more")]
+    public async Task HiddenSite_ShowsWhileTheUserIsOnIt(string view)
+    {
+        var html = await RenderAsync(view, ["site-8", "site-3"], newTroubleSince: null, current: "site-3");
+
+        html.Should().Contain("Site 3").And.Contain("1 hidden").And.Contain("Unhide Site 3 on Dashboard");
+        html.Should().NotContain("Site 8").And.NotContain("Unhide Site 1").And.NotContain("New issue");
+        html.Should().Contain("97.2", "the average covers the sites shown");
+    }
+
     [Fact]
     public async Task HiddenSite_WhoseTroublePredatesTheHide_StaysHidden()
     {
@@ -72,7 +86,7 @@ public class SitesHealthPanelHideTests
         html.Should().Contain("2 down").And.Contain("Site 8").And.NotContain("New issue").And.NotContain(" hidden<");
     }
 
-    private static async Task<string> RenderAsync(string view, string[] hidden, DateTime? newTroubleSince, [CallerMemberName] string name = "")
+    private static async Task<string> RenderAsync(string view, string[] hidden, DateTime? newTroubleSince, string current = "site-1", [CallerMemberName] string name = "")
     {
         var fleet = new Mock<IChangeControlFleetService>();
         fleet.Setup(f => f.GetSiteHealthAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Sites);
@@ -97,6 +111,9 @@ public class SitesHealthPanelHideTests
         services.AddSingleton(time.Object);
         services.AddSingleton((AgentTunnelRegistry)RuntimeHelpers.GetUninitializedObject(typeof(AgentTunnelRegistry)));
         services.AddSingleton<SiteRegistryChangeNotifier>();
+        var site = new SiteContextService(new HttpContextAccessor(), new SiteDatabasePaths(Path.Combine(Path.GetTempPath(), "sites-panel.db")));
+        site.OverrideSite(current);
+        services.AddSingleton(site);
         await using var sp = services.BuildServiceProvider();
         await using var renderer = new HtmlRenderer(sp, sp.GetRequiredService<ILoggerFactory>());
         var html = await renderer.Dispatcher.InvokeAsync(async () =>

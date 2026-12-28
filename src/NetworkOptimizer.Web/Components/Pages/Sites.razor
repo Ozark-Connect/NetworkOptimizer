@@ -166,8 +166,8 @@ else
                 {
                     <div class="site-card-hidden">
                         <span>Hidden on Dashboard</span>
-                        <button type="button" class="eye-swap site-card-show" aria-label="@($"Show {site.Name} on Dashboard")"
-                                @onclick="() => ShowOnDashboardAsync(site.Slug)" @onclick:preventDefault><AppIcon Name="eye-off" Class="eye-now" /><AppIcon Name="eye" Class="eye-next" />Show</button>
+                        <button type="button" class="eye-swap site-card-show" aria-label="@($"Unhide {site.Name} on Dashboard")"
+                                @onclick="() => ShowOnDashboardAsync(site.Slug)" @onclick:preventDefault><AppIcon Name="eye-off" Class="eye-now" /><AppIcon Name="eye" Class="eye-next" />Unhide</button>
                     </div>
                 }
             </a>

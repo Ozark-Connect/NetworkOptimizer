@@ -2474,8 +2474,7 @@ public class ChannelRecommendationService
     /// reaching ap2 (ap1 as aggressor at ap2), Reverse = ap2's signal reaching ap1, and the
     /// measured signals behind them (null where no scan heard the pair).
     /// Each direction takes the stronger of the propagation model and the measurement: the model
-    /// misses paths around buildings (outdoor APs with line of sight read 30 dB stronger than
-    /// modeled), and a measurement can be one weak off-channel sample, so neither lowers the other.
+    /// misses paths around buildings and reflections, and a measurement can be one weak off-channel sample, so neither lowers the other.
     /// An unplaced pair has no model: a measurement raises the conservative default at once, and
     /// lowers it only once the pair has been heard on enough days (<paramref name="measuredMayLower"/>).
     /// </summary>
@@ -2511,17 +2510,10 @@ public class ChannelRecommendationService
             var radio2 = ap2.Radios.First(r => r.Band == band);
 
             // Override TX power from live radio data
-            var p1 = ClonePropAp(prop1, radio1);
-            var p2 = ClonePropAp(prop2, radio2);
+            var p1 = PropagationService.OnReachedFloor(ClonePropAp(prop1, radio1), propContext.Buildings);
+            var p2 = PropagationService.OnReachedFloor(ClonePropAp(prop2, radio2), propContext.Buildings);
 
-            // Pre-compute wall segments for relevant floors
-            var segmentsByFloor = new Dictionary<int, List<PropagationService.WallSegment>>();
-            foreach (var floor in new[] { p1.Floor, p2.Floor })
-            {
-                if (!segmentsByFloor.ContainsKey(floor) &&
-                    propContext.WallsByFloor.TryGetValue(floor, out var walls))
-                    segmentsByFloor[floor] = _propagationService.PrecomputeWallSegments(walls);
-            }
+            var segmentsByFloor = _propagationService.PrecomputeWallSegments(propContext.WallsByFloor, p1.Floor, p2.Floor);
 
             // Compute signal in both directions
             var freqMhz = Data.MaterialAttenuation.GetCenterFrequencyMhz(bandStr);
@@ -2617,23 +2609,8 @@ public class ChannelRecommendationService
         return result;
     }
 
-    private static PropagationAp ClonePropAp(PropagationAp source, RadioSnapshot radio)
-    {
-        return new PropagationAp
-        {
-            Mac = source.Mac,
-            Model = source.Model,
-            Latitude = source.Latitude,
-            Longitude = source.Longitude,
-            Floor = source.Floor,
-            TxPowerDbm = radio.TxPower ?? source.TxPowerDbm,
-            AntennaGainDbi = radio.AntennaGain ?? source.AntennaGainDbi,
-            OrientationDeg = source.OrientationDeg,
-            MountType = source.MountType,
-            HeightM = source.HeightM,
-            AntennaMode = source.AntennaMode
-        };
-    }
+    private static PropagationAp ClonePropAp(PropagationAp source, RadioSnapshot radio) =>
+        source.WithRadio(radio.TxPower ?? source.TxPowerDbm, radio.AntennaGain ?? source.AntennaGainDbi, radio.AntennaMode ?? source.AntennaMode);
 
     private void BuildExternalLoad(
         InterferenceGraph graph,

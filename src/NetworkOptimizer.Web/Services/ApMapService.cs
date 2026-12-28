@@ -2,9 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Web.Models;
 using NetworkOptimizer.Storage.Models.Identity;
+using NetworkOptimizer.Web.Services.Auditing;
 using NetworkOptimizer.Web.Services.Gates;
 using NetworkOptimizer.WiFi.Data;
 using NetworkOptimizer.WiFi.Models;
+using NetworkOptimizer.WiFi.Services;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -38,6 +40,16 @@ public interface IApMapAdminService
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "ap_location")]
     Task SaveApOrientationAsync(string mac, int orientationDeg);
 
+    /// <summary>Sets an AP's tilt in degrees, positive with its face pointing down.</summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "ap_location")]
+    Task SaveApTiltAsync(string mac, int tiltDeg);
+
+    /// <summary>Sets an AP's height above its floor in meters; null goes back to its mount type's height.</summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "ap_location")]
+    Task SaveApHeightAsync(string mac, double? heightM);
+
     /// <summary>Sets how an AP is mounted (ceiling, wall, and so on).</summary>
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "ap_location")]
@@ -59,6 +71,8 @@ public class ApMapService : IApMapAdminService
     private readonly IDbContextFactory<NetworkOptimizerDbContext> _dbFactory;
     private readonly NetworkOptimizer.Storage.Services.SiteDbContextFactory _siteDbFactory;
     private readonly SiteContextService _siteContext;
+    private readonly UniFiConnectionService _connection;
+    private readonly IAuditContext _audit;
     private readonly ILogger<ApMapService> _logger;
 
     public ApMapService(
@@ -66,12 +80,16 @@ public class ApMapService : IApMapAdminService
         IDbContextFactory<NetworkOptimizerDbContext> dbFactory,
         NetworkOptimizer.Storage.Services.SiteDbContextFactory siteDbFactory,
         SiteContextService siteContext,
+        UniFiConnectionService connection,
+        IAuditContext audit,
         ILogger<ApMapService> logger)
     {
         _wifiService = wifiService;
         _dbFactory = dbFactory;
         _siteDbFactory = siteDbFactory;
         _siteContext = siteContext;
+        _connection = connection;
+        _audit = audit;
         _logger = logger;
     }
 
@@ -82,6 +100,12 @@ public class ApMapService : IApMapAdminService
     /// </summary>
     private NetworkOptimizerDbContext CreateSiteDb() =>
         _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
+
+    /// <summary>Saves a placement and records the change under the device's name.</summary>
+    private Task SaveAuditedAsync(NetworkOptimizerDbContext db, ApLocation location) =>
+        // The cached device list on purpose: a save never waits on the console for a name, and the MAC is recorded anyway.
+        db.SaveAuditedAsync(_audit, location, l => l.ApMac, l => _connection.CachedDevices?
+            .FirstOrDefault(d => string.Equals(d.Mac, l.ApMac, StringComparison.OrdinalIgnoreCase))?.Name);
 
     /// <summary>
     /// Load AP map markers by joining UniFi AP snapshots with saved DB locations.
@@ -110,6 +134,7 @@ public class ApMapService : IApMapAdminService
                 Floor = savedLocation?.Floor,
                 HeightM = savedLocation?.HeightM,
                 OrientationDeg = savedLocation?.OrientationDeg ?? 0,
+                TiltDeg = savedLocation?.TiltDeg ?? 0,
                 MountType = MountTypeHelper.Resolve(savedLocation?.MountType, ap.Model),
                 IsOnline = ap.IsOnline,
                 TotalClients = ap.TotalClients,
@@ -167,7 +192,7 @@ public class ApMapService : IApMapAdminService
         }
         else
         {
-            db.ApLocations.Add(new ApLocation
+            existing = new ApLocation
             {
                 ApMac = normalizedMac,
                 Latitude = lat,
@@ -175,9 +200,10 @@ public class ApMapService : IApMapAdminService
                 Floor = floor ?? 1,
                 HeightM = heightM,
                 UpdatedAt = DateTime.UtcNow
-            });
+            };
+            db.ApLocations.Add(existing);
         }
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, existing);
     }
 
     /// <inheritdoc />
@@ -187,10 +213,14 @@ public class ApMapService : IApMapAdminService
 
         using var db = CreateSiteDb();
         var existing = await db.ApLocations.FirstOrDefaultAsync(a => a.ApMac == normalizedMac);
-        if (existing == null) return false;
+        if (existing == null)
+        {
+            _audit.SuppressNoChange();
+            return false;
+        }
 
         db.ApLocations.Remove(existing);
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, existing);
         return true;
     }
 
@@ -207,7 +237,11 @@ public class ApMapService : IApMapAdminService
         {
             existing.Floor = floor;
             existing.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
+            await SaveAuditedAsync(db, existing);
+        }
+        else
+        {
+            _audit.SuppressNoChange();
         }
     }
 
@@ -224,7 +258,49 @@ public class ApMapService : IApMapAdminService
         {
             existing.OrientationDeg = orientationDeg;
             existing.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
+            await SaveAuditedAsync(db, existing);
+        }
+        else
+        {
+            _audit.SuppressNoChange();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task SaveApTiltAsync(string mac, int tiltDeg)
+    {
+        var normalizedMac = mac.ToLowerInvariant();
+
+        using var db = CreateSiteDb();
+        var existing = await db.ApLocations.FirstOrDefaultAsync(a => a.ApMac == normalizedMac);
+        if (existing != null)
+        {
+            existing.TiltDeg = PropagationService.ClampTilt(tiltDeg);
+            existing.UpdatedAt = DateTime.UtcNow;
+            await SaveAuditedAsync(db, existing);
+        }
+        else
+        {
+            _audit.SuppressNoChange();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task SaveApHeightAsync(string mac, double? heightM)
+    {
+        var normalizedMac = mac.ToLowerInvariant();
+
+        using var db = CreateSiteDb();
+        var existing = await db.ApLocations.FirstOrDefaultAsync(a => a.ApMac == normalizedMac);
+        if (existing != null)
+        {
+            existing.HeightM = PropagationService.ClampApHeight(heightM);
+            existing.UpdatedAt = DateTime.UtcNow;
+            await SaveAuditedAsync(db, existing);
+        }
+        else
+        {
+            _audit.SuppressNoChange();
         }
     }
 
@@ -241,7 +317,11 @@ public class ApMapService : IApMapAdminService
         {
             existing.MountType = mountType;
             existing.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
+            await SaveAuditedAsync(db, existing);
+        }
+        else
+        {
+            _audit.SuppressNoChange();
         }
     }
 }

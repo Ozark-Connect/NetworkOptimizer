@@ -24092,7 +24092,8 @@ body.kiosk-mode .status-indicators {
 }
 
 .site-card {
-    display: block;
+    display: flex;
+    flex-direction: column;
     padding: 1rem;
     cursor: pointer;
     border: 1px solid transparent;
@@ -24157,15 +24158,17 @@ body.kiosk-mode .status-indicators {
     font-weight: 600;
 }
 
+/* Sinks to the card's foot, with the hidden line under it, so both line up across a row of cards. */
 .site-card-footer {
     display: flex;
-    margin-top: 0.75rem;
+    margin-top: auto;
+    padding-top: 0.75rem;
     color: var(--text-secondary);
     font-size: 0.8rem;
 }
 
 .site-card-add {
-    display: flex;
+    flex-direction: row;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
@@ -24586,6 +24589,7 @@ a.shp-issue {
     .offline > .shp-issue-cell > .shp-hide,
     .shp-tile:hover .shp-hide,
     .shp-row:hover .shp-hide,
+    .shp-hide.is-hidden,
     .shp-hide:focus-visible { opacity: 1; }
 }
 
@@ -25701,6 +25705,11 @@ a.shp-issue {
 .tour-overlay-on .tour-card {
     opacity: 1;
     transform: none;
+}
+
+/* Parked while the user looks around: on a phone only the title and buttons, so the page stays visible. */
+@media (max-width: 768px) {
+    .tour-overlay-parked .tour-card-body { display: none; }
 }
 
 .tour-card-progress {

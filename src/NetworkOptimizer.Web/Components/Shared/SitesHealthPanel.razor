@@ -12,14 +12,16 @@
 @inject NetworkOptimizer.Web.Services.Identity.IUserPreferences UserPreferences
 @inject ILogger<SitesHealthPanel> Logger
 @inject IDisplayTimeZone DisplayTime
+@inject SiteContextService SiteContext
 
 @* The Dashboard's Sites panel: which site needs you and why, worst first. Renders nothing until
    multi-site is on with more than one site, so it sits on the Dashboard unconditionally. Reads only
    stored Site Health hours and Change Control tables, never Influx. *@
 @if (_sites is { Count: > 1 } all)
 {
-    // A hidden site is out of every count and average here, until new trouble brings it back.
-    var sites = all.Where(s => !IsHidden(s) || _newTrouble.Contains(s.Slug)).ToList();
+    // A hidden site is out of every count and average here, until new trouble brings it back. The site the
+    // user is on always shows.
+    var sites = all.Where(s => !IsHidden(s) || s.Slug == SiteContext.Slug).ToList();
     var hiddenCount = all.Count - sites.Count;
     var withData = sites.Where(s => s.Health.Average != null).ToList();
     double? avg = withData.Count > 0 ? withData.Average(s => s.Health.Average!.Value) : null;
@@ -239,7 +241,7 @@
         }
     }
 
-    private bool IsHidden(SiteHealthSummary s) => _hidden.HiddenAt(s.Slug, s.CreatedAt) != null;
+    private bool IsHidden(SiteHealthSummary s) => _hidden.HiddenAt(s.Slug, s.CreatedAt) != null && !_newTrouble.Contains(s.Slug);
 
     // Asked only of a hidden site in trouble now: the answer reads a week of its hours.
     private async Task<HashSet<string>> FindNewTroubleAsync(List<SiteHealthSummary> sites, DashboardHiddenSites hidden)
@@ -254,24 +256,29 @@
         return found;
     }
 
-    private async Task HideAsync(string slug)
+    private async Task SetHiddenAsync(string slug, bool hide)
     {
         _hides++;
         try
         {
-            _hidden = await DashboardHiddenSites.HideAsync(UserPreferences, slug);
+            _hidden = hide
+                ? await DashboardHiddenSites.HideAsync(UserPreferences, slug)
+                : await DashboardHiddenSites.ShowAsync(UserPreferences, slug);
             _newTrouble.Remove(slug);
         }
         catch (Exception ex)
         {
-            Logger.LogWarning(ex, "Could not hide site {Site} on the Dashboard", slug);
+            Logger.LogWarning(ex, "Could not {Action} site {Site} on the Dashboard", hide ? "hide" : "unhide", slug);
         }
     }
 
-    // The open eye is the state now; the crossed-out eye, on hover, is what a click does.
-    private RenderFragment HideButton(SiteHealthSummary s) =>
-        @<button type="button" class="eye-swap shp-hide" aria-label="@($"Hide {s.Name} on Dashboard")" data-tooltip="Hide on Dashboard. Show it again on Sites"
-                 @onclick="() => HideAsync(s.Slug)"><AppIcon Name="eye" Class="eye-now" /><AppIcon Name="eye-off" Class="eye-next" /></button>;
+    // The icon at rest is the state now; the one on hover is what a click does. Only the site the user is on
+    // can be here while hidden, so only it gets Unhide.
+    private RenderFragment HideButton(SiteHealthSummary s) => IsHidden(s)
+        ? @<button type="button" class="eye-swap shp-hide is-hidden" aria-label="@($"Unhide {s.Name} on Dashboard")" data-tooltip="Unhide on Dashboard"
+                   @onclick="() => SetHiddenAsync(s.Slug, false)"><AppIcon Name="eye-off" Class="eye-now" /><AppIcon Name="eye" Class="eye-next" /></button>
+        : @<button type="button" class="eye-swap shp-hide" aria-label="@($"Hide {s.Name} on Dashboard")" data-tooltip="Hide on Dashboard. Unhide it on Sites"
+                 @onclick="() => SetHiddenAsync(s.Slug, true)"><AppIcon Name="eye" Class="eye-now" /><AppIcon Name="eye-off" Class="eye-next" /></button>;
 
     private async Task SetViewAsync(bool more)
     {

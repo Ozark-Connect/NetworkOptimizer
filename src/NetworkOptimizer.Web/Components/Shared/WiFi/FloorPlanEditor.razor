@@ -19,6 +19,7 @@
 @inject SystemSettingsService SystemSettings
 @inject FloorPlanService FloorPlanSvc
 @inject IFloorPlanAdminService FloorPlanAdmin
+@* Reads only: a save goes through ApMapAdmin, which checks the role and writes the audit entry. *@
 @inject ApMapService ApMapSvc
 @inject IApMapAdminService ApMapAdmin
 @inject PlannedApService PlannedApSvc
@@ -1608,6 +1609,26 @@
         -webkit-appearance: none;
         margin: 0;
     }
+    /* Height: wide enough for 8.5; its Auto placeholder reads as a value in use, not as an empty field. */
+    .fp-ap-popup-height {
+        width: 2.4rem;
+    }
+    .fp-ap-popup-height::placeholder {
+        color: #94a3b8;
+        opacity: 1;
+    }
+    .fp-height-auto {
+        padding: 0;
+        margin-left: auto;
+        background: none;
+        color: inherit;
+        font-family: inherit;
+    }
+    .fp-ap-popup-tilt-way {
+        min-width: 2.9rem;
+        font-size: 12px;
+    }
+
     .fp-ap-popup-deg-suffix {
         font-size: 14px;
         color: #94a3b8;
@@ -1865,6 +1886,8 @@
     private bool _mapInitialized;
 
     private List<BuildingDto> _buildings = new();
+    // The same buildings as the heatmap reads them, for an AP's highest Height.
+    private List<BuildingFloorInfo> _buildingInfos = new();
     private List<FloorDto> _floors = new();
     private List<ApMapMarker> _apMarkers = new();
     private int _selectedBuildingId;
@@ -2175,6 +2198,7 @@
         try
         {
             var buildings = await FloorPlanSvc.GetBuildingsAsync();
+            _buildingInfos = HeatmapDataCache.BuildingData(buildings).Buildings;
             _buildings = buildings.Select(b => new BuildingDto
             {
                 Id = b.Id, Name = b.Name,
@@ -3171,6 +3195,8 @@
         return modes.Count > 1 ? modes.ToArray() : null;
     }
 
+    private double MaxHeight(double lat, double lng, int floor) => PropagationService.MaxApHeightAt(_buildingInfos, lat, lng, floor);
+
     private async Task UpdateApMarkers()
     {
         if (!_mapInitialized) return;
@@ -3183,6 +3209,8 @@
             mac = a.Mac, name = a.Name, model = a.Model,
             lat = (double?)a.Latitude, lng = (double?)a.Longitude, floor = a.Floor ?? 1,
             orientation = a.OrientationDeg, mountType = a.MountType,
+            tilt = a.TiltDeg, heightM = PropagationService.ClampApHeight(a.HeightM, MaxHeight(a.Latitude!.Value, a.Longitude!.Value, a.Floor ?? 1)), autoHeightM = PropagationService.DefaultApHeight(a.MountType),
+            maxHeightM = MaxHeight(a.Latitude!.Value, a.Longitude!.Value, a.Floor ?? 1),
             online = a.IsOnline, clients = a.TotalClients,
             iconUrl = DeviceIcon.GetIconPath(a.Model) ?? "/images/devices/default-ap.png",
             sameFloor = (a.Floor ?? 1) == _globalActiveFloor,
@@ -3244,6 +3272,8 @@
                 mac = $"planned-{pa.Id}", name = pa.Name, model = pa.Model,
                 lat = (double?)pa.Latitude, lng = (double?)pa.Longitude, floor = pa.Floor,
                 orientation = pa.OrientationDeg, mountType = pa.MountType,
+                tilt = pa.TiltDeg, heightM = PropagationService.ClampApHeight(pa.HeightM, MaxHeight(pa.Latitude, pa.Longitude, pa.Floor)), autoHeightM = PropagationService.DefaultApHeight(pa.MountType),
+                maxHeightM = MaxHeight(pa.Latitude, pa.Longitude, pa.Floor),
                 online = true, clients = 0,
                 iconUrl = DeviceIcon.GetIconPath(pa.Model) ?? "/images/devices/default-ap.png",
                 sameFloor = pa.Floor == _globalActiveFloor,
@@ -3294,7 +3324,7 @@
     [JSInvokable]
     public async Task OnApDragEndFromJs(string mac, double lat, double lng)
     {
-        await ApMapSvc.SaveApLocationAsync(mac, lat, lng);
+        await ApMapAdmin.SaveApLocationAsync(mac, lat, lng);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await UpdateApMarkers();
@@ -3370,7 +3400,7 @@
                 apLng >= ob.swLng && apLng <= ob.neLng);
             if (insideSmallerBuilding) continue;
 
-            await ApMapSvc.SaveApLocationAsync(ap.Mac, apLat + dLat, apLng + dLng);
+            await ApMapAdmin.SaveApLocationAsync(ap.Mac, apLat + dLat, apLng + dLng);
         }
         HeatmapCache.Invalidate();
 
@@ -3391,7 +3421,7 @@
     [JSInvokable]
     public async Task OnApFloorChangedFromJs(string mac, int floor)
     {
-        await ApMapSvc.SaveApFloorAsync(mac, floor);
+        await ApMapAdmin.SaveApFloorAsync(mac, floor);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await InvokeAsync(async () =>
@@ -3405,7 +3435,7 @@
     [JSInvokable]
     public async Task OnApOrientationChangedFromJs(string mac, int orientationDeg)
     {
-        await ApMapSvc.SaveApOrientationAsync(mac, orientationDeg);
+        await ApMapAdmin.SaveApOrientationAsync(mac, orientationDeg);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await InvokeAsync(async () =>
@@ -3417,9 +3447,40 @@
     }
 
     [JSInvokable]
+    public Task OnApTiltChangedFromJs(string mac, int tiltDeg) =>
+        SaveApPoseAsync(() => ApMapAdmin.SaveApTiltAsync(mac, tiltDeg), LoadApMarkers);
+
+    /// <summary>heightM null: back to its mount type's height.</summary>
+    [JSInvokable]
+    public Task OnApHeightChangedFromJs(string mac, double? heightM) =>
+        SaveApPoseAsync(() => ApMapAdmin.SaveApHeightAsync(mac, heightM), LoadApMarkers);
+
+    [JSInvokable]
+    public Task OnPlannedApTiltChangedFromJs(int plannedId, int tiltDeg) =>
+        SaveApPoseAsync(() => PlannedApAdmin.UpdateTiltAsync(plannedId, tiltDeg), LoadPlannedAps);
+
+    /// <summary>heightM null: back to its mount type's height.</summary>
+    [JSInvokable]
+    public Task OnPlannedApHeightChangedFromJs(int plannedId, double? heightM) =>
+        SaveApPoseAsync(() => PlannedApAdmin.UpdateHeightAsync(plannedId, heightM), LoadPlannedAps);
+
+    private async Task SaveApPoseAsync(Func<Task> save, Func<Task> reload)
+    {
+        await save();
+        HeatmapCache.Invalidate();
+        await reload();
+        await InvokeAsync(async () =>
+        {
+            StateHasChanged();
+            await UpdateApMarkers();
+            if (_showHeatmap) await ComputeHeatmap();
+        });
+    }
+
+    [JSInvokable]
     public async Task OnApMountTypeChangedFromJs(string mac, string mountType)
     {
-        await ApMapSvc.SaveApMountTypeAsync(mac, mountType);
+        await ApMapAdmin.SaveApMountTypeAsync(mac, mountType);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await InvokeAsync(async () =>
@@ -3719,7 +3780,7 @@
         var mac = _selectedApForPlacement.Mac;
         _selectedApForPlacement = null;
 
-        await ApMapSvc.SaveApLocationAsync(mac, lat, lng, _globalActiveFloor);
+        await ApMapAdmin.SaveApLocationAsync(mac, lat, lng, _globalActiveFloor);
         HeatmapCache.Invalidate();
         await LoadApMarkers();
         await InvokeAsync(async () =>

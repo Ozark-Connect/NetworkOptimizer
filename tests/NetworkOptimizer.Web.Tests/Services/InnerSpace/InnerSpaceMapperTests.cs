@@ -239,12 +239,50 @@ public class InnerSpaceMapperTests
     [Theory]
     // Design Center's wall-mounted E7-Audience on a south wall: 90 degrees about X, faces south.
     [InlineData(-0.7071067811865475, -0.7071067811865475, 0, 0, 180)]
-    // The same mount turned to the north wall: 90 degrees the other way about X, faces north.
-    [InlineData(0.7071067811865475, -0.7071067811865475, 0, 0, 0)]
-    // Tilted to face east: -90 degrees about Y.
-    [InlineData(0.7071067811865475, 0, 0.7071067811865475, 0, 90)]
+    // InnerSpace's own wall mount (its Quaternion RIGHT), turned about the vertical as its editor turns it.
+    [InlineData(0.5, 0.5, 0.5, -0.5, 90)]
+    [InlineData(0, 0, 0.7071067811865476, -0.7071067811865476, 0)]
+    [InlineData(0.5, 0.5, -0.5, 0.5, 270)]
     public void Azimuth_WallMountedAp_FacesWhereItsBoresightPoints(double w, double x, double y, double z, int expected) =>
         InnerSpaceMapper.Azimuth(new InnerSpaceQuaternion { W = w, X = x, Y = y, Z = z }).Should().Be(expected);
+
+    [Theory]
+    // InnerSpace's wall mount with its Tilt Angle at 20 (down) and -10 (up), at two headings.
+    [InlineData(0.40558, 0.579228, 0.40558, -0.579228, 90, 20)]
+    [InlineData(0.541675, 0.454519, 0.541675, -0.454519, 90, -10)]
+    [InlineData(0.529916, 0.756798, 0.219498, -0.313476, 135, 20)]
+    [InlineData(0.5, 0.5, 0.5, -0.5, 90, 0)]
+    public void Tilt_WallMountedAp_IsInnerSpacesTiltAngle(double w, double x, double y, double z, int azimuth, int tilt)
+    {
+        var q = new InnerSpaceQuaternion { W = w, X = x, Y = y, Z = z };
+        InnerSpaceMapper.Tilt(q, "wall").Should().Be(tilt);
+        InnerSpaceMapper.Azimuth(q).Should().Be(azimuth);
+        InnerSpaceMapper.Tilt(q, "ceiling").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(0.9238795, 0.3826834)]
+    public void Tilt_OlderFormatOrNeverTurned_IsNone(double w, double z) =>
+        InnerSpaceMapper.Tilt(new InnerSpaceQuaternion { W = w, X = 0, Y = 0, Z = z }, "wall").Should().BeNull();
+
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{ "rotation": null }""")]
+    [InlineData("""{ "rotation": 90 }""")]
+    [InlineData("""{ "rotation": "flat" }""")]
+    [InlineData("""{ "rotation": {} }""")]
+    [InlineData("""{ "rotation": { "pov": [1, 2] } }""")]
+    [InlineData("""{ "rotation": { "pov": { "x": 0.5, "y": 0.5, "z": -0.5 } } }""")]
+    [InlineData("""{ "rotation": { "pov": { "x": {}, "y": "a", "z": null, "w": true } } }""")]
+    [InlineData("""{ "rotation": { "pov": { "x": 0, "y": 0, "z": 0, "w": 0 } } }""")]
+    [InlineData("""{ "rotation": { "pov": { "x": 1e308, "y": 1e308, "z": 0, "w": 0 } } }""")]
+    public void Rotation_MissingOrUnreadable_IsNoTilt_AndNeverFailsTheDevice(string json)
+    {
+        var device = System.Text.Json.JsonSerializer.Deserialize<InnerSpaceDeviceShape>(json.Replace("{ \"rotation", "{ \"mount\": \"wall\", \"rotation"))!;
+        InnerSpaceMapper.Tilt(device.Rotation?.Pov, "wall").Should().BeNull();
+        InnerSpaceMapper.Azimuth(device.Rotation?.Pov).Should().Be(0);
+    }
 
     [Fact]
     public void Azimuth_CeilingAp_KeepsInnerSpacesIntegrationAzimuth()

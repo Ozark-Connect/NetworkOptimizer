@@ -128,6 +128,9 @@ public class LanNode
     /// </summary>
     public int? OrientationDeg { get; set; }
 
+    /// <summary>Degrees a placed AP's face points below level on a wall or pole (negative: above). 0 for every other node.</summary>
+    public int TiltDeg { get; set; }
+
     /// <summary>A client body's longest side on the 3D map at closest zoom, in metres (<see cref="ClientIcons.ClientBody"/>). Null for every other node.</summary>
     public double? BodySizeM { get; set; }
 

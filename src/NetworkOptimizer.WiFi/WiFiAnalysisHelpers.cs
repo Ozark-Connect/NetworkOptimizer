@@ -229,20 +229,7 @@ public static class WiFiAnalysisHelpers
                 var txPower = radio?.TxPower ?? propAp.TxPowerDbm;
                 var antennaGain = radio?.AntennaGain ?? propAp.AntennaGainDbi;
 
-                var clone = new PropagationAp
-                {
-                    Mac = propAp.Mac,
-                    Model = propAp.Model,
-                    Latitude = propAp.Latitude,
-                    Longitude = propAp.Longitude,
-                    Floor = propAp.Floor,
-                    TxPowerDbm = txPower,
-                    AntennaGainDbi = antennaGain,
-                    OrientationDeg = propAp.OrientationDeg,
-                    MountType = propAp.MountType,
-                    HeightM = propAp.HeightM,
-                    AntennaMode = propAp.AntennaMode
-                };
+                var clone = propAp.WithRadio(txPower, antennaGain, radio?.AntennaMode ?? propAp.AntennaMode);
                 placed.Add((ap, clone));
             }
             else

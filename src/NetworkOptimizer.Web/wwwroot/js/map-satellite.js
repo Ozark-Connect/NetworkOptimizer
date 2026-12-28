@@ -27,14 +27,14 @@
             + '</svg>';
     }
 
-    function buildSatLayer(mapboxToken) {
+    function buildSatLayer(mapboxToken, opacity) {
         if (mapboxToken) {
             return L.tileLayer(MAPBOX_TILE + mapboxToken, {
-                maxZoom: 24, maxNativeZoom: 22, tileSize: 256, attribution: MAPBOX_ATTR
+                maxZoom: 24, maxNativeZoom: 22, tileSize: 256, opacity: opacity, attribution: MAPBOX_ATTR
             });
         }
         return L.tileLayer(ESRI_TILE, {
-            maxZoom: 24, maxNativeZoom: 19, attribution: ESRI_ATTR
+            maxZoom: 24, maxNativeZoom: 19, opacity: opacity, attribution: ESRI_ATTR
         });
     }
 
@@ -92,8 +92,10 @@
          * @param {L.Map} map
          * @param {L.TileLayer} osmLayer - the existing OSM base layer to swap in/out
          * @param {string} mapboxToken - optional Mapbox token; empty = use free Esri imagery
+         * @param {{opacity?: number, onChange?: function(boolean)}} opts - imagery opacity (default 1), and a
+         *        callback when satellite turns on or off
          */
-        add: function (map, osmLayer, mapboxToken) {
+        add: function (map, osmLayer, mapboxToken, opts) {
             if (typeof L === 'undefined' || !map) return;
 
             var SatControl = L.Control.extend({
@@ -116,12 +118,13 @@
                     var token = mapboxToken || '';
 
                     function enableSat() {
-                        if (!satLayer) satLayer = buildSatLayer(token);
+                        if (!satLayer) satLayer = buildSatLayer(token, opts?.opacity ?? 1);
                         map.removeLayer(osmLayer);
                         satLayer.addTo(map);
                         satLayer.bringToBack();
                         btn.classList.add('is-active');
                         active = true;
+                        opts?.onChange?.(true);
                     }
                     function disableSat() {
                         if (satLayer) map.removeLayer(satLayer);
@@ -129,6 +132,7 @@
                         osmLayer.bringToBack();
                         btn.classList.remove('is-active');
                         active = false;
+                        opts?.onChange?.(false);
                     }
 
                     btn.addEventListener('click', function () {
