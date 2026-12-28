@@ -268,6 +268,8 @@ const LINK_HIT_STEPS=24;
 const LINK_HINT_MS=750;
 // How much wider a hovered link draws at full swell.
 const LINK_HOVER_GROW=0.8;
+// Between a link's label and its LAN Health badge, in map units.
+const HEALTH_BADGE_GAP=3;
 
 function segDist(px,py,x1,y1,x2,y2){
     const dx=x2-x1,dy=y2-y1,l2=dx*dx+dy*dy;
@@ -3000,16 +3002,20 @@ class LanFlowMap2D {
         for(const{mx:mx0,my:my0,txt,txtColor,txtItalic,e}of(this._pendingLinkLabels||[])){
             ctx.font=txtItalic?italicFont:normalFont;
             const tw=ctx.measureText(txt).width+12;
-            const at=this._slideAlong(e,{x:mx0,y:my0},tw,16);
+            // The label and its LAN Health badge place as one box, so the pair centers on the link.
+            const bw=this._healthBadgeWidth(ctx,this._shownHealth(e.lk?.id));
+            const extra=bw?HEALTH_BADGE_GAP+bw:0;
+            const at=this._slideAlong(e,{x:mx0,y:my0},tw+extra,16);
             if(!at)continue;
-            const{x:mx,y:my}=at;
+            const mx=at.x-extra/2,my=at.y;
+            ctx.font=txtItalic?italicFont:normalFont;
             ctx.fillStyle=C.labelBg;
             ctx.globalAlpha=1;
             this._roundRect(ctx,mx-tw/2,my-8,tw,16,4);
             ctx.fill();
             const r={x:mx-tw/2,y:my-8,w:tw,h:16,owner:e};
             this._linkLabelRects.push(r);
-            this._labelTaken?.push(r);
+            this._labelTaken?.push({...r,w:tw+extra});
             if(txtColor){
                 ctx.fillStyle=txtColor;
                 ctx.textAlign='center'; ctx.textBaseline='middle';
@@ -3023,6 +3029,19 @@ class LanFlowMap2D {
                 ctx.fillText('↑'+parts[1],mx+4,my);
             }
         }
+    }
+
+    // The link's LAN Health when the 2D map badges it: a fabric link below healthy.
+    _shownHealth(id){
+        const h=id?this._linkHealth?.get(id):null;
+        return h&&!h.healthy&&h.fabric!==false?h:null;
+    }
+
+    // A badge's visible width in map units: .lan-health-map-badge's 12px icon, 3px gap, and score.
+    _healthBadgeWidth(ctx,h){
+        if(!h)return 0;
+        ctx.font=`600 11px ${FONT}`;
+        return 15+ctx.measureText(String(h.score)).width;
     }
 
     // LAN Health badges: DOM elements over the canvas, beside the link's label or at its midpoint,
@@ -3039,11 +3058,12 @@ class LanFlowMap2D {
         }
         const placed=new Set();
         const rects=new Map((this._linkLabelRects||[]).filter(r=>r.owner?.lk?.id).map(r=>[r.owner.lk.id,r]));
-        for(const[id,h]of this._linkHealth){
-            if(h.healthy||h.fabric===false)continue;
+        for(const id of this._linkHealth.keys()){
+            const h=this._shownHealth(id);
+            if(!h)continue;
             const r=rects.get(id);
             const mid=this._edgeMids?.get(id);
-            const wx=r?r.x+r.w+3:mid?.x, wy=r?r.y+r.h/2:mid?.y;
+            const wx=r?r.x+r.w+HEALTH_BADGE_GAP:mid?.x, wy=r?r.y+r.h/2:mid?.y;
             if(wx==null||wy==null)continue;
             const sx=(wx-this._ox)*this._scale+this._cw/2, sy=(wy-this._oy)*this._scale+this._ch/2;
             let el=this._healthEls.get(id);
