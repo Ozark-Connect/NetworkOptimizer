@@ -4,7 +4,7 @@
 // isolate a single switch/gateway.
 import { renderStatsTable as renderTable } from './chart-stats.js?v=14';
 import { renderFilterReset } from './chart-filter.js?v=7';
-import { syncTopScroll } from './table-top-scroll.js?v=1';
+import { syncTopScroll } from './table-top-scroll.js?v=2';
 
 const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s == null ? '' : String(s); return _esc.innerHTML; }

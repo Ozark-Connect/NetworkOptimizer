@@ -23794,6 +23794,16 @@ body.kiosk-mode .status-indicators {
     height: 1px;
 }
 
+/* Set with the bar above it: the last row's line keeps its distance from the table's own scrollbar. */
+.table-responsive.has-top-scroll {
+    padding-bottom: 0.5rem;
+}
+
+/* Port Statistics has this gap from its table's own card. */
+.all-clients-card .table-scroll-top {
+    margin-bottom: 0.5rem;
+}
+
 .table-scroll-top::-webkit-scrollbar {
     height: 10px;
 }

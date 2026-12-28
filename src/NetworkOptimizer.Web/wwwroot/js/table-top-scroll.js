@@ -9,6 +9,7 @@ function measure(bar) {
     const table = bar._table;
     const overflow = !!table && table.scrollWidth > table.clientWidth + 1;
     bar.style.display = overflow ? '' : 'none';
+    table?.classList.toggle('has-top-scroll', overflow);
     if (!overflow) return;
     bar.firstElementChild.style.width = table.scrollWidth + 'px';
     bar.scrollLeft = table.scrollLeft;
