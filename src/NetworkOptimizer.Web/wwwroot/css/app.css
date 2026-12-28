@@ -25707,6 +25707,11 @@ a.shp-issue {
     transform: none;
 }
 
+/* Parked while the user looks around: on a phone only the title and buttons, so the page stays visible. */
+@media (max-width: 768px) {
+    .tour-overlay-parked .tour-card-body { display: none; }
+}
+
 .tour-card-progress {
     display: flex;
     align-items: center;
