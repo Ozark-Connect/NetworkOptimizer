@@ -325,6 +325,8 @@
     {
         await SyncTopScrollAsync();
         if (!firstRender) return;
+        // Checked after the await: a handler added to a card already disposed is never removed.
+        if (_disposed) return;
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
         CircuitReconnect.Reconnected += OnCircuitReconnected;
         _ = LoadOwnIpAsync();

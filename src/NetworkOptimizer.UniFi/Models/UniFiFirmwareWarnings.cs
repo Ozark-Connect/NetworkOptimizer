@@ -42,8 +42,8 @@ public class UniFiFirmwareWarnings
 
     /// <summary>
     /// Parses the widget out of a `{"meta":{...},"data":[{...}]}` response. Returns null for
-    /// anything that is not that shape - non-JSON, a missing or empty data array, a data entry that
-    /// is not an object, or a field whose type this version does not recognize.
+    /// anything that is not that shape - non-JSON, a missing or empty data array, or a data entry
+    /// that is not an object. A field whose type this version does not recognize reads as null.
     /// </summary>
     public static UniFiFirmwareWarnings? TryParse(string? json)
     {
