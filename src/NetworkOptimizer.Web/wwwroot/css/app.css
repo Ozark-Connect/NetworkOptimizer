@@ -34043,9 +34043,13 @@ tr:hover .hop-loc-edit,
         border-color: var(--primary-hover);
     }
 
+    /* As a column's filter icon. Never a background: a tapped button keeps its hover on a phone, which covers it. */
     .all-clients-picks-toggle.is-active {
-        background: var(--selected-bg);
-        border-color: var(--selected-edge);
+        color: var(--accent-color);
+    }
+
+    .all-clients-picks-toggle.is-active .line-icon {
+        fill: currentColor;
     }
 }
 
