@@ -1097,7 +1097,11 @@ public static class PlanBuilder
         {
             var partial = new JsonObject();
             foreach (var field in changedTop)
-                partial[field] = desired[field]?.DeepClone() ?? (JsonNode?)EmptiedList(live, field) ?? ClearedClientText(def, live, field);
+            {
+                // Left out on purpose, as UniFi's own client form does: with the lock off it keeps the old MAC, and "" is refused.
+                if (def.Key == "user" && field == ConfigCollections.ApLockMacField && !ConfigCollections.IsApLocked(desired)) continue;
+                partial[field] = desired[field]?.DeepClone() ?? (JsonNode?)EmptiedList(live, field) ?? ClearedClientValue(def, live, field);
+            }
             DropAnyMatchType(def, partial);
             return partial;
         }
@@ -1128,12 +1132,15 @@ public static class PlanBuilder
     private static JsonArray? EmptiedList(JsonObject live, string field) => live[field] is JsonArray ? new JsonArray() : null;
 
     /// <summary>
-    /// An empty string for a client's text field the desired side leaves out (a name line removed in Edit): rest/user
-    /// clears with "", and refuses null with api.err.InvalidPayload.
+    /// The cleared value of a client field the desired side leaves out (a name line removed in Edit, a switch the
+    /// snapshot never had): "" for text, false for a switch. rest/user refuses null with api.err.InvalidPayload.
     /// </summary>
-    [NetworkOptimizer.Core.VendorSpecific("UniFi", "rest/user PUT rejects null text fields; \"\" clears them")]
-    private static JsonValue? ClearedClientText(ConfigCollectionDef def, JsonObject live, string field) =>
-        def.Key == "user" && live[field] is JsonValue v && v.TryGetValue<string>(out _) ? JsonValue.Create("") : null;
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "rest/user PUT rejects null; \"\" clears text, false turns a switch off")]
+    private static JsonValue? ClearedClientValue(ConfigCollectionDef def, JsonObject live, string field) =>
+        def.Key != "user" || live[field] is not JsonValue v ? null
+        : v.TryGetValue<string>(out _) ? JsonValue.Create("")
+        : v.TryGetValue<bool>(out _) ? JsonValue.Create(false)
+        : null;
 
     /// <summary>The top-level field of a diff path ("port_overrides[port_idx=4].name" is port_overrides).</summary>
     public static string TopField(string path)
