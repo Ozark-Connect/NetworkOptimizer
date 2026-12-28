@@ -1548,7 +1548,7 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
     public async Task<IReadOnlyList<ClientWanPoint>> QueryClientWanUsageAsync(
         string clientMac, DateTime from, DateTime to, TimeSpan bucket, CancellationToken ct = default)
     {
-        if (!IsConfigured) return Array.Empty<ClientWanPoint>();
+        if (!IsConfigured || IsEmptyRange(from, to)) return Array.Empty<ClientWanPoint>();
         var mac = NormalizeMac(clientMac);
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
@@ -1643,7 +1643,7 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
         }
         // A playback window entirely inside the rolled hours has no raw stretch; Flux rejects an
         // empty range rather than returning nothing.
-        if (rolledThrough >= to)
+        if (IsEmptyRange(rolledThrough, to))
             return totals.Select(kv => new ClientWanTotal(kv.Key, kv.Value.Down, kv.Value.Up)).ToList();
         var rawFlux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(rolledThrough)}, stop: {ToFluxInstant(to)})
@@ -1737,7 +1737,7 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
         var rawStart = rawFrom.HasValue && rawFrom.Value > from ? rawFrom.Value : from;
         // A playback window that ends before the rolled edge has no raw stretch; Flux rejects an
         // empty range rather than returning nothing.
-        if (rawStart < to)
+        if (!IsEmptyRange(rawStart, to))
         {
             var rawFlux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(rawStart)}, stop: {ToFluxInstant(to)})
@@ -5352,7 +5352,7 @@ union(tables: [means, chan])
         TimeSpan bucket,
         CancellationToken ct = default)
     {
-        if (!IsConfigured) return Array.Empty<ByteUsagePoint>();
+        if (!IsConfigured || IsEmptyRange(from, to)) return Array.Empty<ByteUsagePoint>();
         var mac = NormalizeMac(clientMac);
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
@@ -5386,7 +5386,7 @@ union(tables: [means, chan])
         TimeSpan bucket,
         CancellationToken ct = default)
     {
-        if (!IsConfigured || ifNames.Count == 0) return Array.Empty<ByteUsagePoint>();
+        if (!IsConfigured || IsEmptyRange(from, to) || ifNames.Count == 0) return Array.Empty<ByteUsagePoint>();
         var mac = NormalizeMac(deviceMac);
         var ifFilter = string.Join(" or ", ifNames.Select(n => $@"r.if_name == {FluxLiteral.Quote(n)}"));
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
@@ -5696,7 +5696,7 @@ union(tables: [means, chan])
     public async Task<IReadOnlyList<ClientByteTotal>> QueryAllWifiClientByteUsageAsync(
         DateTime from, DateTime to, CancellationToken ct = default)
     {
-        if (!IsConfigured) return Array.Empty<ClientByteTotal>();
+        if (!IsConfigured || IsEmptyRange(from, to)) return Array.Empty<ClientByteTotal>();
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
   |> filter(fn: (r) => r._measurement == ""wifi_client"")
@@ -5740,7 +5740,7 @@ union(tables: [means, chan])
     public async Task<IReadOnlyList<PortByteTotal>> QueryAllPortByteUsageAsync(
         DateTime from, DateTime to, CancellationToken ct = default)
     {
-        if (!IsConfigured) return Array.Empty<PortByteTotal>();
+        if (!IsConfigured || IsEmptyRange(from, to)) return Array.Empty<PortByteTotal>();
         // Per-field, no pivot: this is the one query that reads EVERY interface's samples, and
         // pivoting millions of raw rows to pair the two fields doubled its cost. The guards work
         // per field, which also recovers one-directional flows the paired both-nonzero guard
@@ -6657,6 +6657,13 @@ union(tables: [
     /// </summary>
     private static string ToFluxInstant(DateTime t) =>
         t.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
+
+    /// <summary>
+    /// Whether <see cref="ToFluxInstant"/> leaves nothing between the two. Flux rejects an empty range, and
+    /// a top-up from the last whole hour is one for the first second after it.
+    /// </summary>
+    private static bool IsEmptyRange(DateTime from, DateTime to) =>
+        string.CompareOrdinal(ToFluxInstant(from), ToFluxInstant(to)) >= 0;
 
     /// <summary>
     /// The window as a Flux duration, exactly. Rendering it in whole units truncated anything that was

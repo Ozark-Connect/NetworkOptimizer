@@ -63,6 +63,24 @@ public class MeasuredHistoryPlanTests
     }
 
     [Theory]
+    [InlineData(1, 5)]
+    [InlineData(7, 60)]
+    [InlineData(30, 60)]
+    [InlineData(90, 60)]
+    public void ALoadInTheFirstSecondOfAnHourAsksForNoEmptySlice(int days, int bucketMinutes)
+    {
+        var to = new DateTime(2026, 1, 20, 12, 0, 0, DateTimeKind.Utc).AddMilliseconds(549);
+        var plan = MeasuredHistoryPlan.For(to.AddDays(-days), to, TimeSpan.FromMinutes(bucketMinutes));
+
+        // The queries write whole seconds.
+        static DateTime Sent(DateTime t) => t.AddTicks(-(t.Ticks % TimeSpan.TicksPerSecond));
+        plan.Reads(Everywhere(plan)).SelectMany(r => r.Slices)
+            .Concat(plan.FindInSlices()?.SelectMany(g => g) ?? [])
+            .Select(x => Sent(x.To) - Sent(x.From))
+            .Should().NotBeEmpty().And.OnlyContain(length => length > TimeSpan.Zero);
+    }
+
+    [Theory]
     [InlineData(30)]
     [InlineData(35)]
     [InlineData(90)]
