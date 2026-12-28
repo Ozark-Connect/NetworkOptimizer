@@ -1,8 +1,15 @@
 // LAN Health - Score History: hourly site score, with the LAN Health cutover marked.
 // Times on the viewer's clock and format, as every other time chart (display-time.js, window.noTime).
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
+import { bandColor } from './chart-colors.js?v=3';
+import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 
 const charts = new Map();
+
+// Fixed, so the Timeline and the mesh charts under it start at the same x.
+const meshLabelWidth = { minWidth: 62, maxWidth: 62 };
+// ApexCharts' own, stated because updateOptions keeps the last width when a redraw leaves it out.
+const defaultLabelWidth = { minWidth: 0, maxWidth: 160 };
 
 const axisLabels = () => noTime.timeAxisLabels({ style: { colors: '#9ca3af' } });
 
@@ -50,8 +57,9 @@ export function renderHistory(elId, points, cutoverMs) {
  * and on a linear axis would hide a bucket of four.
  * A click picks the nearest bucket and hands its start to the component (SelectTimelineBucket), which highlights
  * its rows in the table; the selected bucket comes back as selectedMs and draws as a band.
+ * besideMesh gives the axis the mesh charts' label width, so one time sits at one x in all of them.
  */
-export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, dotnet) {
+export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, dotnet, besideMesh) {
     const el = document.getElementById(elId);
     if (!el) return;
     el._timeline = { buckets: buckets || [], dotnet };
@@ -70,7 +78,7 @@ export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, d
     // Whole-number ticks: a nice scale over 0-1 labeled 0, 1, 1.
     const maxStack = Math.max(0, ...(buckets || []).map(b => (b.drops || 0) + (b.explained || 0)));
     const countAxis = { min: 0, ...(maxStack <= 4 ? { max: Math.max(1, maxStack), tickAmount: Math.max(1, maxStack) } : { forceNiceScale: true }),
-        labels: { style: { colors: '#9ca3af' }, formatter: v => Math.round(v) } };
+        labels: { style: { colors: '#9ca3af' }, ...(besideMesh ? meshLabelWidth : defaultLabelWidth), formatter: v => Math.round(v) } };
     const opts = {
         chart: { type: 'line', stacked: true, stackOnlyBar: true, height: hasErrors ? 190 : 160, background: 'transparent', toolbar: { show: false },
             zoom: { enabled: false }, animations: { enabled: false }, parentHeightOffset: 0 },
@@ -110,6 +118,69 @@ export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, d
     const chart = new ApexCharts(el, opts);
     charts.set(elId, chart);
     chart.render();
+}
+
+/**
+ * Draws a mesh backhaul's link speed and signal over the window, one line per band and sending end: the band's color,
+ * solid for what the parent sends and dashed for what the child sends. A signal is therefore the other end's reading.
+ * `mesh` is { parent, child, from, to, lines: [{ band, label, child, speed: [{t, v}], signal: [{t, v}] }] }, v null at a gap.
+ */
+export function renderMesh(elId, mesh, changesMs) {
+    const el = document.getElementById(elId);
+    if (!el || !mesh) return;
+    if (!el.firstChild) {
+        for (const [cls, text] of [['legend', ''], ['title', 'Link speed'], ['speed', ''], ['title', 'Signal'], ['signal', '']]) {
+            const part = document.createElement('div');
+            part.className = `lan-health-mesh-${cls}`;
+            part.textContent = text;
+            if (cls === 'speed' || cls === 'signal') part.id = `${elId}-${cls}`;
+            el.appendChild(part);
+        }
+    }
+    const name = l => `${l.label ? `${l.label} from` : 'From'} ${l.child ? mesh.child : mesh.parent}`;
+    const color = l => l.band ? bandColor(l.band) : '#9ca3af';
+    const legend = el.firstChild;
+    legend.replaceChildren(...mesh.lines.map(l => {
+        const item = document.createElement('span');
+        const sample = document.createElement('i');
+        sample.style.borderTop = `2px ${l.child ? 'dashed' : 'solid'} ${color(l)}`;
+        // textContent: a device name is the site's own text, never markup.
+        item.append(sample, document.createTextNode(name(l)));
+        return item;
+    }));
+    const draw = (kind, yaxis, format) => {
+        const id = `${elId}-${kind}`;
+        const target = document.getElementById(id);
+        const lines = mesh.lines.filter(l => l[kind].some(p => p.v != null));
+        target.previousElementSibling.hidden = target.hidden = lines.length === 0;
+        if (lines.length === 0) { dispose(id); return; }
+        const opts = {
+            chart: { type: 'line', height: 170, background: 'transparent', toolbar: { show: false }, zoom: { enabled: false },
+                animations: { enabled: false }, parentHeightOffset: 0 },
+            theme: { mode: 'dark' },
+            series: lines.map(l => ({ name: name(l), data: l[kind].map(p => ({ x: noTime.toChart(p.t), y: p.v })) })),
+            colors: lines.map(color),
+            stroke: { width: 2, curve: 'straight', dashArray: lines.map(l => l.child ? 5 : 0) },
+            markers: { size: 0, hover: { size: 4 } },
+            grid: { borderColor: '#374151', strokeDashArray: 3 },
+            xaxis: { type: 'datetime', min: noTime.toChart(mesh.from), max: noTime.toChart(mesh.to), labels: axisLabels(),
+                axisBorder: { show: false }, axisTicks: { show: false } },
+            yaxis,
+            tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter(false) }, y: { formatter: v => v == null ? '-' : format(v) } },
+            dataLabels: { enabled: false },
+            legend: { show: false },
+            annotations: { xaxis: (changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4 })) },
+        };
+        const existing = charts.get(id);
+        if (existing && existing.el === target) { existing.updateOptions(opts, true, false); return; }
+        if (existing) { existing.destroy(); charts.delete(id); }
+        const chart = new ApexCharts(target, opts);
+        charts.set(id, chart);
+        chart.render();
+    };
+    const labels = formatter => ({ style: { colors: '#9ca3af' }, ...meshLabelWidth, formatter });
+    draw('speed', { min: 0, tickAmount: 4, forceNiceScale: true, labels: labels(formatBpsAxis) }, formatBps);
+    draw('signal', { tickAmount: 4, forceNiceScale: true, labels: labels(v => `${Math.round(v)} dBm`) }, v => `${Math.round(v)} dBm`);
 }
 
 /** The selected-item color, resolved: an SVG fill attribute takes no var(). */

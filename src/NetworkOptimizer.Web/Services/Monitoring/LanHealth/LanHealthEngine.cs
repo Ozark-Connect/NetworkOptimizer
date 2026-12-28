@@ -1404,6 +1404,49 @@ public sealed class LanHealthEngine
     public async Task<HashSet<string>> GetMeshLinkIdsAsync(CancellationToken ct) =>
         await GetTopologyAsync(ct) is { } topology ? topology.Links.Where(l => l.IsMesh).Select(l => l.Id).ToHashSet() : [];
 
+    private static readonly TimeSpan MeshBackhaulTimeout = TimeSpan.FromSeconds(10);
+    private readonly SemaphoreSlim _meshBackhaulGate = new(1, 1);
+    private readonly Dictionary<(string LinkId, int Hours), (DateTime NextAt, IReadOnlyList<MeshBackhaulLine> Lines)> _meshBackhaul = [];
+
+    /// <summary>
+    /// A mesh link's link speed and signal over the last hours, for its charts. Cached across viewers for a minute, or
+    /// ten on the long ranges, whose points move slowly and read far more samples. A failed read serves the last result.
+    /// </summary>
+    public async Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct)
+    {
+        if ((await GetTopologyAsync(ct))?.Links.FirstOrDefault(l => l.Id == linkId) is not { IsMesh: true } link) return [];
+        // One read at a time on purpose: viewers of the same link then share it instead of each querying InfluxDB.
+        await _meshBackhaulGate.WaitAsync(ct);
+        try
+        {
+            var now = DateTime.UtcNow;
+            var key = (linkId, hours);
+            if (_meshBackhaul.TryGetValue(key, out var cached) && now < cached.NextAt) return cached.Lines;
+            foreach (var old in _meshBackhaul.Where(c => now - c.Value.NextAt > TimeSpan.FromHours(1)).Select(c => c.Key).ToList()) _meshBackhaul.Remove(old);
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(MeshBackhaulTimeout);
+                var every = MeshBackhaulSeries.Window(hours);
+                // On the window grid InfluxDB uses, so the first point is a whole window.
+                var start = now.AddHours(-hours);
+                var from = new DateTime(start.Ticks - start.Ticks % every.Ticks, DateTimeKind.Utc);
+                var windows = await _influx().QueryMeshUplinkWindowsAsync(link.Downstream.DeviceMac, from, now, every, timeout.Token);
+                var lines = MeshBackhaulSeries.Build(link, windows, from, now, every);
+                _meshBackhaul[key] = (now + (hours <= 48 ? LiveCache : TimeSpan.FromMinutes(10)), lines);
+                return lines;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogDebug(ex, "LAN Health: mesh backhaul history unavailable for {Site}", _slug);
+                var last = cached.Lines ?? [];
+                _meshBackhaul[key] = (now + RadioRateRetryAfter, last);
+                return last;
+            }
+        }
+        finally { _meshBackhaulGate.Release(); }
+    }
+
     /// <summary>The first hour LAN Health rolled up (the Site Health cutover), once known; read without waiting.</summary>
     public DateTime? CutoverAt { get; private set; }
 

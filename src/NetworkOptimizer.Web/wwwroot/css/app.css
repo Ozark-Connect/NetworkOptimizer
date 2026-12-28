@@ -21931,6 +21931,11 @@ tr.stats-row-filtered {
 .lan-health .lan-health-back { display: flex; align-items: center; gap: 1.25rem; margin-bottom: 1rem; scroll-margin-top: 1rem; }
 .lan-health .lan-health-back .btn { display: inline-flex; align-items: center; gap: 0.35rem; }
 .lan-health .lan-health-timeline-chart { margin-bottom: 1rem; }
+.lan-health .lan-health-mesh-charts { margin-bottom: 1rem; }
+.lan-health .lan-health-mesh-legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin-bottom: 0.75rem; font-size: 0.8125rem; color: var(--text-secondary); }
+.lan-health .lan-health-mesh-legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
+.lan-health .lan-health-mesh-legend i { width: 22px; height: 0; }
+.lan-health .lan-health-mesh-title { font-size: 0.8125rem; color: var(--text-secondary); }
 .lan-health .lan-health-steps { display: flex; flex-direction: column; gap: 1rem; font-size: 0.875rem; }
 .lan-health .lan-health-step { display: flex; flex-direction: column; gap: 0.25rem; }
 .lan-health .lan-health-step-action { color: var(--text-primary); font-weight: 600; }

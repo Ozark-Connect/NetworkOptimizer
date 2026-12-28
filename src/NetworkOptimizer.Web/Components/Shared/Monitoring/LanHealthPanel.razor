@@ -284,11 +284,72 @@ else
                 });
             }
             var changes = l.AllChanges().Select(c => new DateTimeOffset(DateTime.SpecifyKind(c.At, DateTimeKind.Utc)).ToUnixTimeMilliseconds()).Distinct().ToList();
-            await _charts.InvokeVoidAsync("renderTimeline", "lan-health-timeline", buckets, changes, _selectedBucket, (long)bucket.TotalMilliseconds, _self);
+            await _charts.InvokeVoidAsync("renderTimeline", "lan-health-timeline", buckets, changes, _selectedBucket, (long)bucket.TotalMilliseconds, _self, HasMeshCharts(l));
         }
         catch (JSDisconnectedException) { }
         catch (Exception ex) { Logger.LogDebug(ex, "LAN Health timeline chart failed"); }
     }
+
+    // The mesh link's link speed and signal lines, and the link and range they were read for.
+    private IReadOnlyList<MeshBackhaulLine> _mesh = [];
+    private (string? Link, int Hours) _meshFor;
+    private bool _meshDirty;
+    private static readonly string[] MeshChartIds = ["lan-health-mesh-card", "lan-health-mesh-timeline"];
+
+    /// <summary>Reads the mesh link's lines after the page is up: a slow history read never holds the page back.</summary>
+    private async Task LoadMeshAsync(string linkId, int hours)
+    {
+        try
+        {
+            var lines = await LanHealth.GetMeshBackhaulAsync(linkId, hours);
+            // The viewer moved to another link or range while it ran.
+            if (LinkId != linkId || _hours != hours) return;
+            _mesh = lines;
+            _meshFor = (linkId, hours);
+            _meshDirty = true;
+            // The Timeline lines its axis up with the mesh charts once they are there.
+            _timelineDirty = true;
+            StateHasChanged();
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "LAN Health mesh backhaul history failed"); }
+    }
+
+    private bool HasMeshCharts(LinkHealth l) => l.Link.IsMesh && _mesh.Count > 0 && _meshFor == (l.Link.Id, _hours);
+
+    /// <summary>The mesh charts over the Mesh Backhaul table and under a Timeline chart that has events to compare them with.</summary>
+    private async Task RenderMeshAsync(LinkHealth l)
+    {
+        if (_report == null) return;
+        try
+        {
+            _charts ??= await JS.InvokeAsync<IJSObjectReference>("import", FileVersionProvider.AddFileVersionToPath("/", "/js/lan-health-charts.js"));
+            static long Ms(DateTime t) => new DateTimeOffset(DateTime.SpecifyKind(t, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+            static object Points(IReadOnlyList<MeshBackhaulPoint> points) => points.Select(p => new { t = Ms(p.At), v = p.Value }).ToList();
+            // The Timeline's span: its columns are centered on their buckets, so it runs half a bucket past each end.
+            var half = (long)TimelineBucket.TotalMilliseconds / 2;
+            var buckets = (long)Math.Ceiling((_report.To - _report.From) / TimelineBucket);
+            var mesh = new
+            {
+                parent = l.Link.Upstream.DeviceName,
+                child = l.Link.Downstream.DeviceName,
+                from = Ms(_report.From) - half,
+                to = Ms(_report.From) - half + buckets * half * 2,
+                lines = _mesh.Select(m => new
+                {
+                    band = m.Band switch { RadioBand.Band2_4GHz => "2g", RadioBand.Band5GHz => "5g", RadioBand.Band6GHz => "6g", _ => null },
+                    label = m.Band == RadioBand.Unknown ? "" : m.Band.ToDisplayString(),
+                    child = m.FromChild,
+                    speed = Points(m.SpeedBps),
+                    signal = Points(m.SignalDbm),
+                }).ToList(),
+            };
+            var changes = l.AllChanges().Select(c => Ms(c.At)).Distinct().ToList();
+            foreach (var id in MeshChartIds) await _charts.InvokeVoidAsync("renderMesh", id, mesh, changes);
+        }
+        catch (JSDisconnectedException) { }
+        catch (Exception ex) { Logger.LogDebug(ex, "LAN Health mesh backhaul charts failed"); }
+    }
+
     private bool _scrollToLink;
     private bool _restoreTab;
     private string? _loadedLink;
@@ -349,6 +410,7 @@ else
             _timelineDirty = true;
             // Another link or range buckets differently: a selection belongs to the one it was made on.
             if (_selectedFor != (LinkId, _hours)) _selectedBucket = null;
+            if (_link?.Link.IsMesh == true) _ = LoadMeshAsync(_link.Link.Id, _hours);
         }
         catch (Exception ex)
         {
@@ -377,6 +439,11 @@ else
         {
             _timelineDirty = false;
             await RenderTimelineAsync(_link);
+        }
+        if (_meshDirty && _link != null && !string.IsNullOrEmpty(LinkId) && HasMeshCharts(_link))
+        {
+            _meshDirty = false;
+            await RenderMeshAsync(_link);
         }
         if (_scrollToSelected)
         {
@@ -564,6 +631,11 @@ else
             try
             {
                 await _charts.InvokeVoidAsync("dispose", "lan-health-history");
+                foreach (var id in MeshChartIds)
+                {
+                    await _charts.InvokeVoidAsync("dispose", $"{id}-speed");
+                    await _charts.InvokeVoidAsync("dispose", $"{id}-signal");
+                }
                 await _charts.DisposeAsync();
             }
             catch (JSDisconnectedException) { }
@@ -892,6 +964,7 @@ else
         <div class="card">
             <div class="card-header"><h2 class="card-title">Mesh Backhaul</h2></div>
             <div class="card-body">
+                @if (HasMeshCharts(l)) {<div id="lan-health-mesh-card" class="lan-health-mesh-charts"></div>}
                 <div class="table-responsive">
                     <table class="data-table lan-health-ends lan-health-mesh">
                         <thead>
@@ -958,7 +1031,8 @@ else
                             }
                         </tbody>
                     </table>
-                </div>            </div>
+                </div>
+            </div>
         </div>
     };
 
@@ -1131,9 +1205,10 @@ else
                     var loadUpTip = $"{link.Downstream.DeviceName} to {link.Upstream.DeviceName}";
                 }
                 @if (timeline.Count > 0) {<div id="lan-health-timeline" class="lan-health-timeline-chart"></div>}
+                @if (timeline.Count > 0 && HasMeshCharts(l)) {<div id="lan-health-mesh-timeline" class="lan-health-mesh-charts"></div>}
                 @if (timeline.Count == 0)
                 {
-                    <div class="empty-state"><p>Nothing happened on this link in this window.</p></div>
+                    <div class="empty-state"><p>No drops, outages, errors, or loss on this link in this window.</p></div>
                 }
                 else
                 {
