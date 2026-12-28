@@ -3,6 +3,7 @@
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
 import { bandColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
+import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 
 const charts = new Map();
 
@@ -120,10 +121,37 @@ export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, d
     chart.render();
 }
 
+// The mesh lines switched off, by line key, for the link they were picked on. Both cards draw the same lines, so
+// they share one filter; it lives here so the minute's refresh and a range change keep it.
+let meshHidden = {};
+let meshHiddenFor = null;
+const meshViews = new Map();
+const meshKey = l => `${l.band || 'own'}-${l.child ? 'child' : 'parent'}`;
+const meshShown = l => meshHidden[meshKey(l)] !== false;
+
+function redrawMesh() {
+    for (const [id, view] of meshViews) {
+        if (view.el.isConnected) renderMesh(id, view.mesh, view.changesMs);
+        else meshViews.delete(id);
+    }
+}
+
+/** A chip press as on every Monitoring chart: isolate one line, press it again for all, Ctrl or Cmd for just that one. */
+function onMeshChip(key, single, lines) {
+    const keys = lines.map(meshKey);
+    const shown = k => meshHidden[k] !== false;
+    if (single) meshHidden[key] = !shown(key);
+    else if (shown(key) && keys.every(k => k === key || !shown(k))) meshHidden = {};
+    else if (keys.every(shown)) keys.forEach(k => { meshHidden[k] = k === key; });
+    else meshHidden[key] = !shown(key);
+    redrawMesh();
+}
+
 /**
  * Draws a mesh backhaul's link speed and signal over the window, one line per band and sending end: the band's color,
  * solid for what the parent sends and dashed for what the child sends. A signal is therefore the other end's reading.
  * `mesh` is { parent, child, from, to, lines: [{ band, label, child, speed: [{t, v}], signal: [{t, v}] }] }, v null at a gap.
+ * The chips are the legend and the filter for both charts.
  */
 export function renderMesh(elId, mesh, changesMs) {
     const el = document.getElementById(elId);
@@ -137,21 +165,49 @@ export function renderMesh(elId, mesh, changesMs) {
             el.appendChild(part);
         }
     }
+    meshViews.set(elId, { el, mesh, changesMs });
+    const link = `${mesh.parent}|${mesh.child}`;
+    if (meshHiddenFor !== link) { meshHidden = {}; meshHiddenFor = link; }
+    // A line that is gone from the range takes its entry along, and the isolated line leaving brings the rest back.
+    const live = new Set(mesh.lines.map(meshKey));
+    const isolated = Object.keys(meshHidden).some(k => !live.has(k) && meshHidden[k] !== false);
+    for (const k of Object.keys(meshHidden)) if (!live.has(k)) delete meshHidden[k];
+    if (isolated && !mesh.lines.some(meshShown)) meshHidden = {};
     const name = l => `${l.label ? `${l.label} from` : 'From'} ${l.child ? mesh.child : mesh.parent}`;
     const color = l => l.band ? bandColor(l.band) : '#9ca3af';
     const legend = el.firstChild;
+    legend.classList.add('wan-filter-badges');
+    if (!legend._delegated) {
+        legend._delegated = true;
+        legend.addEventListener('click', e => {
+            const chip = e.target.closest('button[data-line]');
+            if (chip) onMeshChip(chip.dataset.line, e.ctrlKey || e.metaKey, meshViews.get(elId).mesh.lines);
+        });
+        const lines = () => meshViews.get(elId)?.mesh.lines ?? [];
+        attachSeriesFocus(el, {
+            chips: legend, chipKey: 'line', ids: () => lines().map(meshKey),
+            seriesOf: k => { const l = lines().find(x => meshKey(x) === k); return l ? [el._meshName(l)] : []; },
+            isShown: k => meshHidden[k] !== false,
+        });
+    }
+    el._meshName = name;
     legend.replaceChildren(...mesh.lines.map(l => {
-        const item = document.createElement('span');
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = `wan-filter-badge ${meshShown(l) ? 'active' : 'inactive'}`;
+        item.dataset.line = meshKey(l);
         const sample = document.createElement('i');
         sample.style.borderTop = `2px ${l.child ? 'dashed' : 'solid'} ${color(l)}`;
         // textContent: a device name is the site's own text, never markup.
         item.append(sample, document.createTextNode(name(l)));
         return item;
     }));
+    // Last: the chips above replace the row's content, the reset included.
+    renderFilterReset(legend, isFiltered(meshHidden), () => { meshHidden = {}; redrawMesh(); });
     const draw = (kind, yaxis, format) => {
         const id = `${elId}-${kind}`;
         const target = document.getElementById(id);
-        const lines = mesh.lines.filter(l => l[kind].some(p => p.v != null));
+        const lines = mesh.lines.filter(l => meshShown(l) && l[kind].some(p => p.v != null));
         target.previousElementSibling.hidden = target.hidden = lines.length === 0;
         if (lines.length === 0) { dispose(id); return; }
         const opts = {
