@@ -16,8 +16,11 @@
 @* The Dashboard's Sites panel: which site needs you and why, worst first. Renders nothing until
    multi-site is on with more than one site, so it sits on the Dashboard unconditionally. Reads only
    stored Site Health hours and Change Control tables, never Influx. *@
-@if (_sites is { Count: > 1 } sites)
+@if (_sites is { Count: > 1 } all)
 {
+    // A hidden site is out of every count and average here, until new trouble brings it back.
+    var sites = all.Where(s => !IsHidden(s) || _newTrouble.Contains(s.Slug)).ToList();
+    var hiddenCount = all.Count - sites.Count;
     var withData = sites.Where(s => s.Health.Average != null).ToList();
     double? avg = withData.Count > 0 ? withData.Average(s => s.Health.Average!.Value) : null;
     var prevSites = withData.Where(s => s.Health.PreviousAverage != null).ToList();
@@ -43,6 +46,10 @@
                     <span>avg health, 24 hours</span></span>
             }
             <span class="shp-spacer"></span>
+            @if (hiddenCount > 0)
+            {
+                <a class="shp-hidden-count" href="/sites">@hiddenCount hidden</a>
+            }
             <a class="shp-switcher" href="/sites">Open site switcher</a>
             <div class="time-range-selector shp-view" role="group" aria-label="View">
                 <button type="button" class="time-btn @(_more ? "" : "active")" aria-pressed="@(!_more)" @onclick="() => SetViewAsync(false)">Less</button>
@@ -77,7 +84,7 @@
             @foreach (var s in shown)
             {
                 var now = Now(s);
-                <div class="shp-row">
+                <div class="shp-row @(s.Online ? "" : "offline")">
                     <a class="shp-row-link" href="@SiteContextService.WithSiteParam("/", s.Slug)" data-site-switch="@s.Slug" aria-label="@s.Name"></a>
                     <span class="status-dot @(s.Online ? "online" : "offline")"></span>
                     <span class="shp-name">
@@ -89,6 +96,10 @@
                                 <a class="shp-chip shp-rollout @r.Tone" href="@SiteContextService.WithSiteParam(r.Href, s.Slug)" data-site-switch="@s.Slug"
                                    data-tooltip="@($"{r.Describe(DateTime.UtcNow)}. Open Firmware Rollout")"><span class="shp-chip-dot"></span>@r.Label</a>
                             }
+                            @if (_newTrouble.Contains(s.Slug))
+                            {
+                                <span class="shp-chip danger shp-new-issue"><span class="shp-chip-dot"></span>New issue</span>
+                            }
                         </span>
                     </span>
                     <svg class="shp-spark" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="@SparkLabel(s)">
@@ -98,15 +109,18 @@
                         }
                     </svg>
                     <span class="shp-now num health-@(s.Online ? SiteHealthSeriesBuilder.Level(now) : "unknown")">@(s.Online && now is { } n ? F(n) : "--")</span>
-                    @if (s.Online && s.Health.TopIssue != null && s.Health.TopHref is { } issueHref)
-                    {
-                        <a class="shp-issue shp-count-link" href="@SiteContextService.WithSiteParam(issueHref, s.Slug)" data-site-switch="@s.Slug"
-                           data-tooltip="@($"{s.Health.Describe(DisplayTime.Zone, DisplayTime.Format)}. Open {s.Health.TopHrefLabel}")">@s.Health.TopIssue</a>
-                    }
-                    else
-                    {
-                        <span class="shp-issue @(Issue(s) == null ? "muted" : "")">@(Issue(s) ?? "No issues")</span>
-                    }
+                    <span class="shp-issue-cell">
+                        @if (s.Online && s.Health.TopIssue != null && s.Health.TopHref is { } issueHref)
+                        {
+                            <a class="shp-issue shp-count-link" href="@SiteContextService.WithSiteParam(issueHref, s.Slug)" data-site-switch="@s.Slug"
+                               data-tooltip="@($"{s.Health.Describe(DisplayTime.Zone, DisplayTime.Format)}. Open {s.Health.TopHrefLabel}")">@s.Health.TopIssue</a>
+                        }
+                        else
+                        {
+                            <span class="shp-issue @(Issue(s) == null ? "muted" : "")">@(Issue(s) ?? "No issues")</span>
+                        }
+                        @HideButton(s)
+                    </span>
                     <a class="num shp-count shp-count-link @(s.Incidents24h > 0 ? "danger-text" : "")" href="@SiteContextService.WithSiteParam("/alerts?tab=incidents", s.Slug)" data-site-switch="@s.Slug"
                        data-tooltip="Open Alerts & Schedule - Incidents">@s.Incidents24h</a>
                     <a class="num shp-count shp-count-link" href="@SiteContextService.WithSiteParam("/change-control/changes", s.Slug)" data-site-switch="@s.Slug"
@@ -116,19 +130,22 @@
         }
         else
         {
-            <div class="shp-count-chips">
-                @if (down > 0) { <span class="shp-chip danger">@down down</span> }
-                @if (unhealthy > 0) { <span class="shp-chip danger">@unhealthy unhealthy</span> }
-                @if (degraded > 0) { <span class="shp-chip warning">@degraded degraded</span> }
-                @if (sites.Sum(s => s.PendingApprovals) is var approvals && approvals > 0) { <span class="shp-chip info">@CcFormat.Plural(approvals, "approval", "approvals")</span> }
-            </div>
+            @if (down + unhealthy + degraded + sites.Sum(s => s.PendingApprovals) > 0)
+            {
+                <div class="shp-count-chips">
+                    @if (down > 0) { <span class="shp-chip danger">@down down</span> }
+                    @if (unhealthy > 0) { <span class="shp-chip danger">@unhealthy unhealthy</span> }
+                    @if (degraded > 0) { <span class="shp-chip warning">@degraded degraded</span> }
+                    @if (sites.Sum(s => s.PendingApprovals) is var approvals && approvals > 0) { <span class="shp-chip info">@CcFormat.Plural(approvals, "approval", "approvals")</span> }
+                </div>
+            }
             <div class="shp-condensed">
                 <div class="shp-tiles">
                     @foreach (var s in shown)
                     {
                         var now = Now(s);
                         var level = s.Online ? SiteHealthSeriesBuilder.Level(now) : "down";
-                        <div class="shp-tile @level" data-tooltip="@TileTip(s)" data-tooltip-distinct>
+                        <div class="shp-tile @level @(s.Online ? "" : "offline")" data-tooltip="@TileTip(s)" data-tooltip-distinct>
                             <a class="shp-row-link" href="@SiteContextService.WithSiteParam("/", s.Slug)" data-site-switch="@s.Slug" aria-label="@s.Name"></a>
                             <span class="shp-tile-name"><span class="status-dot @(s.Online ? "online" : "offline")"></span>@s.Name</span>
                             <span class="shp-tile-health health-@(s.Online ? SiteHealthSeriesBuilder.Level(now) : "unknown")">@(s.Online && now is { } n ? F(n) : "--")</span>
@@ -137,13 +154,18 @@
                             {
                                 <a class="shp-chip shp-rollout @r.Tone" href="@SiteContextService.WithSiteParam(r.Href, s.Slug)" data-site-switch="@s.Slug"><span class="shp-chip-dot"></span>@r.Label</a>
                             }
+                            @if (_newTrouble.Contains(s.Slug))
+                            {
+                                <span class="shp-chip danger shp-new-issue"><span class="shp-chip-dot"></span>New issue</span>
+                            }
+                            @HideButton(s)
                         </div>
                     }
                 </div>
                 @* Always rendered: CSS picks how many tiles fit, counts them, and hides this when all do. *@
                 <div class="shp-footer">
                     <span>Showing <span class="shp-shown"></span> of @sites.Count, worst first.</span>
-                    <a href="/sites">Open site switcher for all @sites.Count</a>
+                    <a href="/sites">Open site switcher for all @all.Count</a>
                 </div>
             </div>
         }
@@ -152,7 +174,7 @@
         {
             <div class="shp-footer">
                 <span>Showing @cap of @sites.Count, worst first.</span>
-                <a href="/sites">Open site switcher for all @sites.Count</a>
+                <a href="/sites">Open site switcher for all @all.Count</a>
             </div>
         }
     </section>
@@ -167,6 +189,10 @@
     private List<SiteHealthSummary>? _sites;
     private List<NetworkOptimizer.Storage.Models.SiteAgent> _agents = [];
     private bool _more = true;
+    private DashboardHiddenSites _hidden = DashboardHiddenSites.None;
+    // Hidden sites back on the card: their trouble is new and started after they were hidden.
+    private HashSet<string> _newTrouble = new(StringComparer.OrdinalIgnoreCase);
+    private int _hides;
     private Timer? _poll;
 
     protected override async Task OnInitializedAsync()
@@ -198,14 +224,54 @@
                 catch { /* prevent timer death */ }
             }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
 
-            _sites = await Fleet.GetSiteHealthAsync();
+            var sites = await Fleet.GetSiteHealthAsync();
             _agents = await AgentEnrollment.GetAllAgentsAsync();
+            var hides = _hides;
+            var hidden = await DashboardHiddenSites.LoadAsync(UserPreferences);
+            var newTrouble = await FindNewTroubleAsync(sites, hidden);
+            // A site hidden while this loaded is newer than what was read: keep it, and the next load catches up.
+            if (hides == _hides) (_hidden, _newTrouble) = (hidden, newTrouble);
+            _sites = sites;
         }
         catch (Exception ex)
         {
             Logger.LogDebug(ex, "Sites panel could not load");
         }
     }
+
+    private bool IsHidden(SiteHealthSummary s) => _hidden.HiddenAt(s.Slug, s.CreatedAt) != null;
+
+    // Asked only of a hidden site in trouble now: the answer reads a week of its hours.
+    private async Task<HashSet<string>> FindNewTroubleAsync(List<SiteHealthSummary> sites, DashboardHiddenSites hidden)
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in sites.Where(s => !s.Online || SiteHealthSeriesBuilder.Level(Now(s)) == "down"))
+        {
+            if (hidden.HiddenAt(s.Slug, s.CreatedAt) is { } hiddenAt
+                && await Fleet.GetNewTroubleSinceAsync(s.Slug) is { } since && since > hiddenAt)
+                found.Add(s.Slug);
+        }
+        return found;
+    }
+
+    private async Task HideAsync(string slug)
+    {
+        _hides++;
+        try
+        {
+            _hidden = await DashboardHiddenSites.HideAsync(UserPreferences, slug);
+            _newTrouble.Remove(slug);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Could not hide site {Site} on the Dashboard", slug);
+        }
+    }
+
+    // The open eye is the state now; the crossed-out eye, on hover, is what a click does.
+    private RenderFragment HideButton(SiteHealthSummary s) =>
+        @<button type="button" class="eye-swap shp-hide" aria-label="@($"Hide {s.Name} on Dashboard")" data-tooltip="Hide on Dashboard. Show it again on Sites"
+                 @onclick="() => HideAsync(s.Slug)"><AppIcon Name="eye" Class="eye-now" /><AppIcon Name="eye-off" Class="eye-next" /></button>;
 
     private async Task SetViewAsync(bool more)
     {
@@ -231,9 +297,11 @@
             yield return new Chip("warning", $"{s.Name}: {CcFormat.Plural(s.Regressions24h, "security regression", "security regressions")}");
         if (sites.Sum(s => s.PendingApprovals) is var approvals && approvals > 0)
             yield return new Chip("info", CcFormat.Plural(approvals, "plan awaiting approval", "plans awaiting approval"));
-        var enrolled = _agents.Count(a => a.Enabled && a.EnrolledAt != null);
+        var hiddenIds = (_sites ?? []).Except(sites).Select(s => s.SiteId).ToHashSet();
+        var agents = _agents.Where(a => a.Enabled && !hiddenIds.Contains(a.SiteId)).ToList();
+        var enrolled = agents.Count(a => a.EnrolledAt != null);
         if (enrolled > 0)
-            yield return new Chip("muted", $"Agents {_agents.Count(a => a.Enabled && TunnelRegistry.IsAgentLive(a))} of {enrolled} online");
+            yield return new Chip("muted", $"Agents {agents.Count(TunnelRegistry.IsAgentLive)} of {enrolled} online");
     }
 
     private static double? Now(SiteHealthSummary s) => s.Health.Latest ?? s.Health.Average;
