@@ -843,6 +843,8 @@
         // so this does.
         var LT_REST_TIP_DELAY = 500;
         function restTipDelay(el) {
+            // An expanded row is roomy and opened on purpose: nothing to cross on the way.
+            if (el.closest('.lt-detail')) return 0;
             if (el.closest('.live-traffic table, .live-traffic .lt-sankey-svg')) return LT_REST_TIP_DELAY;
             if (el.closest('.live-traffic, .bandwidth-hogs-card')) return 0;
             return el.closest('table, .wan-filter-badge') ? LT_REST_TIP_DELAY : 0;
