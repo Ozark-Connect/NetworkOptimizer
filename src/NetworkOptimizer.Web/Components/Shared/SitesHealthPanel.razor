@@ -270,7 +270,7 @@
 
     // The open eye is the state now; the crossed-out eye, on hover, is what a click does.
     private RenderFragment HideButton(SiteHealthSummary s) =>
-        @<button type="button" class="eye-swap shp-hide" aria-label="@($"Hide {s.Name} on Dashboard")" data-tooltip="Hide on Dashboard. Show it again on Sites"
+        @<button type="button" class="eye-swap shp-hide" aria-label="@($"Hide {s.Name} on Dashboard")" data-tooltip="Hide on Dashboard. Unhide it on Sites"
                  @onclick="() => HideAsync(s.Slug)"><AppIcon Name="eye" Class="eye-now" /><AppIcon Name="eye-off" Class="eye-next" /></button>;
 
     private async Task SetViewAsync(bool more)
