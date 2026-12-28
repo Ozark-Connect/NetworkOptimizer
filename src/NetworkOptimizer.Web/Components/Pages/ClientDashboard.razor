@@ -249,7 +249,11 @@
                     }
                     else
                     {
-                        <ClientIcon Url="@clientIconUrl" Size="52" Class="identity-client-icon" />
+                        @if (clientIconUrl != null)
+                        {
+                            <span class="identity-client-icon-tip" data-tooltip="@ClientFingerprint.TooltipHtml(_clientIcons.FingerprintFor(_client.Mac), changeable: !_client.IsProtectDevice)"
+                                  data-tooltip-html data-tooltip-click><ClientIcon Url="@clientIconUrl" Size="52" Class="identity-client-icon" /></span>
+                        }
                         <div class="identity-text">
                         <ClientNameEditor @key="_client.Mac" Mac="@_client.Mac" Name="@_client.Name" Hostname="@_client.Hostname" Class="identity-name-cell" TourId="client-rename"
                                           ReadOnly="@_client.IsProtectDevice" OnRenamed="OnClientRenamed">
@@ -841,7 +845,7 @@
                                                 <td class="hide-mobile">
                                                     @if (wan)
                                                     {
-                                                        <AppIcon Name="globe" /> <text>WAN</text>
+                                                        <span class="wan-test-icon"><AppIcon Name="globe" /></span> <text>WAN</text>
                                                     }
                                                     else
                                                     {
@@ -5276,8 +5280,15 @@
         opacity: 0.7;
     }
     /* Larger than the row it sits in: the negative margins spend the row's spare space instead of growing it. */
-    .identity-client-icon {
+    /* A press opens its tooltip, so no image menu or selection on a long one. */
+    .identity-client-icon-tip {
+        display: flex;
+        flex: none;
         margin: -6px -3px -6px 0;
+        -webkit-touch-callout: none;
+        user-select: none;
+    }
+    .identity-client-icon {
         transition: width 0.3s ease, height 0.3s ease, margin 0.3s ease;
     }
     .identity-live-group {

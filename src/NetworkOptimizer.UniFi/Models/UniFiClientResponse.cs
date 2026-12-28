@@ -292,6 +292,11 @@ public class UniFiClientResponse
     [JsonConverter(typeof(FlexibleIntConverter))]
     public int? DevId { get; set; }
 
+    /// <summary>How sure UniFi is of <see cref="DevId"/>, 0 to 100.</summary>
+    [JsonPropertyName("confidence")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
+    public int? Confidence { get; set; }
+
     /// <summary>Icon GUID of a Ubiquiti product seen as a client (a Protect camera, an AI Key).</summary>
     [JsonPropertyName("icon_filename")]
     [JsonConverter(typeof(FlexibleScalarStringConverter))]

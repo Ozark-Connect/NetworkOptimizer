@@ -100,6 +100,8 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
         public Dictionary<string, ClientBody> Bodies = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>What kind of device each client is, every client ever detected; replaced whole, never mutated.</summary>
         public Dictionary<string, ClientDeviceCategory> Categories = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>What UniFi identifies each client as, every client ever identified; replaced whole, never mutated.</summary>
+        public Dictionary<string, ClientFingerprint> Identified = new(StringComparer.OrdinalIgnoreCase);
         public bool Loaded;
         public DateTime OnlineAt, KnownAt;
         public int Refreshing;
@@ -242,6 +244,7 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             var categories = new Dictionary<string, ClientDeviceCategory>(state.Categories, StringComparer.OrdinalIgnoreCase);
             state.Bodies = Classify(state.Bodies, known.Concat(online), state.Fingerprints, categories);
             state.Categories = categories;
+            state.Identified = Identify(state.Identified, known.Concat(online), state.Fingerprints);
             state.Map = BuildMap(slug, state);
             if (readKnown)
                 PruneCustomIcons(slug, clients.Values);
@@ -460,6 +463,17 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
         return result;
     }
 
+    /// <summary>What UniFi identifies each client as. One keeps its last identification when a read has none, as an offline client's does.</summary>
+    internal static Dictionary<string, ClientFingerprint> Identify(
+        IReadOnlyDictionary<string, ClientFingerprint> previous, IEnumerable<UniFiClientResponse> rows, UniFiFingerprintDatabase? fingerprints)
+    {
+        var result = new Dictionary<string, ClientFingerprint>(previous, StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+            if (!string.IsNullOrWhiteSpace(row.Mac) && ClientFingerprint.Of(row, fingerprints) is { } found)
+                result[ClientIconMap.NormalizeMac(row.Mac)] = found;
+        return result;
+    }
+
     /// <summary>UniFi's device type for a client: the type of the device the user picked for it, else the fingerprinted one.</summary>
     [NetworkOptimizer.Core.VendorSpecific("UniFi", "client dev_id_override resolves through fingerprint dev_ids[].dev_type_id; dev_cat is a dev_type_id")]
     private static int? DevTypeId(UniFiClientResponse row, UniFiFingerprintDatabase? fingerprints) =>
@@ -498,7 +512,7 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             cached[mac] = icon.Key;
             ranks[mac] = Rank(icon, state.Fingerprints);
         }
-        return new ClientIconMap(slug, cached, state.Devices, state.DeviceCatalog, ranks, state.Bodies, state.Gateway, state.Categories);
+        return new ClientIconMap(slug, cached, state.Devices, state.DeviceCatalog, ranks, state.Bodies, state.Gateway, state.Categories, state.Identified);
     }
 
     /// <summary>

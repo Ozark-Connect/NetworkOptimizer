@@ -26,6 +26,7 @@ public sealed class ClientIconMap
     private readonly IReadOnlyDictionary<string, int> _rankByMac;
     private readonly IReadOnlyDictionary<string, ClientBody> _bodyByMac;
     private readonly IReadOnlyDictionary<string, ClientDeviceCategory> _categoryByMac;
+    private readonly IReadOnlyDictionary<string, ClientFingerprint>? _fingerprintByMac;
     private readonly string? _gatewayUrl;
 
     /// <param name="slug">The site the icons are served for.</param>
@@ -36,13 +37,15 @@ public sealed class ClientIconMap
     /// <param name="bodyByMac">Each client's 3D map body; see <see cref="BodyFor"/>.</param>
     /// <param name="gatewayUrl">The site gateway's image URL; see <see cref="GatewayUrl"/>.</param>
     /// <param name="categoryByMac">What kind of device each client is; see <see cref="CategoryFor"/>.</param>
+    /// <param name="fingerprintByMac">What UniFi identifies each client as; see <see cref="FingerprintFor"/>.</param>
     public ClientIconMap(string slug, IReadOnlyDictionary<string, string> keyByMac,
         IReadOnlyDictionary<string, string>? deviceUrlByIp = null,
         IReadOnlyDictionary<string, string>? deviceCatalogUrlByMac = null,
         IReadOnlyDictionary<string, int>? rankByMac = null,
         IReadOnlyDictionary<string, ClientBody>? bodyByMac = null,
         string? gatewayUrl = null,
-        IReadOnlyDictionary<string, ClientDeviceCategory>? categoryByMac = null)
+        IReadOnlyDictionary<string, ClientDeviceCategory>? categoryByMac = null,
+        IReadOnlyDictionary<string, ClientFingerprint>? fingerprintByMac = null)
     {
         _slug = slug;
         _keyByMac = keyByMac;
@@ -52,6 +55,7 @@ public sealed class ClientIconMap
         _bodyByMac = bodyByMac ?? NoBodies;
         _gatewayUrl = gatewayUrl;
         _categoryByMac = categoryByMac ?? NoCategories;
+        _fingerprintByMac = fingerprintByMac;
     }
 
     /// <summary>
@@ -73,6 +77,10 @@ public sealed class ClientIconMap
     /// </summary>
     public ClientDeviceCategory CategoryFor(string? mac) =>
         mac != null && _categoryByMac.TryGetValue(NormalizeMac(mac), out var category) ? category : ClientDeviceCategory.Unknown;
+
+    /// <summary>What UniFi Network identifies a client as; null when it says nothing, or before the first console read.</summary>
+    public ClientFingerprint? FingerprintFor(string? mac) =>
+        mac == null ? null : _fingerprintByMac?.GetValueOrDefault(NormalizeMac(mac));
 
     /// <summary>
     /// How specific a client's icon is, to pick one icon for several clients: 3 a custom icon, 2 a

@@ -19,6 +19,7 @@
     --primary-color: #0550B5;
     --primary-hover: #2E79C4;
     --accent-color: #E56B11;
+    --wan-icon-color: #7dd3fc;
     --accent-hover: #F08530;
 
     /* Signal quality - five grades, used by .signal-* and the dashboard gauges */
@@ -6073,6 +6074,8 @@ input.form-control::-webkit-date-and-time-value {
     .identity-bar.identity-collapsed:has(.signal-gauge) .identity-client-icon {
         width: 40px;
         height: 40px;
+    }
+    .identity-bar.identity-collapsed:has(.signal-gauge) .identity-client-icon-tip {
         margin: 0;
     }
     .identity-bar.identity-collapsed:has(.signal-gauge) .identity-info-icon .identity-text {
@@ -8790,8 +8793,9 @@ a.path-hop.hop-clickable:hover {
     border-color: rgba(125, 211, 252, 0.3);
 }
 
-.path-analysis .path-hop.hop-wan .hop-icon {
-    color: #7dd3fc;
+.path-analysis .path-hop.hop-wan .hop-icon,
+.wan-test-icon {
+    color: var(--wan-icon-color);
 }
 
 .path-analysis .path-hop.hop-vpn {
