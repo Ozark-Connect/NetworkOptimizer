@@ -80,6 +80,7 @@ public static class InterfaceRateCalculator
     /// marks a baseline seeded from an all-zero read that is not yet trusted: the
     /// real baseline is established from the first nonzero read instead (see Compute).
     /// <see cref="CeilingHeld"/> marks a baseline already held once for an over-ceiling rate.
+    /// <see cref="SeedAgeUnknown"/> marks a first read whose counters may be older than its timestamp.
     /// </summary>
     public readonly record struct State(
         long InOctets,
@@ -89,7 +90,8 @@ public static class InterfaceRateCalculator
         long? CandidateOutOctets = null,
         DateTime? CandidateTimestamp = null,
         bool ProvisionalSeed = false,
-        bool CeilingHeld = false);
+        bool CeilingHeld = false,
+        bool SeedAgeUnknown = false);
 
     public readonly record struct Result(
         double? RateInBps,
@@ -122,15 +124,22 @@ public static class InterfaceRateCalculator
     /// <param name="linkSpeedBps">
     /// Interface link speed in bps for the plausibility ceiling, or 0 if unknown.
     /// </param>
+    /// <param name="cachedCounters">
+    /// True when the source refreshes its counters slower than it is read (the console's port table).
+    /// The first read is then of unknown age, so the first change becomes the baseline, with no rate:
+    /// a minute of traffic landing seconds after the first read would store a false spike.
+    /// </param>
     public static Result Compute(
         State? previous,
         long inOctets,
         long outOctets,
         DateTime now,
         bool useHcCounters,
-        long linkSpeedBps)
+        long linkSpeedBps,
+        bool cachedCounters = false)
     {
         var fresh = new State(inOctets, outOctets, now);
+        var seed = fresh with { SeedAgeUnknown = cachedCounters };
 
         if (previous is not { } prev)
         {
@@ -147,7 +156,7 @@ public static class InterfaceRateCalculator
             // fits under.
             if ((useHcCounters || linkSpeedBps <= 0) && inOctets == 0 && outOctets == 0)
                 return new Result(null, null, fresh with { ProvisionalSeed = true }, Outcome.SeededBaseline);
-            return new Result(null, null, fresh, Outcome.SeededBaseline);
+            return new Result(null, null, seed, Outcome.SeededBaseline);
         }
 
         // A provisional seed (from an earlier all-zero read) is not a trusted baseline,
@@ -157,7 +166,7 @@ public static class InterfaceRateCalculator
         {
             if (inOctets == 0 && outOctets == 0)
                 return new Result(null, null, fresh with { ProvisionalSeed = true }, Outcome.SeededBaseline);
-            return new Result(null, null, fresh, Outcome.SeededBaseline);
+            return new Result(null, null, seed, Outcome.SeededBaseline);
         }
 
         var elapsed = (now - prev.Timestamp).TotalSeconds;
@@ -220,6 +229,10 @@ public static class InterfaceRateCalculator
             };
             return new Result(null, null, held, Outcome.CounterUnchanged);
         }
+
+        // The counters changed just now, so this read's age is known: the baseline starts here.
+        if (prev.SeedAgeUnknown)
+            return new Result(null, null, fresh, Outcome.SeededBaseline);
 
         var rateInBps = deltaIn * 8.0 / elapsed;
         var rateOutBps = deltaOut * 8.0 / elapsed;
