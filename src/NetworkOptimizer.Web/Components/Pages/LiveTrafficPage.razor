@@ -431,10 +431,14 @@
     /// <summary>The link arrived with filters of its own: the active preset is not reapplied over it.</summary>
     private bool _linkHadFilters;
 
+    /// <summary>The table the link's own sort is for. Read before the active preset applies: it can change the grouping.</summary>
+    private LiveFlowSortState? _linkSorted;
+
     protected override void OnInitialized()
     {
         ReadUrl();
         _linkHadFilters = FilterQuery().Length > 0;
+        if (!_historyMode && Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(Nav.Uri).Query).ContainsKey("sort")) _linkSorted = Sorts;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -443,6 +447,7 @@
         if (!firstRender) return;
         await StartRowMotionAsync();
         await LoadDnsPreferenceAsync();
+        await LoadKeptSortAsync();
         await StartCustomAppsAsync();
         await RefreshAsync();
         if (_disposed) return;
@@ -959,6 +964,28 @@
         if (!Sorts.Pick(SortsEnded, col)) return;
         WriteUrl();
         await RefreshAsync();
+        if (!_historyMode && !_ended && LiveFlowSorts.Kept(FlowSort, FlowDesc)) await KeepSortAsync(FlowSort);
+    }
+
+    private string KeptSortKey => SiteContext.ScopeStorageKey("liveTrafficSort");
+
+    private async Task KeepSortAsync(LiveFlowSort sort)
+    {
+        try { await JS.InvokeVoidAsync("localStorage.setItem", KeptSortKey, sort.ToString()); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Live Traffic: sort not saved"); }
+    }
+
+    /// <summary>Opens the flows and the roll-up on the sort last kept in this browser. The URL's sort wins for the table it names.</summary>
+    private async Task LoadKeptSortAsync()
+    {
+        try
+        {
+            if (LiveFlowSorts.ParseKept(await JS.InvokeAsync<string?>("localStorage.getItem", KeptSortKey)) is not { } kept) return;
+            foreach (var sorts in new[] { _flowSorts, _groupSorts })
+                if (sorts != _linkSorted) sorts.Set(ended: false, kept, descending: true);
+            if (!_historyMode) WriteUrl();
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Live Traffic: saved sort unreadable"); }
     }
 
     private RenderFragment FlowSortHeader(LiveFlowSort col, string label, LiveTrafficField? filter = null) => __builder =>
