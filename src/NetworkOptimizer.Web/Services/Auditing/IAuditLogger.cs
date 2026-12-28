@@ -52,8 +52,19 @@ public static class AuditEventBuilder
             TargetId = targetId,
             TargetName = targetName,
             SiteSlug = siteSlug,
-            DetailsJson = details is null ? null : JsonSerializer.Serialize(details),
+            DetailsJson = SerializeDetails(details),
         };
+
+    /// <summary>
+    /// The details as JSON. Never throws: callers build the event after the action ran, so a throw here would report a
+    /// change that was made as failed. The event is still written, saying its details are missing.
+    /// </summary>
+    private static string? SerializeDetails(object? details)
+    {
+        if (details is null) return null;
+        try { return JsonSerializer.Serialize(details); }
+        catch (Exception ex) { return JsonSerializer.Serialize(new { detailsError = ex.GetType().Name }); }
+    }
 
     /// <summary>
     /// Builds an event for a change the app made on its own (no caller), with Network Optimizer as the

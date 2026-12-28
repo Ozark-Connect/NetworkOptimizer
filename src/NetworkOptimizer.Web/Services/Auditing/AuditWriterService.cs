@@ -55,7 +55,7 @@ public sealed class AuditWriterService : BackgroundService, IAuditLogger
                     batch.Add(next);
 
                 await PersistAsync(batch, stoppingToken);
-                await _forwarder.ForwardAsync(batch, stoppingToken);
+                await ForwardAsync(batch, stoppingToken);
                 await MaybePruneAsync(stoppingToken);
             }
         }
@@ -79,6 +79,19 @@ public sealed class AuditWriterService : BackgroundService, IAuditLogger
         {
             // Never let audit I/O crash the writer; the events are lost but the app stays up.
             _logger.LogError(ex, "Audit writer failed to persist {Count} events.", batch.Count);
+        }
+    }
+
+    private async Task ForwardAsync(List<AuditEvent> batch, CancellationToken ct)
+    {
+        try
+        {
+            await _forwarder.ForwardAsync(batch, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // Never let it out: an unhandled error in a background service stops the whole app.
+            _logger.LogError(ex, "Audit forwarding failed for {Count} events.", batch.Count);
         }
     }
 

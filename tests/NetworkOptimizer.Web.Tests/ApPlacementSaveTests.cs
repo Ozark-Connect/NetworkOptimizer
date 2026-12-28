@@ -1,10 +1,15 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
+using NetworkOptimizer.UniFi;
 using NetworkOptimizer.Web.Services;
+using NetworkOptimizer.Web.Services.Gates;
 using Xunit;
 
 namespace NetworkOptimizer.Web.Tests;
@@ -16,6 +21,7 @@ public sealed class ApPlacementSaveTests : IDisposable
     private readonly string _dir = Directory.CreateTempSubdirectory("ap-placement").FullName;
     private readonly SiteDbContextFactory _dbs;
     private readonly SiteContextService _site;
+    private readonly AuditContext _audit = new();
 
     public ApPlacementSaveTests()
     {
@@ -40,7 +46,7 @@ public sealed class ApPlacementSaveTests : IDisposable
     [Fact]
     public async Task RealAp_SavesHeightAndTilt_AndGoesBackToAuto()
     {
-        var svc = new ApMapService(null!, null!, _dbs, _site, NullLogger<ApMapService>.Instance);
+        var svc = new ApMapService(null!, null!, _dbs, _site, Console(), _audit, NullLogger<ApMapService>.Instance);
         (double?, int) Saved() { using var db = Db(); var a = db.ApLocations.Single(); return (a.HeightM, a.TiltDeg); }
 
         Saved().Should().Be((null, 0));
@@ -55,7 +61,7 @@ public sealed class ApPlacementSaveTests : IDisposable
     [Fact]
     public async Task PlannedAp_SavesHeightAndTilt_AndGoesBackToAuto()
     {
-        var svc = new PlannedApService(_dbs, _site, NullLogger<PlannedApService>.Instance);
+        var svc = new PlannedApService(_dbs, _site, _audit, NullLogger<PlannedApService>.Instance);
         (double?, int) Saved() { using var db = Db(); var a = db.PlannedAps.Single(); return (a.HeightM, a.TiltDeg); }
 
         Saved().Should().Be((null, 0));
@@ -66,5 +72,56 @@ public sealed class ApPlacementSaveTests : IDisposable
         Saved().Item1.Should().BeApproximately(18.288, 1e-9);
         await svc.UpdateHeightAsync(1, null);
         Saved().Should().Be((null, 15));
+    }
+
+    // A connection that has fetched one device and never dials.
+    private static UniFiConnectionService Console()
+    {
+        var console = (UniFiConnectionService)RuntimeHelpers.GetUninitializedObject(typeof(UniFiConnectionService));
+        typeof(UniFiConnectionService).GetField("_cachedDevices", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(console, new List<DiscoveredDevice> { new() { Mac = Mac.ToUpperInvariant(), Name = "Pole AP" } });
+        return console;
+    }
+
+    private (string? Json, string? Id, string? Name, bool Suppressed) Audited()
+    {
+        var a = _audit.Drain();
+        return (a.Details == null ? null : JsonSerializer.Serialize(a.Details), a.TargetId, a.TargetName, a.Suppressed);
+    }
+
+    [Fact]
+    public async Task RealAp_AuditNamesTheApAndEachChangedValue()
+    {
+        var svc = new ApMapService(null!, null!, _dbs, _site, Console(), _audit, NullLogger<ApMapService>.Instance);
+
+        await svc.SaveApTiltAsync(Mac, 5);
+        Audited().Should().Be(("""{"TiltDeg":{"from":0,"to":5}}""", Mac, "Pole AP", false));
+        await svc.SaveApTiltAsync(Mac, 5);
+        Audited().Should().Be((null, null, null, true), "the value did not change");
+        await svc.SaveApLocationAsync(Mac, 1.5, 2.5, floor: 2);
+        Audited().Json.Should().Be("""{"Floor":{"from":null,"to":2},"Latitude":{"from":0,"to":1.5},"Longitude":{"from":0,"to":2.5}}""");
+        await svc.SaveApLocationAsync("aa:bb:cc:dd:ee:02", 1.5, 2.5);
+        Audited().Id.Should().Be("aa:bb:cc:dd:ee:02");
+        (await svc.DeleteApLocationAsync(Mac)).Should().BeTrue();
+        Audited().Json.Should().Contain("""{"from":2,"to":null}""");
+        (await svc.DeleteApLocationAsync(Mac)).Should().BeFalse();
+        Audited().Suppressed.Should().BeTrue();
+        await svc.SaveApHeightAsync(Mac, 1);
+        Audited().Suppressed.Should().BeTrue("the AP is not placed, so nothing was saved");
+    }
+
+    [Fact]
+    public async Task PlannedAp_AuditNamesTheApAndEachChangedValue()
+    {
+        var svc = new PlannedApService(_dbs, _site, _audit, NullLogger<PlannedApService>.Instance);
+
+        await svc.UpdateNameAsync(1, "Pole");
+        Audited().Should().Be(("""{"Name":{"from":"Planned","to":"Pole"}}""", "1", "Pole", false));
+        await svc.UpdateHeightAsync(99, 1);
+        Audited().Suppressed.Should().BeTrue();
+        var made = await svc.CreateAsync(new PlannedAp { Name = "New", Model = "U7-Pro" });
+        Audited().Id.Should().Be(made.Id.ToString());
+        (await svc.DeleteAsync(made.Id)).Should().BeTrue();
+        Audited().Name.Should().Be("New");
     }
 }

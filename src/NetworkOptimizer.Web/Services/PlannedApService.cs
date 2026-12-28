@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Models.Identity;
+using NetworkOptimizer.Web.Services.Auditing;
 using NetworkOptimizer.Web.Services.Gates;
 using NetworkOptimizer.WiFi.Services;
 
@@ -69,21 +70,36 @@ public class PlannedApService : IPlannedApAdminService
 {
     private readonly NetworkOptimizer.Storage.Services.SiteDbContextFactory _siteDbFactory;
     private readonly SiteContextService _siteContext;
+    private readonly IAuditContext _audit;
     private readonly ILogger<PlannedApService> _logger;
 
     public PlannedApService(
         NetworkOptimizer.Storage.Services.SiteDbContextFactory siteDbFactory,
         SiteContextService siteContext,
+        IAuditContext audit,
         ILogger<PlannedApService> logger)
     {
         _siteDbFactory = siteDbFactory;
         _siteContext = siteContext;
+        _audit = audit;
         _logger = logger;
     }
 
     /// <summary>Context for the current site's database (planned APs are per-site rows).</summary>
     private NetworkOptimizerDbContext CreateSiteDb() =>
         _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
+
+    /// <summary>Saves a planned AP and records the change under its name.</summary>
+    private Task SaveAuditedAsync(NetworkOptimizerDbContext db, PlannedAp ap) =>
+        db.SaveAuditedAsync(_audit, ap, a => a.Id.ToString(), a => a.Name);
+
+    /// <summary>A planned AP by id, or null when it is gone: nothing changes then, so nothing is audited.</summary>
+    private async Task<PlannedAp?> FindAsync(NetworkOptimizerDbContext db, int id)
+    {
+        var ap = await db.PlannedAps.FindAsync(id);
+        if (ap == null) _audit.SuppressNoChange();
+        return ap;
+    }
 
     public async Task<List<PlannedAp>> GetAllAsync()
     {
@@ -97,7 +113,7 @@ public class PlannedApService : IPlannedApAdminService
         ap.CreatedAt = DateTime.UtcNow;
         ap.UpdatedAt = DateTime.UtcNow;
         db.PlannedAps.Add(ap);
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
         _logger.LogInformation("Created planned AP {Id} ({Model}) at ({Lat}, {Lng})", ap.Id, ap.Model, ap.Latitude, ap.Longitude);
         return ap;
     }
@@ -105,10 +121,10 @@ public class PlannedApService : IPlannedApAdminService
     public async Task<bool> DeleteAsync(int id)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return false;
         db.PlannedAps.Remove(ap);
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
         _logger.LogInformation("Deleted planned AP {Id}", id);
         return true;
     }
@@ -116,68 +132,68 @@ public class PlannedApService : IPlannedApAdminService
     public async Task UpdateLocationAsync(int id, double lat, double lng)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return;
         ap.Latitude = lat;
         ap.Longitude = lng;
         ap.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
     }
 
     public async Task UpdateFloorAsync(int id, int floor)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return;
         ap.Floor = floor;
         ap.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
     }
 
     public async Task UpdateOrientationAsync(int id, int deg)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return;
         ap.OrientationDeg = deg;
         ap.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
     }
 
     public async Task UpdateTiltAsync(int id, int tiltDeg)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return;
         ap.TiltDeg = PropagationService.ClampTilt(tiltDeg);
         ap.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
     }
 
     public async Task UpdateHeightAsync(int id, double? heightM)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return;
         ap.HeightM = PropagationService.ClampApHeight(heightM);
         ap.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
     }
 
     public async Task UpdateMountTypeAsync(int id, string mountType)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return;
         ap.MountType = mountType;
         ap.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
     }
 
     public async Task UpdateTxPowerAsync(int id, string band, int? txPower)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return;
         switch (band)
         {
@@ -186,26 +202,26 @@ public class PlannedApService : IPlannedApAdminService
             case "6": ap.TxPower6Dbm = txPower; break;
         }
         ap.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
     }
 
     public async Task UpdateAntennaModeAsync(int id, string? mode)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return;
         ap.AntennaMode = mode;
         ap.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
     }
 
     public async Task UpdateNameAsync(int id, string name)
     {
         using var db = CreateSiteDb();
-        var ap = await db.PlannedAps.FindAsync(id);
+        var ap = await FindAsync(db, id);
         if (ap == null) return;
         ap.Name = name;
         ap.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        await SaveAuditedAsync(db, ap);
     }
 }
