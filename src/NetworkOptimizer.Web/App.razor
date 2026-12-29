@@ -736,9 +736,13 @@
         // A host name worth copying ("www.example.com"), not a provider or owner name ("Google LLC").
         function isDomain(s) { return /^[a-z0-9_-]+(\.[a-z0-9_-]+)+\.?$/i.test(s) && !ipPattern.test(s); }
         // Any cell whose full text is worth copying (a process name or command): the text, then its copy button.
+        // data-card-filter adds a button that filters the cell's table by the text; the page that owns the table handles it.
+        var tipFilterIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8.2V18l-4 2v-6.8z"/></svg>';
         function copyCardHtml(el) {
             var value = el.getAttribute('data-copy-card') || '';
-            return value ? '<div class="tip-copy-text">' + escapeHtml(value) + tipCopy(value) + '</div>' : null;
+            var filter = el.hasAttribute('data-card-filter')
+                ? '<button type="button" class="tip-filter" data-filter="' + escapeHtml(value) + '" aria-label="Filter by ' + escapeHtml(value) + '">' + tipFilterIcon + '</button>' : '';
+            return value ? '<div class="tip-copy-text">' + escapeHtml(value) + tipCopy(value) + filter + '</div>' : null;
         }
         function destinationHtml(cell) {
             var name = cell.getAttribute('data-dest-name') || '';

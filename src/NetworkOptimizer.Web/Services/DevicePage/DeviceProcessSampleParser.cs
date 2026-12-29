@@ -88,8 +88,8 @@ public sealed partial class DeviceProcessSampleParser
         "p=$(getconf PAGESIZE 2>/dev/null); [ -n \"$p\" ] || p=$(awk '/KernelPageSize/{print $2*1024; exit}' /proc/self/smaps 2>/dev/null); [ -n \"$p\" ] || p=4096; " +
         "echo \"@@P $p $(grep -c ^processor /proc/cpuinfo)\"; n=0; " +
         $"while [ $n -lt {maxTicks} ]; do " +
-        "echo @@T; cat /proc/stat /proc/meminfo /proc/loadavg /proc/uptime; " +
-        "echo @@F; cat /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq 2>/dev/null; " +
+        // The clocks (kHz, one per core) come first and share the cat, so they cost the device no process of their own.
+        "echo @@T; cat /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq /proc/stat /proc/meminfo /proc/loadavg /proc/uptime 2>/dev/null; " +
         "echo @@S; cat /proc/[0-9]*/stat 2>/dev/null; " +
         ShaperScript(shaperInterfaces) +
         "if [ $((n % 5)) -eq 0 ]; then echo @@C; head -c 256 /proc/[0-9]*/cmdline 2>/dev/null; echo; fi; " +
@@ -177,7 +177,6 @@ public sealed partial class DeviceProcessSampleParser
             switch (line)
             {
                 case "@@T": section = 'T'; continue;
-                case "@@F": section = 'F'; continue;
                 case "@@S": section = 'S'; continue;
                 case "@@Q": section = 'Q'; continue;
                 case "@@C": section = 'C'; _commands.Clear(); continue;
@@ -209,14 +208,15 @@ public sealed partial class DeviceProcessSampleParser
                             loadSeen = true;
                             l1 = Num(parts[0]); l5 = Num(parts[1]); l15 = Num(parts[2]);
                         }
+                        else if (!loadSeen && cpu.Total == 0 && parts.Length == 1 && long.TryParse(parts[0], out var khz))
+                        {
+                            clockKhz = Math.Max(clockKhz, khz);
+                        }
                         else if (loadSeen && parts.Length >= 1 && parts.Length <= 2)
                         {
                             uptime = Num(parts[0]);
                         }
                     }
-                    break;
-                case 'F':
-                    if (long.TryParse(line.AsSpan().Trim(), out var khz)) clockKhz = Math.Max(clockKhz, khz);
                     break;
                 case 'S':
                     if (ProcStat(line) is { } p) procs.Add(p);

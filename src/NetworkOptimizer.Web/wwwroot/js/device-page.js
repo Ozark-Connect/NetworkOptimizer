@@ -6,6 +6,7 @@ let page = null;
 let onSeek = null;
 let onVisibility = null;
 let onTileClick = null;
+let onCardFilter = null;
 let onHoldOver = null;
 let onHoldLeave = null;
 let holdCell = null;
@@ -41,6 +42,15 @@ export function bind(root, dotNetRef) {
         if (tile.dataset.tileAction === 'uplink') openUplink();
         else landOn(tile.dataset.tileTarget);
     };
+    // The card opens outside the page's root, so its filter button is found from the document.
+    onCardFilter = (e) => {
+        const button = e.target.closest?.('.tip-filter');
+        if (!button) return;
+        const card = button.closest('[data-tippy-root]')?._tippy;
+        if (!card?.reference.closest?.('.device-proc-table')) return;
+        page?.ref.invokeMethodAsync('FilterProcesses', button.dataset.filter).catch(() => { });
+        card.hide();
+    };
     // A process name or command under the pointer holds the table, and so does its copy card, which opens outside the
     // table: the row would otherwise move or go while its text is read or copied. Mouse only: a tap never leaves.
     onHoldOver = (e) => {
@@ -50,6 +60,7 @@ export function bind(root, dotNetRef) {
         if (holdCell && !holdTimer) holdTimer = setInterval(releaseWhenClosed, 150);
     };
     onHoldLeave = () => { if (holdCell && !holdTimer) holdTimer = setInterval(releaseWhenClosed, 150); };
+    document.addEventListener('click', onCardFilter);
     document.addEventListener('pointerover', onHoldOver);
     document.documentElement.addEventListener('pointerleave', onHoldLeave);
     onVisibility = () => {
@@ -197,6 +208,7 @@ export function unbind() {
     if (onSeek) document.removeEventListener('spark-seek', onSeek);
     if (onVisibility) document.removeEventListener('visibilitychange', onVisibility);
     if (onTileClick && page?.root) page.root.removeEventListener('click', onTileClick);
+    if (onCardFilter) document.removeEventListener('click', onCardFilter);
     if (onHoldOver) document.removeEventListener('pointerover', onHoldOver);
     if (onHoldLeave) document.documentElement.removeEventListener('pointerleave', onHoldLeave);
     clearInterval(holdTimer);
@@ -204,6 +216,6 @@ export function unbind() {
     clearInterval(tickTimer);
     tickObserver?.disconnect();
     tickTimer = tickObserver = null;
-    onSeek = onVisibility = onTileClick = onHoldOver = onHoldLeave = null;
+    onSeek = onVisibility = onTileClick = onCardFilter = onHoldOver = onHoldLeave = null;
     page = null;
 }

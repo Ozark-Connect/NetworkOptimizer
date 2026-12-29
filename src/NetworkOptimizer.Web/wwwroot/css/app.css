@@ -10568,7 +10568,8 @@ h4 > .tooltip-icon-sm {
 .tippy-box[data-theme~='custom'] .tip-name-part code { color: var(--text-primary); }
 
 /* Copy beside an address or domain on a Live Traffic hover card. */
-.tippy-box[data-theme~='custom'] .tip-copy {
+.tippy-box[data-theme~='custom'] .tip-copy,
+.tippy-box[data-theme~='custom'] .tip-filter {
     display: inline-flex;
     align-items: center;
     margin-left: 0.3em;
@@ -10580,7 +10581,8 @@ h4 > .tooltip-icon-sm {
     vertical-align: -1px;
 }
 
-.tippy-box[data-theme~='custom'] .tip-copy:hover {
+.tippy-box[data-theme~='custom'] .tip-copy:hover,
+.tippy-box[data-theme~='custom'] .tip-filter:hover {
     color: var(--text-primary);
 }
 

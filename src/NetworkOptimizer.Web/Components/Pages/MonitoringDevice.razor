@@ -421,7 +421,7 @@
                                     {
                                         <tr @key="p.Pid">
                                             <td class="detail-id device-proc-pid">@p.Pid</td>
-                                            <td class="device-proc-name" data-copy-card="@p.Name">@p.Name</td>
+                                            <td class="device-proc-name" data-copy-card="@p.Name" data-card-filter>@p.Name</td>
                                             <td class="hide-mobile">@StateLabel(p.State)</td>
                                             <td class="device-proc-num" style="color: @(p.CpuPercent is double pc && pc >= 1 ? LoadColor(pc) : "var(--text-muted)")">@(p.CpuPercent is double c ? c.ToString("0.0") : "·")</td>
                                             <td class="device-proc-num">@Bytes(p.RssBytes)</td>
@@ -1007,6 +1007,14 @@
     public void ProcessesHold(bool on)
     {
         _heldSnap = on ? _snap : null;
+        StateHasChanged();
+    }
+
+    /// <summary>The filter button on a process name's card (device-page.js).</summary>
+    [JSInvokable]
+    public void FilterProcesses(string name)
+    {
+        _procFilter = name;
         StateHasChanged();
     }
 

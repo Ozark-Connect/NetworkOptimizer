@@ -70,15 +70,16 @@ public class DeviceProcessSampleParserTests
     [InlineData("2208000\n1500000\n", 2208.0, "2 @ 2.2 GHz")]
     [InlineData("880000\n880000\n", 880.0, "2 @ 880 MHz")]
     [InlineData("", null, "2")]
-    public void Clock_IsTheFastestCores_AndNeverReadAsUptime(string readings, double? mhz, string text)
+    public void Clock_IsTheFastestCoresNow_AndNeverReadAsUptime(string clocks, double? mhz, string text)
     {
-        var tick = Tick(100, 900, [50, 50], [450, 450], Stat(1, "init", 'S', 10, 5, 1, 250)).Replace("@@S\n", "@@F\n" + readings + "@@S\n");
-        var s = new DeviceProcessSampleParser().Feed("@@P 4096 2\n" + tick, T0).Single();
+        var parser = new DeviceProcessSampleParser();
+        parser.Feed("@@P 4096 2\n" + Tick(100, 900, [50, 50], [450, 450], Stat(1, "init", 'S', 10, 5, 1, 250)).Replace("@@T\n", "@@T\n1000000\n1000000\n"), T0);
+        var s = parser.Feed(Tick(200, 1000, [100, 100], [500, 500], Stat(1, "init", 'S', 10, 5, 1, 250)).Replace("@@T\n", "@@T\n" + clocks), T0.AddSeconds(2)).Single();
 
         s.ClockMhz.Should().Be(mhz);
         s.CoresText.Should().Be(text);
         s.UptimeSeconds.Should().Be(86400.25);
-        s.Processes.Should().ContainSingle();
+        s.Load1.Should().Be(0.5);
     }
 
     [Fact]
