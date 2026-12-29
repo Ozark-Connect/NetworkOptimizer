@@ -26,8 +26,28 @@ public sealed class ClientSearch
         || (_words.Length > 1 && _words.All(w => Contains(name, w)))
         || Contains(mac, _text)
         || others.Any(o => Contains(o, _text))
-        || (_hex.Length > 0 && HexDigits(mac ?? "").Contains(_hex, StringComparison.Ordinal))
+        || (_hex.Length > 0 && MacContains(HexDigits(mac ?? "")))
         || (_vendor.Length > 1 && VendorKey(vendor ?? "").Contains(_vendor, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The typed hex, with any separator typed in it on a boundary between the MAC's pairs: "15:a" is not in
+    /// 92:71:5a, though its digits are.
+    /// </summary>
+    private bool MacContains(string mac)
+    {
+        for (var at = mac.IndexOf(_hex, StringComparison.Ordinal); at >= 0; at = mac.IndexOf(_hex, at + 1, StringComparison.Ordinal))
+        {
+            var onBoundaries = true;
+            var digits = 0;
+            foreach (var c in _text)
+            {
+                if (Uri.IsHexDigit(c)) digits++;
+                else onBoundaries &= (at + digits) % 2 == 0;
+            }
+            if (onBoundaries) return true;
+        }
+        return false;
+    }
 
     private static bool Contains(string? value, string text) =>
         value != null && value.Contains(text, StringComparison.OrdinalIgnoreCase);

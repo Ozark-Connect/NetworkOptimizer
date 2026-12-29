@@ -35,6 +35,19 @@ public class ClientSearchTests
     public void Matches_ShortMacPrefix_WithASeparator(string typed, string mac, bool expected) =>
         Assert.Equal(expected, new ClientSearch(typed).Matches("Device", mac, null));
 
+    // A separator typed is one between the MAC's pairs, never the middle of a pair; none typed matches any run of digits.
+    [Theory]
+    [InlineData("15:a", false)]
+    [InlineData("15-a", false)]
+    [InlineData("7:1", false)]
+    [InlineData("5a:", true)]
+    [InlineData("71:5", true)]
+    [InlineData("1:71", true)]
+    [InlineData("0011.715a", true)]
+    [InlineData("15a", true)]
+    public void Matches_ASeparator_OnlyBetweenPairs(string typed, bool expected) =>
+        Assert.Equal(expected, new ClientSearch(typed).Matches("Device", "00:11:71:5a:cc:dd", null));
+
     // Every way a reader types the last four of a MAC as it goes, each keystroke still finding the device.
     [Theory]
     [InlineData("0a")]

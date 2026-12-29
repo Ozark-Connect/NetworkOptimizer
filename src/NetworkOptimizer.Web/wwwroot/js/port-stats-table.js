@@ -345,11 +345,18 @@ function effectiveCategory() {
 
 const hexOf = s => (s || '').toLowerCase().replace(/[^0-9a-f]/g, '');
 
-/** A MAC by any part of it, however it is separated, as the client search matches one. */
+/** A MAC by any part of it, however it is separated, as the client search (ClientSearch.cs) matches one: a separator
+    typed has to fall between the MAC's pairs, so "15:a" is not in 92:71:5a. */
 function matchesMac(mac, q) {
     if (!mac || !/^[0-9a-f:.\-]+$/.test(q)) return false;
     const hex = hexOf(q);
-    return hex.length >= (/[:.\-]/.test(q) ? 2 : 3) && hexOf(mac).includes(hex);
+    if (hex.length < (/[:.\-]/.test(q) ? 2 : 3)) return false;
+    const full = hexOf(mac);
+    for (let at = full.indexOf(hex); at >= 0; at = full.indexOf(hex, at + 1)) {
+        let digits = 0;
+        if ([...q].every(c => /[0-9a-f]/.test(c) ? ++digits : (at + digits) % 2 === 0)) return true;
+    }
+    return false;
 }
 
 // Every word in a name, a number whole: "1" is port 1 and eth1, never port 10. A category's own name finds its ports,
