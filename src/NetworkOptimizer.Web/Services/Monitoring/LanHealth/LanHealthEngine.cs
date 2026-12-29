@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 40;
+    public const int Version = 41;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -291,7 +291,7 @@ public sealed class LanHealthEngine
         var enabledTargets = fabricTargets.Where(t => t.Enabled).Select(t => t.TargetId).ToHashSet();
         var exclusions = await db.LanHealthExclusions.AsNoTracking().ToListAsync(ct);
 
-        // Probed APs below each device: probes to switches never score, so a switch's link is judged by the APs under it.
+        // Probed devices below each device: probes to switches never score, so a switch's link is judged by the devices under it.
         var byMac = devices.Where(d => !string.IsNullOrEmpty(d.Mac)).GroupBy(d => LanLinkBuilder.Mac(d.Mac)).ToDictionary(g => g.Key, g => g.First());
         var downstreamToLink = links.Where(l => l.IsFabric).GroupBy(l => l.Downstream.DeviceMac).ToDictionary(g => g.Key, g => g.First());
         var children = links.Where(l => l.IsFabric).GroupBy(l => l.Upstream.DeviceMac).ToDictionary(g => g.Key, g => g.Select(l => l.Downstream.DeviceMac).ToList());
@@ -307,7 +307,7 @@ public sealed class LanHealthEngine
                 var m = stack.Pop();
                 if (!seen.Add(m)) continue;
                 var role = roles.TryGetValue(m, out var r) ? r : byMac.TryGetValue(m, out var d) ? d.DeviceType : DeviceType.Unknown;
-                if (role == DeviceType.AccessPoint && probedMacs.Contains(m)) set.Add(m);
+                if (ProbeCounts(role) && probedMacs.Contains(m)) set.Add(m);
                 foreach (var c in children.GetValueOrDefault(m) ?? []) stack.Push(c);
             }
             subtreeAps[mac] = set;
@@ -1058,6 +1058,12 @@ public sealed class LanHealthEngine
             return [];
         }
     }
+
+    /// <summary>
+    /// Whether a fabric probe to a device of this role is link evidence. Never a switch's or gateway's: they answer ICMP
+    /// from a busy control plane and show loss the link never had. Access Points, bridges, and modems answer it reliably.
+    /// </summary>
+    internal static bool ProbeCounts(DeviceType role) => role is not (DeviceType.Switch or DeviceType.Gateway or DeviceType.Unknown);
 
     /// <summary>The settings key, plus the link id, holding repairs marked with Mark Repaired on a finding.</summary>
     public const string RepairKeyPrefix = "lanhealth.repair:";
