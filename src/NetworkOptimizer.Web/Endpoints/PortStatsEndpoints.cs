@@ -222,6 +222,11 @@ public static class PortStatsEndpoints
                                 var isUplink = classifier.IsUplink(p.IfName);
                                 var link = nm?.PortNumber is int own && lanByPort.TryGetValue((mac, own), out var byPort) ? byPort
                                     : isUplink ? uplinkByMac.GetValueOrDefault(mac) : null;
+                                // A mesh parent's end of the same link, by the child on this interface.
+                                var isMeshLink = false;
+                                if (link == null && classifier.MeshChildOf(p.IfName) is { } child
+                                    && uplinkByMac.GetValueOrDefault(Norm(child)) is { } down && Norm(down.Link.Upstream.DeviceMac) == mac)
+                                    (link, isMeshLink) = (down, true);
                                 // Single wired client on this physical port (links to the
                                 // Client Dashboard). Keyed on the port's OWN number so a
                                 // VLAN sub-interface doesn't borrow the parent's client.
@@ -276,6 +281,7 @@ public static class PortStatsEndpoints
                                     // The port's own number: a VLAN sub-interface is not a link.
                                     // Also set on a mesh uplink, whose category is Mesh.
                                     isUplink,
+                                    isMeshLink,
                                     lanHealthHref = link != null
                                         ? NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(link.Link.Id) : null,
                                     lanHealth = link != null ? PortLink(link, mac) : null,
@@ -291,7 +297,7 @@ public static class PortStatsEndpoints
                                         ?? ResolveFriendly(mac, p.IfName),
                                     isSfp = nm?.IsSfp ?? parent?.IsSfp,
                                     linkSpeedMbps = LinkSpeedAt(p, type, historic: at.HasValue) ?? nm?.SpeedMbps,
-                                    operStatus = p.OperStatus,
+                                    operStatus = OperStatusOf(p.OperStatus, classifier.IsMeshUplink(p.IfName), at.HasValue, p.RateInBps, p.RateOutBps),
                                     rateInBps = p.RateInBps,
                                     rateOutBps = p.RateOutBps,
                                     bytesIn = p.BytesIn,
@@ -321,6 +327,14 @@ public static class PortStatsEndpoints
             return Results.Ok(new { at = at?.ToUniversalTime().ToString("o"), devices });
         });
     }
+
+    /// <summary>
+    /// A port's status as SNMP reports it, except on a mesh uplink. An MLO backhaul authenticates on one link, and the
+    /// kernel leaves the others dormant for good, which SNMP reports as down while they carry traffic. Live, the console
+    /// listing the station as the uplink is what makes it up; on a historic scrub, its traffic then.
+    /// </summary>
+    internal static int? OperStatusOf(int? snmp, bool isMeshUplink, bool historic, double? rateIn, double? rateOut) =>
+        isMeshUplink && snmp is not (null or 1) && (!historic || rateIn > 0 || rateOut > 0) ? 1 : snmp;
 
     /// <summary>
     /// The port classifier for a device type and MAC, from the console's cached devices and port profiles. With the

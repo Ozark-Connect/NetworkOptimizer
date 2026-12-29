@@ -51,6 +51,8 @@ public sealed class PortClassifier
     private readonly HashSet<string> _meshVaps = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _uplinkNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<int> _uplinkPorts = new();
+    // This device as a mesh parent: the children on each of its mesh VAPs.
+    private readonly Dictionary<string, HashSet<string>> _meshChildren = new(StringComparer.OrdinalIgnoreCase);
     private bool _meshUplink;
 
     /// <param name="type">"switch", "gateway", or "ap"; any other type has no categories.</param>
@@ -110,8 +112,26 @@ public sealed class PortClassifier
     /// </summary>
     public bool IsUplink(string ifName) => _uplinkNames.Contains(ifName);
 
+    /// <summary>True for a mesh station this access point is uplinked over: one per link of an MLO backhaul.</summary>
+    public bool IsMeshUplink(string ifName) => _meshUplink && IsUplink(ifName);
+
+    /// <summary>
+    /// The base MAC of the mesh child on this device's interface, or null. Null as well when several children share the
+    /// interface: its counters are then no one link's.
+    /// </summary>
+    public string? MeshChildOf(string ifName) =>
+        _meshChildren.GetValueOrDefault(ifName) is { Count: 1 } children ? children.First() : null;
+
     private void AddRadios(UniFiDeviceResponse device)
     {
+        foreach (var child in device.DownlinkTable ?? [])
+        {
+            // Never child.Mac: on a mesh link it is the station's own address, which is no device's.
+            if ((child.SerialNo ?? child.MldMac) is not { Length: > 0 } mac || string.IsNullOrEmpty(child.Name)) continue;
+            if (!_meshChildren.TryGetValue(child.Name, out var children))
+                _meshChildren[child.Name] = children = new(StringComparer.OrdinalIgnoreCase);
+            children.Add(mac);
+        }
         foreach (var radio in device.RadioTable ?? [])
             AddBand(radio.Name, radio.Radio);
         foreach (var vap in device.VapTable ?? [])

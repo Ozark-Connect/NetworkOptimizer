@@ -189,4 +189,22 @@ public class PortClassifierTests
         classifier.CategoryOf(ifName, port).Should().Be(expected);
         classifier.IsUplink(ifName).Should().Be(isUplink);
     }
+
+    [Fact]
+    public void Mesh_parent_names_the_child_on_each_interface_unless_several_share_it()
+    {
+        var device = System.Text.Json.JsonSerializer.Deserialize<NetworkOptimizer.UniFi.Models.UniFiDeviceResponse>("""
+            { "downlink_table": [
+              { "mac": "02:00:00:00:00:01", "serialno": "aa:bb:cc:dd:ee:01", "is_mlo": true, "name": "vwireap10" },
+              { "mac": "02:00:00:00:00:02", "mld_mac": "aa:bb:cc:dd:ee:01", "is_mlo": true, "name": "vwireap14" },
+              { "mac": "02:00:00:00:00:03", "serialno": "aa:bb:cc:dd:ee:01", "name": "vwireap4" },
+              { "mac": "02:00:00:00:00:04", "serialno": "aa:bb:cc:dd:ee:02", "name": "vwireap4" } ] }
+            """)!;
+        var classifier = new PortClassifier("ap", device);
+        classifier.MeshChildOf("vwireap10").Should().Be("aa:bb:cc:dd:ee:01");
+        classifier.MeshChildOf("vwireap14").Should().Be("aa:bb:cc:dd:ee:01");
+        classifier.MeshChildOf("vwireap4").Should().BeNull();
+        classifier.MeshChildOf("vwireap14.100").Should().BeNull();
+        new PortClassifier("ap", null).MeshChildOf("vwireap10").Should().BeNull();
+    }
 }

@@ -186,7 +186,9 @@ function portCell(p) {
     const tip = (p.ifName && p.ifName !== name) ? ` data-tooltip="${escapeHtml(p.ifName)}"` : '';
     // The port the device hangs below: the one that takes it off the network when it goes.
     const uplink = p.lanHealth?.isUplink || p.isUplink
-        ? `<span class="port-uplink-tag">${p.category === 'Mesh' ? 'Mesh Uplink' : 'Uplink'}</span>` : '';
+        ? `<span class="port-uplink-tag">${p.category === 'Mesh' ? 'Mesh Uplink' : 'Uplink'}</span>`
+        // The parent's end of a child's mesh uplink.
+        : p.isMeshLink ? '<span class="port-uplink-tag">Mesh Link</span>' : '';
     const inner = `${portIcon(p)}<span class="port-label"${tip}>${escapeHtml(name)}</span>${uplink}`;
     if (!p.lanHealthHref) return `<span class="port-cell">${inner}</span>`;
     // A port LAN Health has a link on opens that link's page from anywhere on the icon and name.
