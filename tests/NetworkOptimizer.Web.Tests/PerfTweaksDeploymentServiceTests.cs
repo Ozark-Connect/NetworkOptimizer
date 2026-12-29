@@ -38,11 +38,11 @@ public class PerfTweaksDeploymentServiceTests
 
     // One ceiling per gateway line: the UCG line and the UXG line get UniFi OS releases on different schedules.
     [Theory]
-    [InlineData(PerfTweaksGateway.UcgFiber, "6.2.6")]
-    [InlineData(PerfTweaksGateway.UcgMax, "6.2.6")]
+    [InlineData(PerfTweaksGateway.UcgFiber, "6.2.7")]
+    [InlineData(PerfTweaksGateway.UcgMax, "6.2.7")]
     [InlineData(PerfTweaksGateway.UxgFiber, "6.1.13")]
     [InlineData(PerfTweaksGateway.UxgMax, "6.1.13")]
-    [InlineData(null, "6.2.6")]
+    [InlineData(null, "6.2.7")]
     public void MaxSupportedFirmwareFor_ReturnsTheModelsVerifiedCeiling(PerfTweaksGateway? gateway, string expected)
     {
         PerfTweaksDeploymentService.MaxSupportedFirmwareFor(gateway).Should().Be(Version.Parse(expected));
@@ -52,8 +52,8 @@ public class PerfTweaksDeploymentServiceTests
     // the UCG-Max and UXG-Max firmware images (whose model_short "UXG Max" carries a space).
     public static TheoryData<string, string, PerfTweaksGateway, string, string> SupportedGateways => new()
     {
-        { "UCGF.ipq9574.v6.2.6.4936fa7.261223.1046", "UCGF", PerfTweaksGateway.UcgFiber, "UCG-Fiber", "6.2.6" },
-        { "UCGMAX.ipq5322.v6.0.17.7bcad58.261103.1126", "UCGMAX", PerfTweaksGateway.UcgMax, "UCG-Max", "6.2.6" },
+        { "UCGF.ipq9574.v6.2.6.4936fa7.261223.1046", "UCGF", PerfTweaksGateway.UcgFiber, "UCG-Fiber", "6.2.7" },
+        { "UCGMAX.ipq5322.v6.0.17.7bcad58.261103.1126", "UCGMAX", PerfTweaksGateway.UcgMax, "UCG-Max", "6.2.7" },
         { "UXGA6AA.ipq9574.v6.1.13.750176a.261221.1148", "UXG-FIBER", PerfTweaksGateway.UxgFiber, "UXG-Fiber", "6.1.13" },
         { "UXGB.ipq5322.v6.0.17.7bcad58.261103.1606", "UXG Max", PerfTweaksGateway.UxgMax, "UXG-Max", "6.1.13" },
     };

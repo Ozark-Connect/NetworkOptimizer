@@ -28,10 +28,10 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // Highest UniFi OS version the perf tweaks + SGMII+ module are verified against, one
     // ceiling per gateway line because the UXG and UCG lines receive UniFi OS 6 releases on
     // different schedules (6.0.5 shipped for the UXG-Fiber only; 6.0.7 for the UCG-Fiber).
-    // 6.2.6 verified on the UCG-Fiber and UCG-Max images (static), with the 08 that waits for the
-    // firmware's PostgreSQL 14 to 18 upgrade; the upgrade itself was rehearsed in a container with
-    // the 6.2.6 scripts and units (unifi-perf-tweaks docs/compat-6.2.6.md).
-    private static readonly Version MaxSupportedFirmware = new(6, 2, 6);
+    // 6.2.7 verified on the UCG-Fiber and UCG-Max images (static); 6.2.6, with the PostgreSQL 14 to 18
+    // upgrade, was live-verified on a production UCG-Fiber (unifi-perf-tweaks docs/compat-6.2.7.md,
+    // compat-6.2.6.md).
+    private static readonly Version MaxSupportedFirmware = new(6, 2, 7);
     // 6.1.13 verified on the UXG-Fiber and UXG-Max images (static); 6.1.11 was live-verified on a
     // production UXG-Fiber (unifi-perf-tweaks docs/compat-6.1.13.md, compat-6.1.11.md).
     private static readonly Version MaxSupportedFirmwareUxg = new(6, 1, 13);
