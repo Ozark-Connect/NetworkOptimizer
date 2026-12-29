@@ -24280,9 +24280,26 @@ body.kiosk-mode .status-indicators {
 }
 .device-proc-table .device-proc-name {
     font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* Fixed widths, never sized by content: every sample brings other names and commands, and one long enough to
+   overflow would show both scrollbars and move everything below the table. The copy card holds the full text. */
+.device-proc-table {
+    table-layout: fixed;
+    min-width: 900px;
+}
+.device-proc-table th:nth-child(1) { width: 84px; }
+.device-proc-table th:nth-child(2) { width: 20%; }
+.device-proc-table th:nth-child(3) { width: 104px; }
+.device-proc-table th:nth-child(4) { width: 92px; }
+.device-proc-table th:nth-child(5) { width: 100px; }
+.device-proc-table th:nth-child(6) { width: 98px; }
+.device-proc-table th:nth-child(7) { width: 108px; }
+.device-proc-more .btn {
+    font-variant-numeric: tabular-nums;
 }
 .device-proc-table .device-proc-cmd {
-    max-width: 480px;
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--text-secondary);
@@ -24363,6 +24380,10 @@ body.kiosk-mode .status-indicators {
     .device-events-data {
         min-width: 0;
     }
+    .device-proc-table th:nth-child(1) { width: 64px; }
+    .device-proc-table th:nth-child(2) { width: auto; }
+    .device-proc-table th:nth-child(4) { width: 88px; }
+    .device-proc-table th:nth-child(5) { width: 84px; }
     .device-proc-table th,
     .device-proc-table td,
     .device-events-data th,
