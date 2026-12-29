@@ -325,6 +325,96 @@ let wifiAt = 0;
 let wifiController = null;
 let loadSeq = 0;
 
+// ── Mesh link charts (the device page) ──────────────────────────────────────
+// Two per link, link speed and signal: the band's color, solid for what the parent sends (↓) and dashed for what the
+// child sends (↑), as the link's row above reads them. A signal is the other end's reading of it.
+const MESH_CHARTS = [
+    { kind: 'speed', title: 'Speed', axis: 'Link Speed' },
+    { kind: 'signal', title: 'Signal', axis: 'dBm' },
+];
+let meshLinks = null;
+let meshFor = '';
+let meshAt = 0;
+let meshController = null;
+
+async function loadMesh() {
+    if (!pinnedDevice) return;
+    const params = windowParams();
+    if (params === meshFor && Date.now() - meshAt < WIFI_REFRESH_MS) return;
+    if (params !== meshFor) meshLinks = null;
+    meshFor = params;
+    meshAt = Date.now();
+    meshController?.abort();
+    const controller = meshController = new AbortController();
+    try {
+        const resp = await fetch(`/api/monitoring/devices/${encodeURIComponent(pinnedDevice)}/mesh-metrics?${params}`, { signal: controller.signal });
+        if (!resp.ok || controller.signal.aborted) return;
+        const data = await resp.json();
+        if (meshController === controller) meshLinks = data.links || null;
+    } catch { /* the last lines of this window stay, and the next refresh asks again */ }
+}
+
+const meshKey = (id, kind) => `mesh:${kind}:${id}`;
+const meshLines = (id, kind) => (meshLinks?.find(l => l.id === id)?.lines || []).filter(l => hasValue(l[kind]));
+
+function meshSeries(id, kind) {
+    const lines = meshLines(id, kind);
+    if (!lines.length) return null;
+    return lines.filter(l => !l.band || isBandShown(l.band)).map(l => ({
+        name: `${RADIO_BANDS.find(([b]) => b === l.band)?.[1] || ''} ${l.up ? '↑' : '↓'}`.trim(),
+        color: l.band ? bandColor(l.band) : '#9ca3af',
+        data: alignedPoints(l[kind], p => p.value, 'time', GAP_BRIDGE_MS),
+    }));
+}
+
+const meshStroke = series => ({ curve: 'smooth', width: 2, dashArray: series.map(s => (s.name.endsWith('↑') ? 5 : 0)) });
+
+function syncMeshCharts() {
+    const host = document.getElementById(containerId)?.querySelector('.health-mesh-charts');
+    if (!host) return;
+    const wanted = (meshLinks || []).flatMap(link => MESH_CHARTS.map(c => ({ link, ...c, key: meshKey(link.id, c.kind) })));
+    for (const { link, kind, title, key } of wanted) {
+        optionalCharts[key] ??= { chart: null, rendering: null };
+        if (host.querySelector(`[data-mesh-chart="${CSS.escape(key)}"]`)) continue;
+        const card = document.createElement('div');
+        card.className = 'chart-card';
+        card.dataset.meshChart = key;
+        card.dataset.meshLink = link.id;
+        card.dataset.meshKind = kind;
+        card.style.display = 'none';
+        card.innerHTML = `<div class="chart-header"><h3 class="chart-title">${link.uplink ? 'Mesh Uplink' : 'Mesh Link'} ${title}<span class="mesh-chart-peer"></span></h3>`
+            + `<span class="mesh-chart-key"><span><i></i>↓</span><span><i class="up"></i>↑</span></span><span class="chart-band-chips"></span></div><div class="health-mesh-chart"></div>`;
+        host.appendChild(card);
+    }
+    // Every card, not only this window's: a link with no data in it hides.
+    for (const card of host.children) {
+        const { meshChart: key, meshLink: id, meshKind: kind } = card.dataset;
+        const link = meshLinks?.find(l => l.id === id);
+        if (link) {
+            card.querySelector('.mesh-chart-peer').textContent = link.uplink ? link.parent : link.child;
+            const [down, up] = card.querySelectorAll('.mesh-chart-key > span');
+            down.dataset.tooltip = kind === 'speed' ? `${link.parent} to ${link.child}` : `${link.parent}, as ${link.child} hears it`;
+            up.dataset.tooltip = kind === 'speed' ? `${link.child} to ${link.parent}` : `${link.child}, as ${link.parent} hears it`;
+        }
+        const speed = kind === 'speed', sel = `[data-mesh-chart="${CSS.escape(key)}"]`;
+        syncOptionalChart(key, sel, `${sel} .health-mesh-chart`, () => meshSeries(id, kind), () => ({
+            ...baseOpts(200, MESH_CHARTS.find(c => c.kind === kind).axis, null, {
+                yaxis: {
+                    // A signal has no zero to start from: its own range, to the 5 dB around it.
+                    ...(speed ? { min: 0 } : { min: v => Math.floor((v - 2) / 5) * 5, max: v => Math.ceil((v + 2) / 5) * 5 }),
+                    title: { text: speed ? 'Link Speed' : 'dBm', style: { color: '#9ca3af' } },
+                    labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v == null ? '' : speed ? formatBpsAxis(v) : v.toFixed(0) },
+                },
+                tooltip: {
+                    theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
+                    custom: ctx => valueSortedTooltip(ctx, { format: speed ? formatBps : v => `${v.toFixed(0)} dBm` }),
+                },
+            }),
+            colors: PALETTE,
+        }), 'wifi', meshStroke);
+    }
+}
+
 async function loadWifi() {
     if (!hasWifi) return;
     const params = windowParams();
@@ -376,6 +466,10 @@ function syncWifiChart({ key, axis, unit, floor }) {
 
 // A chart's own bands as chips in its header: the legend and the filter, one filter for all of them.
 function bandsOf(card) {
+    if (card.dataset.meshLink) {
+        const bands = new Set(meshLines(card.dataset.meshLink, card.dataset.meshKind).map(l => l.band));
+        return RADIO_BANDS.filter(([band]) => bands.has(band));
+    }
     const key = card.dataset.wifiMetric;
     const lines = key ? wifiMetrics?.[key] : (lastData?.devices || []).find(d => d.hasRadios)?.radios;
     return RADIO_BANDS.filter(([band]) => lines?.[band]?.length);
@@ -391,6 +485,8 @@ function onBandChip(band, single, bands) {
 }
 
 function redrawBands() {
+    // The mesh charts first: their cards are built here, and the chips go in them.
+    syncMeshCharts();
     renderBandChips(document.getElementById(containerId));
     WIFI_CHARTS.forEach(syncWifiChart);
     syncRadioChart();
@@ -416,7 +512,7 @@ function renderBandChips(container) {
         });
         const names = Object.fromEntries(RADIO_BANDS);
         attachSeriesFocus(card, { chips: row, chipKey: 'band', ids: () => bandsOf(card).map(([b]) => b),
-            seriesOf: b => [names[b]], isShown: isBandShown });
+            seriesOf: b => [names[b], `${names[b]} ↓`, `${names[b]} ↑`], isShown: isBandShown });
     });
 }
 
@@ -549,7 +645,7 @@ function pointsOf(arr) {
 
 // A chart card that shows only when its data came back: built when it appears, destroyed when it goes, as the WAN
 // card is (a hidden card has no width for ApexCharts to size to).
-async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, group = 'network') {
+async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, group = 'network', strokeOf = null) {
     const container = document.getElementById(containerId);
     const card = container?.querySelector(cardSel);
     const el = container?.querySelector(chartSel);
@@ -565,18 +661,23 @@ async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, gr
         return;
     }
     card.style.display = '';
-    if (state.chart) { state.chart.updateSeries(padFirst(series), false); return; }
+    if (state.chart) {
+        // Dashes go by series order, so they follow every filter.
+        if (strokeOf) state.chart.updateOptions({ stroke: strokeOf(series) }, false, false, false);
+        state.chart.updateSeries(padFirst(series), false);
+        return;
+    }
     if (state.rendering) return;
     const gen = mountGen;
     state.rendering = (async () => {
-        const chart = new ApexCharts(el, { ...optionsOf(), series: padFirst(series) });
+        const chart = new ApexCharts(el, { ...optionsOf(), ...(strokeOf ? { stroke: strokeOf(series) } : {}), series: padFirst(series) });
         await chart.render();
         if (gen !== mountGen || !el.isConnected) { chart.destroy(); return; }
         state.chart = chart;
         chartEls[key] = el;
     })();
     try { await state.rendering; } finally { state.rendering = null; }
-    await syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, group);
+    await syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, group, strokeOf);
     applyAnnotations();
 }
 
@@ -737,7 +838,7 @@ function drawSeries() {
     if (fanChart && thermal) fanChart.updateSeries(padFirst(makeSeries('fan')), false);
     syncWanChart();
     syncRadioChart();
-    if (pinnedDevice) { syncFabricChart(); syncLatencyChart(); WIFI_CHARTS.forEach(syncWifiChart); }
+    if (pinnedDevice) { syncFabricChart(); syncLatencyChart(); syncMeshCharts(); WIFI_CHARTS.forEach(syncWifiChart); }
     if (!custom) return;
     for (const [field, chart] of Object.entries(customCharts)) {
         if (!chart) continue;
@@ -790,7 +891,7 @@ function renderHealthGroups(container) {
         el.classList.toggle('health-group-off', groupOff(el.dataset.healthGroup)));
     const empty = container.querySelector('.health-wifi-empty');
     if (empty) {
-        const drawn = WIFI_CHARTS.some(c => hasWifiMetric(c.key)) || (radiosOnly() && lastData?.radioTemps && radioSeries().length > 0);
+        const drawn = meshLinks?.length > 0 || WIFI_CHARTS.some(c => hasWifiMetric(c.key)) || (radiosOnly() && lastData?.radioTemps && radioSeries().length > 0);
         empty.style.display = wifiView && lastData && !drawn ? '' : 'none';
     }
     renderFilterTabs(container.querySelector('.health-group-tabs'), presentHealthGroups(), effectiveHealthGroup(), (key) => {
@@ -1004,15 +1105,15 @@ function renderDeviceFilters(container, resetInput = false) {
 
 async function loadAndUpdateCore() {
     const seq = ++loadSeq;
-    const wifi = loadWifi();
+    const wifi = Promise.all([loadWifi(), loadMesh()]);
     const data = await fetchData();
     if (!data?.devices) return;
     // Both at once when the console answers in time, so the charts below the Wi-Fi ones do not move down after they draw.
     let late = true;
-    await Promise.race([wifi.then(() => { late = false; }), new Promise(done => setTimeout(done, WIFI_WAIT_MS))]);
+    if (hasWifi || wifiView) await Promise.race([wifi.then(() => { late = false; }), new Promise(done => setTimeout(done, WIFI_WAIT_MS))]);
     // A newer load took over while this one waited, or the page is gone.
     if (seq !== loadSeq || !containerId) return;
-    if (late) wifi.then(() => { if (seq === loadSeq && containerId) { renderHealthGroups(document.getElementById(containerId)); redrawBands(); } });
+    if (late) wifi.then(() => { if (seq === loadSeq && containerId && lastData) { renderHealthGroups(document.getElementById(containerId)); redrawBands(); } });
     deviceMeta = data.devices.map(d => ({
         name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway, hasRadios: !!d.hasRadios,
     }));
@@ -1080,7 +1181,6 @@ function showEventHere(link) {
     const { eventTime, eventCard } = link.dataset;
     link._tippy?.hide();
     frameMoment(eventTime);
-    window.__portStatsTable?.seekTime(eventTime);
     window.__deviceTabs?.showTabOf(eventCard);
     revealChart(eventCard);
     // A chart with no data is not drawn: the card that holds them all stands in for it.
@@ -1763,7 +1863,10 @@ export function unmount() {
     if (fanChart) { fanChart.destroy(); fanChart = null; }
     if (wanChart) { wanChart.destroy(); wanChart = null; }
     if (radioChart) { radioChart.destroy(); radioChart = null; }
-    for (const s of Object.values(optionalCharts)) { if (s.chart) { s.chart.destroy(); s.chart = null; } }
+    for (const [key, s] of Object.entries(optionalCharts)) {
+        if (s.chart) { s.chart.destroy(); s.chart = null; }
+        if (key.startsWith('mesh:')) delete optionalCharts[key];
+    }
     pinnedDevice = null;
     healthGroup = null;
     loadSeq++;
@@ -1772,6 +1875,10 @@ export function unmount() {
     wifiMetrics = wifiController = null;
     wifiFor = '';
     wifiAt = 0;
+    meshController?.abort();
+    meshLinks = meshController = null;
+    meshFor = '';
+    meshAt = 0;
     bandsShown = {};
     eventKinds = {};
     eventsShowAll = false;

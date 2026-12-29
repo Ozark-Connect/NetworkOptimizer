@@ -11,11 +11,26 @@ public sealed record MeshBackhaulPoint(DateTime At, double? Value);
 /// </summary>
 public sealed record MeshBackhaulLine(RadioBand Band, bool FromChild, IReadOnlyList<MeshBackhaulPoint> SpeedBps, IReadOnlyList<MeshBackhaulPoint> SignalDbm);
 
+/// <summary>One of a device's mesh links with its lines: Uplink when the device is the child.</summary>
+public sealed record DeviceMeshHistory(LinkRecord Link, bool Uplink, IReadOnlyList<MeshBackhaulLine> Lines);
+
 /// <summary>A mesh backhaul's link speed and signal over time, for the charts on its LAN Health link page.</summary>
 public static class MeshBackhaulSeries
 {
     /// <summary>The window each point averages: an hour, or six on a 30-day range.</summary>
     public static TimeSpan Window(int hours) => TimeSpan.FromHours(hours <= 168 ? 1 : 6);
+
+    /// <summary>
+    /// The window each point averages on Device Details, whose ranges start at 15 minutes. Never under two minutes: a link is
+    /// read about once a minute, so a shorter window is often empty.
+    /// </summary>
+    public static TimeSpan Window(TimeSpan span) => span.TotalHours switch
+    {
+        <= 3 => TimeSpan.FromMinutes(2),
+        <= 12 => TimeSpan.FromMinutes(5),
+        <= 48 => TimeSpan.FromMinutes(10),
+        _ => Window((int)Math.Ceiling(span.TotalHours)),
+    };
 
     /// <summary>
     /// Two lines per band, the parent's then the child's, highest band first. The child measures both rates, so its

@@ -1527,8 +1527,12 @@ public sealed class LanHealthEngine
         await GetTopologyAsync(ct) is { } topology ? topology.Links.Where(l => l.IsMesh).Select(l => l.Id).ToHashSet() : [];
 
     private static readonly TimeSpan MeshBackhaulTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan MeshBackhaulKeep = TimeSpan.FromMinutes(10);
     private readonly SemaphoreSlim _meshBackhaulGate = new(1, 1);
-    private readonly Dictionary<(string LinkId, int Hours), (DateTime NextAt, IReadOnlyList<MeshBackhaulLine> Lines)> _meshBackhaul = [];
+
+    /// <summary>One read of a mesh link's history: From and To on the grid of Every, so a live range keeps its key for a whole step.</summary>
+    private readonly record struct MeshKey(string LinkId, DateTime From, DateTime To, TimeSpan Every);
+    private readonly Dictionary<MeshKey, (DateTime NextAt, IReadOnlyList<MeshBackhaulLine> Lines)> _meshBackhaul = [];
 
     /// <summary>
     /// A mesh link's link speed and signal over the last hours, for its charts. Cached across viewers for a minute, or
@@ -1537,31 +1541,54 @@ public sealed class LanHealthEngine
     public async Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct)
     {
         if ((await GetTopologyAsync(ct))?.Links.FirstOrDefault(l => l.Id == linkId) is not { IsMesh: true } link) return [];
+        var now = DateTime.UtcNow;
+        return await ReadMeshAsync(link, now.AddHours(-hours), now, MeshBackhaulSeries.Window(hours), ct);
+    }
+
+    /// <summary>A device's mesh links over [from, to), its uplink first, each averaged to suit the window's length.</summary>
+    public async Task<IReadOnlyList<DeviceMeshHistory>> GetDeviceMeshAsync(string mac, DateTime from, DateTime to, CancellationToken ct)
+    {
+        if (to <= from || await GetTopologyAsync(ct) is not { } topology) return [];
+        var device = MonitoringLinks.NormalizeMac(mac);
+        bool Is(string end) => MonitoringLinks.NormalizeMac(end) == device;
+        var every = MeshBackhaulSeries.Window(to - from);
+        var result = new List<DeviceMeshHistory>();
+        // In turn on purpose: the gate below lets one read run at a time, so a parent of several APs never sends them all at once.
+        foreach (var link in topology.Links.Where(l => l.IsMesh && (Is(l.Downstream.DeviceMac) || Is(l.Upstream.DeviceMac)))
+                     .OrderByDescending(l => Is(l.Downstream.DeviceMac)).ThenBy(l => l.Downstream.DeviceName, StringComparer.OrdinalIgnoreCase))
+            result.Add(new DeviceMeshHistory(link, Is(link.Downstream.DeviceMac), await ReadMeshAsync(link, from, to, every, ct)));
+        return result;
+    }
+
+    private async Task<IReadOnlyList<MeshBackhaulLine>> ReadMeshAsync(LinkRecord link, DateTime start, DateTime end, TimeSpan every, CancellationToken ct)
+    {
         // One read at a time on purpose: viewers of the same link then share it instead of each querying InfluxDB.
         await _meshBackhaulGate.WaitAsync(ct);
         try
         {
             var now = DateTime.UtcNow;
-            var key = (linkId, hours);
+            // On the window grid InfluxDB uses, so the first point is a whole window.
+            DateTime OnGrid(DateTime at) => new(at.Ticks - at.Ticks % every.Ticks, DateTimeKind.Utc);
+            var from = OnGrid(start);
+            var key = new MeshKey(link.Id, from, OnGrid(end), every);
             if (_meshBackhaul.TryGetValue(key, out var cached) && now < cached.NextAt) return cached.Lines;
-            foreach (var old in _meshBackhaul.Where(c => now - c.Value.NextAt > TimeSpan.FromHours(1)).Select(c => c.Key).ToList()) _meshBackhaul.Remove(old);
+            foreach (var old in _meshBackhaul.Where(c => now - c.Value.NextAt > MeshBackhaulKeep).Select(c => c.Key).ToList()) _meshBackhaul.Remove(old);
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(MeshBackhaulTimeout);
-                var every = MeshBackhaulSeries.Window(hours);
-                // On the window grid InfluxDB uses, so the first point is a whole window.
-                var start = now.AddHours(-hours);
-                var from = new DateTime(start.Ticks - start.Ticks % every.Ticks, DateTimeKind.Utc);
-                var windows = await _influx().QueryMeshUplinkWindowsAsync(link.Downstream.DeviceMac, from, now, every, timeout.Token);
-                var lines = MeshBackhaulSeries.Build(link, windows, from, now, every);
-                _meshBackhaul[key] = (now + (hours <= 48 ? LiveCache : TimeSpan.FromMinutes(10)), lines);
+                var windows = await _influx().QueryMeshUplinkWindowsAsync(link.Downstream.DeviceMac, from, end, every, timeout.Token);
+                var lines = MeshBackhaulSeries.Build(link, windows, from, end, every);
+                _meshBackhaul[key] = (now + (end - start <= TimeSpan.FromHours(48) ? LiveCache : TimeSpan.FromMinutes(10)), lines);
                 return lines;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 _logger.LogDebug(ex, "LAN Health: mesh backhaul history unavailable for {Site}", _slug);
-                var last = cached.Lines ?? [];
+                // The same range as it read up to an hour ago: a live range has a new key every step.
+                var last = cached.Lines ?? _meshBackhaul.Where(c => c.Key.LinkId == key.LinkId && c.Key.Every == every
+                        && c.Key.To - c.Key.From == key.To - key.From && (key.To - c.Key.To).Duration() <= TimeSpan.FromHours(1))
+                    .OrderByDescending(c => c.Key.To).Select(c => c.Value.Lines).FirstOrDefault() ?? [];
                 _meshBackhaul[key] = (now + RadioRateRetryAfter, last);
                 return last;
             }

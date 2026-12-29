@@ -20969,6 +20969,23 @@ tr.stats-row-filtered {
     flex-direction: column;
     gap: 0.3rem;
 }
+/* In a card's body (card-timeline.js) rather than over a map. */
+.lan-flow-map-scrubber.is-inline {
+    position: static;
+    transform: none;
+    width: 100%;
+    margin-bottom: 0.75rem;
+    padding: 0;
+    background: none;
+    border: 0;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+/* A slider's own width would push the time past a phone's card edge. */
+.lan-flow-map-scrubber.is-inline .lan-flow-map-scrubber-track,
+.lan-flow-map-scrubber.is-inline .lan-flow-map-scrubber-range {
+    min-width: 0;
+}
 .lan-flow-map-scrubber-row {
     display: flex;
     align-items: center;
@@ -24420,7 +24437,39 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
     gap: 0.6rem;
 }
 
-/* Mesh links on the Wi-Fi tab: a row each. The link's own page has the history. */
+/* A mesh link's charts: which device it is to, and the line each direction draws. */
+.mesh-chart-peer {
+    margin-left: 0.5rem;
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+.device-page .chart-header:has(.mesh-chart-key) .chart-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.mesh-chart-key {
+    display: inline-flex;
+    gap: 0.6rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+.mesh-chart-key > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+.mesh-chart-key i {
+    width: 16px;
+    border-top: 2px solid currentColor;
+}
+.mesh-chart-key i.up {
+    border-top-style: dashed;
+}
+
+/* Mesh links on the Wi-Fi tab: a row each, over their charts. */
 .device-page .mesh-links {
     margin-bottom: 1rem;
 }

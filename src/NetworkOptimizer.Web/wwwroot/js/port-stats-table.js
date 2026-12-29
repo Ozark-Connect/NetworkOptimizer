@@ -6,6 +6,7 @@ import { createBusy } from './chart-busy.js?v=1';
 import { renderStatsTable as renderTable, expandBusy } from './chart-stats.js?v=16';
 import { renderFilterReset } from './chart-filter.js?v=7';
 import { syncTopScroll } from './table-top-scroll.js?v=3';
+import { createTimeline } from './card-timeline.js?v=1';
 import { loadPick, savePick, renderTabs as renderFilterTabs } from './card-filter.js?v=1';
 
 const _esc = document.createElement('span');
@@ -71,6 +72,8 @@ let activeTab = 'infra';   // 'infra' = gateways + switches, 'aps' = access poin
 // Live View table's saved tab and filter alone.
 let pinnedMac = null;
 // The device page's LAN Health tile opens the uplink row once the rows are in.
+// Its own timeline, live until moved: it never follows the page's time range.
+let timeline = null;
 let openUplinkPending = false;
 // The device page's header filters: a search, and the category tab picked (kept per user and device type). The search
 // is for this visit: a saved one would open the next device on a table with rows missing.
@@ -528,7 +531,8 @@ function renderTableNow(showAll) {
     if (container) container.classList.toggle('port-stats-1dev', !pinnedMac && visibleDevices <= 1);
     if (rows.length === 0) {
         const filtered = pinnedMac && lastDevices.some(d => listedPorts(d).length);
-        tableEl.innerHTML = filtered ? '<div class="empty-state"><p>No ports match.</p></div>' : '';
+        tableEl.innerHTML = filtered ? '<div class="empty-state"><p>No ports match.</p></div>'
+            : pinnedMac ? `<div class="empty-state"><p>${currentAt ? 'No port statistics at this time.' : 'No port statistics yet.'}</p></div>` : '';
         syncTopScrollbar();
         return;
     }
@@ -573,7 +577,8 @@ function renderLegend() {
 
 function updateCardVisibility() {
     if (!container) return;
-    container.style.display = lastDevices.length > 0 ? '' : 'none';
+    // Pinned, the card is its tab's only one: hidden, it left the tab blank.
+    container.style.display = pinnedMac || lastDevices.length > 0 ? '' : 'none';
 }
 
 async function fetchData() {
@@ -612,7 +617,10 @@ const busy = createBusy(() => [pinnedMac ? container : null]);
 function loadAndRender(asked = false) { return busy.track(loadAndRenderCore(), asked); }
 
 async function loadAndRenderCore() {
-    const data = await fetchData();
+    const asked = currentAt;
+    let data = await fetchData();
+    // A moment that failed to load must not leave another moment's ports under its time. One replaced by a newer load is left to it.
+    if (!data && pinnedMac && asked && asked === currentAt && !fetchController.signal.aborted) data = { devices: [] };
     if (!data) return;
     lastDevices = data.devices || [];
     if (!sanitized) { sanitized = true; dropDegenerateFilter(); }
@@ -705,6 +713,8 @@ const api = {
         }
         if (typeof opts.onDeviceSelected === 'function') opts.onDeviceSelected(mac);
     },
+    // The device page: a click on a moment that lands on this card.
+    showMoment(ms) { timeline?.seekTo(ms); },
     // The device page: opens the uplink row, now or when the rows arrive.
     openUplink() {
         openUplinkPending = true;
@@ -727,6 +737,8 @@ const api = {
         deviceMeta = [];
         visibility = {};
         pinnedMac = null;
+        timeline?.destroy();
+        timeline = null;
         openUplinkPending = false;
         narrowScreen.removeEventListener('change', onFilterResize);
         filtersEl = null;
@@ -760,11 +772,24 @@ export function mount(el, mountOpts = {}) {
         // The tabs come and go at this width, and the pick with them.
         narrowScreen.addEventListener('change', onFilterResize);
         renderLegend();
-        currentAt = mountOpts.at || null;
+        currentAt = null;
         paused = false;
         sanitized = true;
-        // The device page has no map, so nothing else claims this handle: its tiles and charts seek the table through it.
+        // The device page has no map, so nothing else claims this handle: its LAN Health tile opens the uplink row through it.
         window.__portStatsTable = api;
+        timeline?.destroy();
+        timeline = createTimeline(container.querySelector('#port-stats-timeline'), {
+            badge: container.querySelector('#port-stats-mode'),
+            storageKey: 'portStats.timelineRange',
+            onPause: () => api.pause(),
+            onResume: () => api.resume(),
+            onSeek: (at, playing) => {
+                currentAt = at ? at.toISOString() : null;
+                const load = loadAndRender(!playing);
+                startPoll();
+                return load;
+            },
+        });
         loadAndRender('now');
         startPoll();
         return;

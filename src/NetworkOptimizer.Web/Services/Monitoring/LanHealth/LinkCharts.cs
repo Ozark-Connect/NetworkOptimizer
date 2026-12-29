@@ -2,7 +2,7 @@ using NetworkOptimizer.WiFi.Models;
 
 namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 
-/// <summary>What lan-health-charts.js draws for a link, for its LAN Health page and the mesh cards on Device Details.</summary>
+/// <summary>What lan-health-charts.js draws for a link, for its LAN Health page.</summary>
 public static class LinkCharts
 {
     /// <summary>The link's Change Control changes and repairs as marker lines, one per bucket that holds a repair.</summary>
@@ -37,7 +37,7 @@ public static class LinkCharts
             to = Ms(from) - half + buckets * half * 2,
             lines = lines.Select(m => new
             {
-                band = m.Band switch { RadioBand.Band2_4GHz => "2g", RadioBand.Band5GHz => "5g", RadioBand.Band6GHz => "6g", _ => null },
+                band = BandKey(m.Band),
                 label = m.Band == RadioBand.Unknown ? "" : m.Band.ToDisplayString(),
                 child = m.FromChild,
                 speed = Points(m.SpeedBps),
@@ -45,6 +45,9 @@ public static class LinkCharts
             }).ToList(),
         };
     }
+
+    /// <summary>A band as the charts' scripts key it, null when unknown.</summary>
+    public static string? BandKey(RadioBand band) => band switch { RadioBand.Band2_4GHz => "2g", RadioBand.Band5GHz => "5g", RadioBand.Band6GHz => "6g", _ => null };
 
     private static long Ms(DateTime at) => new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
 }

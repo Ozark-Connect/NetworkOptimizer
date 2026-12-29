@@ -31,8 +31,9 @@ export function bind(root, dotNetRef) {
         // Taken here: the default seeks Live View's map, which this page does not have.
         e.preventDefault();
         window.__healthCharts.frameMoment(new Date(at).toISOString());
-        window.__portStatsTable?.seekTime(new Date(at).toISOString());
         const target = e.target.closest('[data-tile-target]')?.dataset.tileTarget;
+        // Only when the click lands on it: Port Statistics keeps its own time otherwise.
+        if (target === 'port-statistics') window.__portStatsTable?.showMoment?.(at);
         landOn(target);
     };
     window.__deviceTabs = { showTabOf };
@@ -224,11 +225,6 @@ export function landOn(id, block = 'center') {
     // The chart it names may sit in a group the reader filtered out.
     window.__healthCharts?.revealChart?.(id);
     window.noHighlightTarget?.(id, block);
-}
-
-/** Plays Port Statistics back to a moment (ISO), or null for live: the page's charts moved. */
-export function seekPorts(iso) {
-    window.__portStatsTable?.seekTime(iso || null);
 }
 
 /** The LAN Health tile: Port Statistics with the uplink row open. */

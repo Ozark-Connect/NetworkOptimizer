@@ -67,4 +67,15 @@ public class MeshBackhaulSeriesTests
     [Fact]
     public void ZeroReadings_DrawNothing() =>
         Build(Link(LinkKind.FabricMesh), new Row(From, -1, null, false, 0, 0, 0, new Dictionary<string, double>())).Should().BeEmpty();
+
+    [Theory]
+    [InlineData(0.25, 2)]
+    [InlineData(3, 2)]
+    [InlineData(6, 5)]
+    [InlineData(24, 10)]
+    [InlineData(48, 10)]
+    [InlineData(168, 60)]
+    [InlineData(720, 360)]
+    public void ADevicePageWindow_AveragesToSuitItsLength_NeverUnderTheReadingInterval(double hours, int minutes) =>
+        MeshBackhaulSeries.Window(TimeSpan.FromHours(hours)).Should().Be(TimeSpan.FromMinutes(minutes));
 }

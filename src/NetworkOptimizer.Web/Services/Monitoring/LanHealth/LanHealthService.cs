@@ -45,6 +45,10 @@ public interface ILanHealthService
     [RequireRole(Roles.Viewer)]
     Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct = default);
 
+    /// <summary>A device's mesh links over a window, its uplink first, for its Device Details charts; empty with no mesh link.</summary>
+    [RequireRole(Roles.Viewer)]
+    Task<IReadOnlyList<DeviceMeshHistory>> GetDeviceMeshAsync(string mac, DateTime from, DateTime to, CancellationToken ct = default);
+
     /// <summary>The site's exclusions.</summary>
     [RequireRole(Roles.Viewer)]
     Task<List<LanHealthExclusion>> GetExclusionsAsync(CancellationToken ct = default);
@@ -113,6 +117,10 @@ public sealed class LanHealthService : ILanHealthService
     /// <inheritdoc />
     public Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct = default) =>
         Engine.GetMeshBackhaulAsync(linkId, Math.Clamp(hours, 1, 24 * 30), ct);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<DeviceMeshHistory>> GetDeviceMeshAsync(string mac, DateTime from, DateTime to, CancellationToken ct = default) =>
+        Engine.GetDeviceMeshAsync(mac, from, to, ct);
 
     /// <inheritdoc />
     public Task<LinkHealth?> GetLinkAsync(string linkId, int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct = default) =>

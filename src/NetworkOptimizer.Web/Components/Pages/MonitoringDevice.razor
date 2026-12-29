@@ -36,7 +36,7 @@
 <PageTitle>@(DisplayName) - @MonitoringLinks.DevicePageName - Network Optimizer</PageTitle>
 
 @* data-tab is device-page.js's to change, so it renders the tab the page opened on and never a later one. *@
-<div class="device-page" data-tab="@_openTab" @ref="_root">
+<div class="device-page" data-tab="@_openTab" data-no-card-index @ref="_root">
     <div class="page-header">
         <PageBackButton />
         <div class="device-page-title">
@@ -471,7 +471,7 @@
 
         @* One card for both tabs, so its time range is one too: the Wi-Fi tab shows its Wi-Fi charts, Health the rest.
            The charts Device Stats runs, pinned to this device (device-health-charts.js mount({ device })). *@
-        <div class="device-tab-pane" data-tabs="@(HasWifi ? "health wifi" : "health")">
+        <div class="device-tab-pane" data-tabs="@(HasWifiTab ? "health wifi" : "health")">
         <div class="card" id="device-health-charts-container" data-charts-loading>
             <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
@@ -520,6 +520,8 @@
             <div class="card-body">
                 <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
                 <div class="health-filter-badges wan-filter-badges"></div>
+                @* Two charts per mesh link, link speed and signal, built by the script from the links in the window. *@
+                <div class="health-mesh-charts" data-health-group="wifi"></div>
                 @* What the console keeps per radio, one chart per reading and one line per band. *@
                 <div class="chart-card health-wifi-card" data-wifi-metric="airtime" data-health-group="wifi" style="display:none">
                     <div class="chart-header"><h3 class="chart-title">Airtime</h3><span class="chart-band-chips"></span></div>
@@ -585,6 +587,7 @@
             <div class="card" id="@MonitoringLinks.PortStatisticsAnchor">
                 <div class="card-header device-status-header">
                     <h2 class="card-title">Port Statistics</h2>
+                    <span class="lan-flow-map-mode" id="port-stats-mode" data-tooltip-hover-only>Live</span>
                     @* The Dashboard Device Status filters, driven by port-stats-table.js. Hidden tabs on mobile, where a
                        category's name ("trunk", "mesh") in the search does the same job. *@
                     <div class="device-status-filters" id="port-stats-filters" style="display:none">
@@ -599,6 +602,7 @@
                 </div>
                 <div class="card-body">
                     <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
+                    <div id="port-stats-timeline"></div>
                     <div class="table-scroll-top" id="port-stats-scroll-top" style="display: none;"><div></div></div>
                     <div class="port-stats-table" id="port-stats-table"></div>
                     <div class="port-speed-legend" id="port-stats-legend"></div>
@@ -733,6 +737,9 @@
     // Before the console answers, the name monitoring stored for it; a bare MAC only for a device nobody knows.
     private string DisplayName => _device?.Name is { Length: > 0 } n ? n : _storedName
         ?? (_device != null || _missing ? NormalizedMac : MonitoringLinks.DevicePageName);
+    /// <summary>The Wi-Fi tab: its own radios, or a mesh link (a bridge has only that).</summary>
+    private bool HasWifiTab => HasWifi || _meshLinks.Count > 0 || _device?.Type is DeviceType.BuildingBridge or DeviceType.DeviceBridge;
+
     // An access point, or a gateway with Wi-Fi built in.
     private bool HasWifi => _device != null && (_device.Type == DeviceType.AccessPoint || _device.RadioTable is { Count: > 0 });
     private bool HasFabric => _device?.Type is DeviceType.Switch or DeviceType.Gateway;
@@ -896,7 +903,7 @@
         get
         {
             yield return ("health", "Health");
-            if (HasWifi || _meshLinks.Count > 0 || _device?.Type is DeviceType.BuildingBridge or DeviceType.DeviceBridge) yield return ("wifi", "Wi-Fi");
+            if (HasWifiTab) yield return ("wifi", "Wi-Fi");
             if (HasPorts) yield return ("ports", "Ports");
             if (_device != null && NetworkOptimizer.UniFi.UniFiProductDatabase.CanRunIperf3(_device.Model, _device.Shortname) || _speedTests?.Newest != null) yield return ("speed", "Speed");
         }
@@ -1017,8 +1024,8 @@
             if (HasPorts)
             {
                 _portsModule = await JS.InvokeAsync<IJSObjectReference>("import", Versioned("/js/port-stats-table.js"));
-                var atIso = AtMs is long a ? DateTimeOffset.FromUnixTimeMilliseconds(a).UtcDateTime.ToString("O") : null;
-                await _portsModule.InvokeVoidAsync("mount", MonitoringLinks.PortStatisticsAnchor, new { pin = NormalizedMac, at = atIso, user = Caller.Current?.UserId });
+                // Live, whatever moment the charts frame, on purpose: it has its own timeline, and a link's old moment opened it empty.
+                await _portsModule.InvokeVoidAsync("mount", MonitoringLinks.PortStatisticsAnchor, new { pin = NormalizedMac, user = Caller.Current?.UserId });
             }
 
             // A link to a card on this page (#port-statistics, #device-events) lands once the page has drawn.
@@ -1035,18 +1042,11 @@
 
     private long? AtMs => long.TryParse(AtParam, out var ms) && ms > 0 ? ms : null;
 
-    /// <summary>device-health-charts.js reports the window it shows: the All Device Stats link and Port Statistics follow it.</summary>
+    /// <summary>device-health-charts.js reports the window it shows: the All Device Stats link and the address follow it.</summary>
     [JSInvokable]
     public async Task DeviceChartWindow(long from, long to, int hours, bool live, bool hasDevice)
     {
-        var moved = live != _windowLive || (!live && (from != _windowFrom || to != _windowTo));
         (_windowFrom, _windowTo, _windowHours, _windowLive) = (from, to, hours, live);
-        if (moved && _pageModule != null && HasFabric)
-        {
-            var center = live ? null : DateTimeOffset.FromUnixTimeMilliseconds((from + to) / 2).UtcDateTime.ToString("O");
-            try { await _pageModule.InvokeVoidAsync("seekPorts", center); }
-            catch (JSDisconnectedException) { }
-        }
         await WriteWindowToUrlAsync();
         StateHasChanged();
     }

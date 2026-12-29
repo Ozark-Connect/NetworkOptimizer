@@ -43,6 +43,38 @@ public static class DeviceHealthChartEndpoints
             return Results.Ok(new { metrics = new Dictionary<string, object>() });
         });
 
+        // One device's mesh links on the same window: each band's link speed and signal, both ways. Its own request, as the
+        // Wi-Fi history is, so neither waits for the other.
+        group.MapGet("/api/monitoring/devices/{mac}/mesh-metrics", async (
+            string mac,
+            ILanHealthService lanHealth,
+            int? rangeHours,
+            DateTime? from,
+            DateTime? to,
+            CancellationToken ct) =>
+        {
+            var (queryFrom, queryTo) = Window(rangeHours, from, to);
+            static object Points(IReadOnlyList<MeshBackhaulPoint> points) => points.Select(p => new { time = p.At, value = p.Value });
+            var links = await lanHealth.GetDeviceMeshAsync(mac, queryFrom, queryTo, ct);
+            return Results.Ok(new
+            {
+                links = links.Where(l => l.Lines.Count > 0).Select(l => new
+                {
+                    id = l.Link.Id,
+                    uplink = l.Uplink,
+                    parent = l.Link.Upstream.DeviceName,
+                    child = l.Link.Downstream.DeviceName,
+                    lines = l.Lines.Select(m => new
+                    {
+                        band = LinkCharts.BandKey(m.Band),
+                        up = m.FromChild,
+                        speed = Points(m.SpeedBps),
+                        signal = Points(m.SignalDbm),
+                    }),
+                }),
+            });
+        });
+
         group.MapGet("/api/monitoring/device-health-chart", async (
             MonitoringInfluxClient influx,
             SiteDbContextFactory siteDbFactory,
