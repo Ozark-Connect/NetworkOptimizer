@@ -51,6 +51,7 @@ public class ComponentDisposalTests
         services.AddSingleton(Mock.Of<IUniFiClientAccessor>());
         services.AddSingleton(Mock.Of<IThreatFilterAdminService>());
         services.AddSingleton(Mock.Of<IJSRuntime>());
+        services.AddSingleton(new CircuitLink());
         var displayTime = new Mock<IDisplayTimeZone>();
         displayTime.SetupGet(d => d.Zone).Returns(TimeZoneInfo.Utc);
         displayTime.SetupGet(d => d.Format).Returns(NetworkOptimizer.Core.Helpers.DisplayFormat.Fallback);

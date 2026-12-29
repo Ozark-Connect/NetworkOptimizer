@@ -3,6 +3,7 @@
 @implements IDisposable
 @inject ILanHealthService LanHealth
 @inject NavigationManager NavigationManager
+@inject CircuitLink CircuitLink
 
 @* The ISP Health tile's twin: same shared .health-tile look, grade accent, score bar, and click. *@
 <div class="monitoring-stat-card clickable-stat-card health-tile @GradeClass" data-tour="lan-health-tile" @onclick="@(() => NavigationManager.NavigateTo(LanHealthLinks.Tab()))">
@@ -27,6 +28,7 @@
         // Live while watched; the report behind it is cached a minute across viewers.
         _timer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try { await InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); }); }
             catch { /* the circuit is gone */ }
         }, null, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60));

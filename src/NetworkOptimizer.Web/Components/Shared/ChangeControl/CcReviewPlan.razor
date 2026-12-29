@@ -9,6 +9,7 @@
 @inject ILogger<CcReviewPlan> Logger
 @inject UniFiConnectionService ConnectionService
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <PageTitle>@Heading - Network Optimizer</PageTitle>
 
@@ -750,6 +751,7 @@ else
         // A plan that is applying or watching changes on its own, and the audit after an apply lands about a minute later.
         _refresh = new Timer(_ => InvokeAsync(async () =>
         {
+            if (!CircuitLink.IsConnected) return;
             if (_view?.Plan.Status is ConfigPlanStatus.Applying or ConfigPlanStatus.Watching || AuditPending(_view, DateTime.UtcNow))
             {
                 await LoadAsync();

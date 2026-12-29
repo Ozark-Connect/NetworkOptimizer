@@ -321,6 +321,7 @@ public static partial class ConfigDiffEngine
             if (isTop && skipFields?.Contains(key) == true) continue;
             if (IsChurnField(key)) continue;
             if (isTop && noOwned && ConfigCollections.NoOwnedContentFields.Contains(key)) continue;
+            if (isTop && def.Key == "user" && key == ConfigCollections.ApLockMacField && ApLockOff(before, after)) continue;
 
             var childPath = isTop ? key : $"{path}.{key}";
             // Identical before mapping is unchanged: Network 11 renumbered the Default WLAN group but left
@@ -380,6 +381,14 @@ public static partial class ConfigDiffEngine
                 fields.Add(Shown(def, childPath, b, a));
         }
     }
+
+    /// <summary>
+    /// True when the AP lock is off on both sides, so the AP MAC UniFi left behind says nothing. False when neither
+    /// side carries the switch: the plan verify compares one field alone, and must still see a wrong MAC.
+    /// </summary>
+    private static bool ApLockOff(JsonObject before, JsonObject after) =>
+        (before.ContainsKey(ConfigCollections.ApLockField) || after.ContainsKey(ConfigCollections.ApLockField))
+        && !ConfigCollections.IsApLocked(before) && !ConfigCollections.IsApLocked(after);
 
     /// <summary>
     /// A copy with every set array nested anywhere inside sorted and every empty nested field dropped, so

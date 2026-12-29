@@ -71,6 +71,7 @@ public class MonitoringCollectionAgent : BackgroundService
     private readonly Licensing.LicenseStateService _licenseState;
     private readonly Monitoring.PathLocalization.PathEpisodeWatcher _pathEpisodes;
     private readonly string _siteSlug;
+    private readonly Monitoring.SnmpCounterRecovery _snmpRecovery;
     private readonly bool _isDefault;
 
     // Counter delta cache for server-side rate computation. Key = "deviceMac/ifName".
@@ -179,11 +180,13 @@ public class MonitoringCollectionAgent : BackgroundService
         Monitoring.PathLocalization.PathEpisodeRegistry pathEpisodeRegistry,
         Auditing.IAuditLogger audit,
         Monitoring.CounterStepGuardRegistry counterStepRegistry,
+        Monitoring.SnmpCounterRecovery snmpRecovery,
         ILoggerFactory loggerFactory,
         ILogger<MonitoringCollectionAgent> logger,
         string siteSlug = SiteManagementService.DefaultSiteSlug)
     {
         _audit = audit;
+        _snmpRecovery = snmpRecovery;
         _dbFactory = dbFactory;
         _siteDbFactory = siteDbFactory;
         _tunnelRegistry = tunnelRegistry;
@@ -547,6 +550,10 @@ public class MonitoringCollectionAgent : BackgroundService
                     if (!IPAddress.TryParse(pollIp, out var ip)) return;
                     var interfaces = await poller.GetInterfaceMetricsAsync(ip, device.Name);
                     var now = DateTime.UtcNow;
+                    // The raw reads, before any guard. KEEP IN SYNC with AgentProbeResultSink.RecordSnmpBatchAsync.
+                    _snmpRecovery.Observe(_siteSlug, mac, device.Name, device,
+                        interfaces.Select(i => new Monitoring.SnmpInterfaceRead(i.MonitoredName ?? "", i.OperStatus == 1, i.InOctets, i.OutOctets)),
+                        now);
                     double aggregateInBps = 0;
                     double aggregateOutBps = 0;
                     bool anyRate = false;

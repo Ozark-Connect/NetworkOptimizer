@@ -32,6 +32,7 @@
 @inject ILogger<FloorPlanEditor> Logger
 @implements IAsyncDisposable
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <NavigationLock OnBeforeInternalNavigation="ConfirmLeaveWhileDrawing" />
 
@@ -2115,6 +2116,7 @@
             // Poll for AP radio config changes from UniFi (antenna mode, TX power, etc.)
             _apRadioPollTimer = new System.Threading.Timer(async _ =>
             {
+                if (!CircuitLink.IsConnected) return;
                 try
                 {
                     await InvokeAsync(async () => await CheckForRadioConfigChanges());

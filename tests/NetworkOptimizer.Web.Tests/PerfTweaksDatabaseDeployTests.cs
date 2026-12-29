@@ -45,6 +45,8 @@ public class PerfTweaksDatabaseDeployTests : IDisposable
     private const string PostgresProbe = """
         ---UDM_BOOT_CHECK---
         installed
+        ---FIRMWARE_IMAGE---
+        UCGF.ipq9574.v6.0.10.0000000.260101.0000
         ---GATEWAY_MODEL---
         UCGF
         ---FIRMWARE_VERSION---
@@ -79,6 +81,8 @@ public class PerfTweaksDatabaseDeployTests : IDisposable
     private const string MongoProbe = """
         ---UDM_BOOT_CHECK---
         installed
+        ---FIRMWARE_IMAGE---
+        UCGF.ipq9574.v6.0.10.0000000.260101.0000
         ---GATEWAY_MODEL---
         UCGF
         ---SSD_VOLUME---

@@ -698,12 +698,13 @@ public class ClientDashboardService
             return identity;
         }
 
-        // Try WiFiman endpoint for more-realtime signal data, overlay on top of stat/sta
-        await OverlayWiFiManDataAsync(identity, wifiManIp);
-
-        // Then the access point's own agent, where there is one. Last overlay wins because
-        // it is the only source that measured the client rather than reporting on it.
+        // The access point's own agent first: it measured the client rather than reporting on it.
         await OverlayApAgentDataAsync(identity);
+
+        // WiFiman only when no agent answered, never as well: each call makes UniFi Network pull fast
+        // informs from the client's access point, and every field it carries the agent already wrote.
+        if (!identity.HasApAgentData)
+            await OverlayWiFiManDataAsync(identity, wifiManIp);
 
         // The AP is read off the identity, not the console record, so a client the agent
         // followed through a roam is enriched from where it is now.
@@ -1677,9 +1678,8 @@ public class ClientDashboardService
     }
 
     /// <summary>
-    /// Overlays AP Agent data onto a full-poll identity, on top of whatever WiFiman supplied. Only
-    /// fields the access point reported are replaced, so a value it does not carry keeps its
-    /// console-sourced reading.
+    /// Overlays AP Agent data onto a full-poll identity. Only fields the access point reported are
+    /// replaced, so a value it does not carry keeps its console-sourced reading.
     /// </summary>
     private async Task OverlayApAgentDataAsync(ClientIdentity identity)
     {

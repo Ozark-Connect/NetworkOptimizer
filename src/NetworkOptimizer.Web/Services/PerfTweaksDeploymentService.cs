@@ -28,23 +28,42 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // Highest UniFi OS version the perf tweaks + SGMII+ module are verified against, one
     // ceiling per gateway line because the UXG and UCG lines receive UniFi OS 6 releases on
     // different schedules (6.0.5 shipped for the UXG-Fiber only; 6.0.7 for the UCG-Fiber).
-    // 6.2.6 verified on the UCG-Fiber and UCG-Max images (static), with the 08 that waits for the
-    // firmware's PostgreSQL 14 to 18 upgrade; the upgrade itself was rehearsed in a container with
-    // the 6.2.6 scripts and units (unifi-perf-tweaks docs/compat-6.2.6.md).
-    private static readonly Version MaxSupportedFirmware = new(6, 2, 6);
+    // 6.2.7 verified on the UCG-Fiber and UCG-Max images (static); 6.2.6, with the PostgreSQL 14 to 18
+    // upgrade, was live-verified on a production UCG-Fiber (unifi-perf-tweaks docs/compat-6.2.7.md,
+    // compat-6.2.6.md).
+    private static readonly Version MaxSupportedFirmware = new(6, 2, 7);
     // 6.1.13 verified on the UXG-Fiber and UXG-Max images (static); 6.1.11 was live-verified on a
     // production UXG-Fiber (unifi-perf-tweaks docs/compat-6.1.13.md, compat-6.1.11.md).
     private static readonly Version MaxSupportedFirmwareUxg = new(6, 1, 13);
 
-    /// <summary>
-    /// The verified firmware ceiling for a gateway, read off the same lowercased shortname the
-    /// supported-gateway check uses.
-    /// </summary>
-    internal static Version MaxSupportedFirmwareFor(string modelLower) => modelLower switch
+    /// <summary>The verified firmware ceiling for a gateway: the UXG line gets UniFi OS releases on its own schedule.</summary>
+    internal static Version MaxSupportedFirmwareFor(PerfTweaksGateway? gateway) => gateway switch
     {
-        "uxg-fiber" or "uxgfiber" or "uxg-max" or "uxgmax" or "uxgb" => MaxSupportedFirmwareUxg,
+        PerfTweaksGateway.UxgFiber or PerfTweaksGateway.UxgMax => MaxSupportedFirmwareUxg,
         _ => MaxSupportedFirmware
     };
+
+    /// <summary>
+    /// The supported gateway a firmware image code names (the first field of /usr/lib/version, as in UCGF-6.1.11.bin),
+    /// or null. Deliberately an exact list: these tweaks patch that firmware, so a code nobody verified reads as
+    /// unsupported, never as a near match. Never the model label: ubnt-device-info model_short has no one format
+    /// (UCGF, UXG-FIBER, "UXG Max"), and a board revision may carry its own label on the same firmware.
+    /// </summary>
+    internal static PerfTweaksGateway? GatewayForFirmwareImage(string? imageCode) => imageCode?.ToUpperInvariant() switch
+    {
+        "UCGF" => PerfTweaksGateway.UcgFiber,
+        "UCGMAX" => PerfTweaksGateway.UcgMax,
+        "UXGA6AA" => PerfTweaksGateway.UxgFiber,
+        "UXGB" => PerfTweaksGateway.UxgMax,
+        _ => null,
+    };
+
+    /// <summary>The image code in a /usr/lib/version line ("UXGB.ipq5322.v6.0.17..." reads UXGB), or null.</summary>
+    internal static string? FirmwareImageCode(string? versionLine)
+    {
+        var code = versionLine?.Trim().Split('.', 2)[0].Trim();
+        return string.IsNullOrEmpty(code) ? null : code;
+    }
 
     private static readonly Dictionary<string, string> BootScriptFiles = new()
     {
@@ -337,7 +356,10 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 // (shared gateway boot infrastructure - NetworkOptimizer.Web.Services.Ssh.UdmBootService).
                 "echo '---UDM_BOOT_CHECK---'; test -f /etc/systemd/system/udm-boot.service && echo 'installed' || echo 'missing'; " +
                 "echo '---UDM_BOOT_ENABLED---'; systemctl is-enabled udm-boot 2>/dev/null || echo 'disabled'; " +
-                // Gateway model and firmware
+                // Gateway model and firmware. Identify the gateway from its own firmware, never from UniFi Network's
+                // device record: these tweaks patch kernel modules and registers, so a wrong model must read as
+                // unsupported. The firmware image code decides support; the model label is only shown.
+                "echo '---FIRMWARE_IMAGE---'; head -1 /usr/lib/version 2>/dev/null; echo; " +
                 "echo '---GATEWAY_MODEL---'; ubnt-device-info model_short 2>/dev/null || (grep -i '^shortname=' /proc/ubnthal/system.info 2>/dev/null | cut -d= -f2-) || echo 'unknown'; echo; " +
                 "echo '---FIRMWARE_VERSION---'; ubnt-device-info firmware 2>/dev/null || (grep -i '^version=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '\"') || echo 'unknown'; echo; " +
                 // Boot script hashes (for version checking)
@@ -618,19 +640,17 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         status.UdmBootInstalled = GetSection(sections, "UDM_BOOT_CHECK").Contains("installed");
         status.UdmBootEnabled = GetSection(sections, "UDM_BOOT_ENABLED").Trim() == "enabled";
 
-        // Gateway model - format via product DB for canonical SKU names
+        // Gateway: support from the firmware image, the name from the product DB for canonical SKU names
+        var imageCode = FirmwareImageCode(GetSection(sections, "FIRMWARE_IMAGE"));
+        status.Gateway = GatewayForFirmwareImage(imageCode);
+        status.IsSupportedGateway = status.Gateway != null;
         var rawModel = GetSection(sections, "GATEWAY_MODEL").Trim();
-        status.GatewayModel = UniFiProductDatabase.GetProductNameFromShortname(rawModel);
-        var modelLower = rawModel.ToLowerInvariant();
-        status.IsSupportedGateway = modelLower is "ucg-fiber" or "ucgf" or "ucgfiber"
-            or "uxg-fiber" or "uxgfiber"
-            or "ucg-max" or "ucgmax"
-            or "uxg-max" or "uxgmax" or "uxgb";
+        status.GatewayModel = UniFiProductDatabase.GetProductNameFromShortname(status.Gateway != null ? imageCode : rawModel);
 
         // Firmware version
         var fwRaw = GetSection(sections, "FIRMWARE_VERSION").Trim();
         status.FirmwareVersion = fwRaw;
-        var maxFirmware = MaxSupportedFirmwareFor(modelLower);
+        var maxFirmware = MaxSupportedFirmwareFor(status.Gateway);
         status.MaxSupportedFirmware = maxFirmware.ToString();
         if (Version.TryParse(fwRaw, out var fwVersion))
             status.FirmwareSupported = fwVersion <= maxFirmware;
@@ -1381,8 +1401,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 // 5.1.x and earlier, ufcd on 6.0.x. Restarting the wrong one leaves the
                 // gateway running the tuned setpoints until its next reboot, so a
                 // "successful" removal would silently fail to revert anything.
-                var modelLower = (status?.GatewayModel ?? "").Replace("-", "").ToLowerInvariant();
-                var canResetSdb = modelLower is "ucgfiber" or "uxgfiber";
+                var canResetSdb = status?.Gateway is PerfTweaksGateway.UcgFiber or PerfTweaksGateway.UxgFiber;
 
                 if (canResetSdb)
                 {
@@ -1694,11 +1713,16 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     }
 }
 
+/// <summary>The gateways Performance Tweaks supports, each identified by its firmware image.</summary>
+public enum PerfTweaksGateway { UcgFiber, UcgMax, UxgFiber, UxgMax }
+
 public class PerfTweaksStatus
 {
     public bool UdmBootInstalled { get; set; }
     public bool UdmBootEnabled { get; set; }
     public string? GatewayModel { get; set; }
+    /// <summary>The supported gateway its firmware image names, or null when it is not one.</summary>
+    public PerfTweaksGateway? Gateway { get; set; }
     public bool IsSupportedGateway { get; set; }
     public string? FirmwareVersion { get; set; }
     public bool FirmwareSupported { get; set; }

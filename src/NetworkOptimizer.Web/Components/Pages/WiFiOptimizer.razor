@@ -31,6 +31,7 @@
 @inject IDisplayTimeZone DisplayTime
 @inject ILanHealthService LanHealth
 @inject MonitoringReadinessService Readiness
+@inject CircuitLink CircuitLink
 
 <PageTitle>Wi-Fi Optimizer - Network Optimizer</PageTitle>
 
@@ -1369,6 +1370,7 @@
         // Poll for new speed test results and signal data every 5 seconds
         _mapPollTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 40;
+    public const int Version = 42;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -291,7 +291,7 @@ public sealed class LanHealthEngine
         var enabledTargets = fabricTargets.Where(t => t.Enabled).Select(t => t.TargetId).ToHashSet();
         var exclusions = await db.LanHealthExclusions.AsNoTracking().ToListAsync(ct);
 
-        // Probed APs below each device: probes to switches never score, so a switch's link is judged by the APs under it.
+        // Probed devices below each device: probes to switches never score, so a switch's link is judged by the devices under it.
         var byMac = devices.Where(d => !string.IsNullOrEmpty(d.Mac)).GroupBy(d => LanLinkBuilder.Mac(d.Mac)).ToDictionary(g => g.Key, g => g.First());
         var downstreamToLink = links.Where(l => l.IsFabric).GroupBy(l => l.Downstream.DeviceMac).ToDictionary(g => g.Key, g => g.First());
         var children = links.Where(l => l.IsFabric).GroupBy(l => l.Upstream.DeviceMac).ToDictionary(g => g.Key, g => g.Select(l => l.Downstream.DeviceMac).ToList());
@@ -307,7 +307,7 @@ public sealed class LanHealthEngine
                 var m = stack.Pop();
                 if (!seen.Add(m)) continue;
                 var role = roles.TryGetValue(m, out var r) ? r : byMac.TryGetValue(m, out var d) ? d.DeviceType : DeviceType.Unknown;
-                if (role == DeviceType.AccessPoint && probedMacs.Contains(m)) set.Add(m);
+                if (ProbeCounts(role) && probedMacs.Contains(m)) set.Add(m);
                 foreach (var c in children.GetValueOrDefault(m) ?? []) stack.Push(c);
             }
             subtreeAps[mac] = set;
@@ -554,6 +554,9 @@ public sealed class LanHealthEngine
                     else if (o.Collection == "portconf")
                         foreach (var l in topology.Links.Where(l => l.UpstreamPort.PortProfileId == o.ObjectId))
                             windows.Add(new ExplainWindow(change.OccurredAt, change.OccurredAt, l.Upstream.DeviceMac, ExplainReason.PortProfileChanged, detail));
+                    else if (ChangesApLock(o))
+                        foreach (var ap in RadioDevices(topology.Devices, topology.Links))
+                            windows.Add(new ExplainWindow(change.OccurredAt, change.OccurredAt, ap, ExplainReason.PortProfileChanged, detail));
                 }
             }
         }
@@ -680,6 +683,21 @@ public sealed class LanHealthEngine
                         string.IsNullOrEmpty(r.Category) ? null : r.Category);
             }
         }
+    }
+
+    /// <summary>
+    /// Whether a changed object adds, changes, or removes a client's AP lock. UniFi provisions every AP on that, and the
+    /// console often shows no Provisioning state for it, so Change Control's row is the only record.
+    /// </summary>
+    internal static bool ChangesApLock(ConfigChangeObject o) =>
+        o.Collection == "user" && o.FieldsJson.Contains("\"fixed_ap_", StringComparison.Ordinal);
+
+    /// <summary>The site's devices with radios: every Access Point, and any device serving a mesh link (a gateway or switch with Wi-Fi).</summary>
+    internal static HashSet<string> RadioDevices(IEnumerable<UniFiDeviceResponse> devices, IEnumerable<LinkRecord> links)
+    {
+        var macs = devices.Where(d => d.DeviceType == DeviceType.AccessPoint && !string.IsNullOrEmpty(d.Mac)).Select(d => LanLinkBuilder.Mac(d.Mac)).ToHashSet();
+        foreach (var l in links.Where(l => l.IsMesh)) { macs.Add(l.Upstream.DeviceMac); macs.Add(l.Downstream.DeviceMac); }
+        return macs;
     }
 
     /// <summary>Device states that explain a relink: the console is changing the device. Offline and error states never do.</summary>
@@ -971,7 +989,7 @@ public sealed class LanHealthEngine
             (links, evidence) => SiteEvidenceFor(topology, links, evidence, text, hours, forwarding, informFailures, stpBaseline, MacMoves.Since(from)), text, from, to, attributed,
             // Optics reads the modules now: the live report only, since a stored past hour has no reading of its own.
             await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct),
-            await LinkChangesAsync(db, topology, from, to, ct), radioRate, wanAttributed);
+            await LinkChangesAsync(db, topology, from, to, ct), radioRate, wanAttributed, await LinkRepairsAsync(db, from, to, ct));
         report.RadioFindings.AddRange(UnlinkedRadioFindings(radioRate, topology, text, now));
         AddTestSuggestions(report, topology, tests);
         var untestedInWindow = report.Links.Where(l => l.SpeedTests.Count == 0).Select(l => l.Link.Id).ToHashSet();
@@ -1028,6 +1046,72 @@ public sealed class LanHealthEngine
             return [];
         }
     }
+
+    /// <summary>
+    /// Each link's repairs in [from, to), for the live report: its Link Errors and Link Flapping alerts resolved one at a
+    /// time (the Resolve marks them <see cref="RepairedByKey"/>). Empty when the alerts cannot be read.
+    /// </summary>
+    private async Task<Dictionary<string, List<LinkRepair>>> LinkRepairsAsync(NetworkOptimizerDbContext db, DateTime from, DateTime to, CancellationToken ct)
+    {
+        try
+        {
+            string[] types = [LanHealthAlertEvaluator.Flapping, LanHealthAlertEvaluator.Errors];
+            var alerts = await db.AlertHistory.AsNoTracking()
+                .Where(a => types.Contains(a.EventType) && a.ResolvedAt >= from && a.ResolvedAt < to && a.ContextJson != null && a.ContextJson.Contains(RepairedByKey))
+                .ToListAsync(ct);
+            var repairs = LinkRepairs(alerts);
+            var marked = await db.SystemSettings.AsNoTracking().Where(s => s.Key.StartsWith(RepairKeyPrefix)).ToListAsync(ct);
+            foreach (var row in marked)
+            {
+                var link = row.Key[RepairKeyPrefix.Length..];
+                var list = repairs.TryGetValue(link, out var l) ? l : repairs[link] = [];
+                list.AddRange(ReadRepairMarks(row.Value).Where(m => m.At >= from && m.At < to).Select(m => new LinkRepair(m.At, m.By, null)));
+                list.Sort((a, b) => a.At.CompareTo(b.At));
+            }
+            return repairs;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LAN Health: repairs unavailable for {Site}", _slug);
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Whether a fabric probe to a device of this role is link evidence. Never a switch's or gateway's: they answer ICMP
+    /// from a busy control plane and show loss the link never had. Access Points, bridges, and modems answer it reliably.
+    /// </summary>
+    internal static bool ProbeCounts(DeviceType role) => role is not (DeviceType.Switch or DeviceType.Gateway or DeviceType.Unknown);
+
+    /// <summary>The settings key, plus the link id, holding repairs marked with Mark Repaired on a finding.</summary>
+    public const string RepairKeyPrefix = "lanhealth.repair:";
+
+    /// <summary>A repair marked with Mark Repaired: when (UTC) and by whom.</summary>
+    public sealed record RepairMark(DateTime At, string By);
+
+    /// <summary>The stored marks for one link; an unreadable value reads as none.</summary>
+    public static List<RepairMark> ReadRepairMarks(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            return (System.Text.Json.JsonSerializer.Deserialize<List<RepairMark>>(json) ?? [])
+                .Select(m => m with { At = DateTime.SpecifyKind(m.At, DateTimeKind.Utc) }).ToList();
+        }
+        catch (System.Text.Json.JsonException) { return []; }
+    }
+
+    /// <summary>The context key a single Resolve of a link alert writes, naming who marked the repair.</summary>
+    public const string RepairedByKey = "repaired_by";
+
+    /// <summary>Repairs by link id, oldest first, from resolved alerts that carry <see cref="RepairedByKey"/>.</summary>
+    internal static Dictionary<string, List<LinkRepair>> LinkRepairs(IEnumerable<NetworkOptimizer.Alerts.Models.AlertHistoryEntry> alerts) =>
+        alerts.Where(a => a.ResolvedAt != null)
+            .Select(a => (Link: OpenAlertSeed.Context(a, "link_id"), By: OpenAlertSeed.Context(a, RepairedByKey), a))
+            .Where(x => x.Link != null && x.By != null)
+            .GroupBy(x => x.Link!)
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.a.ResolvedAt)
+                .Select(x => new LinkRepair(DateTime.SpecifyKind(x.a.ResolvedAt!.Value, DateTimeKind.Utc), x.By!, x.a.EventType)).ToList());
 
     /// <summary>
     /// The changes that touch a link, oldest first: a device change with a field on either end's port, or a change to

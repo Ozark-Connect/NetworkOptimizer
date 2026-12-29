@@ -106,6 +106,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Restart and alert markers on chart time axes
 - Saved history stays viewable while the UniFi Console is unreachable
 - Devices without SNMP get health from the UniFi API
+- Restarts a device's SNMP (SNMP Location off, then back on) when it still answers but stops serving interface counters; alerts when a restart works, fails, or is refused for permission
 - Wired clients the console drops stay online while their switch port carries traffic (SNMP)
 
 ### Live View
@@ -272,6 +273,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Picking a column on the **Timeline** chart highlights its rows in the table, and picking a row highlights its column
 - Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
 - Alerts: **Link Flapping**, **Link Speed Degraded**, **Link Errors**, **Broadcast Storm**, **Unusual Link Utilization**; **Link Problems After Upgrade** when a clean link starts dropping or erroring after Firmware Rollout upgrades a device on it
+- Resolving a **Link Errors** or **Link Flapping** alert, or **Mark Repaired** on its finding (also on **Packet Loss**; LAN Health **Findings** and the link page), marks the link repaired: the **Timeline** shows it, and the finding reads Resolved after a clean day with the traffic it used to err in. Errors or drops after it reopen the alert
 - Feeds Site Health's LAN factor and the Firmware Rollout health gate
 - **LAN Health** tile on Live View
 
@@ -419,7 +421,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Icon, device type (from UniFi's fingerprint, name, and MAC vendor), IP, AP or switch port, SSID, network, signal, link speed, and live **WAN** and **Total** rates, refreshed every 2 seconds
   - Tailscale, Teleport, and VPN clients show their rates (with a Gateway agent), and come **Via** the Gateway or the exit node they use
   - Search by name, type, IP, MAC, vendor, network, SSID, AP, or switch; filter by Wi-Fi or Wired, online or offline; sort by any column, remembered per browser and site
-  - **Type** and **Network Device** filters: include or exclude any number of values; click a type, AP or switch, or network in the table to filter by it, or hide it; a filter icon on each of those columns, and on **Name**, opens its editor
+  - **Type**, **Network Device**, **Network**, and **Band** (2.4, 5, or 6 GHz) filters, folded behind a filter icon on a phone: include or exclude any number of values; click a type, AP or switch, network, or band in the table to filter by it; hide a type, AP or switch, or network from the table; a filter icon on the **Type**, **Via**, **Network**, and **Name** columns opens its editor
   - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client (not for Teleport and VPN server clients)
   - Save the search and filters to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, or clear it with another, remembered per user and site
   - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
@@ -482,7 +484,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 ## Change Control
 
 - UniFi Network keeps whole-console backups (.unf) that restore all at once; Change Control adds per-change history, diffs, and object-level roll back
-- **Overview** - what needs attention across every site: regressions, changes no admin made, drift, plans in progress
+- **Overview** - what needs attention across every site: regressions, changes no admin made, drift, plans in progress; **Needs Attention** leaves out a site hidden on the Dashboard until it raises something new
   - Sites ranked worst first by Site Health
 - **Site Health** - one hourly score per site: the share of user-time the network served well
   - Internet (outages, loss, latency, bufferbloat on the primary WAN), device availability, Wi-Fi satisfaction, and LAN errors and loss

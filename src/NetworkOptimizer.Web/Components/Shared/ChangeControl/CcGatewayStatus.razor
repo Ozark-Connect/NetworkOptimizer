@@ -3,6 +3,7 @@
 @inject IChangeControlService Site
 @inject IChangeControlFleetService Fleet
 @inject ILogger<CcGatewayStatus> Logger
+@inject CircuitLink CircuitLink
 
 @if (_provisioning is { } provisioning)
 {
@@ -30,6 +31,7 @@
     protected override void OnInitialized() =>
         _timer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try { await InvokeAsync(RefreshAsync); }
             catch { /* prevent timer death */ }
         }, null, TimeSpan.Zero, Poll);

@@ -16,6 +16,7 @@ public sealed class ClientLiveFeed : IDisposable
 
     private readonly ILiveTrafficService _service;
     private readonly Func<Func<Task>, Task> _invoke;
+    private readonly Func<bool> _connected;
     private readonly ILogger _logger;
     private readonly string _viewerId = Guid.NewGuid().ToString("N");
     private System.Threading.Timer? _timer;
@@ -25,10 +26,12 @@ public sealed class ClientLiveFeed : IDisposable
 
     /// <param name="invoke">The page's InvokeAsync: every refresh runs on the circuit, as the page's own would.</param>
     public ClientLiveFeed(ILiveTrafficService service, Func<Func<Task>, Task> invoke,
-        string clientMac, string clientName, IReadOnlyCollection<string> clientIps, ILogger logger)
+        string clientMac, string clientName, IReadOnlyCollection<string> clientIps, ILogger logger,
+        Func<bool>? connected = null)
     {
         _service = service;
         _invoke = invoke;
+        _connected = connected ?? (() => true);
         _logger = logger;
         ClientMac = clientMac;
         ClientName = clientName;
@@ -87,7 +90,8 @@ public sealed class ClientLiveFeed : IDisposable
         if (_disposed || _timer != null) return;
         _timer = new System.Threading.Timer(_ =>
         {
-            if (_disposed) return;
+            // No browser on the circuit: skip the read, so the agent's lease lapses until one rejoins.
+            if (_disposed || !_connected()) return;
             try { _ = _invoke(RefreshAsync); }
             catch { /* circuit going away */ }
         }, null, TimeSpan.Zero, RefreshEvery);

@@ -652,6 +652,25 @@ public static class DefaultAlertRules
             MinSeverity = AlertSeverity.Warning,
             CooldownSeconds = 0 // one alert per failed request
         },
+        new AlertRule
+        {
+            Name = "Device: SNMP Counters Missing",
+            IsEnabled = true,
+            EventTypePattern = "device.snmp.*",
+            // Warning and up only: a restart that worked is the Info event the next rule carries.
+            Source = "device",
+            MinSeverity = AlertSeverity.Warning,
+            CooldownSeconds = 3600 // a device gets at most one SNMP restart an hour
+        },
+        new AlertRule
+        {
+            Name = "Device: SNMP Restarted",
+            IsEnabled = true,
+            EventTypePattern = "device.snmp.restarted",
+            Source = "device",
+            MinSeverity = AlertSeverity.Info,
+            CooldownSeconds = 0 // one alert per restart, and a device gets at most one an hour
+        },
 
         // --- Gateway health (enabled - always available when monitoring is active) ---
         new AlertRule

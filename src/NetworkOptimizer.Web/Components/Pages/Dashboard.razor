@@ -26,6 +26,7 @@
 @rendermode InteractiveServer
 @inject IDisplayTimeZone DisplayTime
 @inject NetworkOptimizer.Web.Services.DeviceRestart.IDeviceRestartService DeviceRestarts
+@inject CircuitLink CircuitLink
 
 <PageTitle>Dashboard - Network Optimizer</PageTitle>
 <NavigationLock OnBeforeInternalNavigation="OnBeforeInternalNavigation" ConfirmExternalNavigation="_editMode" />
@@ -1360,6 +1361,7 @@
     {
         _deviceRefreshTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

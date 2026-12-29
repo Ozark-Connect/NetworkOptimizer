@@ -349,6 +349,15 @@ public static class ConfigCollections
         "virtual_network_override_id", "network_members_group_ids", "usergroup_id", "fixed_ap_enabled",
         "fixed_ap_mac", "blocked", "dev_id_override", "fingerprint_override", "ai_icon");
 
+    /// <summary>The AP a client is locked to. UniFi keeps the last one after the lock is turned off.</summary>
+    public const string ApLockMacField = "fixed_ap_mac";
+
+    /// <summary>The switch that turns a client's AP lock on.</summary>
+    public const string ApLockField = "fixed_ap_enabled";
+
+    /// <summary>True when a client record is locked to an AP.</summary>
+    public static bool IsApLocked(JsonObject client) => Bool(client, ApLockField);
+
     private static bool IsPredefinedOrDerived(JsonObject o) =>
         Bool(o, "predefined") || Bool(o, "is_predefined")
         || (o["origin_type"] is JsonValue v && v.TryGetValue<string>(out var t) && !string.IsNullOrEmpty(t));

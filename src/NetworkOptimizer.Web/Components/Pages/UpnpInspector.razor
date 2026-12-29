@@ -15,6 +15,7 @@
 @inject IUpnpNoteService UpnpNotes
 @inject PullToRefreshState PtrState
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 @implements IDisposable
 @rendermode InteractiveServer
 
@@ -588,6 +589,7 @@
         {
             autoRefreshTimer = new System.Threading.Timer(async _ =>
             {
+                if (!CircuitLink.IsConnected) return;
                 try
                 {
                     await InvokeAsync(async () =>

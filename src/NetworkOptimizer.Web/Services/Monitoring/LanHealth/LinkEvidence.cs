@@ -153,6 +153,8 @@ public sealed class LinkEvidence
     public List<LinkSpeedTest> SpeedTests { get; init; } = [];
     /// <summary>Change Control changes to the link's ports or port profile in the window, oldest first (live report only).</summary>
     public List<LinkChange> Changes { get; set; } = [];
+    /// <summary>Repairs marked on the link by resolving its alert, oldest first (live report only).</summary>
+    public List<LinkRepair> Repairs { get; set; } = [];
     /// <summary>Clean days of history before the current run of trouble began, when known.</summary>
     public int? HistoryDays { get; init; }
     /// <summary>

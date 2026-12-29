@@ -37,6 +37,7 @@
 @implements IDisposable
 @rendermode InteractiveServer
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <PageTitle>Alerts & Schedule - Network Optimizer</PageTitle>
 <NavigationLock OnBeforeInternalNavigation="ConfirmLeaveDataUsageAsync" ConfirmExternalNavigation="@(_dirtyConfigs.Count > 0)" />
@@ -2702,6 +2703,7 @@
 
         _refreshTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>
@@ -3207,10 +3209,8 @@
     {
         try
         {
-            alert.Status = AlertStatus.Resolved;
-            alert.ResolvedAt = DateTime.UtcNow;
-            await AlertConfig.UpdateAlertAsync(alert);
-            await RecalculateIncidentStatusAsync(alert);
+            // The single Resolve: on a Link Errors or Link Flapping alert it marks the link repaired, as the alert says.
+            await AlertConfig.ResolveAlertAsync(alert.Id);
             await LoadActiveAlerts();
         }
         catch (Exception ex)

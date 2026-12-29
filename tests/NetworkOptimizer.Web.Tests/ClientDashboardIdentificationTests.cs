@@ -12,6 +12,7 @@ using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Services;
+using NetworkOptimizer.Web.Services.ApAgent;
 using NetworkOptimizer.Web.Services.Ssh;
 using NetworkOptimizer.Web.Services.WiredPortPresence;
 using Xunit;
@@ -406,6 +407,25 @@ public class ClientDashboardIdentificationTests
         Assert.DoesNotContain(await fixture.Service.GetSelectableClientsAsync(), c => c.Vpn != null);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheFullPollAsksWiFiman_OnlyWhenNoApAgentAnswers(bool agentHoldsTheClient)
+    {
+        const string ap = "aa:bb:cc:11:22:01";
+        var reader = new AgentReader();
+        if (agentHoldsTheClient) reader.Held[Owner] = ap;
+        using var fixture = new Fixture(reader);
+        fixture.Api.Stats.Add(new UniFiClientResponse { Mac = Owner, Ip = Ip, Name = "Laptop", ApMac = ap, Radio = "na" });
+
+        var identity = await fixture.Service.IdentifyClientAsync(Ip);
+
+        // Each WiFiman call makes UniFi Network pull fast informs from the access point serving the client.
+        Assert.Equal(agentHoldsTheClient, identity?.HasApAgentData);
+        Assert.Equal(!agentHoldsTheClient, fixture.Api.Requests.Any(p => p.Contains("/wifiman/", StringComparison.Ordinal)));
+        if (agentHoldsTheClient) Assert.Equal(-48, identity?.SignalDbm);
+    }
+
     private static UniFiClientDetailResponse Detail(string mac, string? ip, string name,
         string? lastIp = null, bool wired = false) => new()
     {
@@ -422,7 +442,7 @@ public class ClientDashboardIdentificationTests
         public UniFiApiClient Client => _client;
         private readonly UniFiApiClient _client;
 
-        public Fixture()
+        public Fixture(IApAgentClientReader? agentReader = null)
         {
             Ssh.Setup(s => s.RunCommandAsync("ip -6 neigh show", It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((false, ""));
@@ -453,10 +473,43 @@ public class ClientDashboardIdentificationTests
             Service = new ClientDashboardService(NullLogger<ClientDashboardService>.Instance,
                 null!, connection, registry, new ConfigurationBuilder().Build(), null!, site,
                 new MonitoringLiveStatsRegistry(null!),
-                new GatewayNeighborTable(Ssh.Object, NullLogger<GatewayNeighborTable>.Instance), portPresence: Ports.Object);
+                new GatewayNeighborTable(Ssh.Object, NullLogger<GatewayNeighborTable>.Instance),
+                apAgentLive: agentReader == null ? null : new ApAgentClientLiveService(agentReader,
+                    new MonitoringLiveStatsRegistry(new EmptyProvider()), NullLogger<ApAgentClientLiveService>.Instance),
+                portPresence: Ports.Object);
         }
 
         public void Dispose() => _client.Dispose();
+    }
+
+    /// <summary>One AP Agent access point, holding whichever clients the test placed on it.</summary>
+    private sealed class AgentReader : IApAgentClientReader
+    {
+        public Dictionary<string, string> Held { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public Task<IReadOnlyList<string>> ListAgentApsAsync(string siteSlug, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<string>>(["aa:bb:cc:11:22:01"]);
+
+        public Task<ApAgentClientLookup> ReadClientAsync(string siteSlug, string apMac, string clientMac, CancellationToken ct = default)
+            => Task.FromResult(Held.TryGetValue(clientMac, out var at) && string.Equals(at, apMac, StringComparison.OrdinalIgnoreCase)
+                ? new ApAgentClientLookup(ApAgentClientLookupStatus.Found, new ApAgentClientPayload
+                {
+                    Client = new ApAgentClient
+                    {
+                        Key = clientMac, Mac = clientMac, Band = "5", Channel = 44, Bandwidth = 80, Signal = -48,
+                        TxRateKbps = 800_000, RxRateKbps = 600_000,
+                        Links = { new ApAgentClientLink { Mac = clientMac, Active = true, Band = "5", Signal = -48 } },
+                    },
+                })
+                : new ApAgentClientLookup(ApAgentClientLookupStatus.NotOnAp, null));
+
+        public Task<string?> ReadPeerHintAsync(string siteSlug, string apMac, string clientMac, DateTime sinceUtc, CancellationToken ct = default)
+            => Task.FromResult<string?>(null);
+    }
+
+    private sealed class EmptyProvider : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => null;
     }
 
     private sealed class FakeApi : HttpMessageHandler

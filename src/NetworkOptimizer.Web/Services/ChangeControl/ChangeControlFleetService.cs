@@ -11,6 +11,8 @@ namespace NetworkOptimizer.Web.Services.ChangeControl;
 public sealed class FleetSiteView
 {
     public string Slug { get; init; } = "";
+    /// <summary>When the site was added: a site hidden on the Dashboard under the same slug before then is not this one.</summary>
+    public DateTime CreatedAt { get; init; }
     public string Name { get; init; } = "";
     public string Detail { get; init; } = "";
     public bool Online { get; init; }
@@ -169,16 +171,16 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
         _logger = logger;
     }
 
-    private async Task<List<(string Slug, string Name, bool IsDefault)>> SitesAsync(IReadOnlyCollection<string>? only, CancellationToken ct)
+    private async Task<List<(string Slug, string Name, bool IsDefault, DateTime CreatedAt)>> SitesAsync(IReadOnlyCollection<string>? only, CancellationToken ct)
     {
         var running = _registry.RunningSites().ToHashSet(StringComparer.OrdinalIgnoreCase);
         await using var db = await _mainDb.CreateDbContextAsync(ct);
         // The natural site order, as Settings - Multi-Site / Agents and the site selector list them.
         var rows = await db.Sites.AsNoTracking().Where(s => s.Enabled)
             .OrderByDescending(s => s.IsDefault).ThenBy(s => s.SortOrder).ThenBy(s => s.Name)
-            .Select(s => new { s.Slug, s.Name, s.IsDefault }).ToListAsync(ct);
-        var sites = rows.Where(r => running.Contains(r.Slug) || r.IsDefault).Select(r => (r.Slug, r.Name, r.IsDefault)).ToList();
-        if (sites.Count == 0) sites.Add((SiteManagementService.DefaultSiteSlug, "Default", true));
+            .Select(s => new { s.Slug, s.Name, s.IsDefault, s.CreatedAt }).ToListAsync(ct);
+        var sites = rows.Where(r => running.Contains(r.Slug) || r.IsDefault).Select(r => (r.Slug, r.Name, r.IsDefault, r.CreatedAt)).ToList();
+        if (sites.Count == 0) sites.Add((SiteManagementService.DefaultSiteSlug, "Default", true, default));
         // After the fallback: a main site with no UniFi Console has no health or changes to report,
         // even when it is the only site left.
         sites.RemoveAll(s => s.IsDefault && _registry.Connection(s.Slug).HasNoConsole);
@@ -186,7 +188,7 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
         return only == null ? sites : sites.Where(s => only.Contains(s.Slug, StringComparer.OrdinalIgnoreCase)).ToList();
     }
 
-    private async Task<FleetSiteView> SiteViewAsync((string Slug, string Name, bool IsDefault) site, bool withDrift, CancellationToken ct)
+    private async Task<FleetSiteView> SiteViewAsync((string Slug, string Name, bool IsDefault, DateTime CreatedAt) site, bool withDrift, CancellationToken ct)
     {
         var engine = _registry.GetFor(site.Slug);
         var connection = _registry.Connection(site.Slug);
@@ -214,6 +216,7 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
         {
             Slug = site.Slug,
             Name = site.Name,
+            CreatedAt = site.CreatedAt,
             // The connection state first: an empty row then reads as unseen, not unchanged.
             Detail = connection.IsAwaitingAgent ? "Agent offline"
                 : !connection.IsConnected ? "Console unreachable"

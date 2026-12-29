@@ -21,7 +21,7 @@
 @inject IJSRuntime JS
 @inject ILogger<AllClientsCard> Logger
 @inject SiteSpeedTestTargetResolver SiteTarget
-@inject CircuitReconnectNotifier CircuitReconnect
+@inject CircuitLink CircuitLink
 @inherits FilterPillBase
 @using Filters = NetworkOptimizer.Web.Services.ValueFilters<NetworkOptimizer.Web.Services.AllClientsField>
 @implements IDisposable
@@ -61,12 +61,16 @@
                             <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick="() => SetSearchAsync(null)">×</button>
                         }
                     </div>
+                    @* Narrow cards only (app.css): it opens the filter buttons, which a wide one always shows. *@
+                    <button type="button" class="btn btn-sm btn-secondary all-clients-picks-toggle @(_filters.Count > 0 ? "is-active" : null)" aria-label="Filters"
+                            data-tooltip="Filters" data-tooltip-hover-only aria-controls="all-clients-picks" aria-expanded="@(_picksOpen ? "true" : "false")" @onclick="() => _picksOpen = !_picksOpen"><AppIcon Name="filter" /></button>
                     <FilterPresets Scope="all_clients" Slots="5" Current="PresetQuery" OnLoad="LoadPresetAsync" Describe="AllClientsPreset.Describe"
                                    ApplyActiveOnStart="PresetQuery().Length == 0" />
                 </div>
-                <div class="all-clients-picks">
-                    @foreach (var field in new[] { AllClientsField.Type, AllClientsField.Via })
+                <div id="all-clients-picks" class="all-clients-picks @(_picksOpen ? "is-open" : null)">
+                    @foreach (var field in new[] { AllClientsField.Type, AllClientsField.Via, AllClientsField.Network, AllClientsField.Band })
                     {
+                        if (field == AllClientsField.Band && wifiCount == 0 && !_filters.Any(f => f.Field == field)) continue;
                         var id = $"all-clients-pick-{field}";
                         <button type="button" id="@id" class="form-control all-clients-pick @(_filters.Any(f => f.Field == field) ? "is-active" : null)"
                                 aria-haspopup="dialog" aria-expanded="@(_editorAnchor == id ? "true" : "false")" @onclick="() => OpenFromHeader(field, id)">@FieldLabel(field)</button>
@@ -183,9 +187,9 @@
                                 <td class="hide-mobile">@Pill(AllClientsField.Type, row)</td>
                                 <td class="hide-mobile">@if (!string.IsNullOrEmpty(row.Ip)) { <code>@row.Ip</code> } else { <text>-</text> }</td>
                                 <td class="hide-mobile all-clients-via">
-                                    @if (live?.Band != null)
+                                    @if (live?.Band is { Length: > 0 } band)
                                     {
-                                        <span class="band-badge @BandClass(live.Band)">@live.Band GHz</span>
+                                        @Pill(AllClientsField.Band, row, $"band-badge {BandClass(band)}", canHide: false)
                                     }
                                     else if (live?.ViaPort != null)
                                     {
@@ -284,6 +288,8 @@
     private string? _search;
     private bool? _wired;
     private bool? _online;
+    /// <summary>Whether a card too narrow for the filter buttons shows them. Closed on every visit: the chips already say what filters.</summary>
+    private bool _picksOpen;
 
     private readonly string _viewerId = Guid.NewGuid().ToString("N");
     private IReadOnlyDictionary<string, TunnelClientRates>? _tunnels;
@@ -328,7 +334,7 @@
         // Checked after the await: a handler added to a card already disposed is never removed.
         if (_disposed) return;
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
-        CircuitReconnect.Reconnected += OnCircuitReconnected;
+        CircuitLink.Reconnected += OnCircuitReconnected;
         _ = LoadOwnIpAsync();
         var sortSaved = await RestoreSortAsync();
         // Second on purpose: Back in this tab keeps this tab's sort, whatever another tab chose since.
@@ -342,6 +348,7 @@
         if (_disposed) return;
         _timer = new System.Threading.Timer(_ =>
         {
+            if (!CircuitLink.IsConnected) return;
             if (_disposed) return;
             try { _ = InvokeAsync(RefreshAsync); }
             catch { /* circuit going away */ }
@@ -550,8 +557,11 @@
         return ViewChangedAsync();
     }
 
-    /// <summary>The row's value in a column, filtering on click as a Live Traffic value does; "-" with none.</summary>
-    private RenderFragment Pill(AllClientsField field, AllClientsRow row) => __builder =>
+    /// <summary>
+    /// The row's value in a column, filtering on click as a Live Traffic value does; "-" with none. The band has no Hide
+    /// button: it would cover the AP beside it. Its editor excludes, as Alt+click does.
+    /// </summary>
+    private RenderFragment Pill(AllClientsField field, AllClientsRow row, string? css = null, bool canHide = true) => __builder =>
     {
         if (AllClientsTable.ValueOf(row, field) is not { Length: > 0 } value)
         {
@@ -561,7 +571,7 @@
         var kept = _filters.Any(f => !f.Exclude && f.Field == field && Filters.Same(f.Value, value));
         @PillButton(value, FieldLabel(field), kept,
             e => e.AltKey ? HideAsync(field, value) : EditAsync(() => Filters.Toggle(_filters, new AllClientsFilter(field, value))),
-            () => HideAsync(field, value), icon: ValueIcon(field, value))
+            canHide ? () => HideAsync(field, value) : null, css, ValueIcon(field, value))
     };
 
     /// <summary>A network device's image, or the client icon of an exit node, which is a client itself.</summary>
@@ -775,7 +785,7 @@
     {
         _disposed = true;
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
-        CircuitReconnect.Reconnected -= OnCircuitReconnected;
+        CircuitLink.Reconnected -= OnCircuitReconnected;
         _timer?.Dispose();
         try { _ = LiveTraffic.ReleaseAsync(_viewerId); }
         catch { /* circuit going away */ }

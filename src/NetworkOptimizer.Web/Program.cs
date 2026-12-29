@@ -281,8 +281,8 @@ builder.Services.AddScoped<AddressBarState>();
 // Scoped so a host that partitions the instance can answer per caller.
 builder.Services.AddScoped<IScopeBadgeText, InstanceScopeBadgeText>();
 // Registered twice so pages can subscribe to the same instance the circuit calls.
-builder.Services.AddScoped<CircuitReconnectNotifier>();
-builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(sp => sp.GetRequiredService<CircuitReconnectNotifier>());
+builder.Services.AddScoped<CircuitLink>();
+builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(sp => sp.GetRequiredService<CircuitLink>());
 // The viewer's clock. The preference source is the seam a host decorates to add a layer between
 // the user's own choice and the install default.
 builder.Services.AddScoped<ITimeZonePreferenceSource, TimeZonePreferenceSource>();
@@ -782,6 +782,7 @@ builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.WanSummar
 // Devices UniFi reports as upgrading/provisioning, so the offline path can stay quiet for a
 // restart that was asked for. Site-keyed internally, hence one singleton rather than a registry.
 builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.DeviceTransitionTracker>();
+builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.SnmpCounterRecovery>();
 // Per-site device reboot trackers: uptime samples go in - from the collection tier where it is
 // running, and from DeviceRebootObserver regardless - and the dashboard reads the reason behind
 // each device's current boot back out.

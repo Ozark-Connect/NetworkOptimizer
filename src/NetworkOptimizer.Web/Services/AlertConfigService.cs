@@ -4,6 +4,7 @@ using NetworkOptimizer.Alerts.Models;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.Web.Services.Identity;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -113,6 +114,7 @@ public sealed class AlertConfigService : IAlertConfigService
     private readonly IAlertRepository _alerts;
     private readonly IScheduleRepository _schedules;
     private readonly IAuditContext _auditContext;
+    private readonly ICallerContext _caller;
 
     private readonly ScheduleService _scheduleService;
 
@@ -120,8 +122,10 @@ public sealed class AlertConfigService : IAlertConfigService
         IAlertRepository alerts,
         IScheduleRepository schedules,
         ScheduleService scheduleService,
-        IAuditContext auditContext)
+        IAuditContext auditContext,
+        ICallerContext caller)
     {
+        _caller = caller;
         _alerts = alerts;
         _schedules = schedules;
         _scheduleService = scheduleService;
@@ -282,7 +286,7 @@ public sealed class AlertConfigService : IAlertConfigService
 
     /// <inheritdoc />
     public Task<AlertHistoryEntry?> ResolveAlertAsync(int id)
-        => SetAlertStatusAsync(id, AlertStatus.Resolved);
+        => SetAlertStatusAsync(id, AlertStatus.Resolved, markRepair: true);
 
     /// <inheritdoc />
     public async Task<ScheduledTask?> UpdateScheduleAsync(int id, ScheduledTask updated)
@@ -306,11 +310,17 @@ public sealed class AlertConfigService : IAlertConfigService
         return existing;
     }
 
-    private async Task<AlertHistoryEntry?> SetAlertStatusAsync(int id, AlertStatus status)
+    private async Task<AlertHistoryEntry?> SetAlertStatusAsync(int id, AlertStatus status, bool markRepair = false)
     {
         var alert = await _alerts.GetAlertAsync(id);
         if (alert == null)
             return null;
+
+        // Only this single Resolve marks a link repaired, as the alert's message says: Resolve All and an incident's
+        // Resolve clear alerts in bulk and never claim a repair.
+        var repaired = markRepair && alert.Status != AlertStatus.Resolved && MarksRepair(alert.EventType);
+        if (repaired)
+            alert.ContextJson = WithRepairedBy(alert.ContextJson, _caller.Current?.ActorName is { Length: > 0 } n ? n : "unknown");
 
         alert.Status = status;
         if (status == AlertStatus.Acknowledged)
@@ -322,8 +332,22 @@ public sealed class AlertConfigService : IAlertConfigService
         await RecalculateIncidentStatusAsync(alert);
 
         _auditContext.SetTarget(id.ToString(), alert.Title);
-        _auditContext.SetDetails(new { status = status.ToString() });
+        _auditContext.SetDetails(repaired ? new { status = status.ToString(), repaired = true } : new { status = status.ToString() });
         return alert;
+    }
+
+    /// <summary>The alerts whose single Resolve marks their link repaired for LAN Health.</summary>
+    internal static bool MarksRepair(string eventType) =>
+        eventType is Monitoring.LanHealth.LanHealthAlertEvaluator.Errors or Monitoring.LanHealth.LanHealthAlertEvaluator.Flapping;
+
+    /// <summary>The alert's context with <see cref="Monitoring.LanHealth.LanHealthEngine.RepairedByKey"/> set to the actor.</summary>
+    internal static string WithRepairedBy(string? contextJson, string actor)
+    {
+        System.Text.Json.Nodes.JsonObject obj;
+        try { obj = System.Text.Json.Nodes.JsonNode.Parse(contextJson ?? "{}") as System.Text.Json.Nodes.JsonObject ?? new(); }
+        catch (System.Text.Json.JsonException) { obj = new(); }
+        obj[Monitoring.LanHealth.LanHealthEngine.RepairedByKey] = actor;
+        return obj.ToJsonString();
     }
 
     private Task RecalculateIncidentStatusAsync(AlertHistoryEntry alert)

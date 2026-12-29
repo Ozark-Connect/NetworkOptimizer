@@ -271,7 +271,7 @@ public static class LanHealthEvidenceBuilder
         var probed = ProbeTargetsFor(link, x, subtreeApsByDevice);
         if (probed.Count > 0)
         {
-            foreach (var (time, lossy) in LossBuckets(x))
+            foreach (var (time, lossy) in LossBuckets(x, downstreamToLink))
                 if (OwnerLink(lossy, downstreamToLink, subtreeApsByDevice) == link.Id)
                     events.Add(new LinkEvent(time.AddSeconds(-6), time, LinkEventType.LossBurst, LinkSource.FabricProbe, LinkSide.Downstream));
             observers.Add(new(LinkSource.FabricProbe, hour, CountsDrops: true, CountsErrors: false));
@@ -568,12 +568,34 @@ public static class LanHealthEvidenceBuilder
     }
 
     /// <summary>Loss samples bucketed to the 5 s probe cadence: each bucket lists the AP MACs that lost packets then.</summary>
-    internal static List<(DateTime Time, HashSet<string> Macs)> LossBuckets(HourInputs x)
+    /// <summary>Whether the path from the site's root down to <paramref name="mac"/> has a single-link (not MLO) mesh link on it.</summary>
+    internal static bool CrossesSingleLinkMesh(string mac, IReadOnlyDictionary<string, LinkRecord> downstreamToLink)
+    {
+        var seen = new HashSet<string>();
+        while (seen.Add(mac) && downstreamToLink.TryGetValue(mac, out var link))
+        {
+            if (link.Kind == LinkKind.FabricMesh) return true;
+            mac = link.Upstream.DeviceMac;
+        }
+        return false;
+    }
+
+    /// <summary>A probe sample at or above this loss answered none of its pings.</summary>
+    internal const double TotalLossPercent = 99.9;
+    /// <summary>Loss samples on one target this close together are one run, as the 5 s cadence spaces them.</summary>
+    internal const double LossRunGapSeconds = 15;
+
+    internal static List<(DateTime Time, HashSet<string> Macs)> LossBuckets(HourInputs x, IReadOnlyDictionary<string, LinkRecord> downstreamToLink)
     {
         var buckets = new List<(DateTime Time, HashSet<string> Macs)>();
+        var byTarget = x.Loss.GroupBy(p => p.TargetId).ToDictionary(g => g.Key, g => g.Select(p => p.Time).ToList());
         foreach (var p in x.Loss.OrderBy(p => p.Time))
         {
             if (!x.TargetDevices.TryGetValue(p.TargetId, out var mac)) continue;
+            // A lone partial sample through a single-link mesh hop is Wi-Fi retry loss, not a burst (research/lan-health/probe-loss-replay:
+            // about 4 a day). Never on a wired or MLO path: APs and gateways answer every ping, and MLO loses next to none, so loss there is real.
+            if (p.LossPercent < TotalLossPercent && CrossesSingleLinkMesh(mac.ToLowerInvariant(), downstreamToLink)
+                && !byTarget[p.TargetId].Any(t => t != p.Time && Math.Abs((t - p.Time).TotalSeconds) <= LossRunGapSeconds)) continue;
             if (buckets.Count > 0 && (p.Time - buckets[^1].Time).TotalSeconds <= 6) buckets[^1].Macs.Add(mac.ToLowerInvariant());
             else buckets.Add((p.Time, new HashSet<string> { mac.ToLowerInvariant() }));
         }

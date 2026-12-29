@@ -509,7 +509,8 @@ public static class LanHealthReportBuilder
         IReadOnlyDictionary<string, (SfpEnd Up, SfpEnd Down)>? sfpEnds = null,
         IReadOnlyDictionary<string, List<LinkChange>>? changes = null,
         IReadOnlyList<RadioRateFinding>? radioRate = null,
-        IReadOnlyDictionary<string, List<LinkSpeedTest>>? wanTests = null)
+        IReadOnlyDictionary<string, List<LinkSpeedTest>>? wanTests = null,
+        IReadOnlyDictionary<string, List<LinkRepair>>? repairs = null)
     {
         var report = new LanHealthReport { From = from, To = to, Ready = rows.Count > 0 };
         var evidence = new Dictionary<string, LinkEvidence>();
@@ -524,6 +525,7 @@ public static class LanHealthReportBuilder
                 parent == null ? null : rows.GetValueOrDefault(parent.Id) ?? [], parent == null ? null : baseline.GetValueOrDefault(parent.Id) ?? [],
                 sfp?.GetValueOrDefault(link.Id), speedHistory?.GetValueOrDefault(link.Id));
             ev.Changes = changes?.GetValueOrDefault(link.Id) ?? [];
+            ev.Repairs = repairs?.GetValueOrDefault(link.Id) ?? [];
             ev.RadioRate = radioRate;
             ev.TroubleSince = TroubleSince(linkRows, linkBase);
             ev.ChronicSince = ChronicSince(linkRows, linkBase);
@@ -542,6 +544,7 @@ public static class LanHealthReportBuilder
                 Incidents = incidents,
                 Findings = findings,
                 Changes = ev.Changes,
+                Repairs = ev.Repairs,
                 Coverage = CoverageFromRows(linkRows),
                 ErrorsUpstreamRx = ev.Upstream.RxErrors ?? 0,
                 ErrorsDownstreamRx = ev.Downstream.RxErrors ?? 0,
@@ -657,6 +660,7 @@ public static class LanHealthReportBuilder
     /// </summary>
     internal static double Condition(LinkFinding f, DateTime? at, FindingSeverity? asSeverity = null)
     {
+        if (f.ClearedAt != null) return 0;
         var cost = ConditionCost(asSeverity ?? f.Severity) * Math.Min(1, Math.Max(0, f.FullPoints ?? f.Points) / ConditionFullPoints);
         if (at is DateTime now && f.LastIncidentAt is DateTime last)
             cost *= LanHealthScorer.QuietFactor((now - last).TotalHours);

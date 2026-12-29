@@ -11,6 +11,7 @@
 @inject UniFiConnectionService ConnectionService
 @inject NetworkOptimizer.Web.Services.DeviceRestart.IDeviceRestartService DeviceRestarts
 @inject IClientIcons ClientIcons
+@inject CircuitLink CircuitLink
 @using NetworkOptimizer.Web.Services.DeviceRestart
 @using NetworkOptimizer.WiFi.Models
 @using NetworkOptimizer.Web.Components.Shared.WiFi
@@ -255,6 +256,25 @@ else
         StateHasChanged();
     }
 
+    /// <summary>
+    /// The chart's marker lines: each Change Control change, and each repair. A repair in the same bucket as a change shares
+    /// one line, labeled for both, so two labels never sit on top of each other.
+    /// </summary>
+    private List<object> Markers(LinkHealth l)
+    {
+        static long Ms(DateTime at) => new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+        var items = l.AllChanges().Select(c => (At: c.At, Repair: false)).Concat(l.Repairs.Select(r => (At: r.At, Repair: true))).ToList();
+        var markers = new List<object>();
+        foreach (var g in items.GroupBy(i => BucketOf(i.At)).OrderBy(g => g.Key))
+        {
+            if (g.Any(i => i.Repair))
+                markers.Add(new { t = Ms(g.Min(i => i.At)), label = g.Any(i => !i.Repair) ? "Change, Repaired" : "Repaired", repair = true });
+            else
+                markers.AddRange(g.Select(i => Ms(i.At)).Distinct().Select(t => (object)new { t, label = "Change", repair = false }));
+        }
+        return markers;
+    }
+
     /// <summary>The link's events per bucket (sized to the range) and its Change Control changes, for the Timeline chart.</summary>
     private async Task RenderTimelineAsync(LinkHealth l)
     {
@@ -283,8 +303,7 @@ else
                     errors = (long)errors.Where(i => i.Start >= t && i.Start < t + bucket).Sum(ErrorsOf),
                 });
             }
-            var changes = l.AllChanges().Select(c => new DateTimeOffset(DateTime.SpecifyKind(c.At, DateTimeKind.Utc)).ToUnixTimeMilliseconds()).Distinct().ToList();
-            await _charts.InvokeVoidAsync("renderTimeline", "lan-health-timeline", buckets, changes, _selectedBucket, (long)bucket.TotalMilliseconds, _self, HasMeshCharts(l));
+            await _charts.InvokeVoidAsync("renderTimeline", "lan-health-timeline", buckets, Markers(l), _selectedBucket, (long)bucket.TotalMilliseconds, _self, HasMeshCharts(l));
         }
         catch (JSDisconnectedException) { }
         catch (Exception ex) { Logger.LogDebug(ex, "LAN Health timeline chart failed"); }
@@ -343,8 +362,8 @@ else
                     signal = Points(m.SignalDbm),
                 }).ToList(),
             };
-            var changes = l.AllChanges().Select(c => Ms(c.At)).Distinct().ToList();
-            foreach (var id in MeshChartIds) await _charts.InvokeVoidAsync("renderMesh", id, mesh, changes);
+            var markers = Markers(l);
+            foreach (var id in MeshChartIds) await _charts.InvokeVoidAsync("renderMesh", id, mesh, markers);
         }
         catch (JSDisconnectedException) { }
         catch (Exception ex) { Logger.LogDebug(ex, "LAN Health mesh backhaul charts failed"); }
@@ -375,6 +394,7 @@ else
         // Live while watched: the report is cached a minute across viewers, so this costs one read a minute.
         _timer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try { await InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); }); }
             catch { /* the circuit is gone */ }
         }, null, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60));
@@ -520,6 +540,19 @@ else
         _ => "isp-score-poor",
     };
 
+    /// <summary>A Timeline row for a repair marked by resolving the link's alert.</summary>
+    private RenderFragment RepairRow(LinkRepair r, bool showLoad) => __builder =>
+    {
+        var rowBucket = BucketOf(r.At);
+        <tr class="lan-health-row-link @(_selectedBucket == rowBucket ? "is-selected" : "")" @onclick="() => SelectBucket(rowBucket, fromChart: false)">
+            <td>@TimeFormatHelper.FormatLocalDateTime(r.At, DisplayTime.Zone, DisplayTime.Format)</td>
+            <td>Repaired</td>
+            <td></td>
+            @if (showLoad) {<td class="hide-mobile"></td>}
+            <td class="hide-mobile">@(r.AlertType != null ? "Alert resolved by" : "Marked repaired by") @r.Actor</td>
+        </tr>
+    };
+
     /// <summary>One finding with the points it costs. The link page leaves out View Link, which opens itself.</summary>
     private RenderFragment FindingItem(LinkFinding f, double cost, bool viewLink) => __builder =>
     {
@@ -535,9 +568,16 @@ else
                         <span class="lan-health-chip">@chip</span>
                     }
                     <span class="lan-health-pts">@(cost >= 0.05 ? $"-{(cost < 1 ? cost.ToString("0.#") : Math.Round(cost).ToString("0"))} pts" : "0 pts")</span>
-                    @if (toLink || LanHealthWifiFindings.IsShown(f))
+                    @{ var canRepair = !string.IsNullOrEmpty(f.LinkId) && f.Class is "Link Errors" or "Link Flapping" or "Packet Loss" && f.ClearedAt == null && f.RepairedAt == null; }
+                    @if (toLink || LanHealthWifiFindings.IsShown(f) || canRepair)
                     {
                         <span class="lan-health-actions">
+                            @if (canRepair)
+                            {
+                                <SiteOperatorOnly>
+                                    <button class="btn btn-secondary btn-sm lan-health-view" disabled="@(_repairing == f.LinkId)" @onclick="() => MarkRepairedAsync(f)">Mark Repaired</button>
+                                </SiteOperatorOnly>
+                            }
                             @if (toLink)
                             {
                                 <button class="btn btn-secondary btn-sm lan-health-view" @onclick="() => OpenLink(f.LinkId)">View Link</button>
@@ -549,6 +589,7 @@ else
                         </span>
                     }
                 </div>
+                @if (_repairError is { } re && re.Link == f.LinkId) {<div class="alert-danger">@re.Message</div>}
             </div>
         </div>
     };
@@ -1203,6 +1244,7 @@ else
                     var showLoad = timeline.Any(i => i.Kind == IncidentKind.ErrorBurst);
                     var loadDownTip = $"{link.Upstream.DeviceName} to {link.Downstream.DeviceName}";
                     var loadUpTip = $"{link.Downstream.DeviceName} to {link.Upstream.DeviceName}";
+                    var repairRows = l.Repairs.OrderByDescending(r => r.At).ToList();
                 }
                 @if (timeline.Count > 0) {<div id="lan-health-timeline" class="lan-health-timeline-chart"></div>}
                 @if (timeline.Count > 0 && HasMeshCharts(l)) {<div id="lan-health-mesh-timeline" class="lan-health-mesh-charts"></div>}
@@ -1218,6 +1260,11 @@ else
                             <tbody>
                                 @foreach (var i in timeline)
                                 {
+                                    @foreach (var r in repairRows.Where(r => r.At > (i.ErrorsAt ?? i.At)).ToList())
+                                    {
+                                        @RepairRow(r, showLoad)
+                                        repairRows.Remove(r);
+                                    }
                                     var at = i.ErrorsAt ?? i.At;
                                     var note = Note(i);
                                     var during = DuringTests(i, l);
@@ -1267,6 +1314,10 @@ else
                                                 }
                                             }</td>
                                     </tr>
+                                }
+                                @foreach (var r in repairRows)
+                                {
+                                    @RepairRow(r, showLoad)
                                 }
                             </tbody>
                         </table>
@@ -1536,6 +1587,24 @@ else
             await LoadAsync();
         }
         catch (Exception ex) { _exclusionError = ex.Message; }
+    }
+
+    private string? _repairing;
+    private (string Link, string Message)? _repairError;
+
+    /// <summary>Marks the finding's link repaired now, for a fault with no alert to resolve; feedback stays on the finding.</summary>
+    private async Task MarkRepairedAsync(LinkFinding f)
+    {
+        _repairing = f.LinkId;
+        _repairError = null;
+        try
+        {
+            var name = _report?.Links.FirstOrDefault(l => l.Link.Id == f.LinkId)?.Link.Name ?? f.Title;
+            await LanHealth.MarkRepairedAsync(f.LinkId!, name);
+            await LoadAsync();
+        }
+        catch (Exception ex) { _repairError = (f.LinkId!, ex.Message); }
+        finally { _repairing = null; }
     }
 
     private async Task RemoveExclusionAsync(LinkRecord link)

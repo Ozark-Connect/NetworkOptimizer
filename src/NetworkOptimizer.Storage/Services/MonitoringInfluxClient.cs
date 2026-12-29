@@ -3346,6 +3346,44 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
   |> filter(fn: (r) => r._field == ""rate_in_bps"" or r._field == ""rate_out_bps"" or r._field == ""speed_bps"" or r._field == {FluxLiteral.Quote(InfluxFieldNames.LinkSpeedMbps)})
 ";
 
+    internal static string InterfacesWithTrafficFlux(string? _bucket, string mac, DateTime from, DateTime to) =>
+        $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""interface_counters"")
+  |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(mac)})
+  |> filter(fn: (r) => r._field == ""rate_in_bps"" or r._field == ""rate_out_bps"")
+  |> max()
+";
+
+    /// <summary>
+    /// Interface names of one device that carried traffic (a rate above zero) between <paramref name="from"/> and
+    /// <paramref name="to"/>. max() runs per series and is pushed down, so the result is one row per series.
+    /// Returns null when unconfigured or the query fails, so a caller can tell "no history" from "unknown".
+    /// </summary>
+    public async Task<IReadOnlySet<string>?> QueryInterfacesWithTrafficAsync(
+        string deviceMac, DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (!IsConfigured) return null;
+        var flux = InterfacesWithTrafficFlux(_bucket, NormalizeMac(deviceMac), from, to);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            await foreach (var record in QueryFluxAsync(flux, ct))
+            {
+                if (record.GetValueByKey("if_name") is string ifName
+                    && AsDoubleOrNull(record.GetValueByKey("_value")) is > 0)
+                    names.Add(ifName);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Interface traffic history query failed for {Mac}", deviceMac);
+            return null;
+        }
+        return names;
+    }
+
     /// <summary>
     /// Raw interface rate query for a single device - no aggregateWindow, no pivot.
     /// Returns raw rate_in_bps and rate_out_bps points paired in C#. Much cheaper

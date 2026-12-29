@@ -5,6 +5,7 @@
 @inherits LiveTrafficPieces
 @inject ICustomAppService CustomApps
 @inject ILogger<CustomAppsManager> Logger
+@inject CircuitLink CircuitLink
 @implements IDisposable
 
 <div class="custom-apps @(InDialog ? "is-dialog" : null)" @onkeydown="OnKeyDown">
@@ -299,6 +300,7 @@
             // Live counts move with the traffic; the list keeps them current while it is open.
             _countTimer = new System.Threading.Timer(_ =>
             {
+                if (!CircuitLink.IsConnected) return;
                 if (_disposed || _mode != Mode.List) return;
                 try { _ = InvokeAsync(RefreshCountsAsync); }
                 catch { /* circuit going away */ }

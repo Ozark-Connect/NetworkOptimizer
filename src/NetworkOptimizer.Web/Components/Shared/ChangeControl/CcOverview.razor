@@ -6,6 +6,7 @@
 @inject CcNavigator Navigator
 @inject ILogger<CcOverview> Logger
 @inject IDisplayTimeZone DisplayTime
+@inject NetworkOptimizer.Web.Services.Identity.IUserPreferences UserPreferences
 
 @if (_view == null)
 {
@@ -54,8 +55,9 @@ else
     <div class="cc-mobile-order">
         <div class="card cc-attention-card">
             @{
-                var open = _view.Attention.Where(a => a.DismissedAt == null).ToList();
-                var dismissedCount = _view.Attention.Count - open.Count;
+                var shown = _view.Attention.Where(a => !HiddenOnDashboard(a)).ToList();
+                var open = shown.Where(a => a.DismissedAt == null).ToList();
+                var dismissedCount = shown.Count - open.Count;
             }
             <div class="card-header">
                 <h3 class="card-title">Needs Attention<span class="card-title-suffix">@CcFormat.Plural(open.Count, "item", "items")</span></h3>
@@ -68,7 +70,7 @@ else
             {
                 <div class="empty-state empty-state-small"><p>Nothing needs attention.</p></div>
             }
-            @foreach (var item in _showDismissed ? _view.Attention : open)
+            @foreach (var item in _showDismissed ? shown : open)
             {
                 <div class="cc-item">
                     <div class="cc-badge-col">
@@ -272,6 +274,30 @@ else
             _view = await Fleet.GetOverviewAsync();
             StateHasChanged();
         }, Logger);
+    }
+
+    private DashboardHiddenSites _hidden = DashboardHiddenSites.None;
+
+    /// <summary>
+    /// An item on a site hidden on the Dashboard, raised before it was hidden, as the Dashboard's Sites card leaves it out:
+    /// an item raised after the hide still shows.
+    /// </summary>
+    private bool HiddenOnDashboard(AttentionItem a) =>
+        _view?.Sites.FirstOrDefault(s => string.Equals(s.Slug, a.SiteSlug, StringComparison.OrdinalIgnoreCase)) is { } site
+        && _hidden.HiddenAt(site.Slug, site.CreatedAt) is { } at && a.At <= at;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _hidden = await DashboardHiddenSites.LoadAsync(UserPreferences);
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "The sites hidden on the Dashboard could not load");
+        }
     }
 
     private bool _showDismissed;

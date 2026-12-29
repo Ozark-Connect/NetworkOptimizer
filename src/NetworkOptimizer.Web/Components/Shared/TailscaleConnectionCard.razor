@@ -1,4 +1,5 @@
 @inject ITailscaleDirectory Tailscale
+@inject CircuitLink CircuitLink
 @implements IDisposable
 
 @* The site in context's tailnet connection. Rendered in Settings - Connection, after Managed SSH Key. *@
@@ -169,6 +170,7 @@
         // The status lines follow agents that connect, or a device count that changes, while the card is open.
         _poll = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

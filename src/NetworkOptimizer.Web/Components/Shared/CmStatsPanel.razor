@@ -10,6 +10,7 @@
 @using Microsoft.EntityFrameworkCore
 @implements IDisposable
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <div class="cellular-stats-panel">
     @if (_isLoading)
@@ -260,6 +261,7 @@
         // Settings is picked up by the card without a page refresh.
         _refreshTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try { await InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); }); }
             catch { }
         }, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));

@@ -40,6 +40,14 @@ internal sealed class SustainGate
     /// <summary>Starts the gate open, for an alert still open before a restart, so its clear is published.</summary>
     public void MarkOpen() => Open = true;
 
+    /// <summary>Closes the gate without a recovery, for an alert the user has resolved by hand as handled.</summary>
+    public void Close()
+    {
+        Open = false;
+        _raiseSince = null;
+        _clearSince = null;
+    }
+
     /// <summary>
     /// Discards both pending runs without changing whether the alert is open, for a poll whose
     /// reading says nothing either way.

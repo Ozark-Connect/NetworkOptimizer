@@ -63,19 +63,25 @@ export function renderHistory(elId, points, cutoverMs) {
  * its rows in the table; the selected bucket comes back as selectedMs and draws as a band.
  * besideMesh gives the axis the mesh charts' label width, so one time sits at one x in all of them.
  */
-export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, dotnet, besideMesh) {
+export function renderTimeline(elId, buckets, markers, selectedMs, bucketMs, dotnet, besideMesh) {
     const el = document.getElementById(elId);
     if (!el) return;
-    el._timeline = { buckets: buckets || [], dotnet };
+    el._timeline = { buckets: buckets || [], dotnet, bucketMs };
     if (!el._timelineClick) {
         el._timelineClick = true;
         el.addEventListener('click', e => onTimelineClick(el, e));
     }
-    const drops = (buckets || []).map(b => ({ x: noTime.toChart(b.t), y: b.drops }));
-    const explained = (buckets || []).map(b => ({ x: noTime.toChart(b.t), y: b.explained }));
+    // Each column sits at the middle of its bucket: at the start it read up to a bucket early beside the change markers.
+    const mid = b => noTime.toChart(b.t + (bucketMs || 0) / 2);
+    const drops = (buckets || []).map(b => ({ x: mid(b), y: b.drops }));
+    const explained = (buckets || []).map(b => ({ x: mid(b), y: b.explained }));
     // A scatter of log10(count) on a linear axis: ApexCharts' own logarithmic axis left every dot on the
     // baseline, and a line series never drew the marker on its last point.
-    const errors = (buckets || []).filter(b => b.errors > 0).map(b => ({ x: noTime.toChart(b.t), y: Math.log10(b.errors), c: b.errors }));
+    const errorBuckets = (buckets || []).filter(b => b.errors > 0);
+    const errors = errorBuckets.map(b => ({ x: mid(b), y: Math.log10(b.errors), c: b.errors }));
+    // The tooltip names the bucket's span, never one instant: a column counts every event in it.
+    const span = b => bucketMs >= 86400000 ? noTime.dateLabel(b.t)
+        : `${noTime.tooltipLabel(b.t, false)} - ${noTime.timeLabel(b.t + bucketMs, false)}`;
     const hasErrors = errors.length > 0;
     const decades = Math.max(1, Math.ceil(Math.log10(Math.max(10, ...errors.map(p => p.c)))));
     const compact = n => n >= 1e6 ? `${Math.round(n / 1e6)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n)}`;
@@ -105,16 +111,19 @@ export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, d
             : countAxis,
         // Not shared: a scatter series cannot join a shared tooltip, so each column or dot gets its own.
         tooltip: { theme: 'dark', shared: !hasErrors, intersect: hasErrors,
-            x: { formatter: noTime.chartTooltipFormatter(false) },
+            x: { formatter: (v, o) => {
+                const b = (o?.seriesIndex === 2 ? errorBuckets : buckets || [])[o?.dataPointIndex];
+                return b && bucketMs ? span(b) : noTime.chartTooltipFormatter(false)(v, o);
+            } },
             y: { formatter: (v, o) => o && o.seriesIndex === 2 ? `${o.w.config.series[2].data[o.dataPointIndex]?.c ?? 0}` : `${Math.round(v ?? 0)}` } },
         dataLabels: { enabled: false },
         legend: { show: true, labels: { colors: '#a0a0a8' }, position: 'top', horizontalAlign: 'left', clusterGroupedSeries: false },
         // No label background: ApexCharts offsets it by the column padding on a datetime axis, leaving an empty box on the bar.
         annotations: { xaxis: [
-            ...(selectedMs != null && bucketMs ? [{ x: noTime.toChart(selectedMs - bucketMs / 2), x2: noTime.toChart(selectedMs + bucketMs / 2),
+            ...(selectedMs != null && bucketMs ? [{ x: noTime.toChart(selectedMs), x2: noTime.toChart(selectedMs + bucketMs),
                 fillColor: selectionColor(), opacity: 0.25, borderColor: 'transparent' }] : []),
-            ...(changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4,
-                label: { text: 'Change', borderWidth: 0, style: { background: 'transparent', color: '#a0a0a8', fontSize: '11px' } } }))] },
+            ...(markers || []).map(m => ({ x: noTime.toChart(m.t), borderColor: markerColor(m), strokeDashArray: 4,
+                label: { text: m.label, borderWidth: 0, style: { background: 'transparent', color: '#a0a0a8', fontSize: '11px' } } }))] },
     };
     const existing = charts.get(elId);
     if (existing && existing.el === el) { existing.updateOptions(opts, true, false); return; }
@@ -134,7 +143,7 @@ const meshShown = l => meshHidden[meshKey(l)] !== false;
 
 function redrawMesh() {
     for (const [id, view] of meshViews) {
-        if (view.el.isConnected) renderMesh(id, view.mesh, view.changesMs);
+        if (view.el.isConnected) renderMesh(id, view.mesh, view.markers);
         else meshViews.delete(id);
     }
 }
@@ -156,7 +165,7 @@ function onMeshChip(key, single, lines) {
  * `mesh` is { parent, child, from, to, lines: [{ band, label, child, speed: [{t, v}], signal: [{t, v}] }] }, v null at a gap.
  * The chips are the legend and the filter for both charts.
  */
-export function renderMesh(elId, mesh, changesMs) {
+export function renderMesh(elId, mesh, markers) {
     const el = document.getElementById(elId);
     if (!el || !mesh) return;
     if (!el.firstChild) {
@@ -167,7 +176,7 @@ export function renderMesh(elId, mesh, changesMs) {
             el.appendChild(part);
         }
     }
-    meshViews.set(elId, { el, mesh, changesMs });
+    meshViews.set(elId, { el, mesh, markers });
     const link = `${mesh.parent}|${mesh.child}`;
     if (meshHiddenFor !== link) { meshHidden = {}; meshHiddenFor = link; }
     // A line that is gone from the range takes its entry along, and the isolated line leaving brings the rest back.
@@ -236,7 +245,7 @@ export function renderMesh(elId, mesh, changesMs) {
             tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter(false) }, y: { formatter: v => v == null ? '-' : format(v) } },
             dataLabels: { enabled: false },
             legend: { show: false },
-            annotations: { xaxis: (changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4 })) },
+            annotations: { xaxis: (markers || []).map(m => ({ x: noTime.toChart(m.t), borderColor: markerColor(m), strokeDashArray: 4 })) },
         };
         const existing = charts.get(id);
         if (existing && existing.el === target) { existing.updateOptions(opts, true, false); return; }
@@ -254,6 +263,11 @@ export function renderMesh(elId, mesh, changesMs) {
 }
 
 /** The selected-item color, resolved: an SVG fill attribute takes no var(). */
+/** A marker line: green when it holds a repair (one line for a change and a repair in the same bucket), else amber. */
+function markerColor(m) {
+    return m.repair ? (getComputedStyle(document.documentElement).getPropertyValue('--success-color').trim() || '#24bc70') : '#f59e0b';
+}
+
 function selectionColor() {
     return getComputedStyle(document.documentElement).getPropertyValue('--primary-hover').trim() || '#2E79C4';
 }
@@ -269,7 +283,8 @@ function onTimelineClick(el, e) {
     const g = chart.w.globals;
     const x = g.minX + (e.clientX - r.left) / r.width * (g.maxX - g.minX);
     let best = state.buckets[0];
-    for (const b of state.buckets) if (Math.abs(noTime.toChart(b.t) - x) < Math.abs(noTime.toChart(best.t) - x)) best = b;
+    const mid = b => noTime.toChart(b.t + (state.bucketMs || 0) / 2);
+    for (const b of state.buckets) if (Math.abs(mid(b) - x) < Math.abs(mid(best) - x)) best = b;
     state.dotnet.invokeMethodAsync('SelectTimelineBucket', best.t).catch(() => { /* the circuit is gone */ });
 }
 

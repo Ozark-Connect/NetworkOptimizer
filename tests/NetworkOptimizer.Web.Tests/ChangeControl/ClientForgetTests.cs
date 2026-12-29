@@ -113,6 +113,56 @@ public class ClientForgetTests
             new JsonObject { ["_id"] = "u1", ["mac"] = "aa:bb:cc:dd:ee:01", ["name"] = "" }).Should().BeNull();
     }
 
+    private const string ApMac = "00:11:22:33:44:55";
+
+    private static ConfigState ClientWith(string fields) =>
+        State(("user", $$"""{"_id":"u1","mac":"aa:bb:cc:dd:ee:01","name":"TV"{{fields}}}"""));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(",\"fixed_ap_enabled\":null,\"fixed_ap_mac\":null")]
+    [InlineData(",\"fixed_ap_enabled\":false")]
+    [InlineData(",\"fixed_ap_enabled\":false,\"fixed_ap_mac\":\"00:11:22:33:44:66\"")]
+    public void RollBack_AnApLock_TurnsItOff_AndLeavesTheMacUniFiKeeps(string unlocked)
+    {
+        var live = ClientWith($",\"fixed_ap_enabled\":true,\"fixed_ap_mac\":\"{ApMac}\"");
+        var target = ClientWith(unlocked);
+
+        var doc = PlanBuilder.Build(target, live, new PlanOptions { Collections = Clients });
+        var body = doc.Operations.Should().ContainSingle().Subject.Body!.AsObject();
+        body["fixed_ap_enabled"]!.GetValue<bool>().Should().BeFalse("null is refused with api.err.InvalidPayload");
+        body.ContainsKey("fixed_ap_mac").Should().BeFalse("UniFi accepts only a MAC address there");
+
+        // UniFi keeps the MAC with the lock off: verified as landed, and no drift afterward.
+        var after = ClientWith($",\"fixed_ap_enabled\":false,\"fixed_ap_mac\":\"{ApMac}\"");
+        PlanCoordinator.VerifyAgainst(doc, live, after).Should().BeEmpty();
+        ConfigDiffEngine.Compare(target, after).IsEmpty.Should().BeTrue();
+        PlanCoordinator.VerifyAgainst(doc, live, live).Should().ContainSingle("the lock is still on");
+    }
+
+    [Fact]
+    public void RollBack_ToAnotherAp_WritesItsMac_AndAWrongMacDoesNotLand()
+    {
+        var live = ClientWith($",\"fixed_ap_enabled\":true,\"fixed_ap_mac\":\"{ApMac}\"");
+        var target = ClientWith(",\"fixed_ap_enabled\":true,\"fixed_ap_mac\":\"00:11:22:33:44:66\"");
+
+        var doc = PlanBuilder.Build(target, live, new PlanOptions { Collections = Clients });
+        doc.Operations.Should().ContainSingle().Subject.Body!["fixed_ap_mac"]!.ToString().Should().Be("00:11:22:33:44:66");
+        PlanCoordinator.VerifyAgainst(doc, live, target).Should().BeEmpty();
+        PlanCoordinator.VerifyAgainst(doc, live, live).Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("use_fixedip")]
+    [InlineData("local_dns_record_enabled")]
+    [InlineData("virtual_network_override_enabled")]
+    [InlineData("blocked")]
+    public void RollBack_ASwitchTheSnapshotNeverHad_IsSentAsFalse(string field)
+    {
+        var doc = PlanBuilder.Build(ClientWith(""), ClientWith($",\"{field}\":true"), new PlanOptions { Collections = Clients });
+        doc.Operations.Should().ContainSingle().Subject.Body![field]!.GetValue<bool>().Should().BeFalse();
+    }
+
     [Fact]
     public void Restore_AClientMissing_IsLeftInPlace_AndSaysHowToForgetIt()
     {

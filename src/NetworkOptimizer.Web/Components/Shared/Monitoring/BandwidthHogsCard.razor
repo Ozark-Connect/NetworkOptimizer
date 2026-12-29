@@ -11,6 +11,7 @@
 @inject NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.ILiveTrafficService LiveTraffic
 @inject NavigationManager Nav
 @inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authz
+@inject CircuitLink CircuitLink
 @implements IDisposable
 @using NetworkOptimizer.Web.Services.Monitoring.LiveTraffic
 @using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic
@@ -922,6 +923,7 @@ else
             : _hours <= 24 ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(5);
         _timer = new System.Threading.Timer(_ =>
         {
+            if (!CircuitLink.IsConnected) return;
             if (_disposed) return;
             try
             {

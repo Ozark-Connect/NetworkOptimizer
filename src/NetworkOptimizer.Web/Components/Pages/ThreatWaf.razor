@@ -14,6 +14,7 @@
 @inject NavigationManager NavigationManager
 @implements IDisposable
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <PageTitle>Web Application Firewall - Network Optimizer</PageTitle>
 
@@ -553,6 +554,7 @@ else if (_tab == "setup")
         }
         _firstReportTimer ??= new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 if (CollectionService.WafStatusFor(SiteContext.Slug) == null) return;

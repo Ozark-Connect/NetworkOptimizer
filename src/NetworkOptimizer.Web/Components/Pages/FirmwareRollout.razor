@@ -18,6 +18,7 @@
 @using NetworkOptimizer.Core.Helpers
 @using NetworkOptimizer.Web.Services.Firmware
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <PageTitle>Firmware Rollout - Network Optimizer</PageTitle>
 
@@ -2593,6 +2594,7 @@ else
         if (_disposed) return;
         _pollTimer ??= new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

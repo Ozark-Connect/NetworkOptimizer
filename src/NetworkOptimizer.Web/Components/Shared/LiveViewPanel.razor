@@ -21,6 +21,7 @@
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
 @inject AgentProbeResultSink ProbeSink
 @inject ILogger<LiveViewPanel> Logger
+@inject CircuitLink CircuitLink
 
 @* Beats the tiles: a live snapshot with no live source is worth less than saying so. *@
 @if (!_notConfigured && ShowConsoleDownBanner)
@@ -365,6 +366,7 @@ else
         if (_disposed) return;
         _refreshTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

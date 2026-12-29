@@ -18,6 +18,7 @@ public class PerfTweaksDatabaseBackendTests
     private static Dictionary<string, string> PostgresGatewayWithMongoTweak() => new()
     {
         ["UDM_BOOT_CHECK"] = "installed",
+        ["FIRMWARE_IMAGE"] = "UCGF.ipq9574.v6.0.10.0000000.260101.0000",
         ["GATEWAY_MODEL"] = "UCGF",
         ["FIRMWARE_VERSION"] = "6.0.10",
         ["SSD_VOLUME"] = Ssd,
@@ -48,6 +49,7 @@ public class PerfTweaksDatabaseBackendTests
     private static Dictionary<string, string> MongoGateway() => new()
     {
         ["UDM_BOOT_CHECK"] = "installed",
+        ["FIRMWARE_IMAGE"] = "UCGF.ipq9574.v6.0.10.0000000.260101.0000",
         ["GATEWAY_MODEL"] = "UCGF",
         ["FIRMWARE_VERSION"] = "6.0.10",
         ["SSD_VOLUME"] = Ssd,
