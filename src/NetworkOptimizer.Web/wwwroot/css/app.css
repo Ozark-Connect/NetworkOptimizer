@@ -24094,6 +24094,11 @@ body.kiosk-mode .status-indicators {
     justify-content: flex-end;
     gap: 0.25rem 1rem;
 }
+/* No picker (one device, or a console still connecting): the links take its place at the right edge. */
+.device-page .page-header-actions:not(:has(.device-picker)) .device-page-link-group {
+    grid-column: 1 / -1;
+    justify-self: end;
+}
 .device-page .device-page-links .device-proc-toggle {
     grid-row: 2;
     grid-column: 2;

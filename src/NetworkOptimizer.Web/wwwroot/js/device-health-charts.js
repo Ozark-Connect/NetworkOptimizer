@@ -71,11 +71,6 @@ let wanChartRendering = null;
 // Built and destroyed on the same terms as the WAN chart.
 let radioChart = null;
 let radioChartRendering = null;
-// The device page's own charts: the device's fabric throughput and its fabric target's latency and loss.
-let fabricChart = null;
-let fabricChartRendering = null;
-let latencyChart = null;
-let latencyChartRendering = null;
 // Bumped by every mount and unmount, so a render that outlived its mount discards its chart
 // instead of adopting it into the next one.
 let mountGen = 0;
@@ -542,7 +537,7 @@ function renderBadges(container) {
     const html = listed.map(d => {
         // The chip filters on click; its card (App.razor's link cards) opens the device's page.
         const page = window.noDevicePage;
-        const card = page ? ` data-client-link="${escapeHtml(page.href(d.mac))}" data-client-name="${escapeHtml(`View ${page.name}`)}"` : '';
+        const card = page ? ` data-filter-hint data-client-link="${escapeHtml(page.href(d.mac))}" data-client-name="${escapeHtml(`View ${page.name}`)}"` : '';
         return `<button class="wan-filter-badge" data-mac="${d.mac}"${card}>
             <span class="wan-badge-dot" style="background-color: ${d.color}"></span>
             <span>${escapeHtml(d.name)}</span>

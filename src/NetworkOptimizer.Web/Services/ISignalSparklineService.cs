@@ -70,9 +70,9 @@ public sealed record LiveViewSparkRequest(
 
 /// <summary>
 /// The device page's extra tiles for the device in <see cref="LiveViewSparkRequest.GatewayMac"/>: its clients,
-/// and with <paramref name="Fabric"/> its throughput summed over its ports (a gateway's ethN ports only, with <paramref name="EthOnly"/>).
+/// and with <paramref name="Fabric"/> its throughput summed over its ports (by the gateway's own rule, with <paramref name="Gateway"/>).
 /// </summary>
-public sealed record DeviceSparkScope(bool Fabric, bool EthOnly);
+public sealed record DeviceSparkScope(bool Fabric, bool Gateway);
 
 /// <summary>The Live View tiles that carry a sparkline.</summary>
 public enum LiveViewSpark

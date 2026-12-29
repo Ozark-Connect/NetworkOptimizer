@@ -772,12 +772,18 @@
                 return '<div>' + escapeHtml(ip) + tipCopy(ip) + ' ' + tipLink(trace, 'Trace') + '</div>';
             }).join('');
         }
+        // A chip that filters says so above its link (data-filter-hint): the link alone reads as what a click does.
+        function filterHint(el) {
+            if (!el.hasAttribute('data-filter-hint')) return '';
+            var verb = window.matchMedia && window.matchMedia('(hover: none)').matches ? 'Press' : 'Click';
+            return '<div>' + verb + ' to filter</div><div class="wifi-tooltip-divider"></div>';
+        }
         // A client: the name as its Client Performance (or a network device's Device Stats) link, then the cell's detail, one line each.
         // The address line ("192.0.2.10 · TCP 51512") copies the address alone.
         function clientHtml(el) {
             var note = el.getAttribute('data-client-note') || '';
             if (!el.getAttribute('data-client-link')) return null;
-            return '<div>' + tipLink(el.getAttribute('data-client-link'), el.getAttribute('data-client-name') || '') + '</div>'
+            return filterHint(el) + '<div>' + tipLink(el.getAttribute('data-client-link'), el.getAttribute('data-client-name') || '') + '</div>'
                 + note.split('\n').filter(Boolean).map(function (line) {
                     var address = line.split(' · ')[0];
                     return '<div>' + escapeHtml(line) + (ipPattern.test(address) ? tipCopy(address) : '') + '</div>';

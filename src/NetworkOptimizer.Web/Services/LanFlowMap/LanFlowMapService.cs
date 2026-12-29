@@ -1166,7 +1166,7 @@ public class LanFlowMapService
                 {
                     var isGw = node.Kind == LanNodeKind.Gateway;
                     var filtered = isGw
-                        ? rates.Where(p => System.Text.RegularExpressions.Regex.IsMatch(p.IfName, @"^eth\d+$"))
+                        ? rates.Where(p => LanFabricAggregator.IncludeInFabricSum(DeviceType.Gateway, p.IfName))
                         // Exclude the synthetic UDB bridge-downlink series: it's a single directional
                         // flow, not a switch fabric, so summing it as ingress/egress makes a bridge
                         // look asymmetric. Dropping it leaves the bridge with no fabric badge, so it

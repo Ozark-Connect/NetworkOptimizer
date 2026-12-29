@@ -103,7 +103,7 @@ public class SignalSparklineService : ISignalSparklineService
                     from, end, TileBucket);
             // The device page's throughput tiles: the same fabric sum its Throughput chart draws.
             var fabricTask = request.Device is { Fabric: true } scope && !string.IsNullOrEmpty(request.GatewayMac)
-                ? Influx.QueryDeviceFabricThroughputAsync(request.GatewayMac, scope.EthOnly, from, end, TileBucket)
+                ? Influx.QueryDeviceFabricThroughputAsync(request.GatewayMac, scope.Gateway, from, end, TileBucket)
                 : Task.FromResult<IReadOnlyList<MonitoringInfluxClient.WanRatePoint>>([]);
             // The WAN tiles sum the selected WANs' counter interfaces; the series sums the same ones.
             var wanIfNames = request.WanCounterIfNames ?? [];

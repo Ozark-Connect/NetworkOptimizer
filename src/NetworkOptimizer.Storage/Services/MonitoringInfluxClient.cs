@@ -3115,24 +3115,31 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
     }
 
     /// <summary>
+    /// A gateway's interfaces that count toward its fabric sum: plain ethN, and on a gateway with its own Wi-Fi each
+    /// SSID's and mesh link's own interface. Never the radio itself (wifi0 counts beacons and retries), a VLAN
+    /// sub-interface, a bridge, or an MLO, SQM, or per-child mesh device: each repeats traffic counted here.
+    /// </summary>
+    public const string GatewayFabricInterfaces = @"^(eth\d+|(wifi\d+ap|vwireap|ath|ra[ix]?)\d+)$";
+
+    /// <summary>
     /// One device's fabric throughput: its ports' ingress and egress, each summed across ports, one point per window.
-    /// The same sum the live fabric load reads (LanFabricAggregator.IncludeInFabricSum): every port on a switch, the
-    /// plain ethN interfaces on a gateway, whose VLAN, bridge, and switch-chip aliases repeat those counters.
+    /// The same sum the live fabric load reads (LanFabricAggregator.IncludeInFabricSum): every port on a switch,
+    /// and <see cref="GatewayFabricInterfaces"/> on a gateway.
     /// </summary>
     /// <remarks>
     /// Two aggregateWindow passes, as <see cref="QueryDeviceRateTotalsAsync"/> does and for its reasons: each port's
     /// mean per window, then those means summed per field. Never group on _time instead (one Flux table per bucket),
     /// and keep the gateway's port filter a plain tag regex disjunction, which storage pushes down.
     /// </remarks>
-    /// <param name="ethOnly">The gateway rule: only plain ethN interfaces count.</param>
+    /// <param name="gateway">Applies the gateway rule, <see cref="GatewayFabricInterfaces"/>.</param>
     public async Task<IReadOnlyList<WanRatePoint>> QueryDeviceFabricThroughputAsync(
-        string deviceMac, bool ethOnly, DateTime from, DateTime to, TimeSpan? aggregateWindow = null, CancellationToken ct = default)
+        string deviceMac, bool gateway, DateTime from, DateTime to, TimeSpan? aggregateWindow = null, CancellationToken ct = default)
     {
         if (!IsConfigured || to <= from) return Array.Empty<WanRatePoint>();
         var window = aggregateWindow ?? PickAggregateWindow(to - from);
-        const string ethPattern = @"/^eth\d+$/";
-        var portFilter = ethOnly
-            ? $@"  |> filter(fn: (r) => r.port_id =~ {ethPattern} or r.if_name =~ {ethPattern})
+        const string pattern = "/" + GatewayFabricInterfaces + "/";
+        var portFilter = gateway
+            ? $@"  |> filter(fn: (r) => r.port_id =~ {pattern} or r.if_name =~ {pattern})
 "
             : "";
         var flux = $@"

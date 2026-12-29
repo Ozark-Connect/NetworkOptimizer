@@ -864,7 +864,8 @@ public class MonitoringCollectionAgent : BackgroundService
                 // path builds the same figure from a single poll's interfaces.
                 double inBps = 0, outBps = 0;
                 DateTime stamp = default;
-                foreach (var per in points.GroupBy(p => p.IfName, StringComparer.OrdinalIgnoreCase))
+                foreach (var per in points.Where(p => LanFabricAggregator.IncludeInFabricSum(device.DeviceType, p.IfName))
+                    .GroupBy(p => p.IfName, StringComparer.OrdinalIgnoreCase))
                 {
                     var latest = per.OrderByDescending(p => p.Time).First();
                     inBps += latest.RateInBps ?? 0;

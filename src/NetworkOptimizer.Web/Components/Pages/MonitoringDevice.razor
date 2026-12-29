@@ -109,7 +109,17 @@
         </div>
     </div>
 
-    @if (_loaded && _device == null)
+    @* The console's state, coming and going: the page keeps its last readings under it, and loads its device once the console answers. *@
+    <ConsoleConnectionBanner />
+
+    @if (_device == null && !_missing)
+    {
+        @if (!Connection.IsInitialized || Connection.IsConnected)
+        {
+            <div class="loading-container"><div class="spinner"></div></div>
+        }
+    }
+    else if (_device == null)
     {
         <div class="card">
             <div class="card-body">
@@ -578,7 +588,10 @@
     private ElementReference _procScrollTop;
     private ElementReference _procTableWrap;
     private NetworkOptimizer.UniFi.DiscoveredDevice? _device;
-    private bool _loaded;
+    // The console answered and does not have this device. Never set from an empty list: that is a console still connecting.
+    private bool _missing;
+    private bool _loadingDevice;
+    private string? _storedName;
     private NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap _icons = NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap.Empty;
 
     private string? HeaderImage
@@ -645,7 +658,9 @@
     private List<int>? _heldOrder;
 
     private string NormalizedMac => (Mac ?? string.Empty).Trim().ToLowerInvariant().Replace('-', ':');
-    private string DisplayName => _device?.Name is { Length: > 0 } n ? n : NormalizedMac;
+    // Before the console answers, the name monitoring stored for it; a bare MAC only for a device nobody knows.
+    private string DisplayName => _device?.Name is { Length: > 0 } n ? n : _storedName
+        ?? (_device != null || _missing ? NormalizedMac : MonitoringLinks.DevicePageName);
     private bool HasFabric => _device?.Type is DeviceType.Switch or DeviceType.Gateway;
     // Ports include APs, as Live View's APs tab does; HasFabric does not: an AP's radio interfaces over-count its throughput.
     private bool HasPorts => HasFabric || _device?.Type == DeviceType.AccessPoint;
@@ -660,11 +675,53 @@
 
     protected override async Task OnInitializedAsync()
     {
+        // Both before the first load: a console that connects while it runs is not missed.
+        Connection.OnConnectionChanged += OnConnectionChanged;
+        // The tiles read the in-memory cache; their lines are cached for 30 s, so a 10 s tick is cheap.
+        _refreshTimer = new System.Threading.Timer(_ =>
+        {
+            if (!CircuitLink.IsConnected) return;
+            try { _ = InvokeAsync(RefreshReadingsAsync); }
+            catch { }
+        }, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
+
         _stats = LiveStats.GetForDevice(NormalizedMac);
         try
         {
+            // Device Status's Ping: the device's enabled fabric target, as Live View finds the gateway's.
+            await using var db = SiteDb.CreateForSite(SiteCtx.Slug, SiteCtx.IsDefault);
+            var fabric = await db.MonitoringTargets.AsNoTracking()
+                .Where(t => t.TargetType == NetworkOptimizer.Storage.Models.MonitoringTargetType.Fabric && t.Enabled && t.DeviceMac != null)
+                .Select(t => new { t.TargetId, t.DeviceMac, t.Name }).ToListAsync();
+            var target = fabric.FirstOrDefault(t => Norm(t.DeviceMac) == Norm(NormalizedMac));
+            _fabricTargetId = target?.TargetId;
+            _storedName = string.IsNullOrWhiteSpace(target?.Name) ? null : target.Name;
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: the fabric target could not be read"); }
+        await LoadDeviceAsync();
+    }
+
+    // Fires from a background thread, as the site's console or its agent comes and goes.
+    private void OnConnectionChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_disposed) return;
+        StateHasChanged();
+        if (Connection.IsConnected) await RefreshReadingsAsync();
+    });
+
+    /// <summary>
+    /// Finds the device on the console and loads what hangs off it. Runs at page load, then on every connection change
+    /// and tick until the device is found, so a page opened while the console is still connecting fills in by itself.
+    /// </summary>
+    private async Task LoadDeviceAsync()
+    {
+        if (_device != null || _loadingDevice || _disposed || !Connection.IsConnected) return;
+        _loadingDevice = true;
+        try
+        {
             var devices = await Connection.GetDiscoveredDevicesAsync();
-            _device = devices.FirstOrDefault(d => Norm(d.Mac) == Norm(NormalizedMac));
+            // Empty is a fetch that failed, not an answer.
+            if (devices.Count == 0) return;
             _pickerItems = devices.Where(d => !string.IsNullOrEmpty(d.Mac))
                 // Keyed as NormalizedMac is (lowercase, colons), so the current device reads as selected.
                 .Select(d => (Device: d, Mac: d.Mac!.Trim().ToLowerInvariant().Replace('-', ':')))
@@ -675,45 +732,37 @@
                     Detail: string.Join(" · ", new[] { x.Device.FriendlyModelName, x.Device.DisplayIpAddress }.Where(s => !string.IsNullOrEmpty(s))),
                     DeviceModel: x.Device.FriendlyModelName, Group: PickerGroup(x.Device.Type)))
                 .ToList();
+            _device = devices.FirstOrDefault(d => Norm(d.Mac) == Norm(NormalizedMac));
+            _missing = _device == null;
+            if (_device == null) return;
+            _sparkRequest = new LiveViewSparkRequest(NormalizedMac, _fabricTargetId, [], [],
+                Device: new DeviceSparkScope(HasFabric, _device.Type == DeviceType.Gateway));
+            _rebootReason = Reboots.GetReasonForReportedUptime(NormalizedMac, UptimeSeconds, DateTime.UtcNow);
         }
-        catch (Exception ex) { Logger.LogDebug(ex, "Device page: the console's device list could not be read"); }
-        _loaded = true;
-        if (_device == null) return;
-        _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _icons = map; StateHasChanged(); }));
-
-        try
+        catch (Exception ex)
         {
-            // Device Status's Ping: the device's enabled fabric target, as Live View finds the gateway's.
-            await using var db = SiteDb.CreateForSite(SiteCtx.Slug, SiteCtx.IsDefault);
-            var fabric = await db.MonitoringTargets.AsNoTracking()
-                .Where(t => t.TargetType == NetworkOptimizer.Storage.Models.MonitoringTargetType.Fabric && t.Enabled && t.DeviceMac != null)
-                .Select(t => new { t.TargetId, t.DeviceMac }).ToListAsync();
-            _fabricTargetId = fabric.FirstOrDefault(t => Norm(t.DeviceMac) == Norm(NormalizedMac))?.TargetId;
+            Logger.LogDebug(ex, "Device page: the console's device list could not be read");
+            return;
         }
-        catch (Exception ex) { Logger.LogDebug(ex, "Device page: the fabric target could not be read"); }
-        _rebootReason = Reboots.GetReasonForReportedUptime(NormalizedMac, UptimeSeconds, DateTime.UtcNow);
+        finally { _loadingDevice = false; }
+
+        _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _icons = map; StateHasChanged(); }));
         await LoadRestartBadgeAsync();
-
-        _sparkRequest = new LiveViewSparkRequest(NormalizedMac, _fabricTargetId, [], [],
-            Device: new DeviceSparkScope(HasFabric, _device.Type == DeviceType.Gateway));
-
         await LoadUplinkAsync();
         try { _procAvailability = await ProcessMonitor.GetAvailabilityAsync(NormalizedMac); }
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: Processes is not offered to this viewer"); }
-
-        if (_disposed) return;
-        // The tiles read the in-memory cache; their lines are cached for 30 s, so a 10 s tick is cheap.
-        _refreshTimer = new System.Threading.Timer(_ =>
-        {
-            if (!CircuitLink.IsConnected) return;
-            try { _ = InvokeAsync(RefreshReadingsAsync); }
-            catch { }
-        }, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
+        if (!_disposed) StateHasChanged();
     }
 
     private async Task RefreshReadingsAsync()
     {
         _stats = LiveStats.GetForDevice(NormalizedMac);
+        if (_device == null)
+        {
+            await LoadDeviceAsync();
+            if (!_disposed) StateHasChanged();
+            return;
+        }
         try
         {
             // Status, firmware, and uptime from the list the whole site shares, which refetches only once it is stale.
@@ -748,7 +797,7 @@
             try { await _pageModule.InvokeVoidAsync("syncProcessScroll", _procScrollTop, _procTableWrap); }
             catch (JSDisconnectedException) { }
         }
-        if (_mounted || !_loaded || _device == null) return;
+        if (_mounted || _device == null) return;
         _mounted = true;
         try
         {
@@ -1139,6 +1188,7 @@
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        Connection.OnConnectionChanged -= OnConnectionChanged;
         _refreshTimer?.Dispose();
         _hiddenStop?.Cancel();
         StopProcesses();

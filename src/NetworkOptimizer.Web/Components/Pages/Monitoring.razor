@@ -5671,7 +5671,7 @@
                         && mac.Replace("-", ":").Equals(_gatewayMac, StringComparison.OrdinalIgnoreCase);
                     if (isGateway)
                         points = points
-                            .Where(p => System.Text.RegularExpressions.Regex.IsMatch(p.IfName, @"^eth\d+$"))
+                            .Where(p => LanFabricAggregator.IncludeInFabricSum(DeviceType.Gateway, p.IfName))
                             .ToList();
                     var closest = points
                         .GroupBy(p => p.Time)
