@@ -24314,6 +24314,11 @@ a.device-proc-wan-name:hover {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
 }
+.device-proc-size {
+    margin-right: 0.6rem;
+    font-weight: 400;
+    color: var(--text-secondary);
+}
 .device-proc-head-sub {
     margin-top: 0.75rem;
 }

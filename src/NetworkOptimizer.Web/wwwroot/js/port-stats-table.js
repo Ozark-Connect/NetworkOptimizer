@@ -185,7 +185,8 @@ function portCell(p) {
     // Tooltip only when the shown label isn't already the raw interface name.
     const tip = (p.ifName && p.ifName !== name) ? ` data-tooltip="${escapeHtml(p.ifName)}"` : '';
     // The port the device hangs below: the one that takes it off the network when it goes.
-    const uplink = p.lanHealth?.isUplink ? '<span class="port-uplink-tag">Uplink</span>' : '';
+    const uplink = p.lanHealth?.isUplink || p.isUplink
+        ? `<span class="port-uplink-tag">${p.category === 'Mesh' ? 'Mesh Uplink' : 'Uplink'}</span>` : '';
     const inner = `${portIcon(p)}<span class="port-label"${tip}>${escapeHtml(name)}</span>${uplink}`;
     if (!p.lanHealthHref) return `<span class="port-cell">${inner}</span>`;
     // A port LAN Health has a link on opens that link's page from anywhere on the icon and name.
@@ -323,9 +324,12 @@ function listedPorts(d) {
     return (d.ports || []).filter(p => p.operStatus === 1 || p.friendlyName || !NOISE_IF.test(p.ifName || ''));
 }
 
+// A mesh uplink is both the device's uplink and a mesh link, so it lists under either.
+const categoriesOf = p => p.isUplink && p.category && p.category !== 'Uplink' ? ['Uplink', p.category] : p.category ? [p.category] : [];
+
 function presentCategories() {
     const counts = {};
-    for (const d of lastDevices) for (const p of listedPorts(d)) if (p.category) counts[p.category] = (counts[p.category] || 0) + 1;
+    for (const d of lastDevices) for (const p of listedPorts(d)) for (const c of categoriesOf(p)) counts[c] = (counts[c] || 0) + 1;
     return CATEGORY_ORDER.filter(c => counts[c]).map(c => ({ key: c, label: c, count: counts[c] }));
 }
 
@@ -351,12 +355,12 @@ function matchesMac(mac, q) {
 function matchesPort(p, query) {
     const q = query.trim().toLowerCase();
     if (!q) return true;
-    if (p.category && (q.length >= 3 || q.includes(' ')) && p.category.toLowerCase().startsWith(q)) return true;
+    if ((q.length >= 3 || q.includes(' ')) && categoriesOf(p).some(c => c.toLowerCase().startsWith(q))) return true;
     const macs = [p.connectedMac, p.peer?.mac];
     if (macs.some(m => matchesMac(m, q))) return true;
     if (q.includes('.') && (p.connectedIp || '').startsWith(q)) return true;
     const names = [p.ifName, p.friendlyName, p.portNumber != null ? `Port ${p.portNumber}` : null, p.connectedName, p.peer?.name,
-        p.lanHealth?.isUplink ? 'Uplink' : null, p.connectedIp].filter(Boolean).map(s => String(s).toLowerCase());
+        p.lanHealth?.isUplink || p.isUplink ? 'Uplink' : null, p.connectedIp].filter(Boolean).map(s => String(s).toLowerCase());
     const has = (n, w) => /\d$/.test(w) && /^(port )?\d+$/.test(w) ? new RegExp(`(?<!\\d)${w}(?!\\d)`).test(n) : n.includes(w);
     // "port 4" is that port, never also port 5 for being eth4.
     const phrase = q.replace(/\s+/g, ' ');
@@ -367,7 +371,7 @@ function filteredPorts(d) {
     const ports = listedPorts(d);
     if (!pinnedMac) return ports;
     const category = effectiveCategory();
-    return ports.filter(p => (!category || p.category === category) && matchesPort(p, portQuery));
+    return ports.filter(p => (!category || categoriesOf(p).includes(category)) && matchesPort(p, portQuery));
 }
 
 function renderPortFilters() {

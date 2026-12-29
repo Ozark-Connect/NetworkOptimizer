@@ -6,7 +6,7 @@ namespace NetworkOptimizer.UniFi;
 
 /// <summary>
 /// Sorts one device's interfaces into the categories Port Statistics filters by: Trunk or Access on a switch, WAN,
-/// VPN, or LAN on a gateway, and Uplink, Mesh, or the Wi-Fi band on an access point. A gateway with its own Wi-Fi has
+/// VPN, or LAN on a gateway, and Uplink, LAN (its other ports), Mesh, or the Wi-Fi band on an access point. A gateway with its own Wi-Fi has
 /// Mesh and the bands too. Built once per device, then asked per interface. An interface with no category (null) shows only under All.
 /// </summary>
 public sealed class PortClassifier
@@ -49,6 +49,9 @@ public sealed class PortClassifier
     private readonly HashSet<int> _wanPorts = new();
     private readonly Dictionary<string, string> _bandByName = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _meshVaps = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _uplinkNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<int> _uplinkPorts = new();
+    private bool _meshUplink;
 
     /// <param name="type">"switch", "gateway", or "ap"; any other type has no categories.</param>
     /// <param name="device">The console's device, or null when it is not answering: only the names then decide.</param>
@@ -76,10 +79,36 @@ public sealed class PortClassifier
                 if (device != null && UniFiDiscovery.IsWifiGateway(device)) AddRadios(device);
                 break;
             case "ap":
-                if (device != null) AddRadios(device);
+                if (device == null) break;
+                AddRadios(device);
+                AddUplink(device);
                 break;
         }
     }
+
+    // An access point's way onto the network: a wired port (or a bond of two), or the mesh stations, one per MLO link.
+    private void AddUplink(UniFiDeviceResponse device)
+    {
+        if (device.Uplink is not { } uplink) return;
+        _meshUplink = string.Equals(uplink.Type, "wireless", StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(uplink.Name)) _uplinkNames.Add(uplink.Name);
+        if (_meshUplink)
+        {
+            foreach (var link in uplink.MloLinks ?? [])
+                if (!string.IsNullOrWhiteSpace(link.Name)) _uplinkNames.Add(link.Name);
+            return;
+        }
+        if (uplink.PortIdx is not > 0) return;
+        _uplinkPorts.Add(uplink.PortIdx.Value);
+        foreach (var port in device.PortTable ?? [])
+            if (port.AggregatedBy == uplink.PortIdx) _uplinkPorts.Add(port.PortIdx);
+    }
+
+    /// <summary>
+    /// True for the interface an access point reaches the network through, a mesh station included. A mesh uplink's
+    /// category is Mesh, so this is what puts it under Uplink too. Never its VLAN sub-interfaces.
+    /// </summary>
+    public bool IsUplink(string ifName) => _uplinkNames.Contains(ifName);
 
     private void AddRadios(UniFiDeviceResponse device)
     {
@@ -136,8 +165,19 @@ public sealed class PortClassifier
     {
         var name = BaseOf(ifName);
         if (IsMesh(name)) return Mesh;
-        if (portNumber != null || WiredUplink.IsMatch(name)) return Uplink;
+        if (portNumber != null || WiredUplink.IsMatch(name)) return IsWiredUplink(name, portNumber) ? Uplink : Lan;
         return WifiCategory(name);
+    }
+
+    // Some access points have switch ports, and a meshed one has every wired port free. With no uplink reported, any may be it.
+    private bool IsWiredUplink(string name, int? portNumber)
+    {
+        if (_meshUplink) return false;
+        if (_uplinkNames.Count == 0 && _uplinkPorts.Count == 0) return true;
+        return _uplinkNames.Contains(name)
+            || (portNumber is int n && _uplinkPorts.Contains(n))
+            // A bond's members carry no port number of their own.
+            || (portNumber == null && _uplinkNames.Any(u => u.StartsWith("bond", StringComparison.OrdinalIgnoreCase)));
     }
 
     private bool IsMesh(string name) => MeshName.IsMatch(name) || _meshVaps.Contains(name);

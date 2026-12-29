@@ -314,14 +314,14 @@
                                 </div>
                             </div>
                             <div class="device-proc-block">
-                                <div class="device-proc-head"><span>Memory</span><strong>@Kb(snap.MemUsedKb) / @Kb(snap.MemTotalKb)</strong></div>
+                                <div class="device-proc-head"><span>Memory</span><strong><span class="device-proc-size">@Kb(snap.MemUsedKb) / @Kb(snap.MemTotalKb)</span>@Percent(Share(snap.MemUsedKb, snap.MemTotalKb))</strong></div>
                                 <div class="lt-meter" data-tooltip="@($"Used {Kb(snap.MemUsedKb)} · Buffers and cache {Kb(snap.BuffersCacheKb)} · Free {Kb(snap.MemFreeKb)}")">
                                     <span style="width: @Width(Share(snap.MemUsedKb, snap.MemTotalKb)); background: var(--info-color);"></span>
                                     <span style="width: @Width(Share(Math.Min(snap.BuffersCacheKb, snap.MemTotalKb - snap.MemUsedKb), snap.MemTotalKb)); background: var(--text-muted);"></span>
                                 </div>
                                 @if (snap.SwapTotalKb > 0)
                                 {
-                                    <div class="device-proc-head device-proc-head-sub"><span>Swap</span><strong>@Kb(snap.SwapTotalKb - snap.SwapFreeKb) / @Kb(snap.SwapTotalKb)</strong></div>
+                                    <div class="device-proc-head device-proc-head-sub"><span>Swap</span><strong><span class="device-proc-size">@Kb(snap.SwapTotalKb - snap.SwapFreeKb) / @Kb(snap.SwapTotalKb)</span>@Percent(Share(snap.SwapTotalKb - snap.SwapFreeKb, snap.SwapTotalKb))</strong></div>
                                     <div class="lt-meter"><span style="width: @Width(Share(snap.SwapTotalKb - snap.SwapFreeKb, snap.SwapTotalKb)); background: var(--info-color);"></span></div>
                                 }
                                 @* What the process table cannot show: packet work and interrupts run outside any process. *@

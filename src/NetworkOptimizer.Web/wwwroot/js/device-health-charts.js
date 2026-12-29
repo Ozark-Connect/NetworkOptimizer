@@ -146,6 +146,8 @@ function padFirst(series) {
 // Pinned on a desktop, the stacked plots share one left edge: every axis takes the widest one's real label width
 // (ApexCharts keeps each title beside its own numbers). A phone keeps each axis its own width: there the plot's
 // width matters more than lining up.
+// Wider than any axis these charts draw: a plot that does not follow its padding stops here.
+const MAX_EVEN_MOVE = 80;
 let evenAxesFrame = 0;
 function scheduleEvenAxes() {
     if (evenAxesFrame) return;
@@ -167,8 +169,9 @@ function evenAxes() {
     const target = even ? Math.max(20, ...widths) : 20;
     charts.forEach((c, i) => {
         const y0 = c.w.config.yaxis[0];
-        const minWidth = target;
-        if (y0.labels?.minWidth === minWidth) return;
+        const minWidth = target, had = y0.labels?.minWidth;
+        // A pixel of slack: a measured width can differ by its rounding from one draw to the next.
+        if (had === minWidth || (even && had > minWidth && had - minWidth < 2)) return;
         const yaxis = c.w.config.yaxis.map((y, k) => k !== 0 ? y
             : { ...y, labels: { ...y.labels, minWidth } });
         c.updateOptions({ yaxis }, false, false, false);
@@ -177,12 +180,20 @@ function evenAxes() {
     if (changed) return;
     // Then any plot still off the shared edge (Latency's hidden loss axis keeps its own room) moves by what it measures.
     const plotLeft = c => c.el.querySelector('.apexcharts-grid')?.getBoundingClientRect().left;
-    const lefts = charts.map(plotLeft);
-    const edge = Math.max(...lefts.filter(x => x != null));
-    if (even) charts.forEach((c, i) => {
-        const off = lefts[i] == null ? 0 : Math.round(edge - lefts[i]);
-        if (Math.abs(off) < 1) return;
-        const padding = { ...c.w.config.grid.padding, left: (c.w.config.grid.padding?.left || 0) + off };
+    // The edge comes from where each plot sits without its move, and the move is never rounded: added to the last one in
+    // whole pixels, two plots half a pixel apart passed each other on every draw and pushed the charts off the page.
+    const moved = c => (c.w.config.grid.padding?.left || 0) - c._evenBase;
+    const own = charts.map(c => {
+        c._evenBase ??= c.w.config.grid.padding?.left || 0;
+        const left = plotLeft(c);
+        return left == null ? null : left - moved(c);
+    });
+    const edge = Math.max(...own.filter(x => x != null));
+    charts.forEach((c, i) => {
+        if (own[i] == null) return;
+        const move = even ? Math.min(edge - own[i], MAX_EVEN_MOVE) : 0;
+        if (Math.abs(move - moved(c)) < 0.5) return;
+        const padding = { ...c.w.config.grid.padding, left: c._evenBase + move };
         c.updateOptions({ grid: { padding } }, false, false, false);
         changed = true;
     });
@@ -197,8 +208,10 @@ function evenAxes() {
         const gap = Math.round(Math.min(...drawn.map(r => r.left)) - title.getBoundingClientRect().right);
         if (Math.abs(gap - TITLE_GAP) < 2) return;
         const y0 = c.w.config.yaxis[0];
+        const offsetX = Math.max(-MAX_EVEN_MOVE, Math.min(MAX_EVEN_MOVE, (y0.title?.offsetX || 0) + gap - TITLE_GAP));
+        if (offsetX === (y0.title?.offsetX || 0)) return;
         const yaxis = c.w.config.yaxis.map((y, k) => k !== 0 ? y
-            : { ...y, title: { ...y.title, offsetX: (y0.title?.offsetX || 0) + gap - TITLE_GAP } });
+            : { ...y, title: { ...y.title, offsetX } });
         c.updateOptions({ yaxis }, false, false, false);
     });
 }

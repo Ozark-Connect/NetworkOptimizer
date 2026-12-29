@@ -847,11 +847,14 @@
         // Elsewhere a card opens on the first hover. Tippy's own delay does not cover a .show() call,
         // so this does.
         var LT_REST_TIP_DELAY = 500;
+        // Device chips are a filter people aim at: long enough not to open on the way past, no longer.
+        var DEVICE_CHIP_TIP_DELAY = 200;
         function restTipDelay(el) {
             // An expanded row is roomy and opened on purpose: nothing to cross on the way.
             if (el.closest('.lt-detail')) return 0;
             if (el.closest('.live-traffic table, .live-traffic .lt-sankey-svg')) return LT_REST_TIP_DELAY;
             if (el.closest('.live-traffic, .bandwidth-hogs-card')) return 0;
+            if (el.closest('.health-filter-badges')) return DEVICE_CHIP_TIP_DELAY;
             return el.closest('table, .wan-filter-badge') ? LT_REST_TIP_DELAY : 0;
         }
         // Shows the element's tooltip once the pointer has rested on it for delay ms; each new

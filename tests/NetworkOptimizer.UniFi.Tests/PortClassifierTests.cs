@@ -169,4 +169,24 @@ public class PortClassifierTests
         VlanAnalysisHelper.AllowsTaggedVlans("all", null).Should().BeTrue();
         VlanAnalysisHelper.IsTrunkPort(new EffectivePortVlanSettings { Forward = "all" }).Should().BeFalse();
     }
+
+    [Theory]
+    [InlineData("""{ "type": "wire", "name": "eth0", "port_idx": 1 }""", "eth0", null, "Uplink", true)]
+    [InlineData("""{ "type": "wire", "name": "eth0", "port_idx": 1 }""", "eth0.100", null, "Uplink", false)]
+    [InlineData("""{ "type": "wire", "name": "eth0", "port_idx": 1 }""", "eth1", null, "LAN", false)]
+    [InlineData("""{ "type": "wire", "name": "eth0", "port_idx": 1 }""", "eth1", 2, "LAN", false)]
+    [InlineData("""{ "type": "wire", "name": "bond0", "port_idx": 1 }""", "eth1", null, "Uplink", false)]
+    [InlineData("""{ "type": "wire", "name": "bond0", "port_idx": 1 }""", "bond0", null, "Uplink", true)]
+    [InlineData("""{ "type": "wireless", "name": "vwiresta7" }""", "eth0", 1, "LAN", false)]
+    [InlineData("""{ "type": "wireless", "name": "vwiresta7" }""", "vwiresta7", null, "Mesh", true)]
+    [InlineData("""{ "type": "wireless", "name": "vwiresta7", "mlo_links": [{ "name": "vwiresta4" }, { "name": "vwiresta7" }] }""", "vwiresta4", null, "Mesh", true)]
+    [InlineData("""{ "type": "wireless", "name": "vwiresta7" }""", "vwireap4", null, "Mesh", false)]
+    [InlineData("{}", "eth1", 2, "Uplink", false)]
+    public void Access_point_ports_follow_its_uplink(string uplink, string ifName, int? port, string expected, bool isUplink)
+    {
+        var classifier = new PortClassifier("ap", Device($$"""{ "uplink": {{uplink}} }"""));
+
+        classifier.CategoryOf(ifName, port).Should().Be(expected);
+        classifier.IsUplink(ifName).Should().Be(isUplink);
+    }
 }
