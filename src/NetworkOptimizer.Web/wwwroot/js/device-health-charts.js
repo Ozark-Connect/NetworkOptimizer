@@ -2,7 +2,7 @@
 // filter badges, poll interval scaling) into a shared module so latency-charts,
 // device-health-charts, and future chart sets share one implementation.
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=15';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 import { createMarkLayer, EVENT_GLYPH } from './chart-event-marks.js?v=15';

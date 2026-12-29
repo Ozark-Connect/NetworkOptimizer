@@ -93,15 +93,19 @@ export function renderStatsTable(el, container, opts) {
     // transition runs only when the class changes on an element already on screen.
     const expanded = el._expanded || (el._expanded = new Set());
     const colCount = columns.length + (nameColumn ? 1 : 0);
-    const rowsHtml = sorted.map(r => {
+    const bodies = sorted.map(r => (detail && r.visible !== false ? detail(r) : null));
+    // When any row expands, the rest keep an empty chevron slot, so the first column's glyphs line up down the table.
+    const anyExpandable = bodies.some(b => b != null);
+    const rowsHtml = sorted.map((r, ri) => {
         const filtered = r.visible === false;
-        const body = detail && !filtered ? detail(r) : null;
+        const body = bodies[ri];
         const open = body != null && expanded.has(String(r.key));
         const classes = [filtered ? 'stats-row-filtered' : '', body != null ? 'stats-row-expandable' : '', open ? 'row-expanded' : ''].filter(Boolean).join(' ');
         const cls = classes ? ` class="${classes}"` : '';
         // The chevron leads the first value cell, never a trailing one: these tables scroll sideways, so a trailing chevron sits
         // off screen on a phone. Not the name cell either: a one-device table hides that column on a phone.
-        const chevron = body != null ? `<span class="expand-chevron lt-chev row-chevron" aria-hidden="true">${open ? '&#9650;' : '&#9660;'}</span>` : '';
+        const chevron = body != null ? `<span class="expand-chevron lt-chev row-chevron" aria-hidden="true">${open ? '&#9650;' : '&#9660;'}</span>`
+            : anyExpandable ? '<span class="expand-chevron lt-chev row-chevron row-chevron-spacer" aria-hidden="true">&#9660;</span>' : '';
         const cells = r.values.map((v, i) => {
             const colCls = columns[i].cls ? ` class="${columns[i].cls}"` : '';
             const content = filtered ? '-' : columns[i].format(v);
