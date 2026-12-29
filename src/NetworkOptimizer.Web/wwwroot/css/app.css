@@ -24075,6 +24075,12 @@ body.kiosk-mode .status-indicators {
 .device-proc-card {
     margin-bottom: 1rem;
 }
+.device-proc-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: 0.75rem;
+}
 .device-proc-status-text {
     display: inline-flex;
     align-items: center;

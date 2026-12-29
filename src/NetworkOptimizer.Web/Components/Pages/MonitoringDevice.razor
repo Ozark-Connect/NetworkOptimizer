@@ -229,7 +229,7 @@
                         {
                             case "paused":
                                 <span class="lan-flow-map-mode is-historic">Paused</span>
-                                <span class="device-proc-status-text hide-mobile">Paused while this tab is in the background</span>
+                                <span class="device-proc-status-text hide-mobile">Paused while this tab was in the background</span>
                                 break;
                             case "measuring":
                                 <span class="device-proc-status-text"><span class="spinner spinner-sm"></span>Measuring CPU</span>
@@ -765,19 +765,30 @@
         _procViewer = null;
     }
 
-    /// <summary>The tab went to the background or came back: a hidden tab holds no SSH session.</summary>
+    /// <summary>How long a hidden tab keeps its session: a quick tab or window switch comes back to the history it left.</summary>
+    private static readonly TimeSpan HiddenGrace = TimeSpan.FromMinutes(2);
+    private CancellationTokenSource? _hiddenStop;
+
+    /// <summary>The tab went to the background or came back: past <see cref="HiddenGrace"/> hidden, the SSH session stops.</summary>
     [JSInvokable]
     public async Task ProcessesVisibility(bool visible)
     {
         if (!_procOn) return;
-        if (!visible && !_procPaused)
+        if (!visible)
         {
+            if (_procPaused || _hiddenStop != null) return;
+            var cts = _hiddenStop = new CancellationTokenSource();
+            try { await Task.Delay(HiddenGrace, cts.Token); }
+            catch (OperationCanceledException) { return; }
+            finally { if (_hiddenStop == cts) _hiddenStop = null; cts.Dispose(); }
+            if (!_procOn) return;
             StopProcesses();
             _procPaused = true;
         }
-        else if (visible && _procPaused)
+        else
         {
-            await StartProcessesAsync();
+            _hiddenStop?.Cancel();
+            if (_procPaused) await StartProcessesAsync();
         }
         StateHasChanged();
     }
@@ -896,6 +907,7 @@
     {
         _disposed = true;
         _refreshTimer?.Dispose();
+        _hiddenStop?.Cancel();
         StopProcesses();
         try
         {
