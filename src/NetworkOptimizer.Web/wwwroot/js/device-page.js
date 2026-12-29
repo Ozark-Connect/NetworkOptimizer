@@ -1,5 +1,5 @@
 // Device Details: the page glue around the shared modules (device-health-charts.js, port-stats-table.js).
-import { syncTopScroll } from './table-top-scroll.js?v=2';
+import { syncTopScroll } from './table-top-scroll.js?v=3';
 import { bindLoadHistory } from './load-history-hover.js?v=1';
 
 let page = null;

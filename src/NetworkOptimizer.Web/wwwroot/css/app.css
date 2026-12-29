@@ -23891,6 +23891,42 @@ body.kiosk-mode .status-indicators {
     background: var(--text-muted);
 }
 
+/* The bars table-top-scroll.js draws where the browser's own are overlays: a classic bar's 15px, with its thumb. */
+.table-responsive.has-drawn-scroll {
+    padding-bottom: 0;
+    scrollbar-width: none;
+}
+
+.table-responsive.has-drawn-scroll::-webkit-scrollbar {
+    display: none;
+}
+
+.table-scroll-drawn {
+    height: 15px;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+}
+
+.table-responsive > .table-scroll-drawn {
+    position: sticky;
+    left: 0;
+    width: 100%;
+    margin-top: 0.5rem;
+}
+
+.table-scroll-drawn > div {
+    height: 9px;
+    margin-top: 3px;
+    background: var(--bg-tertiary);
+    border-radius: 5px;
+}
+
+.table-scroll-drawn > div:hover,
+.table-scroll-drawn > div:active {
+    background: var(--text-muted);
+}
+
 .port-label {
     color: var(--text-primary);
 }
@@ -24154,6 +24190,11 @@ body.kiosk-mode .status-indicators {
     padding-top: 0.25rem;
     padding-bottom: 0.25rem;
 }
+/* One device, and its lines are colored by reading: the device's own color stands for nothing here. */
+.device-page .health-stats-table .wan-badge-dot {
+    display: none;
+}
+
 .device-page .device-stat-cards {
     margin-bottom: 1rem;
 }

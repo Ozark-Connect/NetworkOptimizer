@@ -14,7 +14,7 @@ import { downloadColor, uploadColor, bandColor, eventColor } from './chart-color
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createReveal } from './chart-reveal.js?v=1';
 import { zoomResetButton } from './chart-zoom-reset.js?v=2';
-import { syncTopScroll } from './table-top-scroll.js?v=2';
+import { syncTopScroll } from './table-top-scroll.js?v=3';
 import { loadPick, savePick, renderTabs as renderFilterTabs } from './card-filter.js?v=1';
 
 // Storage scope for the remembered time window: Device Stats, or the device page, which keeps its own.
@@ -51,6 +51,18 @@ function hashColor(id) {
     }
     _colorCache[id] = PALETTE[idx];
     return PALETTE[idx];
+}
+// The device page charts one device, so there the color names the reading: a stat tile's chart takes the tile's
+// color (StatTileSparkline.Tint), and the rest take colors no tile uses.
+const READING_COLORS = { temp: '#f59e0b', cpu: '#3b82f6', mem: '#a78bfa', fan: '#2ba89a', rtt: '#d946ef', loss: '#ef4444' };
+const CUSTOM_COLORS = ['#10b981', '#06b6d4', '#f472b6', '#84cc16', '#eab308'];
+function customColor(field) {
+    const at = [...(lastData?.customFields || []), ...(lastData?.healthChecks || [])].findIndex(def => def.fieldName === field);
+    return CUSTOM_COLORS[Math.max(0, at) % CUSTOM_COLORS.length];
+}
+/** A device's line: its reading's color on the device page, the device's own where several devices share a chart. */
+function lineColor(d, field) {
+    return pinnedDevice ? READING_COLORS[field] || customColor(field) : hashColor(d.name);
 }
 const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s ?? ''; return _esc.innerHTML; }
@@ -464,8 +476,8 @@ function latencySeries() {
     const l = lastData?.fabricLatency;
     if (!l || (!hasValue(l.rtt) && !hasValue(l.loss))) return null;
     return [
-        { name: 'Latency', color: '#2ba89a', data: pointsOf(l.rtt) },
-        { name: 'Loss', color: '#ef5858', data: pointsOf(l.loss) },
+        { name: 'Latency', color: READING_COLORS.rtt, data: pointsOf(l.rtt) },
+        { name: 'Loss', color: READING_COLORS.loss, data: pointsOf(l.loss) },
     ];
 }
 
@@ -500,7 +512,7 @@ function syncLatencyChart() {
                 ...opts.tooltip,
                 custom: ctx => valueSortedTooltip(ctx, { format: [v => v.toFixed(1) + ' ms', v => v.toFixed(1) + '%'] }),
             },
-            colors: ['#2ba89a', '#ef5858'],
+            colors: [READING_COLORS.rtt, READING_COLORS.loss],
         };
     });
 }
@@ -592,7 +604,7 @@ function drawSeries() {
     const devices = (lastData?.devices || []).filter(d => isShown(d.mac));
     const makeSeries = (field) => devices.map(d => ({
         name: d.name,
-        color: hashColor(d.name),
+        color: lineColor(d, field),
         data: alignedPoints(d.data || [], p => p[field], 'time', GAP_BRIDGE_MS),
     }));
     const [resources, thermal, custom] = ['resources', 'thermal', 'custom'].map(g => !groupOff(g));
@@ -608,7 +620,7 @@ function drawSeries() {
         if (!chart) continue;
         chart.updateSeries(padFirst(devices.map(d => ({
             name: d.name,
-            color: hashColor(d.name),
+            color: lineColor(d, field),
             data: customPoints(d, field),
         }))), false);
     }
@@ -685,7 +697,7 @@ function checkPoints(d, field) {
 function checkSeries(def, devices) {
     const series = padFirst(devices.map(d => ({
         name: d.name,
-        color: hashColor(d.name),
+        color: lineColor(d, def.fieldName),
         data: checkPoints(d, def.fieldName),
     })));
     const ext = groupExtents;
@@ -1008,7 +1020,7 @@ async function syncCustomCharts(container, devices, defs) {
     for (const def of defs) {
         const series = devices.map(d => ({
             name: d.name,
-            color: hashColor(d.name),
+            color: lineColor(d, def.fieldName),
             data: customPoints(d, def.fieldName),
         }));
         const padded = padFirst(series);
