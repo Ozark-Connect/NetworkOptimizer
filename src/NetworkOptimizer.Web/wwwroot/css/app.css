@@ -23598,6 +23598,19 @@ a.isp-outage-ack:hover {
     z-index: 5;
 }
 
+/* In the title row without adding to its height, so the charts below do not move when it appears. */
+.chart-header:has(> .chart-zoom-reset) {
+    position: relative;
+}
+
+.chart-header > .chart-zoom-reset {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 5;
+}
+
 .isp-hop-list {
     display: flex;
     flex-direction: column;

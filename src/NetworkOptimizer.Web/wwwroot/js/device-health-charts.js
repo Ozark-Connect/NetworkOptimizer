@@ -13,7 +13,7 @@ import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-windo
 import { downloadColor, uploadColor, bandColor, eventColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createReveal } from './chart-reveal.js?v=1';
-import { zoomResetButton } from './chart-zoom-reset.js?v=1';
+import { zoomResetButton } from './chart-zoom-reset.js?v=2';
 import { syncTopScroll } from './table-top-scroll.js?v=2';
 import { loadPick, savePick, renderTabs as renderFilterTabs } from './card-filter.js?v=1';
 

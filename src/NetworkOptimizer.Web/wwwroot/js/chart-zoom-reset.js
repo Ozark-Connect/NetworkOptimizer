@@ -1,23 +1,40 @@
-// Reset zoom for a chart card whose drag zoom becomes a time window, as ISP Health's chart has.
-// The card keeps the window the zoom replaced and restores it; this only owns the button in the card header.
+// Reset zoom for a card of charts whose drag zoom becomes a time window, as ISP Health's chart has.
+// The card keeps the window the zoom replaced and restores it; this only owns the button.
 
 /**
- * Puts a hidden Reset zoom button at the front of the card's .chart-header-controls and returns
- * { show(bool), remove() }. A remount replaces the button, never stacks a second one.
+ * One Reset zoom button for every chart in the container. While zoomed it sits at the upper right of the chart the
+ * pointer is on, in that chart's title row: over the plot it would cover the newest event marks.
+ * Returns { show(bool), remove() }. A remount replaces the button, never stacks a second one.
  */
 export function zoomResetButton(container, onReset) {
-    const host = container?.querySelector('.chart-header-controls');
-    if (!host) return { show() { }, remove() { } };
-    host.querySelector(':scope > .chart-zoom-reset')?.remove();
+    if (!container) return { show() { }, remove() { } };
+    container._zoomReset?.remove();
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-sm btn-secondary chart-zoom-reset';
     btn.textContent = 'Reset zoom';
-    btn.style.display = 'none';
     btn.addEventListener('click', onReset);
-    host.prepend(btn);
-    return {
-        show(on) { btn.style.display = on ? '' : 'none'; },
-        remove() { btn.remove(); },
+    let zoomed = false;
+    // The stats table is a .chart-card too, with no chart to reset.
+    const place = card => {
+        const head = zoomed && card?.querySelector('.apexcharts-canvas') ? card.querySelector('.chart-header') : null;
+        if (!head) btn.remove();
+        else if (btn.parentElement !== head) head.appendChild(btn);
     };
+    const over = e => place(e.target.closest?.('.chart-card'));
+    const leave = () => place(null);
+    container.addEventListener('pointerover', over);
+    container.addEventListener('mouseleave', leave);
+    const handle = {
+        // A zoom ends with the pointer still on its chart, so the button shows there at once.
+        show(on) { zoomed = on; place(container.querySelector('.chart-card:hover')); },
+        remove() {
+            btn.remove();
+            container.removeEventListener('pointerover', over);
+            container.removeEventListener('mouseleave', leave);
+            if (container._zoomReset === handle) container._zoomReset = null;
+        },
+    };
+    container._zoomReset = handle;
+    return handle;
 }
