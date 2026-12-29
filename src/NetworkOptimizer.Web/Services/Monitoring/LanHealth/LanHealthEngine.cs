@@ -971,7 +971,7 @@ public sealed class LanHealthEngine
             (links, evidence) => SiteEvidenceFor(topology, links, evidence, text, hours, forwarding, informFailures, stpBaseline, MacMoves.Since(from)), text, from, to, attributed,
             // Optics reads the modules now: the live report only, since a stored past hour has no reading of its own.
             await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct),
-            await LinkChangesAsync(db, topology, from, to, ct), radioRate, wanAttributed);
+            await LinkChangesAsync(db, topology, from, to, ct), radioRate, wanAttributed, await LinkRepairsAsync(db, from, to, ct));
         report.RadioFindings.AddRange(UnlinkedRadioFindings(radioRate, topology, text, now));
         AddTestSuggestions(report, topology, tests);
         var untestedInWindow = report.Links.Where(l => l.SpeedTests.Count == 0).Select(l => l.Link.Id).ToHashSet();
@@ -1028,6 +1028,39 @@ public sealed class LanHealthEngine
             return [];
         }
     }
+
+    /// <summary>
+    /// Each link's repairs in [from, to), for the live report: its Link Errors and Link Flapping alerts resolved one at a
+    /// time (the Resolve marks them <see cref="RepairedByKey"/>). Empty when the alerts cannot be read.
+    /// </summary>
+    private async Task<Dictionary<string, List<LinkRepair>>> LinkRepairsAsync(NetworkOptimizerDbContext db, DateTime from, DateTime to, CancellationToken ct)
+    {
+        try
+        {
+            string[] types = [LanHealthAlertEvaluator.Flapping, LanHealthAlertEvaluator.Errors];
+            var alerts = await db.AlertHistory.AsNoTracking()
+                .Where(a => types.Contains(a.EventType) && a.ResolvedAt >= from && a.ResolvedAt < to && a.ContextJson != null && a.ContextJson.Contains(RepairedByKey))
+                .ToListAsync(ct);
+            return LinkRepairs(alerts);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LAN Health: repairs unavailable for {Site}", _slug);
+            return [];
+        }
+    }
+
+    /// <summary>The context key a single Resolve of a link alert writes, naming who marked the repair.</summary>
+    public const string RepairedByKey = "repaired_by";
+
+    /// <summary>Repairs by link id, oldest first, from resolved alerts that carry <see cref="RepairedByKey"/>.</summary>
+    internal static Dictionary<string, List<LinkRepair>> LinkRepairs(IEnumerable<NetworkOptimizer.Alerts.Models.AlertHistoryEntry> alerts) =>
+        alerts.Where(a => a.ResolvedAt != null)
+            .Select(a => (Link: OpenAlertSeed.Context(a, "link_id"), By: OpenAlertSeed.Context(a, RepairedByKey), a))
+            .Where(x => x.Link != null && x.By != null)
+            .GroupBy(x => x.Link!)
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.a.ResolvedAt)
+                .Select(x => new LinkRepair(DateTime.SpecifyKind(x.a.ResolvedAt!.Value, DateTimeKind.Utc), x.By!, x.a.EventType)).ToList());
 
     /// <summary>
     /// The changes that touch a link, oldest first: a device change with a field on either end's port, or a change to

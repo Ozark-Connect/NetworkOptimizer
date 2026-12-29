@@ -96,9 +96,24 @@ public sealed class LanHealthAlertEvaluator
                 // port raises the loop, not its storm.
                 if (type == Storm && loop != null)
                     finding = loop.LinkId == link.Link.Id ? loop : finding?.Class == "Broadcast Storm" ? null : finding;
+                var gate = Gate(type, link.Link.Id);
+                // A repair marked by resolving this alert closes it with no recovery; only an incident after the
+                // repair opens a new one, never the finding still decaying from before it.
+                if (type is Flapping or Errors && link.Repairs.LastOrDefault(r => r.AlertType == type) is { } repair)
+                {
+                    if (!_repairsSeen.TryGetValue((type, link.Link.Id), out var seen) || seen < repair.At)
+                    {
+                        _repairsSeen[(type, link.Link.Id)] = repair.At;
+                        if (gate.Open)
+                        {
+                            gate.Close();
+                            _faults?.Set(_slug, link.Link.Downstream.DeviceMac, false);
+                        }
+                    }
+                    if (finding != null && !(finding.LastIncidentAt > repair.At)) finding = null;
+                }
                 var raise = finding != null && !quiet;
                 var clear = finding == null;
-                var gate = Gate(type, link.Link.Id);
                 var t = gate.Observe(raise, clear, now, Sustain);
                 if (t == GateTransition.Opened && finding != null) await PublishAsync(type, link, finding, ct);
                 else if (t == GateTransition.Closed) await RecoverAsync(type, link, ct);
@@ -114,6 +129,10 @@ public sealed class LanHealthAlertEvaluator
     }
 
     private readonly HashSet<(string Link, int Step)> _regressionsRaised = [];
+    private readonly Dictionary<(string Type, string Link), DateTime> _repairsSeen = new();
+
+    /// <summary>The Link Errors and Link Flapping alerts' last paragraph: their single Resolve marks the link repaired.</summary>
+    public const string RepairHint = "Fixed the link? Resolve this alert to mark it repaired in LAN Health.";
 
     private async Task PublishRegressionAsync(LinkHealth link, LinkFinding f, UpgradeSuspect u, CancellationToken ct)
     {
@@ -157,7 +176,7 @@ public sealed class LanHealthAlertEvaluator
             Source = "monitoring",
             Severity = severity,
             Title = $"{f.Title}{_siteSuffix}",
-            Message = f.Body,
+            Message = type is Flapping or Errors ? $"{f.Body}\n\n{RepairHint}" : f.Body,
             DeviceId = link.Link.Upstream.DeviceMac,
             DeviceName = link.Link.Name,
             CorrelationKey = link.Link.Id,

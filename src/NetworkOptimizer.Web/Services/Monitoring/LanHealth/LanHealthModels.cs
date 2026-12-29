@@ -460,6 +460,12 @@ public sealed record SourceCoverage(LinkSource Source, int Caught, int Total, bo
 /// <summary>A Change Control change on a link: when, and its packed <see cref="ChangeDetail"/>.</summary>
 public sealed record LinkChange(DateTime At, string Detail);
 
+/// <summary>
+/// A repair marked on a link: a Link Errors or Link Flapping alert (<paramref name="AlertType"/>) resolved by hand one at a
+/// time, when, and by whom. The alert's message says resolving it does this; a bulk Resolve All never marks one.
+/// </summary>
+public sealed record LinkRepair(DateTime At, string Actor, string AlertType);
+
 /// <summary>One link's evaluation over a window.</summary>
 public sealed class LinkHealth
 {
@@ -477,6 +483,8 @@ public sealed class LinkHealth
     /// drop came with them: a fix that caused no relink still shows on the link page.
     /// </summary>
     public List<LinkChange> Changes { get; set; } = [];
+    /// <summary>Repairs marked on this link in the window, oldest first (live report only).</summary>
+    public List<LinkRepair> Repairs { get; set; } = [];
 
     /// <summary>
     /// <see cref="Changes"/> plus any change that explained a drop here without touching this port (a device-wide

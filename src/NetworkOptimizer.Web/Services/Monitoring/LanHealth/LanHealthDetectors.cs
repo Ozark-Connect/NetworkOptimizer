@@ -126,6 +126,58 @@ public static class LanHealthDetectors
     /// <summary>Hours without an incident after which a Link Flapping or Link Errors finding has cleared and reads as Info.</summary>
     internal const double ClearedHours = 24;
 
+    /// <summary>Clean hours after a marked repair before the finding reads Resolved.</summary>
+    internal const double RepairCleanHours = 24;
+    /// <summary>
+    /// Incidents the link's own run rate says it would have shown in the traffic it has carried since a repair, before
+    /// the finding reads Resolved: at a steady rate a quiet spell this long comes by chance under 1% of the time.
+    /// </summary>
+    internal const double RepairExpectedIncidents = 5;
+    /// <summary>A run is load-tied when every incident came at this share of the run's busiest hour or more.</summary>
+    internal const double RepairLoadTiedShare = 0.5;
+
+    /// <summary>
+    /// The finding's marked repairs: the latest one after its last incident (<c>After</c>), and when the link earned
+    /// Resolved since it; and the latest one the incidents outlived (<c>Outlived</c>).
+    /// </summary>
+    internal static (LinkRepair? After, LinkRepair? Outlived, DateTime? ClearedAt) RepairOf(LinkEvidence ev, IReadOnlyList<LinkIncident> run, DateTime last)
+    {
+        if (ev.Repairs.Count == 0 || run.Count == 0) return default;
+        var outlived = ev.Repairs.LastOrDefault(r => r.At < last && run.Any(i => i.Start > r.At));
+        var after = ev.Repairs.LastOrDefault(r => r.At >= last);
+        return (after, after == null ? outlived : null, after == null ? null : RepairClearedAt(ev, run, after.At));
+    }
+
+    /// <summary>
+    /// When a repaired link has been clean for <see cref="RepairCleanHours"/> and carried the traffic in which its run would
+    /// have shown <see cref="RepairExpectedIncidents"/> incidents; null until then. Quiet time alone never clears it:
+    /// an idle link proves nothing, and a run tied to load (speed tests) counts only hours that reached that load.
+    /// </summary>
+    internal static DateTime? RepairClearedAt(LinkEvidence ev, IReadOnlyList<LinkIncident> run, DateTime repairAt)
+    {
+        static double Traffic(LinkHourSample h) => (h.MeanInBps ?? 0) + (h.MeanOutBps ?? 0);
+        static double Peak(LinkHourSample h) => Math.Max(h.MaxInBps ?? 0, h.MaxOutBps ?? 0);
+        var hours = ev.BaselineHours.Concat(ev.Hours).GroupBy(h => h.Hour).Select(g => g.Last()).OrderBy(h => h.Hour).ToList();
+        var start = run.Min(i => i.Start);
+        var end = run.Max(i => i.End);
+        var runHours = hours.Where(h => h.Hour.AddHours(1) > start && h.Hour <= end).ToList();
+        var loads = run.Select(i => Math.Max(i.LoadDownBps ?? -1, i.LoadUpBps ?? -1)).ToList();
+        var top = runHours.Select(Peak).DefaultIfEmpty(0).Max();
+        double? floor = run.Count >= 2 && top > 0 && loads.All(l => l >= 0) && loads.Min() >= RepairLoadTiedShare * top ? loads.Min() : null;
+        var runTraffic = runHours.Where(h => floor == null || Peak(h) >= floor).Sum(Traffic);
+        // No traffic recorded over the run: nothing to measure the quiet spell against, so it never clears early.
+        if (runTraffic <= 0) return null;
+        var expected = 0.0;
+        foreach (var h in hours.Where(h => h.Hour >= repairAt))
+        {
+            var hourEnd = h.Hour.AddHours(1);
+            if (hourEnd > ev.To) break;
+            if (floor == null || Peak(h) >= floor) expected += run.Count * Traffic(h) / runTraffic;
+            if ((hourEnd - repairAt).TotalHours >= RepairCleanHours && expected >= RepairExpectedIncidents) return hourEnd;
+        }
+        return null;
+    }
+
     // ---- 1 Link drops (and the drop-and-retrain signature) ----
     internal static LinkFinding? LinkDrops(LinkEvidence ev, IReadOnlyList<LinkIncident> incidents, FindingText text)
     {
@@ -174,6 +226,11 @@ public static class LanHealthDetectors
             parts.Add($"Last drop: {text.Time(lastDrop)}");
         if (changeAfter != null)
             parts.Add($"{ChangeDetail.Parts(changeAfter.Detail).What} changed: {text.Time(changeAfter.At)}");
+        var repair = RepairOf(ev, InCurrentRun(ev, drops), lastDrop);
+        if (repair.Outlived is { } ro)
+            parts.Add($"After {text.Time(ro.At)} repair: {(stopped ? "still dropped" : "still dropping")}");
+        if (repair.After is { } ra)
+            parts.Add($"Repaired: {text.Time(ra.At)}");
         // Debounce delays a link-down report, so a switch that missed drops other sources saw is explained by it.
         var debounce = ev.Link.UpstreamPort.LinkDebounce;
         if (debounce is "Auto" or "Manual" && drops.Any(d => d.MissedBy.Contains(LinkSource.SwitchLinkDownCount)))
@@ -205,13 +262,14 @@ public static class LanHealthDetectors
             Detector = Detectors.LinkDrops,
             LinkId = ev.Link.Id,
             // Past a day without a drop the fault has cleared: Info, whatever it was while dropping.
-            Severity = ev.Link.IsFabric && !leafMesh && quietHours <= ClearedHours
+            Severity = ev.Link.IsFabric && !leafMesh && quietHours <= ClearedHours && repair.ClearedAt == null
                 ? (perDay >= 10 ? FindingSeverity.Critical : FindingSeverity.Warning) : FindingSeverity.Info,
             Class = "Link Flapping",
             Title = Title("Link Flapping", ev.Link),
             Body = string.Join("\n", parts),
             Chips = chips,
-            Points = full * quiet,
+            Points = repair.ClearedAt != null ? 0 : full * quiet,
+            ClearedAt = repair.ClearedAt,
             FullPoints = full,
             Onset = onset,
             LastIncidentAt = lastDrop,
@@ -337,19 +395,23 @@ public static class LanHealthDetectors
             + (perMillion is < CableErrorsPerMillion
                 ? $". At this rate the cable is an unlikely cause: a firmware, switching, or attached-device fault on {asym?.End ?? "either device"} is more likely."
                 : ". Check the cable, terminations, and keystones.");
-        var full = ScoreCurve.Interpolate(perDay, (ErrorsPerDayFloor, 0), (50, 20), (500, 45), (5000, 70));
         DateTime? last = bursts.Count > 0 ? bursts.Max(i => i.End) : null;
+        var repair = last is DateTime lb ? RepairOf(ev, InCurrentRun(ev, bursts), lb) : default;
+        if (repair.Outlived is { } ro) body += $"\nAfter {text.Time(ro.At)} repair: still erroring";
+        if (repair.After is { } ra) body += $"\nRepaired: {text.Time(ra.At)}";
+        var full = ScoreCurve.Interpolate(perDay, (ErrorsPerDayFloor, 0), (50, 20), (500, 45), (5000, 70));
         var quiet = last is DateTime l ? LanHealthScorer.QuietFactor((ev.To - l).TotalHours) : 1;
         return new LinkFinding
         {
             Detector = asym != null ? Detectors.ErrorAsymmetry : Detectors.StableLinkErrors,
             LinkId = ev.Link.Id,
-            Severity = ev.Link.IsFabric && (last is not DateTime at || (ev.To - at).TotalHours <= ClearedHours) ? FindingSeverity.Warning : FindingSeverity.Info,
+            Severity = ev.Link.IsFabric && repair.ClearedAt == null && (last is not DateTime at || (ev.To - at).TotalHours <= ClearedHours) ? FindingSeverity.Warning : FindingSeverity.Info,
             Class = "Link Errors",
             Title = Title("Link Errors", ev.Link),
             Body = body,
             Chips = ["CRC errors", ImpactChip(ev.Link)],
-            Points = full * quiet,
+            Points = repair.ClearedAt != null ? 0 : full * quiet,
+            ClearedAt = repair.ClearedAt,
             FullPoints = full,
             Onset = bursts.Count > 0 ? RunOnset(ev, bursts) : null,
             LastIncidentAt = last,

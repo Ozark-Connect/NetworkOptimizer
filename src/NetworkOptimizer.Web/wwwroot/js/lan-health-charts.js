@@ -63,7 +63,7 @@ export function renderHistory(elId, points, cutoverMs) {
  * its rows in the table; the selected bucket comes back as selectedMs and draws as a band.
  * besideMesh gives the axis the mesh charts' label width, so one time sits at one x in all of them.
  */
-export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, dotnet, besideMesh) {
+export function renderTimeline(elId, buckets, markers, selectedMs, bucketMs, dotnet, besideMesh) {
     const el = document.getElementById(elId);
     if (!el) return;
     el._timeline = { buckets: buckets || [], dotnet };
@@ -113,8 +113,8 @@ export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, d
         annotations: { xaxis: [
             ...(selectedMs != null && bucketMs ? [{ x: noTime.toChart(selectedMs - bucketMs / 2), x2: noTime.toChart(selectedMs + bucketMs / 2),
                 fillColor: selectionColor(), opacity: 0.25, borderColor: 'transparent' }] : []),
-            ...(changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4,
-                label: { text: 'Change', borderWidth: 0, style: { background: 'transparent', color: '#a0a0a8', fontSize: '11px' } } }))] },
+            ...(markers || []).map(m => ({ x: noTime.toChart(m.t), borderColor: markerColor(m), strokeDashArray: 4,
+                label: { text: m.label, borderWidth: 0, style: { background: 'transparent', color: '#a0a0a8', fontSize: '11px' } } }))] },
     };
     const existing = charts.get(elId);
     if (existing && existing.el === el) { existing.updateOptions(opts, true, false); return; }
@@ -134,7 +134,7 @@ const meshShown = l => meshHidden[meshKey(l)] !== false;
 
 function redrawMesh() {
     for (const [id, view] of meshViews) {
-        if (view.el.isConnected) renderMesh(id, view.mesh, view.changesMs);
+        if (view.el.isConnected) renderMesh(id, view.mesh, view.markers);
         else meshViews.delete(id);
     }
 }
@@ -156,7 +156,7 @@ function onMeshChip(key, single, lines) {
  * `mesh` is { parent, child, from, to, lines: [{ band, label, child, speed: [{t, v}], signal: [{t, v}] }] }, v null at a gap.
  * The chips are the legend and the filter for both charts.
  */
-export function renderMesh(elId, mesh, changesMs) {
+export function renderMesh(elId, mesh, markers) {
     const el = document.getElementById(elId);
     if (!el || !mesh) return;
     if (!el.firstChild) {
@@ -167,7 +167,7 @@ export function renderMesh(elId, mesh, changesMs) {
             el.appendChild(part);
         }
     }
-    meshViews.set(elId, { el, mesh, changesMs });
+    meshViews.set(elId, { el, mesh, markers });
     const link = `${mesh.parent}|${mesh.child}`;
     if (meshHiddenFor !== link) { meshHidden = {}; meshHiddenFor = link; }
     // A line that is gone from the range takes its entry along, and the isolated line leaving brings the rest back.
@@ -236,7 +236,7 @@ export function renderMesh(elId, mesh, changesMs) {
             tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter(false) }, y: { formatter: v => v == null ? '-' : format(v) } },
             dataLabels: { enabled: false },
             legend: { show: false },
-            annotations: { xaxis: (changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4 })) },
+            annotations: { xaxis: (markers || []).map(m => ({ x: noTime.toChart(m.t), borderColor: markerColor(m), strokeDashArray: 4 })) },
         };
         const existing = charts.get(id);
         if (existing && existing.el === target) { existing.updateOptions(opts, true, false); return; }
@@ -254,6 +254,11 @@ export function renderMesh(elId, mesh, changesMs) {
 }
 
 /** The selected-item color, resolved: an SVG fill attribute takes no var(). */
+/** A marker line: green when it holds a repair (one line for a change and a repair in the same bucket), else amber. */
+function markerColor(m) {
+    return m.repair ? (getComputedStyle(document.documentElement).getPropertyValue('--success-color').trim() || '#24bc70') : '#f59e0b';
+}
+
 function selectionColor() {
     return getComputedStyle(document.documentElement).getPropertyValue('--primary-hover').trim() || '#2E79C4';
 }

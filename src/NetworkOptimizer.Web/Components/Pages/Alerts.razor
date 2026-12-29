@@ -3209,10 +3209,8 @@
     {
         try
         {
-            alert.Status = AlertStatus.Resolved;
-            alert.ResolvedAt = DateTime.UtcNow;
-            await AlertConfig.UpdateAlertAsync(alert);
-            await RecalculateIncidentStatusAsync(alert);
+            // The single Resolve: on a Link Errors or Link Flapping alert it marks the link repaired, as the alert says.
+            await AlertConfig.ResolveAlertAsync(alert.Id);
             await LoadActiveAlerts();
         }
         catch (Exception ex)

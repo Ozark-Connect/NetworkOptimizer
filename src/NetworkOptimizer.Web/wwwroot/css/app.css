@@ -4014,6 +4014,8 @@ a.stat-card-link:active {
     font-size: 0.875rem;
     color: var(--text-secondary);
     margin: 0 0 0.5rem 0;
+    /* Messages carry their points and paragraphs as line breaks. */
+    white-space: pre-line;
 }
 
 .linkified-url {
