@@ -1,0 +1,22 @@
+{
+  "id": "2.13.0",
+  "kind": "whats-new",
+  "title": "What's new in v2.13.0",
+  "summary": "A page for every UniFi device",
+  "steps": [
+    {
+      "id": "device-details",
+      "level": "major",
+      "url": "/",
+      "selector": "[data-tour=\"device-status\"]",
+      "title": "Device Details",
+      "listLabel": "See what's using your gateway's CPU, live",
+      "body": "**Click a device** to open its **Device Details** page: its charts, its reboots and alerts, and its ports with each link's LAN Health **Score**.\n\n**Live Processes** there shows what is using the CPU, by core and by process, and on a gateway, each WAN's rate against its Smart Queues (SQM) limit. It needs the Site Admin role and SSH set up in **Settings**.",
+      "placement": "top",
+      "explore": true,
+      "waitMs": 12000,
+      "scroll": "top",
+      "optional": true
+    }
+  ]
+}

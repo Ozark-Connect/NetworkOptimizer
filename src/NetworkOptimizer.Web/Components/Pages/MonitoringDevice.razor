@@ -372,7 +372,7 @@
                             @if (ShapedWans(snap) is { Count: > 0 } shaped)
                             {
                                 <div class="device-proc-shapers">
-                                    <div class="device-proc-head"><span>Smart Queues</span><span class="device-proc-shaper-unit">Mbps / limit</span></div>
+                                    <div class="device-proc-head"><span>Smart Queues (SQM)</span><span class="device-proc-shaper-unit">Mbps / limit</span></div>
                                     <div class="device-proc-wans">
                                         @foreach (var (wan, down, up) in shaped)
                                         {
