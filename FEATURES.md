@@ -273,6 +273,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Picking a column on the **Timeline** chart highlights its rows in the table, and picking a row highlights its column
 - Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
 - Alerts: **Link Flapping**, **Link Speed Degraded**, **Link Errors**, **Broadcast Storm**, **Unusual Link Utilization**; **Link Problems After Upgrade** when a clean link starts dropping or erroring after Firmware Rollout upgrades a device on it
+- Resolving a **Link Errors** or **Link Flapping** alert marks the link repaired: the **Timeline** shows it, and the finding reads Resolved after a clean day with the traffic it used to err in. Errors or drops after it reopen the alert
 - Feeds Site Health's LAN factor and the Firmware Rollout health gate
 - **LAN Health** tile on Live View
 
@@ -483,7 +484,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 ## Change Control
 
 - UniFi Network keeps whole-console backups (.unf) that restore all at once; Change Control adds per-change history, diffs, and object-level roll back
-- **Overview** - what needs attention across every site: regressions, changes no admin made, drift, plans in progress
+- **Overview** - what needs attention across every site: regressions, changes no admin made, drift, plans in progress; **Needs Attention** leaves out a site hidden on the Dashboard until it raises something new
   - Sites ranked worst first by Site Health
 - **Site Health** - one hourly score per site: the share of user-time the network served well
   - Internet (outages, loss, latency, bufferbloat on the primary WAN), device availability, Wi-Fi satisfaction, and LAN errors and loss
