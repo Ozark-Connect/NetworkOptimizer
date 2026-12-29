@@ -97,11 +97,12 @@ public sealed class LanHealthAlertEvaluator
                 if (type == Storm && loop != null)
                     finding = loop.LinkId == link.Link.Id ? loop : finding?.Class == "Broadcast Storm" ? null : finding;
                 var gate = Gate(type, link.Link.Id);
-                // A repair marked by resolving this alert closes it with no recovery; only an incident after the
-                // repair opens a new one, never the finding still decaying from before it.
-                if (type is Flapping or Errors && link.Repairs.LastOrDefault(r => r.AlertType == type) is { } repair)
+                // A repair marked by resolving this alert closes it with no recovery. One marked with Mark Repaired
+                // leaves the open alert to its recovery. Either way only an incident after the repair opens a new one,
+                // never the finding still decaying from before it.
+                if (type is Flapping or Errors && link.Repairs.LastOrDefault(r => r.AlertType == type || r.AlertType == null) is { } repair)
                 {
-                    if (!_repairsSeen.TryGetValue((type, link.Link.Id), out var seen) || seen < repair.At)
+                    if (repair.AlertType == type && (!_repairsSeen.TryGetValue((type, link.Link.Id), out var seen) || seen < repair.At))
                     {
                         _repairsSeen[(type, link.Link.Id)] = repair.At;
                         if (gate.Open)

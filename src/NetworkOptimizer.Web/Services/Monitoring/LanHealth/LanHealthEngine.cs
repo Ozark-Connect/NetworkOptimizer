@@ -1041,13 +1041,40 @@ public sealed class LanHealthEngine
             var alerts = await db.AlertHistory.AsNoTracking()
                 .Where(a => types.Contains(a.EventType) && a.ResolvedAt >= from && a.ResolvedAt < to && a.ContextJson != null && a.ContextJson.Contains(RepairedByKey))
                 .ToListAsync(ct);
-            return LinkRepairs(alerts);
+            var repairs = LinkRepairs(alerts);
+            var marked = await db.SystemSettings.AsNoTracking().Where(s => s.Key.StartsWith(RepairKeyPrefix)).ToListAsync(ct);
+            foreach (var row in marked)
+            {
+                var link = row.Key[RepairKeyPrefix.Length..];
+                var list = repairs.TryGetValue(link, out var l) ? l : repairs[link] = [];
+                list.AddRange(ReadRepairMarks(row.Value).Where(m => m.At >= from && m.At < to).Select(m => new LinkRepair(m.At, m.By, null)));
+                list.Sort((a, b) => a.At.CompareTo(b.At));
+            }
+            return repairs;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "LAN Health: repairs unavailable for {Site}", _slug);
             return [];
         }
+    }
+
+    /// <summary>The settings key, plus the link id, holding repairs marked with Mark Repaired on a finding.</summary>
+    public const string RepairKeyPrefix = "lanhealth.repair:";
+
+    /// <summary>A repair marked with Mark Repaired: when (UTC) and by whom.</summary>
+    public sealed record RepairMark(DateTime At, string By);
+
+    /// <summary>The stored marks for one link; an unreadable value reads as none.</summary>
+    public static List<RepairMark> ReadRepairMarks(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            return (System.Text.Json.JsonSerializer.Deserialize<List<RepairMark>>(json) ?? [])
+                .Select(m => m with { At = DateTime.SpecifyKind(m.At, DateTimeKind.Utc) }).ToList();
+        }
+        catch (System.Text.Json.JsonException) { return []; }
     }
 
     /// <summary>The context key a single Resolve of a link alert writes, naming who marked the repair.</summary>

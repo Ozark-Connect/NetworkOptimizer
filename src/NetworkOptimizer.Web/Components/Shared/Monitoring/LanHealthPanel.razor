@@ -549,7 +549,7 @@ else
             <td>Repaired</td>
             <td></td>
             @if (showLoad) {<td class="hide-mobile"></td>}
-            <td class="hide-mobile">Alert resolved by @r.Actor</td>
+            <td class="hide-mobile">@(r.AlertType != null ? "Alert resolved by" : "Marked repaired by") @r.Actor</td>
         </tr>
     };
 
@@ -568,9 +568,16 @@ else
                         <span class="lan-health-chip">@chip</span>
                     }
                     <span class="lan-health-pts">@(cost >= 0.05 ? $"-{(cost < 1 ? cost.ToString("0.#") : Math.Round(cost).ToString("0"))} pts" : "0 pts")</span>
-                    @if (toLink || LanHealthWifiFindings.IsShown(f))
+                    @{ var canRepair = !string.IsNullOrEmpty(f.LinkId) && f.Class is "Link Errors" or "Link Flapping" && f.ClearedAt == null && f.RepairedAt == null; }
+                    @if (toLink || LanHealthWifiFindings.IsShown(f) || canRepair)
                     {
                         <span class="lan-health-actions">
+                            @if (canRepair)
+                            {
+                                <SiteOperatorOnly>
+                                    <button class="btn btn-secondary btn-sm lan-health-view" disabled="@(_repairing == f.LinkId)" @onclick="() => MarkRepairedAsync(f)">Mark Repaired</button>
+                                </SiteOperatorOnly>
+                            }
                             @if (toLink)
                             {
                                 <button class="btn btn-secondary btn-sm lan-health-view" @onclick="() => OpenLink(f.LinkId)">View Link</button>
@@ -582,6 +589,7 @@ else
                         </span>
                     }
                 </div>
+                @if (_repairError is { } re && re.Link == f.LinkId) {<div class="alert-danger">@re.Message</div>}
             </div>
         </div>
     };
@@ -1579,6 +1587,24 @@ else
             await LoadAsync();
         }
         catch (Exception ex) { _exclusionError = ex.Message; }
+    }
+
+    private string? _repairing;
+    private (string Link, string Message)? _repairError;
+
+    /// <summary>Marks the finding's link repaired now, for a fault with no alert to resolve; feedback stays on the finding.</summary>
+    private async Task MarkRepairedAsync(LinkFinding f)
+    {
+        _repairing = f.LinkId;
+        _repairError = null;
+        try
+        {
+            var name = _report?.Links.FirstOrDefault(l => l.Link.Id == f.LinkId)?.Link.Name ?? f.Title;
+            await LanHealth.MarkRepairedAsync(f.LinkId!, name);
+            await LoadAsync();
+        }
+        catch (Exception ex) { _repairError = (f.LinkId!, ex.Message); }
+        finally { _repairing = null; }
     }
 
     private async Task RemoveExclusionAsync(LinkRecord link)

@@ -3,6 +3,7 @@ using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.Web.Services.Identity;
 
 namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 
@@ -49,6 +50,14 @@ public interface ILanHealthService
     [AuditAction(AuditActions.LanHealthExclusionSaved, Category = AuditCategories.Settings, TargetType = "lan_health_exclusion")]
     Task SaveExclusionAsync(string scope, string key, ExclusionLevel level, string? label, CancellationToken ct = default);
 
+    /// <summary>
+    /// Marks a link repaired now, for a Link Errors or Link Flapping finding with no alert to resolve: the finding reads
+    /// Resolved after a clean day under its usual traffic, as after resolving its alert.
+    /// </summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.LanHealthRepairMarked, TargetType = "lan_health_link")]
+    Task MarkRepairedAsync(string linkId, string linkName, CancellationToken ct = default);
+
     /// <summary>Removes an exclusion.</summary>
     [RequireRole(Roles.Admin)]
     [AuditAction(AuditActions.LanHealthExclusionRemoved, Category = AuditCategories.Settings, TargetType = "lan_health_exclusion")]
@@ -64,8 +73,13 @@ public sealed class LanHealthService : ILanHealthService
     private readonly SiteContextService _site;
     private readonly NetworkOptimizerDbContext _db;
 
-    public LanHealthService(LanHealthRegistry registry, SiteContextService site, NetworkOptimizerDbContext db)
+    private readonly ICallerContext _caller;
+    private readonly IAuditContext _audit;
+
+    public LanHealthService(LanHealthRegistry registry, SiteContextService site, NetworkOptimizerDbContext db, ICallerContext caller, IAuditContext audit)
     {
+        _caller = caller;
+        _audit = audit;
         _registry = registry;
         _site = site;
         _db = db;
@@ -120,6 +134,23 @@ public sealed class LanHealthService : ILanHealthService
         row.Label = label is { Length: > 200 } l ? l[..200] : label;
         await _db.SaveChangesAsync(ct);
         await Engine.InvalidateAsync(ct);
+    }
+
+    /// <inheritdoc />
+    public async Task MarkRepairedAsync(string linkId, string linkName, CancellationToken ct = default)
+    {
+        var key = LanHealthEngine.RepairKeyPrefix + linkId;
+        if (key.Length > 100) throw new ArgumentException("Link id too long", nameof(linkId));
+        var row = await _db.SystemSettings.FirstOrDefaultAsync(s => s.Key == key, ct);
+        var marks = LanHealthEngine.ReadRepairMarks(row?.Value);
+        // The latest few only: a repair older than the report window changes nothing, and the column is short.
+        marks.Add(new LanHealthEngine.RepairMark(DateTime.UtcNow, _caller.Current?.ActorName is { Length: > 0 } n ? n : "unknown"));
+        var value = System.Text.Json.JsonSerializer.Serialize(marks.TakeLast(5).ToList());
+        if (row == null) _db.SystemSettings.Add(new SystemSetting { Key = key, Value = value, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow });
+        else { row.Value = value; row.UpdatedAt = DateTime.UtcNow; }
+        await _db.SaveChangesAsync(ct);
+        await Engine.InvalidateAsync(ct);
+        _audit.SetTarget(linkId, linkName);
     }
 
     /// <inheritdoc />

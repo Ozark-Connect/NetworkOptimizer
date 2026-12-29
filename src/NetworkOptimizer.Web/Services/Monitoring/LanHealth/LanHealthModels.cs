@@ -428,6 +428,8 @@ public sealed class LinkFinding
     public DateTime? ClearedAt { get; init; }
     /// <summary>A marked repair the finding's incidents came after, when one did: only such a finding reopens its alert.</summary>
     public DateTime? RepairOutlivedAt { get; init; }
+    /// <summary>The marked repair after the finding's last incident, when there is one.</summary>
+    public DateTime? RepairedAt { get; init; }
     /// <summary>The AP radio a rate finding is about (normalized MAC, band).</summary>
     public (string ApMac, NetworkOptimizer.WiFi.Models.RadioBand Band)? Radio { get; init; }
 }
@@ -464,9 +466,10 @@ public sealed record LinkChange(DateTime At, string Detail);
 
 /// <summary>
 /// A repair marked on a link: a Link Errors or Link Flapping alert (<paramref name="AlertType"/>) resolved by hand one at a
-/// time, when, and by whom. The alert's message says resolving it does this; a bulk Resolve All never marks one.
+/// time, or Mark Repaired on its finding (<paramref name="AlertType"/> null), when, and by whom. The alert's message says
+/// resolving it does this; a bulk Resolve All never marks one.
 /// </summary>
-public sealed record LinkRepair(DateTime At, string Actor, string AlertType);
+public sealed record LinkRepair(DateTime At, string Actor, string? AlertType);
 
 /// <summary>One link's evaluation over a window.</summary>
 public sealed class LinkHealth

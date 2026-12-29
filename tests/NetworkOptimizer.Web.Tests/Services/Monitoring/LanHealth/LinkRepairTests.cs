@@ -154,6 +154,35 @@ public class LinkRepairTests
         bus.Published[1].EventType.Should().Be(LanHealthAlertEvaluator.Errors);
     }
 
+    [Fact]
+    public async Task MarkRepaired_LeavesTheOpenAlertToItsRecovery()
+    {
+        var bus = new CapturingBus();
+        var e = new LanHealthAlertEvaluator(bus, NullLogger.Instance, "default", null);
+        var now = new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc);
+        var none = new HashSet<string>();
+        await e.EvaluateAsync(Report(Health(null)), none, now);
+        await e.EvaluateAsync(Report(Health(null)), none, now.AddMinutes(6));
+        bus.Published.Should().ContainSingle();
+
+        // No alert was resolved, so the open one closes the usual way: Link Errors Cleared, sustained five minutes.
+        var marked = new LinkRepair(now.AddMinutes(10), "User1", null);
+        await e.EvaluateAsync(Report(Health(null, marked)), none, now.AddMinutes(11));
+        await e.EvaluateAsync(Report(Health(null, marked)), none, now.AddMinutes(17));
+        bus.Published.Should().HaveCount(2);
+        bus.Published[1].EventType.Should().Be(LanHealthAlertEvaluator.ErrorsCleared);
+    }
+
+    [Fact]
+    public void RepairMarks_RoundTrip_AndAnUnreadableValueReadsAsNone()
+    {
+        var at = new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc);
+        var json = System.Text.Json.JsonSerializer.Serialize(new List<LanHealthEngine.RepairMark> { new(at, "User1") });
+        LanHealthEngine.ReadRepairMarks(json).Should().ContainSingle().Which.Should().Be(new LanHealthEngine.RepairMark(at, "User1"));
+        LanHealthEngine.ReadRepairMarks("not json").Should().BeEmpty();
+        LanHealthEngine.ReadRepairMarks(null).Should().BeEmpty();
+    }
+
     // ---- The Resolve that marks it ----
 
     [Fact]
