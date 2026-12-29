@@ -735,6 +735,11 @@
         var ipPattern = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f]*:[0-9a-f:]+)$/i;
         // A host name worth copying ("www.example.com"), not a provider or owner name ("Google LLC").
         function isDomain(s) { return /^[a-z0-9_-]+(\.[a-z0-9_-]+)+\.?$/i.test(s) && !ipPattern.test(s); }
+        // Any cell whose full text is worth copying (a process name or command): the text, then its copy button.
+        function copyCardHtml(el) {
+            var value = el.getAttribute('data-copy-card') || '';
+            return value ? '<div class="tip-copy-text">' + escapeHtml(value) + tipCopy(value) + '</div>' : null;
+        }
         function destinationHtml(cell) {
             var name = cell.getAttribute('data-dest-name') || '';
             var ip = cell.getAttribute('data-dest-ip') || '';
@@ -1039,6 +1044,8 @@
                 if (clickedChipDest && anyDestIp !== clickedChipDest) clickedChipDest = null;
                 if (anyDestIp && anyDestIp !== clickedChipDest) { showLinkCard(anyDest, destinationHtml); return; }
                 if (anyDestIp) return;
+                var copyCell = e.target.closest('[data-copy-card]');
+                if (copyCell) { showLinkCard(copyCell, copyCardHtml, { wide: true }); return; }
                 // Client Performance's Live Traffic and Live DNS cards: a LAN peer's card, and the app cards.
                 var cardHost = e.target.closest('.lt-client');
                 var cardPeer = cardHost && e.target.closest('[data-client-link]');

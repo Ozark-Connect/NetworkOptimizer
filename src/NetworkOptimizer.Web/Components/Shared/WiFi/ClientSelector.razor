@@ -16,9 +16,9 @@
                  role="combobox" aria-expanded="false" aria-haspopup="listbox"
                  @onclick="OpenForEdit" @onkeydown="OnDisplayKeyDown">
                 <span class="status-dot @(_selected.IsOnline ? "online" : "offline")"></span>
-                @if (_selected.Icon != null) { <span class="option-icon"><AppIcon Name="@_selected.Icon" /></span> }
+                @if (_selected.DeviceModel != null) { <DeviceIcon Model="@_selected.DeviceModel" Size="md" /> }
                 <span class="option-text">@if (_selected.Tailscale) { <VpnIcon Type="NetworkOptimizer.UniFi.Models.HopType.Tailscale" Size="16" Class="client-tailscale-icon result-tailscale-icon" /> }@_selected.Name</span>
-                <span class="option-mac">@(_selected.Mac ?? _selected.Detail)</span>
+                <span class="option-mac">@(_selected.Detail ?? _selected.Mac)</span>
             </div>
         }
         else
@@ -56,9 +56,9 @@
                          @onmousedown="() => Pick(item)"
                          @onmousedown:preventDefault>
                         <span class="status-dot @(item.IsOnline ? "online" : "offline")"></span>
-                        @if (item.Icon != null) { <span class="option-icon"><AppIcon Name="@item.Icon" /></span> }
+                        @if (item.DeviceModel != null) { <DeviceIcon Model="@item.DeviceModel" Size="md" /> }
                         <span class="option-text">@if (item.Tailscale) { <VpnIcon Type="NetworkOptimizer.UniFi.Models.HopType.Tailscale" Size="16" Class="client-tailscale-icon result-tailscale-icon" /> }@item.Name</span>
-                        <span class="option-mac">@(item.Mac ?? item.Detail)</span>
+                        <span class="option-mac">@(item.Detail ?? item.Mac)</span>
                     </div>
                 }
                 @if (shown.Count == 0)
@@ -73,12 +73,13 @@
 @code {
     /// <summary>
     /// One choice. Key is whatever the host page identifies a client by - MAC or IP. Detail is the
-    /// secondary text for a choice with no MAC (a Tailscale device): "Tailscale · 100.64.0.5". Tailscale puts the Tailscale
-    /// icon before the name, as the speed test tables do. Icon is an <see cref="AppIcon"/> name shown before the name (a
-    /// device's type), and Group orders the list ahead of everything else (gateways, then switches, then APs).
+    /// secondary text shown in place of the MAC (a Tailscale device's "Tailscale · 100.64.0.5", a network device's
+    /// model and IP); the MAC still searches. Tailscale puts the Tailscale
+    /// icon before the name, as the speed test tables do. DeviceModel shows that device's product image before the name
+    /// (<see cref="DeviceIcon"/>), and Group orders the list ahead of everything else (gateways, then switches, then APs).
     /// </summary>
     public sealed record Item(string Key, string Name, string? Mac, bool IsOnline, string? Ip = null, bool IsWired = false, string? Detail = null,
-        bool Tailscale = false, string? Icon = null, int Group = 0);
+        bool Tailscale = false, string? DeviceModel = null, int Group = 0);
 
     [Parameter] public IReadOnlyList<Item> Items { get; set; } = Array.Empty<Item>();
     [Parameter] public string? SelectedKey { get; set; }

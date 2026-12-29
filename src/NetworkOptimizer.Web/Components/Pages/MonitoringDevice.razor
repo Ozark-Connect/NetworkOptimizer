@@ -362,13 +362,13 @@
                                     {
                                         <tr @key="p.Pid">
                                             <td class="detail-id device-proc-pid">@p.Pid</td>
-                                            <td class="device-proc-name">@p.Name</td>
+                                            <td class="device-proc-name" data-copy-card="@p.Name">@p.Name</td>
                                             <td class="hide-mobile">@StateLabel(p.State)</td>
                                             <td class="device-proc-num" style="color: @(p.CpuPercent is double pc && pc >= 1 ? LoadColor(pc) : "var(--text-muted)")">@(p.CpuPercent is double c ? c.ToString("0.0") : "·")</td>
                                             <td class="device-proc-num">@Bytes(p.RssBytes)</td>
                                             <td class="device-proc-num hide-mobile">@p.MemPercent.ToString("0.0")</td>
                                             <td class="device-proc-num hide-mobile">@p.Threads</td>
-                                            <td class="device-proc-cmd hide-mobile" data-tooltip="@(p.Command?.Length > 80 ? p.Command : null)">@p.Command</td>
+                                            <td class="device-proc-cmd hide-mobile" data-copy-card="@(string.IsNullOrEmpty(p.Command) ? null : p.Command)">@p.Command</td>
                                         </tr>
                                     }
                                 </tbody>
@@ -599,8 +599,14 @@
             var devices = await Connection.GetDiscoveredDevicesAsync();
             _device = devices.FirstOrDefault(d => Norm(d.Mac) == Norm(NormalizedMac));
             _pickerItems = devices.Where(d => !string.IsNullOrEmpty(d.Mac))
-                .Select(d => new ClientSelector.Item(Norm(d.Mac), d.Name is { Length: > 0 } n ? n : Norm(d.Mac), Norm(d.Mac),
-                    UniFiDeviceStateMap.IsOnline(d.State), d.DisplayIpAddress, Icon: AppIcon.ForDeviceType(d.Type), Group: PickerGroup(d.Type)))
+                // Keyed as NormalizedMac is (lowercase, colons), so the current device reads as selected.
+                .Select(d => (Device: d, Mac: d.Mac!.Trim().ToLowerInvariant().Replace('-', ':')))
+                .Select(x => (x.Device, x.Mac, Name: x.Device.Name is { Length: > 0 } n ? n : x.Mac))
+                // The model and IP beside each name, as Device Status shows a device; the MAC searches but is not shown.
+                .Select(x => new ClientSelector.Item(x.Mac, x.Name, x.Mac,
+                    UniFiDeviceStateMap.IsOnline(x.Device.State), x.Device.DisplayIpAddress,
+                    Detail: string.Join(" · ", new[] { x.Device.FriendlyModelName, x.Device.DisplayIpAddress }.Where(s => !string.IsNullOrEmpty(s))),
+                    DeviceModel: x.Device.FriendlyModelName, Group: PickerGroup(x.Device.Type)))
                 .ToList();
         }
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: the console's device list could not be read"); }

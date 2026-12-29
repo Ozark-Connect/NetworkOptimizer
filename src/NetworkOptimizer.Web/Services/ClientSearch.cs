@@ -43,7 +43,8 @@ public sealed class ClientSearch
     /// <summary>
     /// A search read as a MAC, or empty when it is not one. Every character has to belong in a MAC:
     /// a name is full of hex letters, and stripping the rest of "Nora" leaves "a", which is in
-    /// almost every address. Three digits in, so a single stray character cannot match the fleet.
+    /// almost every address. Three digits in, so a single stray character cannot match the fleet; two once a
+    /// separator is typed ("1c:", "1c-"), since only a MAC prefix is written that way.
     /// </summary>
     private static string MacQuery(string search)
     {
@@ -52,7 +53,8 @@ public sealed class ClientSearch
                 return "";
 
         var hex = HexDigits(search);
-        return hex.Length >= 3 ? hex : "";
+        var separated = search.Trim().Any(c => c is ':' or '-' or '.');
+        return hex.Length >= 3 || (separated && hex.Length >= 2) ? hex : "";
     }
 
     /// <summary>
