@@ -51,7 +51,7 @@ public interface ILanHealthService
     Task SaveExclusionAsync(string scope, string key, ExclusionLevel level, string? label, CancellationToken ct = default);
 
     /// <summary>
-    /// Marks a link repaired now, for a Link Errors or Link Flapping finding with no alert to resolve: the finding reads
+    /// Marks a link repaired now, for a Link Errors, Link Flapping, or Packet Loss finding with no alert to resolve: the finding reads
     /// Resolved after a clean day under its usual traffic, as after resolving its alert.
     /// </summary>
     [RequireRole(Roles.Operator)]

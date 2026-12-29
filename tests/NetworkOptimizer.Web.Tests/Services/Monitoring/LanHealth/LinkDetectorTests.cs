@@ -170,6 +170,25 @@ public class LinkDetectorTests
         LanHealthDetectors.LossWithoutEvidence(Ev(Fabric()), bursts.Take(2).ToList(), FindingText.Utc).Should().BeNull();
     }
 
+    [Fact]
+    public void LossWithoutEvidence_NamesAMarkedRepair_AndOneTheLossOutlived()
+    {
+        var bursts = Enumerable.Range(0, 3).Select(i => Incident(IncidentKind.LossBurst, T0.AddHours(i))).ToList();
+        var after = Ev(Fabric());
+        after.Repairs = [new LinkRepair(T0.AddHours(4), "User1", null)];
+        var f = LanHealthDetectors.LossWithoutEvidence(after, bursts, FindingText.Utc)!;
+        f.RepairedAt.Should().Be(T0.AddHours(4));
+        f.Body.Should().Contain("Repaired: ");
+
+        var outlived = Ev(Fabric());
+        outlived.Repairs = [new LinkRepair(T0.AddMinutes(90), "User1", null)];
+        var g = LanHealthDetectors.LossWithoutEvidence(outlived, bursts, FindingText.Utc)!;
+        g.RepairedAt.Should().BeNull();
+        g.RepairOutlivedAt.Should().Be(T0.AddMinutes(90));
+        g.Body.Should().Contain("repair: still losing packets");
+        g.Points.Should().BeGreaterThan(0);
+    }
+
     // ---- Microbursts ----
 
     [Fact]

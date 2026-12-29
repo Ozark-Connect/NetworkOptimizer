@@ -436,6 +436,11 @@ public static class LanHealthDetectors
         if (bursts.Count < FlappingDropsFabric) return null;
         // Loss the parent shares is upstream's; the shared link carries it instead.
         if (ev.ParentProbeLossPct is double parent && ev.ProbeLossPct is double own && parent >= own * 0.5) return null;
+        var body = $"{bursts.Count} bursts of total probe loss in {text.Range}, with no drop or error recorded. A drop of a few seconds can fall between polls.";
+        var repair = RepairOf(ev, InCurrentRun(ev, bursts));
+        if (repair.Outlived is { } ro) body += $"\nAfter {text.Time(ro.At)} repair: still losing packets";
+        if (repair.After is { } ra) body += $"\nRepaired: {text.Time(ra.At)}";
+        var full = ScoreCurve.Interpolate(bursts.Count, (3, 5), (10, 15), (30, 30));
         return new LinkFinding
         {
             Detector = Detectors.LossWithoutEvidence,
@@ -443,9 +448,13 @@ public static class LanHealthDetectors
             Severity = FindingSeverity.Info,
             Class = "Packet Loss",
             Title = Title("Packet Loss", ev.Link),
-            Body = $"{bursts.Count} bursts of total probe loss in {text.Range}, with no drop or error recorded. A drop of a few seconds can fall between polls.",
+            Body = body,
             Chips = ["Loss bursts", ImpactChip(ev.Link)],
-            Points = ScoreCurve.Interpolate(bursts.Count, (3, 5), (10, 15), (30, 30)),
+            Points = repair.ClearedAt != null ? 0 : full,
+            ClearedAt = repair.ClearedAt,
+            RepairOutlivedAt = repair.Outlived?.At,
+            RepairedAt = repair.After?.At,
+            FullPoints = full,
             Onset = RunOnset(ev, bursts),
         };
     }

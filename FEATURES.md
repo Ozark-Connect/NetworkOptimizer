@@ -273,7 +273,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Picking a column on the **Timeline** chart highlights its rows in the table, and picking a row highlights its column
 - Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
 - Alerts: **Link Flapping**, **Link Speed Degraded**, **Link Errors**, **Broadcast Storm**, **Unusual Link Utilization**; **Link Problems After Upgrade** when a clean link starts dropping or erroring after Firmware Rollout upgrades a device on it
-- Resolving a **Link Errors** or **Link Flapping** alert, or **Mark Repaired** on its finding (LAN Health **Findings** and the link page), marks the link repaired: the **Timeline** shows it, and the finding reads Resolved after a clean day with the traffic it used to err in. Errors or drops after it reopen the alert
+- Resolving a **Link Errors** or **Link Flapping** alert, or **Mark Repaired** on its finding (also on **Packet Loss**; LAN Health **Findings** and the link page), marks the link repaired: the **Timeline** shows it, and the finding reads Resolved after a clean day with the traffic it used to err in. Errors or drops after it reopen the alert
 - Feeds Site Health's LAN factor and the Firmware Rollout health gate
 - **LAN Health** tile on Live View
 

@@ -568,7 +568,7 @@ else
                         <span class="lan-health-chip">@chip</span>
                     }
                     <span class="lan-health-pts">@(cost >= 0.05 ? $"-{(cost < 1 ? cost.ToString("0.#") : Math.Round(cost).ToString("0"))} pts" : "0 pts")</span>
-                    @{ var canRepair = !string.IsNullOrEmpty(f.LinkId) && f.Class is "Link Errors" or "Link Flapping" && f.ClearedAt == null && f.RepairedAt == null; }
+                    @{ var canRepair = !string.IsNullOrEmpty(f.LinkId) && f.Class is "Link Errors" or "Link Flapping" or "Packet Loss" && f.ClearedAt == null && f.RepairedAt == null; }
                     @if (toLink || LanHealthWifiFindings.IsShown(f) || canRepair)
                     {
                         <span class="lan-health-actions">
