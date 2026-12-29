@@ -455,7 +455,7 @@
             </div>
         </div>
 
-        @if (HasFabric)
+        @if (HasPorts)
         {
             @* Live View's Port Statistics for this one device: every column, sort, and filter it has, each port's
                LAN Health score, and its link in the row's detail. *@
@@ -567,6 +567,8 @@
     private string NormalizedMac => (Mac ?? string.Empty).Trim().ToLowerInvariant().Replace('-', ':');
     private string DisplayName => _device?.Name is { Length: > 0 } n ? n : NormalizedMac;
     private bool HasFabric => _device?.Type is DeviceType.Switch or DeviceType.Gateway;
+    // Ports include APs, as Live View's APs tab does; HasFabric does not: an AP's radio interfaces over-count its throughput.
+    private bool HasPorts => HasFabric || _device?.Type == DeviceType.AccessPoint;
     private long? UptimeSeconds => _stats?.UptimeSeconds ?? (_device != null && _device.Uptime > TimeSpan.Zero ? (long)_device.Uptime.TotalSeconds : null);
     private string ClientStatsHref => $"/wifi-optimizer?tab=client&ap={Uri.EscapeDataString(NormalizedMac)}";
 
@@ -654,7 +656,7 @@
                 await _chartsModule.InvokeVoidAsync("framePreset", hours);
             await _chartsModule.InvokeVoidAsync("armReveal");
 
-            if (HasFabric)
+            if (HasPorts)
             {
                 _portsModule = await JS.InvokeAsync<IJSObjectReference>("import", Versioned("/js/port-stats-table.js"));
                 var atIso = AtMs is long a ? DateTimeOffset.FromUnixTimeMilliseconds(a).UtcDateTime.ToString("O") : null;

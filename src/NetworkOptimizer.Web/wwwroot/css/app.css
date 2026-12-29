@@ -24066,7 +24066,8 @@ body.kiosk-mode .status-indicators {
 }
 /* The charts stack tighter than on Device Stats: one device's tooltip never needs the room (see device-health-charts.js). */
 .device-page #device-health-charts-container .chart-header {
-    padding-top: 0.375rem;
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
 }
 .device-page .device-stat-cards {
     margin-bottom: 1rem;

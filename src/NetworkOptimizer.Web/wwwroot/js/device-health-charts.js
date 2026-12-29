@@ -139,7 +139,8 @@ function padFirst(series) {
 function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
     return {
         chart: {
-            type: 'line', height,
+            // Pinned, the padding given back below goes from the height too, so the plot keeps its size and only the gaps close.
+            type: 'line', height: pinnedDevice ? height - 18 : height,
             // Pinned to one device, a tooltip is at most three rows (its radios), so the room kept under each chart for a
             // tall multi-device tooltip goes; Device Stats keeps it.
             ...(pinnedDevice ? { parentHeightOffset: 0 } : {}),
@@ -165,7 +166,8 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             title: { text: yTitle, style: { color: '#9ca3af' } },
             labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        // Pinned, the grid gives back Apex's top and bottom padding too: these charts stack, and that padding only spaces them.
+        grid: { borderColor: '#374151', strokeDashArray: 3, ...(pinnedDevice ? { padding: { top: -12, right: 10, bottom: -6, left: 12 } } : {}) },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip },
         noData: { text: 'No data in this time range', style: { color: '#64748b' } },
