@@ -35,7 +35,8 @@
 
 <PageTitle>@(DisplayName) - @MonitoringLinks.DevicePageName - Network Optimizer</PageTitle>
 
-<div class="device-page" @ref="_root">
+@* data-tab is device-page.js's to change, so it renders the tab the page opened on and never a later one. *@
+<div class="device-page" data-tab="@_openTab" @ref="_root">
     <div class="page-header">
         <PageBackButton />
         <div class="device-page-title">
@@ -248,8 +249,20 @@
             }
         </div>
 
-        <DeviceMeshCards Mac="@NormalizedMac" Links="_meshLinks" DeviceHref="WindowUrl" />
+        <div class="device-page-tabs" role="group" aria-label="Device Details">
+            <div class="tab-bar">
+                @foreach (var (key, label) in Tabs)
+                {
+                    <button type="button" @key="key" class="tab-btn @(key == _openTab ? "active" : "")" data-tab-key="@key">@label</button>
+                }
+            </div>
+        </div>
 
+        <div class="device-tab-pane" data-tabs="wifi">
+            <DeviceMeshCards Mac="@NormalizedMac" Links="_meshLinks" DeviceHref="WindowUrl" />
+        </div>
+
+        <div class="device-tab-pane" data-tabs="health">
         <SiteAdminOnly>
         @if (_procAvailability is { } procAvail)
         {
@@ -426,14 +439,14 @@
                                 <tbody @onmouseenter="() => _procHover = true" @onmouseleave="() => { _procHover = false; if (_heldSnap == null) _heldOrder = null; }">
                                     @foreach (var (i, p) in shown.Index())
                                     {
-                                        <tr @key="p.Pid" style="@RowFade(i, shown.Count)">
+                                        <tr @key="p.Pid" style="--proc-row: @ProcessRowColors.Text(i)">
                                             <td class="detail-id device-proc-pid">@p.Pid</td>
-                                            <td class="device-proc-name" data-copy-card="@p.Name" data-card-filter>@p.Name</td>
+                                            <td class="device-proc-name" style="@LoadCell(p.CpuPercent, i)" data-copy-card="@p.Name" data-card-filter>@p.Name</td>
                                             <td class="hide-mobile">@StateLabel(p.State)</td>
-                                            <td class="device-proc-num" style="--proc-color: @LoadGradient(p.CpuPercent)">@(p.CpuPercent is double c ? c.ToString("0.0") : "·")</td>
-                                            <td class="device-proc-num" style="--proc-color: @LoadGradient(p.MemPercent)">@Bytes(p.RssBytes)</td>
-                                            <td class="device-proc-num hide-mobile" style="--proc-color: @LoadGradient(p.MemPercent)">@p.MemPercent.ToString("0.0")</td>
-                                            <td class="device-proc-num hide-mobile">@p.Threads</td>
+                                            <td class="device-proc-num" style="@LoadCell(p.CpuPercent, i)">@(p.CpuPercent is double c ? c.ToString("0.0") : "·")</td>
+                                            <td class="device-proc-num" style="@LoadCell(p.MemPercent, i)">@Bytes(p.RssBytes)</td>
+                                            <td class="device-proc-num hide-mobile" style="@LoadCell(p.MemPercent, i)">@p.MemPercent.ToString("0.0")</td>
+                                            <td class="device-proc-num hide-mobile" style="--proc-color: @ProcessRowColors.Threads(p.Threads, i); --proc-full: @ProcessRowColors.Threads(p.Threads, 0)">@p.Threads</td>
                                             <td class="device-proc-cmd hide-mobile" data-copy-card="@(string.IsNullOrEmpty(p.Command) ? null : p.Command)">@p.Command</td>
                                         </tr>
                                     }
@@ -454,17 +467,22 @@
             </div>
         }
         </SiteAdminOnly>
+        </div>
 
-        @* The charts Device Stats runs, pinned to this device (device-health-charts.js mount({ device })). *@
-        <div class="card" id="device-health-charts-container" data-charts-loading style="margin-top: 1rem;">
+        @* One card for both tabs, so its time range is one too: the Wi-Fi tab shows its Wi-Fi charts, Health the rest.
+           The charts Device Stats runs, pinned to this device (device-health-charts.js mount({ device })). *@
+        <div class="device-tab-pane" data-tabs="@(HasWifi ? "health wifi" : "health")">
+        <div class="card" id="device-health-charts-container" data-charts-loading>
             <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
-                <h2 class="card-title">Device Health</h2>
+                <h2 class="card-title device-tab-only" data-tabs="health">Device Health</h2>
+                <h2 class="card-title device-tab-only" data-tabs="wifi">Wi-Fi Metrics</h2>
                 @* Chart groups, drawn by device-health-charts.js. On a phone too: there is no search here to do their job. *@
-                <div class="device-status-filters">
+                <div class="device-status-filters device-tab-only" data-tabs="health">
                     <div class="time-range-selector device-type-tabs health-group-tabs" style="display:none"></div>
                 </div>
                 <div class="chart-header-controls">
+                    @if (HasWifi) {<a class="card-action device-tab-only" data-tabs="wifi" href="@WifiMetricsHref" data-tooltip="View in Wi-Fi Optimizer" data-tooltip-hover-only>View Metrics</a>}
                     <div class="time-window-controls">
                         <button class="time-btn" data-shift="back" data-tooltip="Shift window back">&#x25C0;</button>
                         <div class="time-range-selector" style="position: relative;">
@@ -519,6 +537,11 @@
                     <div class="chart-header"><h3 class="chart-title">Clients</h3><span class="chart-band-chips"></span></div>
                     <div class="health-wifi-clients-chart"></div>
                 </div>
+                <div class="chart-card health-radio-card" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Radio Temperatures</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-radio-chart"></div>
+                </div>
+                <p class="empty-state health-wifi-empty" style="display:none">No metrics data available for the selected time range</p>
                 <div class="chart-card" id="device-chart-temp" data-health-group="thermal">
                     <div class="chart-header"><h3 class="chart-title">Temperature</h3></div>
                     <div class="health-temp-chart"></div>
@@ -526,10 +549,6 @@
                 <div class="chart-card health-fan-card" data-health-group="thermal" style="display:none">
                     <div class="chart-header"><h3 class="chart-title">Fan Speed</h3></div>
                     <div class="health-fan-chart"></div>
-                </div>
-                <div class="chart-card health-radio-card" data-health-group="thermal" style="display:none">
-                    <div class="chart-header"><h3 class="chart-title">Radio Temperatures</h3><span class="chart-band-chips"></span></div>
-                    <div class="health-radio-chart"></div>
                 </div>
                 <div class="chart-card" id="device-chart-cpu" data-health-group="resources">
                     <div class="chart-header"><h3 class="chart-title">CPU</h3></div>
@@ -556,12 +575,14 @@
                 <div class="health-stats-table"></div>
             </div>
         </div>
+        </div>
 
         @if (HasPorts)
         {
             @* Live View's Port Statistics for this one device: every column, sort, and filter it has, each port's
                LAN Health score, and its link in the row's detail. *@
-            <div class="card" id="@MonitoringLinks.PortStatisticsAnchor" style="margin-top: 1rem;">
+            <div class="device-tab-pane" data-tabs="ports">
+            <div class="card" id="@MonitoringLinks.PortStatisticsAnchor">
                 <div class="card-header device-status-header">
                     <h2 class="card-title">Port Statistics</h2>
                     @* The Dashboard Device Status filters, driven by port-stats-table.js. Hidden tabs on mobile, where a
@@ -583,12 +604,16 @@
                     <div class="port-speed-legend" id="port-stats-legend"></div>
                 </div>
             </div>
+            </div>
         }
 
-        <DeviceSpeedTestsCard @ref="_speedTests" Host="@_speedTestHost" />
+        <div class="device-tab-pane" data-tabs="speed">
+            <DeviceSpeedTestsCard @ref="_speedTests" Host="@_speedTestHost" OnLoaded="StateHasChanged" />
+        </div>
 
         @* The marks the charts draw, as a list over the same window (device-health-charts.js renderDeviceEvents). *@
-        <div class="card" id="device-events" style="margin-top: 1rem;">
+        <div class="device-tab-pane" data-tabs="health">
+        <div class="card" id="device-events">
             <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">Device Events</h2>
                 @* The Device Health time selector, mirrored: one window for the charts and this list (device-page.js mirrorTimeControls). *@
@@ -601,6 +626,19 @@
                 <div class="device-events-table events-stats-table"></div>
             </div>
         </div>
+        </div>
+    }
+
+    @if (_finishedTest is { } done)
+    {
+        @* Stays until opened or dismissed: a test takes long enough to look away from. *@
+        <div class="wifi-toast alert alert-success speed-result-toast" role="status">
+            <button type="button" class="speed-result-toast-open" @onclick="OpenFinishedTestAsync">
+                Speed test completed: <span class="speed-down">↓ @Rate(done.UploadMbps)</span> <span class="speed-up">↑ @Rate(done.DownloadMbps)</span>
+                <span class="speed-result-toast-link">View Result</span>
+            </button>
+            <button type="button" class="ap-repair-result-close" aria-label="Dismiss" @onclick="() => _finishedTest = null"><AppIcon Name="close" /></button>
+        </div>
     }
 </div>
 
@@ -610,6 +648,7 @@
     [SupplyParameterFromQuery(Name = "at")] public string? AtParam { get; set; }
     [SupplyParameterFromQuery(Name = "range")] public int? RangeParam { get; set; }
     [SupplyParameterFromQuery(Name = "span")] public long? SpanParam { get; set; }
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabParam { get; set; }
 
     private const int ProcessPage = 10;
 
@@ -652,7 +691,7 @@
     }
     private DeviceLiveStats? _stats;
     private LinkHealth? _uplink;
-    private IReadOnlyList<DeviceMeshCards.MeshLinkView> _meshLinks = [];
+    private IReadOnlyList<LinkHealth> _meshLinks = [];
     // When LAN Health was last read, and null until the page's first load is through: the refresh never overlaps it.
     private DateTime? _linksReadAt;
     private const string WifiClientsChartId = "device-chart-wifi-clients";
@@ -710,6 +749,8 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _openTab = _tab = TabParam?.ToLowerInvariant() is "wifi" or "ports" or "speed" ? TabParam.ToLowerInvariant()
+            : new Uri(Nav.Uri).Fragment == $"#{MonitoringLinks.PortStatisticsAnchor}" ? "ports" : "health";
         // Both before the first load: a console that connects while it runs is not missed.
         Connection.OnConnectionChanged += OnConnectionChanged;
         // The tiles read the in-memory cache; their lines are cached for 30 s, so a 10 s tick is cheap.
@@ -846,11 +887,68 @@
         }
     }
 
+    // The tab the page opened on, which the markup keeps, and the one on screen, which the address carries.
+    private string _openTab = "health";
+    private string _tab = "health";
+
+    private IEnumerable<(string Key, string Label)> Tabs
+    {
+        get
+        {
+            yield return ("health", "Health");
+            if (HasWifi || _meshLinks.Count > 0 || _device?.Type is DeviceType.BuildingBridge or DeviceType.DeviceBridge) yield return ("wifi", "Wi-Fi");
+            if (HasPorts) yield return ("ports", "Ports");
+            if (_device != null && NetworkOptimizer.UniFi.UniFiProductDatabase.CanRunIperf3(_device.Model, _device.Shortname) || _speedTests?.Newest != null) yield return ("speed", "Speed");
+        }
+    }
+
+    /// <summary>device-page.js showed another tab: the address carries it.</summary>
+    [JSInvokable]
+    public async Task DeviceTabShown(string tab)
+    {
+        _tab = tab;
+        await WriteWindowToUrlAsync();
+        StateHasChanged();
+    }
+
+    // Wi-Fi Optimizer - Metrics on this AP, on its closest range to the one shown.
+    private string WifiMetricsHref
+    {
+        get
+        {
+            var hours = _windowLive || _windowTo <= _windowFrom ? _windowHours : (int)Math.Ceiling((_windowTo - _windowFrom) / 3_600_000d);
+            var range = hours switch { <= 0 => "30m", 1 => "1h", <= 24 => "24h", <= 168 => "7d", _ => "30d" };
+            return $"/wifi-optimizer?tab=metrics&ap={Uri.EscapeDataString(NormalizedMac)}&range={range}";
+        }
+    }
+
+    // A test that finished while this page was open, until its result is opened or dismissed.
+    private NetworkOptimizer.Storage.Models.Iperf3Result? _finishedTest;
+
+    private static string Rate(double mbps) => NetworkOptimizer.Core.Helpers.DisplayFormatters.FormatRate(mbps * 1_000_000);
+
+    private async Task OpenFinishedTestAsync()
+    {
+        if (_finishedTest is not { } done) return;
+        _finishedTest = null;
+        try { if (_pageModule != null) await _pageModule.InvokeVoidAsync("showTab", "speed"); }
+        catch (JSDisconnectedException) { return; }
+        if (_speedTests != null) await _speedTests.OpenResultAsync(done.Id);
+    }
+
     private DeviceSpeedTestsCard? _speedTests;
     private string? _speedTestHost;
     private bool _speedTestSsh;
 
-    private Task ReloadSpeedTestsAsync() => _speedTests?.ReloadAsync() ?? Task.CompletedTask;
+    private async Task ReloadSpeedTestsAsync()
+    {
+        if (_speedTests == null) return;
+        var before = _speedTests.Newest?.Id;
+        await _speedTests.ReloadAsync();
+        // A failed test adds no result here; its reason is under the device's name.
+        if (_speedTests.Newest is { } newest && newest.Id != before) _finishedTest = newest;
+        StateHasChanged();
+    }
 
     // A gateway is tested on the address in Gateway SSH, and its results are stored under it.
     private async Task LoadSpeedTestSetupAsync()
@@ -871,7 +969,7 @@
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: the speed test setup could not be read"); }
     }
 
-    /// <summary>The device's links from LAN Health: its uplink's score, then its mesh links with their history.</summary>
+    /// <summary>The device's links from LAN Health: its uplink's score, then its mesh links.</summary>
     private async Task LoadLinksAsync()
     {
         try
@@ -883,13 +981,11 @@
                 var hours = await LanHealth.GetLinkScoreHistoryAsync(_uplink.Link.Id, 24, _uplink.Score);
                 _uplinkPoints = hours.Select(h => new SparkPoint(h.Hour, h.Score)).ToList();
             }
-            var mesh = new List<DeviceMeshCards.MeshLinkView>();
-            foreach (var l in report.Links
+            _meshLinks = report.Links
                          .Where(l => l.Link.IsMesh && (Norm(l.Link.Downstream.DeviceMac) == Norm(NormalizedMac) || Norm(l.Link.Upstream.DeviceMac) == Norm(NormalizedMac)))
                          .OrderByDescending(l => Norm(l.Link.Downstream.DeviceMac) == Norm(NormalizedMac))
-                         .ThenBy(l => l.Link.Downstream.DeviceName, StringComparer.OrdinalIgnoreCase))
-                mesh.Add(new(l, await LanHealth.GetMeshBackhaulAsync(l.Link.Id, DeviceMeshCards.Hours), report.From, report.To));
-            _meshLinks = mesh;
+                         .ThenBy(l => l.Link.Downstream.DeviceName, StringComparer.OrdinalIgnoreCase)
+                         .ToList();
         }
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: its LAN Health links could not be read"); }
         finally { _linksReadAt = DateTime.UtcNow; }
@@ -930,7 +1026,7 @@
             if (fragment is MonitoringLinks.PortStatisticsAnchor or "device-events")
             {
                 await Task.Delay(300);
-                await JS.InvokeVoidAsync("noHighlightTarget", fragment, "start");
+                await _pageModule.InvokeVoidAsync("landOn", fragment, "start");
             }
         }
         catch (JSDisconnectedException) { }
@@ -959,13 +1055,14 @@
     [JSInvokable]
     public void DeviceWindowChosen() { }
 
-    /// <summary>A device's page on the window this one shows.</summary>
+    /// <summary>A device's page on the window and tab this one shows. A device without that tab opens on Health.</summary>
     private string WindowUrl(string mac)
     {
         var path = MonitoringLinks.Device(mac);
-        return _windowLive || _windowTo <= _windowFrom
+        var url = _windowLive || _windowTo <= _windowFrom
             ? (_windowHours == 1 ? path : $"{path}?range={_windowHours}")
             : $"{path}?at={(_windowFrom + _windowTo) / 2}&span={_windowTo - _windowFrom}";
+        return _tab == "health" ? url : $"{url}{(url.Contains('?') ? '&' : '?')}tab={_tab}";
     }
 
     private List<ClientSelector.Item> _pickerItems = [];
@@ -1200,17 +1297,9 @@
     private static string Width(double? pct) => $"{Math.Clamp(pct ?? 0, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%";
     private static string LoadColor(double? pct) => pct switch { >= 80 => "var(--load-high)", >= 50 => "var(--load-mid)", _ => "var(--load-low)" };
 
-    /// <summary>A process's reading on the load scale without steps: low to mid by 50%, mid to high by 100%.</summary>
-    private static string LoadGradient(double? pct)
-    {
-        var v = Math.Clamp(pct ?? 0, 0, 100);
-        var (from, to, share) = v <= 50 ? ("low", "mid", v * 2) : ("mid", "high", (v - 50) * 2);
-        return $"color-mix(in srgb, var(--load-{to}) {(int)Math.Round(share)}%, var(--load-{from}))";
-    }
-
-    /// <summary>The list fades from its first row to its last, which keeps enough color to read.</summary>
-    private static string RowFade(int index, int count) =>
-        $"--proc-fade: {(count < 2 ? 100 : 100 - (int)Math.Round(40.0 * index / (count - 1)))}%";
+    /// <summary>A cell's load color on its row, and at full color for the row under the pointer.</summary>
+    private static string LoadCell(double? pct, int row) =>
+        $"--proc-color: {ProcessRowColors.Load(pct, row)}; --proc-full: {ProcessRowColors.Load(pct, 0)}";
 
     /// <summary>Two seconds a slot: the total graph holds ten minutes of the session, a core row five.</summary>
     private const int HistorySlots = 300;

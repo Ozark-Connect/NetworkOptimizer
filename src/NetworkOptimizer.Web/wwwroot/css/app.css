@@ -24111,6 +24111,98 @@ body.kiosk-mode .status-indicators {
     max-width: calc(100vw - 4rem);
 }
 
+/* Tab bar (Client Performance, Device Details): in the page on a desktop, fixed to the bottom on a phone. */
+.dashboard-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    margin: 0 -16px -12px;
+    background: var(--bg-primary);
+    border-radius: 0;
+    position: relative;
+    flex-wrap: wrap;
+}
+.dashboard-controls::before,
+.dashboard-controls::after {
+    content: '';
+    position: absolute;
+    top: -6px;
+    width: 6px;
+    height: 6px;
+    background: var(--bg-primary);
+}
+.dashboard-controls::before {
+    left: 0;
+    mask: radial-gradient(circle at 100% 0, transparent 6px, black 6px);
+    -webkit-mask: radial-gradient(circle at 100% 0, transparent 6px, black 6px);
+}
+.dashboard-controls::after {
+    right: 0;
+    mask: radial-gradient(circle at 0 0, transparent 6px, black 6px);
+    -webkit-mask: radial-gradient(circle at 0 0, transparent 6px, black 6px);
+}
+.tab-bar {
+    display: flex;
+    gap: 0.25rem;
+    background: var(--bg-primary);
+    border-radius: var(--border-radius-lg);
+    padding: 0.25rem;
+}
+.tab-btn {
+    padding: 0.625rem 1.25rem;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    border-radius: var(--border-radius-lg);
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 500;
+    min-height: 44px;
+    transition: all 0.15s ease;
+}
+.tab-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+}
+.tab-btn.active {
+    background: var(--selected-bg);
+    box-shadow: var(--selected-edge);
+    color: white;
+}
+@media (max-width: 768px) {
+    .dashboard-controls,
+    .device-page-tabs {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        z-index: 10;
+        background: var(--bg-card);
+        padding: 8px 12px 17px;
+        box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.3);
+        flex-direction: row;
+        align-items: center;
+        margin: 0;
+    }
+    .dashboard-controls::before,
+    .dashboard-controls::after {
+        display: none;
+    }
+    .tab-bar {
+        justify-content: stretch;
+        flex: 1;
+    }
+    /* Sized to the label, never wrapped: "Data / Apps" in a quarter of a phone took two lines. */
+    .tab-btn {
+        flex: 1 1 auto;
+        white-space: nowrap;
+        text-align: center;
+        padding: 0.5rem 0.4rem;
+    }
+}
+
 /* Device Details (/monitoring/device/{mac}) */
 .device-page .page-title-row {
     align-items: center;
@@ -24134,6 +24226,18 @@ body.kiosk-mode .status-indicators {
 /* The two buttons act on the same device: closer to each other than to its name. */
 .device-page .page-title-row .device-speed-btn {
     margin-left: -0.5rem;
+}
+/* Gray at rest, as the restart button beside it. The artwork is wider than tall: never a square size. */
+.device-speed-btn img {
+    width: auto;
+    height: 20px;
+    filter: grayscale(1);
+    opacity: 0.75;
+    transition: filter 0.15s ease, opacity 0.15s ease;
+}
+.device-speed-btn:is(:hover, :focus-visible) img {
+    filter: none;
+    opacity: 1;
 }
 /* A speed test's phase or failure, last on the line under the name, cut to one line so the header never moves. */
 .device-speed-status {
@@ -24316,23 +24420,46 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
     gap: 0.6rem;
 }
 
-/* Mesh links under the stat tiles: side by side while each keeps the width its table needs. */
-.mesh-link-cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
-    gap: 1rem;
+/* Mesh links on the Wi-Fi tab: a row each. The link's own page has the history. */
+.device-page .mesh-links {
     margin-bottom: 1rem;
 }
-.mesh-link-cards .card {
+.mesh-link-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.25rem;
+    padding: 0.6rem 1rem;
+}
+.mesh-link-row + .mesh-link-row {
+    border-top: 1px solid var(--border-color);
+}
+.mesh-link-title {
     margin: 0;
-    min-width: 0;
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+.mesh-link-bands {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1.5rem;
+}
+@media (max-width: 768px) {
+    /* The kind and score share the first line; the peer and its bands follow. */
+    .mesh-link-row .card-action {
+        margin-left: auto;
+    }
+    .mesh-link-row :is(.mesh-link-peer, .mesh-link-bands) {
+        order: 1;
+        flex-basis: 100%;
+    }
 }
 .mesh-link-peer {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    margin-bottom: 0.75rem;
+    gap: 0.6rem;
+    min-width: 0;
 }
 .mesh-link-peer-name {
     display: inline-flex;
@@ -24346,24 +24473,77 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
 .mesh-link-peer-name:hover {
     color: var(--primary-hover);
 }
-.mesh-link-card .lan-health-mesh :is(.lan-health-dbm, .speed-down, .speed-up) {
+.mesh-link-band {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.75rem;
+    font-size: 0.85rem;
+}
+.mesh-link-band > span {
     white-space: nowrap;
 }
+
+/* Device Details' tabs. A tab off screen keeps its layout width, so its charts and tables are drawn when it opens. */
+.device-page {
+    position: relative;
+}
+.device-page-tabs {
+    display: flex;
+    margin-bottom: 1rem;
+}
+.device-page[data-tab="health"] .device-tab-pane:not([data-tabs~="health"]),
+.device-page[data-tab="wifi"] .device-tab-pane:not([data-tabs~="wifi"]),
+.device-page[data-tab="ports"] .device-tab-pane:not([data-tabs~="ports"]),
+.device-page[data-tab="speed"] .device-tab-pane:not([data-tabs~="speed"]) {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
+/* What a shared card shows on one of its tabs only. */
+.device-page[data-tab="health"] .device-tab-only:not([data-tabs~="health"]),
+.device-page[data-tab="wifi"] .device-tab-only:not([data-tabs~="wifi"]) {
+    display: none !important;
+}
+.device-tab-pane > .card:first-child {
+    margin-top: 0 !important;
+}
 @media (max-width: 768px) {
-    /* Both directions of a rate stack, so two bands fit a phone with no sideways scroll. */
-    .mesh-link-card .lan-health-mesh :is(.speed-down, .speed-up) {
-        display: block;
+    .device-page {
+        padding-bottom: 80px;
     }
-    .mesh-link-card .lan-health-mesh :is(td, th) {
-        padding-left: 0.3rem;
-        padding-right: 0.3rem;
-        white-space: normal;
-        min-width: 0;
+    /* Clear of the tab bar. */
+    .device-page .wifi-toast {
+        bottom: calc(80px + 0.5rem);
     }
-    .mesh-link-card table.lan-health-mesh {
-        width: 100%;
-        min-width: 0;
-    }
+}
+.speed-result-toast {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+.speed-result-toast-open {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.speed-result-toast-open:is(:hover, :focus-visible) .speed-result-toast-link {
+    text-decoration: underline;
+}
+.speed-result-toast :is(.speed-down, .speed-up) {
+    white-space: nowrap;
+}
+.speed-result-toast-link {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--primary-hover);
 }
 
 /* One device, and its lines are colored by reading: the device's own color stands for nothing here. */
@@ -24407,6 +24587,12 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
     --load-low: #77ca9b;
     --load-mid: #cbc06c;
     --load-high: #dc4c4c;
+    /* The process list's own shades, a step brighter: load, plain text, and the gray its rows fade to. */
+    --proc-low: #80d0a3;
+    --proc-mid: #dcd179;
+    --proc-high: #d45454;
+    --proc-text: #cccccc;
+    --proc-gray: var(--text-muted);
     /* CPU Breakdown's parts beside --info-color, from the chart series colors. */
     --cpu-kernel: #a78bfa;
     --cpu-network: #2ba89a;
@@ -24530,16 +24716,13 @@ a.device-proc-wan-name:hover {
 .device-proc-wan-token {
     display: none;
 }
-/* The list fades down its rows (--proc-fade, RowFade in MonitoringDevice.razor): the eye starts at the top of the sort.
-   By color, never opacity, which would fade the row lines too. The row under the pointer reads at full color. */
+/* Each cell's color comes from ProcessRowColors, down to gray along the list. By color, never opacity, which would fade
+   the row lines too. The row under the pointer reads at full color. */
 .device-proc-table tbody td {
-    color: color-mix(in srgb, var(--proc-color, var(--text-primary)) var(--proc-fade, 100%), var(--bg-card));
+    color: var(--proc-color, var(--proc-row));
 }
 .device-proc-table tbody tr:hover td {
-    --proc-fade: 100%;
-}
-.device-proc-table .device-proc-name {
-    --proc-color: var(--load-low);
+    color: var(--proc-full, var(--proc-text));
 }
 .device-events-range {
     margin-left: auto;

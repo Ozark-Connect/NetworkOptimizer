@@ -1,3 +1,4 @@
+@using NetworkOptimizer.Web.Services.Monitoring
 @using NetworkOptimizer.Web.Services
 @using NetworkOptimizer.WiFi
 @using NetworkOptimizer.WiFi.Models
@@ -48,6 +49,7 @@
                     <option value="@ap.Mac">@ap.Name</option>
                 }
             </select>
+            @if (!string.IsNullOrEmpty(_selectedApMac)) {<DeviceNameLink Mac="@_selectedApMac">@MonitoringLinks.DevicePageName</DeviceNameLink>}
         </div>
         <div class="filter-group">
             <label class="filter-label">Band:</label>

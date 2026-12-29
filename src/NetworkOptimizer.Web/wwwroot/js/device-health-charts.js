@@ -24,9 +24,11 @@ const PINNED_WINDOW_TAB = 'device-page';
 // The device page's one device (its MAC), or null on Device Stats, where every device charts.
 let pinnedDevice = null;
 // The device page's chart group tabs. Each chart card names its group (data-health-group); the pick is kept per user.
-const HEALTH_GROUPS = [['wifi', 'Wi-Fi'], ['resources', 'Resources'], ['thermal', 'Thermal'], ['network', 'Network'], ['custom', 'Custom']];
+const HEALTH_GROUPS = [['resources', 'Resources'], ['thermal', 'Thermal'], ['network', 'Network'], ['custom', 'Custom']];
 const HEALTH_PICK = 'health';
 let healthGroup = null;
+// The page's tab this card is on: its Wi-Fi charts alone, or every other group.
+let wifiView = false;
 let filterUser = '';
 function windowTab() { return pinnedDevice ? PINNED_WINDOW_TAB : WINDOW_TAB; }
 
@@ -453,7 +455,7 @@ async function syncRadioChart() {
         return;
     }
 
-    const series = radiosOnly() && lastData?.radioTemps && !groupOff('thermal') ? radioSeries() : [];
+    const series = radiosOnly() && lastData?.radioTemps && !groupOff(pinnedDevice ? 'wifi' : 'thermal') ? radioSeries() : [];
     if (series.length === 0) {
         card.style.display = 'none';
         if (radioChart) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
@@ -757,9 +759,8 @@ function healthGroupCounts() {
     const devices = lastData?.devices || [];
     const has = field => devices.some(d => (d.data || []).some(p => p[field] != null)) ? 1 : 0;
     return {
-        wifi: WIFI_CHARTS.filter(c => hasWifiMetric(c.key)).length,
         resources: 2,
-        thermal: has('temp') + has('fan') + (radiosOnly() && lastData?.radioTemps && radioSeries().length ? 1 : 0),
+        thermal: has('temp') + has('fan'),
         network: (gatewaySolo() && lastData?.wanThroughput ? 1 : 0) + (fabricSeries() ? 1 : 0) + (latencySeries() ? 1 : 0),
         custom: customFieldDefs.length + checkDefs.length,
     };
@@ -778,6 +779,7 @@ function effectiveHealthGroup() {
 
 // Off screen by the group tab: not drawn, and redrawn at its full width when its group is back.
 function groupOff(group) {
+    if (pinnedDevice && (wifiView || group === 'wifi')) return wifiView !== (group === 'wifi');
     const active = effectiveHealthGroup();
     return active != null && active !== group;
 }
@@ -786,6 +788,11 @@ function renderHealthGroups(container) {
     if (!pinnedDevice || !container) return;
     container.querySelectorAll('[data-health-group]').forEach(el =>
         el.classList.toggle('health-group-off', groupOff(el.dataset.healthGroup)));
+    const empty = container.querySelector('.health-wifi-empty');
+    if (empty) {
+        const drawn = WIFI_CHARTS.some(c => hasWifiMetric(c.key)) || (radiosOnly() && lastData?.radioTemps && radioSeries().length > 0);
+        empty.style.display = wifiView && lastData && !drawn ? '' : 'none';
+    }
     renderFilterTabs(container.querySelector('.health-group-tabs'), presentHealthGroups(), effectiveHealthGroup(), (key) => {
         savePick(HEALTH_PICK, filterUser, key);
         showHealthGroup(container, key);
@@ -798,6 +805,15 @@ function showHealthGroup(container, key) {
     updateVisibility();
     renderStatsTable(container);
     scheduleEvenAxes();
+}
+
+/** The device page showed another tab. Ports and Speed do not show this card, so it keeps what it had. */
+export function setView(tab) {
+    if (!pinnedDevice || (tab !== 'health' && tab !== 'wifi') || wifiView === (tab === 'wifi')) return;
+    wifiView = tab === 'wifi';
+    const container = document.getElementById(containerId);
+    // Before the first load there is nothing to redraw: that load reads the view.
+    if (container && lastData) showHealthGroup(container, healthGroup);
 }
 
 /** A stat tile lands on a chart (by its card's id): with its group filtered out, every group shows for this visit. */
@@ -1065,6 +1081,7 @@ function showEventHere(link) {
     link._tippy?.hide();
     frameMoment(eventTime);
     window.__portStatsTable?.seekTime(eventTime);
+    window.__deviceTabs?.showTabOf(eventCard);
     revealChart(eventCard);
     // A chart with no data is not drawn: the card that holds them all stands in for it.
     const card = document.getElementById(eventCard);
@@ -1528,7 +1545,7 @@ export async function mount(elId, dotNetRef, opts) {
     filterUser = opts?.user || '';
     healthGroup = pinnedDevice ? loadPick(HEALTH_PICK, filterUser) : null;
     // frameMoment for the device page's tile strips, which seek the charts this module drew.
-    window.__healthCharts = { unmount, frameMoment, revealChart };
+    window.__healthCharts = { unmount, frameMoment, revealChart, setView };
     // Read before the await, so the decision is made against the URL this mount was called
     // for. Null leaves this tab's own default standing.
     const restoredHours = loadWindowHours(windowTab());
@@ -1540,6 +1557,8 @@ export async function mount(elId, dotNetRef, opts) {
     // A second mount while this one waited owns the tab now.
     if (containerId !== elId) return;
     reveal.attach(container);
+    // Read here, not from the options: the reader can change tabs while this one mounts.
+    wifiView = !!pinnedDevice && container.closest('.device-page')?.dataset.tab === 'wifi';
     zoomReset = zoomResetButton(container, resetZoom);
 
     if (restoredHours !== null) markActiveRange(container, restoredHours);
@@ -1749,7 +1768,7 @@ export function unmount() {
     healthGroup = null;
     loadSeq++;
     wifiController?.abort();
-    hasWifi = false;
+    hasWifi = wifiView = false;
     wifiMetrics = wifiController = null;
     wifiFor = '';
     wifiAt = 0;

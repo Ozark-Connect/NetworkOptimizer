@@ -35,7 +35,10 @@ export function bind(root, dotNetRef) {
         const target = e.target.closest('[data-tile-target]')?.dataset.tileTarget;
         landOn(target);
     };
+    window.__deviceTabs = { showTabOf };
     onTileClick = (e) => {
+        const tab = e.target.closest('[data-tab-key]');
+        if (tab && root.contains(tab)) { showTab(tab.dataset.tabKey); return; }
         const tile = e.target.closest('[data-tile-target]');
         if (!tile || !root.contains(tile) || e.defaultPrevented) return;
         if (e.target.closest('a, button')) return;
@@ -67,6 +70,8 @@ export function bind(root, dotNetRef) {
         reportVisibility();
         checkTicks();
     };
+    // An address can name a tab this device does not have.
+    if (!root.querySelector(`[data-tab-key="${root.dataset.tab}"]`)) showTab('health');
     lastTickAt = Date.now();
     tickObserver = new MutationObserver(() => { lastTickAt = Date.now(); checkTicks(); });
     tickObserver.observe(root, { subtree: true, attributes: true, attributeFilter: ['data-proc-tick'] });
@@ -181,12 +186,44 @@ function mirrorTimeControls(mirror) {
     mirrors.push(() => { observer.disconnect(); mirror.removeEventListener('click', onClick); });
 }
 
+/**
+ * Shows a tab. The script owns it: the tab changes at once, on a slow or lost connection too, and the server hears of
+ * it for the address. A tab this device does not have opens Health.
+ */
+export function showTab(tab) {
+    if (!page) return;
+    const { root, ref } = page;
+    const has = key => root.querySelector(`[data-tab-key="${key}"]`);
+    if (!has(tab)) tab = 'health';
+    if (root.dataset.tab === tab) return;
+    root.dataset.tab = tab;
+    root.querySelectorAll('[data-tab-key]').forEach(b => b.classList.toggle('active', b.dataset.tabKey === tab));
+    window.__healthCharts?.setView(tab);
+    // Scrolled down one tab, the next opens at its top, not part way into it.
+    const scroller = window.scrollRestoration?.container() ?? document.scrollingElement;
+    const pane = [...root.querySelectorAll('.device-tab-pane')].find(p => p.dataset.tabs.split(' ').includes(tab) && p.offsetHeight > 0);
+    const above = pane ? pane.getBoundingClientRect().top - Math.max(0, scroller.getBoundingClientRect().top) - 16 : 0;
+    if (above < 0) scroller.scrollTop += above;
+    ref.invokeMethodAsync('DeviceTabShown', tab).catch(() => { });
+}
+
+/** Shows the tab a card or chart is on. The Wi-Fi charts share their card with Health, so the chart's group decides. */
+function showTabOf(id) {
+    const el = document.getElementById(id);
+    const tabs = el?.closest('.device-tab-pane')?.dataset.tabs.split(' ');
+    if (!tabs) return;
+    const group = el.closest('[data-health-group]')?.dataset.healthGroup;
+    if (group) showTab(group === 'wifi' ? 'wifi' : 'health');
+    else if (!tabs.includes(page?.root.dataset.tab)) showTab(tabs[0]);
+}
+
 /** Scrolls to a card and rings it, the app's landing for a target on the same page. */
-export function landOn(id) {
+export function landOn(id, block = 'center') {
     if (!id) return;
+    showTabOf(id);
     // The chart it names may sit in a group the reader filtered out.
     window.__healthCharts?.revealChart?.(id);
-    window.noHighlightTarget?.(id, 'center');
+    window.noHighlightTarget?.(id, block);
 }
 
 /** Plays Port Statistics back to a moment (ISO), or null for live: the page's charts moved. */
@@ -236,4 +273,5 @@ export function unbind() {
     tickTimer = tickObserver = null;
     onSeek = onVisibility = onTileClick = onCardFilter = onHoldOver = onHoldLeave = null;
     page = null;
+    delete window.__deviceTabs;
 }

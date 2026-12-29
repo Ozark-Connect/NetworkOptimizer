@@ -11,6 +11,10 @@ namespace NetworkOptimizer.Web.Tests;
 public class SpeedTestLinksTests
 {
     [Fact]
+    public void LanHistory_NamesTheDevicesAddress() =>
+        SpeedTestLinks.LanHistory("2001:db8::7").Should().Be("/speedtest?history=2001%3Adb8%3A%3A7");
+
+    [Fact]
     public void WanResult_NamesTheWan()
     {
         SpeedTestLinks.WanResult(new Iperf3Result { Id = 42, WanNetworkGroup = "WAN2" })

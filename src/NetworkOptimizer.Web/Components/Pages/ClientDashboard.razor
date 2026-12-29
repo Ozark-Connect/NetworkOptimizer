@@ -5338,67 +5338,6 @@
         color: var(--info-color);
     }
 
-    /* Tabs + Time Filter */
-    .dashboard-controls {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 8px 0;
-        margin: 0 -16px -12px;
-        background: var(--bg-primary);
-        border-radius: 0;
-        position: relative;
-        flex-wrap: wrap;
-    }
-    .dashboard-controls::before,
-    .dashboard-controls::after {
-        content: '';
-        position: absolute;
-        top: -6px;
-        width: 6px;
-        height: 6px;
-        background: var(--bg-primary);
-    }
-    .dashboard-controls::before {
-        left: 0;
-        mask: radial-gradient(circle at 100% 0, transparent 6px, black 6px);
-        -webkit-mask: radial-gradient(circle at 100% 0, transparent 6px, black 6px);
-    }
-    .dashboard-controls::after {
-        right: 0;
-        mask: radial-gradient(circle at 0 0, transparent 6px, black 6px);
-        -webkit-mask: radial-gradient(circle at 0 0, transparent 6px, black 6px);
-    }
-    .tab-bar {
-        display: flex;
-        gap: 0.25rem;
-        background: var(--bg-primary);
-        border-radius: var(--border-radius-lg);
-        padding: 0.25rem;
-    }
-    .tab-btn {
-        padding: 0.625rem 1.25rem;
-        border: none;
-        background: transparent;
-        color: var(--text-secondary);
-        border-radius: var(--border-radius-lg);
-        cursor: pointer;
-        font-size: 0.875rem;
-        font-weight: 500;
-        min-height: 44px;
-        transition: all 0.15s ease;
-    }
-    .tab-btn:hover {
-        color: var(--text-primary);
-        background: var(--bg-tertiary);
-    }
-    .tab-btn.active {
-        background: var(--selected-bg);
-        box-shadow: var(--selected-edge);
-        color: white;
-    }
-
     /* Tab content */
     .tab-content {
         min-height: 200px;
@@ -6183,34 +6122,6 @@
         .client-roam-btn {
             position: relative;
             top: -3px;
-        }
-        .dashboard-controls {
-            position: fixed;
-            bottom: 0;
-            left: 0;
-            right: 0;
-            z-index: 10;
-            background: var(--bg-card);
-            padding: 8px 12px 17px;
-            box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.3);
-            flex-direction: row;
-            align-items: center;
-            margin: 0;
-        }
-        .dashboard-controls::before,
-        .dashboard-controls::after {
-            display: none;
-        }
-        .tab-bar {
-            justify-content: stretch;
-            flex: 1;
-        }
-        /* Sized to the label, never wrapped: "Data / Apps" in a quarter of a phone took two lines. */
-        .tab-btn {
-            flex: 1 1 auto;
-            white-space: nowrap;
-            text-align: center;
-            padding: 0.5rem 0.4rem;
         }
         .signal-summary {
             gap: 6px 16px;

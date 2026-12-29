@@ -1,31 +1,40 @@
-@* A device's mesh links on its page: its uplink first, then each AP or bridge meshed to it. The charts and the table are the
-   link's own on LAN Health, over the last day as the stat tiles are; the card's score opens that page. *@
+@* A device's mesh links on its page: its uplink first, then each AP or bridge meshed to it. Each band's signal, speeds, and
+   channel now, on one line; the history stays on the link's LAN Health page, which the score opens. *@
+@using NetworkOptimizer.Web.Components.Shared.WiFi
 @using NetworkOptimizer.Web.Services.Monitoring
 @using NetworkOptimizer.Web.Services.Monitoring.LanHealth
-@implements IAsyncDisposable
-@inject IJSRuntime JS
-@inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
-@inject ILogger<DeviceMeshCards> Logger
+@using NetworkOptimizer.WiFi.Helpers
 
 @if (Links.Count > 0)
 {
-    <div class="lan-health mesh-link-cards" id="mesh-links">
-        @foreach (var m in Links)
+    <div class="lan-health card mesh-links" id="mesh-links">
+        @foreach (var health in Links)
         {
-            var link = m.Health.Link;
-            var peer = IsUplink(link) ? link.Upstream : link.Downstream;
-            <div class="card mesh-link-card" @key="link.Id">
-                <div class="card-header">
-                    <h2 class="card-title">@(IsUplink(link) ? "Mesh Uplink" : "Mesh Link")</h2>
-                    <a class="card-action" href="@LanHealthLinks.Link(link.Id)" data-tooltip="View in LAN Health" data-tooltip-hover-only>LAN Health: <strong class="@LanHealthPanel.ScoreClass(m.Health.Score)">@Math.Round(m.Health.Score)</strong></a>
-                </div>
-                <div class="card-body">
-                    <div class="mesh-link-peer">
+            var link = health.Link;
+            var uplink = IsUplink(link);
+            var peer = uplink ? link.Upstream : link.Downstream;
+            var (parent, child) = (link.Upstream.DeviceName, link.Downstream.DeviceName);
+            <div class="mesh-link-row" @key="link.Id">
+                <h2 class="mesh-link-title">@(uplink ? "Mesh Uplink" : "Mesh Link")</h2>
+                <div class="mesh-link-peer">
                         <a class="mesh-link-peer-name" href="@DeviceHref(peer.DeviceMac)" data-tooltip="@($"View {MonitoringLinks.DevicePageName}")" data-tooltip-hover-only><DeviceIcon Model="@peer.Model" Size="md" /><span>@peer.DeviceName</span></a>
-                        <span class="status-badge @LanHealthPanel.StatusClass(m.Health.Status)">@LanHealthPanel.StatusLabel(m.Health.Status)</span>
-                    </div>
-                    @if (m.Lines.Count > 0) {<div id="@ChartId(link)" class="lan-health-mesh-charts"></div>}
-                    <MeshBackhaulTable Health="m.Health" RangeLabel="@LanHealthEngine.RangeLabel(Hours)" Compact="true" />
+                        <span class="status-badge @LanHealthPanel.StatusClass(health.Status)">@LanHealthPanel.StatusLabel(health.Status)</span>
+                </div>
+                <a class="card-action" href="@LanHealthLinks.Link(link.Id)" data-tooltip="View in LAN Health" data-tooltip-hover-only>LAN Health: <strong class="@LanHealthPanel.ScoreClass(health.Score)">@Math.Round(health.Score)</strong></a>
+                <div class="mesh-link-bands">
+                    @foreach (var b in MeshBackhaulTable.MeshBands(link))
+                    {
+                        <div class="mesh-link-band">
+                            <BandBadge Band="b.Band" />
+                            @if (b.SignalDbm is int dbm)
+                            {
+                                <span class="lan-health-signal" data-tooltip="@($"As {child} reads it now")"><span class="lan-health-dbm @SignalClassification.GetSignalClass(dbm, b.Band)" style="color: @SignalClassification.GetSignalColor(dbm, b.Band)">@dbm dBm</span><SignalBarsInline Dbm="dbm" Band="b.Band" /></span>
+                            }
+                            <span class="speed-down" data-tooltip="@($"{parent} to {child}")">↓ @MeshBackhaulTable.Kbps(b.DownKbps)</span>
+                            <span class="speed-up" data-tooltip="@($"{child} to {parent}")">↑ @MeshBackhaulTable.Kbps(b.UpKbps)</span>
+                            @if (b.Channel != null) {<span class="lan-health-sub hide-mobile">Channel @MeshBackhaulTable.ChannelText(b)</span>}
+                        </div>
+                    }
                 </div>
             </div>
         }
@@ -33,59 +42,14 @@
 }
 
 @code {
-    /// <summary>The window the cards cover, in hours.</summary>
+    /// <summary>The window the links' scores cover, in hours.</summary>
     public const int Hours = 24;
 
-    /// <summary>One mesh link with its history.</summary>
-    public sealed record MeshLinkView(LinkHealth Health, IReadOnlyList<MeshBackhaulLine> Lines, DateTime From, DateTime To);
-
     [Parameter, EditorRequired] public string Mac { get; set; } = "";
-    [Parameter, EditorRequired] public IReadOnlyList<MeshLinkView> Links { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<LinkHealth> Links { get; set; } = [];
 
     /// <summary>A device's page, on the window this one shows.</summary>
     [Parameter, EditorRequired] public Func<string, string> DeviceHref { get; set; } = mac => MonitoringLinks.Device(mac);
 
-    private IJSObjectReference? _charts;
-    private IReadOnlyList<MeshLinkView>? _drawn;
-    private readonly HashSet<string> _chartIds = [];
-
     private bool IsUplink(LinkRecord link) => MonitoringLinks.NormalizeMac(link.Downstream.DeviceMac) == MonitoringLinks.NormalizeMac(Mac);
-
-    private static string ChartId(LinkRecord link) => "mesh-link-" + new string(link.Id.Select(ch => char.IsAsciiLetterOrDigit(ch) ? ch : '-').ToArray());
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        // The page renders every few seconds; the charts redraw only when their data was read again.
-        if (ReferenceEquals(_drawn, Links)) return;
-        _drawn = Links;
-        try
-        {
-            _charts ??= await JS.InvokeAsync<IJSObjectReference>("import", FileVersionProvider.AddFileVersionToPath("/", "/js/lan-health-charts.js"));
-            foreach (var m in Links.Where(l => l.Lines.Count > 0).ToList())
-            {
-                var id = ChartId(m.Health.Link);
-                _chartIds.Add(id);
-                var bucket = TimeSpan.FromHours(1);
-                long BucketOf(DateTime at) => (at.Ticks - m.From.Ticks) / bucket.Ticks;
-                await _charts.InvokeVoidAsync("renderMesh", id, LinkCharts.Mesh(m.Health.Link, m.Lines, m.From, m.To, bucket), LinkCharts.Markers(m.Health, BucketOf));
-            }
-        }
-        catch (JSDisconnectedException) { }
-        catch (Exception ex) { Logger.LogDebug(ex, "Device page: the mesh link charts failed"); }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (_charts == null) return;
-        try
-        {
-            foreach (var id in _chartIds)
-            {
-                await _charts.InvokeVoidAsync("dispose", $"{id}-speed");
-                await _charts.InvokeVoidAsync("dispose", $"{id}-signal");
-            }
-            await _charts.DisposeAsync();
-        }
-        catch (JSDisconnectedException) { }
-    }
 }

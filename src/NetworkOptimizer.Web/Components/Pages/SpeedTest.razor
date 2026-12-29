@@ -1000,7 +1000,8 @@
                                     <ResultClientIcon Host="@result.DeviceHost" Mac="@result.ClientMac" Result="result" Tailnet="_tailnet" Icons="_clientIcons" />
                                     @if (SpeedTestClientSource.DisplayName(result, _tailnet) is { } deviceName)
                                     {
-                                        <span>@deviceName</span>
+                                        @if (result.Direction == SpeedTestDirection.ServerToDevice) {<DeviceNameLink Name="@deviceName" IconSize="@null" />}
+                                        else {<span>@deviceName</span>}
                                         <button class="device-filter-btn @(isDeviceFiltered ? "active" : "")" @onclick="() => ToggleDeviceFilter(result.DeviceHost, deviceName)" @onclick:stopPropagation data-tooltip="@(isDeviceFiltered ? "Clear device filter" : "Filter to this device")" data-tooltip-hover-only>
                                             <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
                                         </button>
@@ -1817,7 +1818,10 @@
             await CheckSshConfiguration();
             await LoadGatewayConfiguration();
             await LoadDevices();
+            ApplyLinkedHistory();
             await LoadHistory();
+            if (HistoryParam != null && _history.Items.FirstOrDefault() is { } linked)
+                deviceFilterName = SpeedTestClientSource.DisplayName(linked, _tailnet) ?? deviceFilter;
             await LoadDiscoveredDevices();
             await LoadApMarkers();
             ApplyLinkedDevice();
@@ -2167,6 +2171,19 @@
     /// <summary>A device a link wants tested (LAN Health's Speed Tests card): its IP, matched to a UniFi or saved device.</summary>
     [SupplyParameterFromQuery(Name = "device")]
     public string? DeviceParam { get; set; }
+
+    /// <summary>An address a link wants the history narrowed to (a device's Speed Tests card).</summary>
+    [SupplyParameterFromQuery(Name = "history")]
+    public string? HistoryParam { get; set; }
+
+    /// <summary>Narrows the history to the ?history= device before its first page is read, and lands on the card.</summary>
+    private void ApplyLinkedHistory()
+    {
+        if (string.IsNullOrWhiteSpace(HistoryParam)) return;
+        deviceFilter = HistoryParam.Trim();
+        deviceFilterName = deviceFilter;
+        _scrollToSection = "test-history";
+    }
 
     private string? _scrollToSection;
 
