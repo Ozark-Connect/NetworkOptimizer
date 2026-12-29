@@ -133,13 +133,14 @@ export function renderTimeline(elId, buckets, markers, selectedMs, bucketMs, dot
     chart.render();
 }
 
-// The mesh lines switched off, by line key, for the link they were picked on. Both cards draw the same lines, so
-// they share one filter; it lives here so the minute's refresh and a range change keep it.
-let meshHidden = {};
-let meshHiddenFor = null;
+// The mesh lines switched off, by line key, per link. Two cards of one link draw the same lines, so they share one
+// filter; it lives here so the minute's refresh and a range change keep it.
+const meshFilters = new Map();
 const meshViews = new Map();
 const meshKey = l => `${l.band || 'own'}-${l.child ? 'child' : 'parent'}`;
-const meshShown = l => meshHidden[meshKey(l)] !== false;
+const meshLink = mesh => `${mesh.parent}|${mesh.child}`;
+const meshHidden = mesh => meshFilters.get(meshLink(mesh)) ?? {};
+const meshShown = (mesh, l) => meshHidden(mesh)[meshKey(l)] !== false;
 
 function redrawMesh() {
     for (const [id, view] of meshViews) {
@@ -149,13 +150,15 @@ function redrawMesh() {
 }
 
 /** A chip press as on every Monitoring chart: isolate one line, press it again for all, Ctrl or Cmd for just that one. */
-function onMeshChip(key, single, lines) {
-    const keys = lines.map(meshKey);
-    const shown = k => meshHidden[k] !== false;
-    if (single) meshHidden[key] = !shown(key);
-    else if (shown(key) && keys.every(k => k === key || !shown(k))) meshHidden = {};
-    else if (keys.every(shown)) keys.forEach(k => { meshHidden[k] = k === key; });
-    else meshHidden[key] = !shown(key);
+function onMeshChip(key, single, mesh) {
+    const keys = mesh.lines.map(meshKey);
+    let hidden = { ...meshHidden(mesh) };
+    const shown = k => hidden[k] !== false;
+    if (single) hidden[key] = !shown(key);
+    else if (shown(key) && keys.every(k => k === key || !shown(k))) hidden = {};
+    else if (keys.every(shown)) keys.forEach(k => { hidden[k] = k === key; });
+    else hidden[key] = !shown(key);
+    meshFilters.set(meshLink(mesh), hidden);
     redrawMesh();
 }
 
@@ -177,13 +180,16 @@ export function renderMesh(elId, mesh, markers) {
         }
     }
     meshViews.set(elId, { el, mesh, markers });
-    const link = `${mesh.parent}|${mesh.child}`;
-    if (meshHiddenFor !== link) { meshHidden = {}; meshHiddenFor = link; }
+    // A link nothing on the page draws any more starts unfiltered the next time.
+    const drawn = new Set([...meshViews.values()].filter(v => v.el.isConnected).map(v => meshLink(v.mesh)));
+    for (const link of [...meshFilters.keys()]) if (!drawn.has(link)) meshFilters.delete(link);
     // A line that is gone from the range takes its entry along, and the isolated line leaving brings the rest back.
     const live = new Set(mesh.lines.map(meshKey));
-    const isolated = Object.keys(meshHidden).some(k => !live.has(k) && meshHidden[k] !== false);
-    for (const k of Object.keys(meshHidden)) if (!live.has(k)) delete meshHidden[k];
-    if (isolated && !mesh.lines.some(meshShown)) meshHidden = {};
+    const hidden = meshHidden(mesh);
+    const isolated = Object.keys(hidden).some(k => !live.has(k) && hidden[k] !== false);
+    for (const k of Object.keys(hidden)) if (!live.has(k)) delete hidden[k];
+    const isShown = l => meshShown(mesh, l);
+    if (isolated && !mesh.lines.some(isShown)) meshFilters.delete(meshLink(mesh));
     const name = l => `${l.label ? `${l.label} from` : 'From'} ${l.child ? mesh.child : mesh.parent}`;
     const color = l => l.band ? bandColor(l.band) : '#9ca3af';
     const legend = el.firstChild;
@@ -192,20 +198,20 @@ export function renderMesh(elId, mesh, markers) {
         legend._delegated = true;
         legend.addEventListener('click', e => {
             const chip = e.target.closest('button[data-line]');
-            if (chip) onMeshChip(chip.dataset.line, e.ctrlKey || e.metaKey, meshViews.get(elId).mesh.lines);
+            if (chip) onMeshChip(chip.dataset.line, e.ctrlKey || e.metaKey, meshViews.get(elId).mesh);
         });
         const lines = () => meshViews.get(elId)?.mesh.lines ?? [];
         attachSeriesFocus(el, {
             chips: legend, chipKey: 'line', ids: () => lines().map(meshKey),
             seriesOf: k => { const l = lines().find(x => meshKey(x) === k); return l ? [el._meshName(l)] : []; },
-            isShown: k => meshHidden[k] !== false,
+            isShown: k => meshHidden(meshViews.get(elId).mesh)[k] !== false,
         });
     }
     el._meshName = name;
     legend.replaceChildren(...mesh.lines.map(l => {
         const item = document.createElement('button');
         item.type = 'button';
-        item.className = `wan-filter-badge ${meshShown(l) ? 'active' : 'inactive'}`;
+        item.className = `wan-filter-badge ${isShown(l) ? 'active' : 'inactive'}`;
         item.dataset.line = meshKey(l);
         const sample = document.createElement('i');
         sample.style.borderTop = `2px ${l.child ? 'dashed' : 'solid'} ${color(l)}`;
@@ -222,11 +228,11 @@ export function renderMesh(elId, mesh, markers) {
         return item;
     }));
     // Last: the chips above replace the row's content, the reset included.
-    renderFilterReset(legend, isFiltered(meshHidden), () => { meshHidden = {}; redrawMesh(); });
+    renderFilterReset(legend, isFiltered(meshHidden(mesh)), () => { meshFilters.delete(meshLink(mesh)); redrawMesh(); });
     const draw = (kind, yaxis, format) => {
         const id = `${elId}-${kind}`;
         const target = document.getElementById(id);
-        const lines = mesh.lines.filter(l => meshShown(l) && l[kind].some(p => p.v != null));
+        const lines = mesh.lines.filter(l => isShown(l) && l[kind].some(p => p.v != null));
         target.hidden = lines.length === 0;
         if (lines.length === 0) { dispose(id); return; }
         const opts = {
@@ -255,7 +261,7 @@ export function renderMesh(elId, mesh, markers) {
         chart.render();
     };
     const labels = formatter => ({ style: { colors: '#9ca3af' }, ...meshLabelWidth, formatter });
-    const peak = Math.max(0, ...mesh.lines.filter(meshShown).flatMap(l => l.speed.map(p => p.v ?? 0)));
+    const peak = Math.max(0, ...mesh.lines.filter(isShown).flatMap(l => l.speed.map(p => p.v ?? 0)));
     const [scale, unit] = peak >= 1e9 ? [1e9, 'Gbps'] : [1e6, 'Mbps'];
     draw('speed', { title: axisTitle(`Link speed (${unit})`), min: 0, tickAmount: 4, forceNiceScale: true,
         labels: labels(v => `${+(v / scale).toFixed(1)}`) }, formatBps);

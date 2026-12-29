@@ -86,8 +86,10 @@
 }
 
 @code {
-    /// <summary>Results shown on one page. A caller opening a result works out its page from this.</summary>
-    public const int PageSize = 20;
+    /// <summary>Results shown on one page, unless the caller sets its own. A caller opening a result works out its page from this.</summary>
+    public const int DefaultPageSize = 20;
+
+    [Parameter] public int PageSize { get; set; } = DefaultPageSize;
 
     /// <summary>The results, newest first.</summary>
     [Parameter, EditorRequired] public List<Iperf3Result> Results { get; set; } = [];

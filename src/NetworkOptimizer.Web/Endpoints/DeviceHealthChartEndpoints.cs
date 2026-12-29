@@ -7,6 +7,7 @@ using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ApAgent;
 using NetworkOptimizer.Web.Services.Authorization;
+using NetworkOptimizer.Web.Services.DevicePage;
 using NetworkOptimizer.Web.Services.Monitoring;
 using NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 using NetworkOptimizer.Web.Services.Monitoring.HealthChecks;
@@ -23,6 +24,25 @@ public static class DeviceHealthChartEndpoints
         // authentication disabled (GlobalRoleHandler).
         var group = app.MapGroup("").RequireAuthorization(Policies.RequireViewer);
 
+        // One device's Wi-Fi history for Device Details. The console holds it, not InfluxDB, so it is its own request: a slow
+        // or absent console never holds back the charts drawn from monitoring data.
+        group.MapGet("/api/monitoring/devices/{mac}/wifi-metrics", async (
+            string mac,
+            WiFiOptimizerService wifi,
+            int? rangeHours,
+            DateTime? from,
+            DateTime? to) =>
+        {
+            var (queryFrom, queryTo) = Window(rangeHours, from, to);
+            foreach (var granularity in DeviceWifiMetrics.Granularities(queryTo - queryFrom))
+            {
+                var rows = await wifi.GetApMetricsAsync([NormalizeMac(mac)], queryFrom, queryTo, granularity);
+                var metrics = DeviceWifiMetrics.Build(rows, queryFrom, queryTo, DeviceWifiMetrics.Step(granularity));
+                if (metrics.Count > 0) return Results.Ok(new { metrics });
+            }
+            return Results.Ok(new { metrics = new Dictionary<string, object>() });
+        });
+
         group.MapGet("/api/monitoring/device-health-chart", async (
             MonitoringInfluxClient influx,
             SiteDbContextFactory siteDbFactory,
@@ -38,18 +58,7 @@ public static class DeviceHealthChartEndpoints
             string? device,
             CancellationToken ct) =>
         {
-            DateTime queryFrom, queryTo;
-            if (from.HasValue && to.HasValue)
-            {
-                queryFrom = from.Value.ToUniversalTime();
-                queryTo = to.Value.ToUniversalTime();
-            }
-            else
-            {
-                var hours = rangeHours ?? 1;
-                queryTo = DateTime.UtcNow;
-                queryFrom = hours == 0 ? queryTo.AddMinutes(-15) : queryTo.AddHours(-hours);
-            }
+            var (queryFrom, queryTo) = Window(rangeHours, from, to);
 
             await using var db = siteDbFactory.CreateForSite(siteContext.Slug, siteContext.IsDefault);
             var targets = await db.MonitoringTargets.AsNoTracking()
@@ -619,6 +628,15 @@ public static class DeviceHealthChartEndpoints
                     ? $"{m.Groups[1].Value}{(m.Groups[2].Value == "%" ? "%" : " °C")}" : null,
             _ => null,
         };
+    }
+
+    /// <summary>The window a chart asks for: a range ending now (0 is 15 minutes), or two instants.</summary>
+    private static (DateTime From, DateTime To) Window(int? rangeHours, DateTime? from, DateTime? to)
+    {
+        if (from.HasValue && to.HasValue) return (from.Value.ToUniversalTime(), to.Value.ToUniversalTime());
+        var hours = rangeHours ?? 1;
+        var now = DateTime.UtcNow;
+        return (hours == 0 ? now.AddMinutes(-15) : now.AddHours(-hours), now);
     }
 
     /// <summary>Strips MAC separators and case so spellings from different sources compare equal.</summary>

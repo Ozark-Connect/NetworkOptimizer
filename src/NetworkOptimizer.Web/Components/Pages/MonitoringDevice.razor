@@ -201,7 +201,8 @@
             {
                 @if (_device?.Type == DeviceType.AccessPoint)
                 {
-                    <a class="monitoring-stat-card clickable-stat-card signal-spark-host device-tile-link" href="@ClientStatsHref">
+                    @* The strip seeks the page's own Clients chart; the rest of the tile opens who they are. *@
+                    <a class="monitoring-stat-card clickable-stat-card signal-spark-host device-tile-link" href="@ClientStatsHref" data-tile-target="@WifiClientsChartId">
                         <StatTileSparkline Spark="LiveViewSpark.DeviceClients" Request="_sparkRequest" Current="clients" Traceable="true" TileLinks="true" />
                         <div class="stat-value">@clients</div>
                         <div class="stat-label">Clients</div>
@@ -246,6 +247,8 @@
                 </div>
             }
         </div>
+
+        <DeviceMeshCards Mac="@NormalizedMac" Links="_meshLinks" DeviceHref="WindowUrl" />
 
         <SiteAdminOnly>
         @if (_procAvailability is { } procAvail)
@@ -499,6 +502,23 @@
             <div class="card-body">
                 <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
                 <div class="health-filter-badges wan-filter-badges"></div>
+                @* What the console keeps per radio, one chart per reading and one line per band. *@
+                <div class="chart-card health-wifi-card" data-wifi-metric="airtime" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Airtime</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-wifi-airtime-chart"></div>
+                </div>
+                <div class="chart-card health-wifi-card" data-wifi-metric="interference" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Interference</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-wifi-interference-chart"></div>
+                </div>
+                <div class="chart-card health-wifi-card" data-wifi-metric="retries" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">TX Retries</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-wifi-retries-chart"></div>
+                </div>
+                <div class="chart-card health-wifi-card" data-wifi-metric="clients" id="@WifiClientsChartId" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Clients</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-wifi-clients-chart"></div>
+                </div>
                 <div class="chart-card" id="device-chart-temp" data-health-group="thermal">
                     <div class="chart-header"><h3 class="chart-title">Temperature</h3></div>
                     <div class="health-temp-chart"></div>
@@ -508,7 +528,7 @@
                     <div class="health-fan-chart"></div>
                 </div>
                 <div class="chart-card health-radio-card" data-health-group="thermal" style="display:none">
-                    <div class="chart-header"><h3 class="chart-title">Radio Temperatures</h3></div>
+                    <div class="chart-header"><h3 class="chart-title">Radio Temperatures</h3><span class="chart-band-chips"></span></div>
                     <div class="health-radio-chart"></div>
                 </div>
                 <div class="chart-card" id="device-chart-cpu" data-health-group="resources">
@@ -632,6 +652,10 @@
     }
     private DeviceLiveStats? _stats;
     private LinkHealth? _uplink;
+    private IReadOnlyList<DeviceMeshCards.MeshLinkView> _meshLinks = [];
+    // When LAN Health was last read, and null until the page's first load is through: the refresh never overlaps it.
+    private DateTime? _linksReadAt;
+    private const string WifiClientsChartId = "device-chart-wifi-clients";
     private IReadOnlyList<SparkPoint>? _uplinkPoints;
     private LiveViewSparkRequest _sparkRequest = new(null, null, [], []);
     private System.Threading.Timer? _refreshTimer;
@@ -670,6 +694,8 @@
     // Before the console answers, the name monitoring stored for it; a bare MAC only for a device nobody knows.
     private string DisplayName => _device?.Name is { Length: > 0 } n ? n : _storedName
         ?? (_device != null || _missing ? NormalizedMac : MonitoringLinks.DevicePageName);
+    // An access point, or a gateway with Wi-Fi built in.
+    private bool HasWifi => _device != null && (_device.Type == DeviceType.AccessPoint || _device.RadioTable is { Count: > 0 });
     private bool HasFabric => _device?.Type is DeviceType.Switch or DeviceType.Gateway;
     // Ports include APs, as Live View's APs tab does; HasFabric does not: an AP's radio interfaces over-count its throughput.
     private bool HasPorts => HasFabric || _device?.Type == DeviceType.AccessPoint;
@@ -786,7 +812,7 @@
         try { _procAvailability = await ProcessMonitor.GetAvailabilityAsync(NormalizedMac); }
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: Processes is not offered to this viewer"); }
         if (!_disposed) StateHasChanged();
-        await LoadUplinkAsync();
+        await LoadLinksAsync();
         if (!_disposed) StateHasChanged();
     }
 
@@ -811,6 +837,13 @@
         }
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: the console's device list could not be refreshed"); }
         if (!_disposed) StateHasChanged();
+        // The report is cached a minute across viewers, so reading it more often shows nothing newer.
+        if (_linksReadAt is { } read && DateTime.UtcNow - read > TimeSpan.FromSeconds(60) && Connection.IsConnected && !_disposed)
+        {
+            _linksReadAt = null;
+            await LoadLinksAsync();
+            if (!_disposed) StateHasChanged();
+        }
     }
 
     private DeviceSpeedTestsCard? _speedTests;
@@ -838,17 +871,28 @@
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: the speed test setup could not be read"); }
     }
 
-    private async Task LoadUplinkAsync()
+    /// <summary>The device's links from LAN Health: its uplink's score, then its mesh links with their history.</summary>
+    private async Task LoadLinksAsync()
     {
         try
         {
-            var report = await LanHealth.GetReportAsync(24, DisplayTime.Zone, DisplayTime.Format);
+            var report = await LanHealth.GetReportAsync(DeviceMeshCards.Hours, DisplayTime.Zone, DisplayTime.Format);
             _uplink = report.Links.FirstOrDefault(l => l.Link.IsFabric && Norm(l.Link.Downstream.DeviceMac) == Norm(NormalizedMac));
-            if (_uplink == null) return;
-            var hours = await LanHealth.GetLinkScoreHistoryAsync(_uplink.Link.Id, 24, _uplink.Score);
-            _uplinkPoints = hours.Select(h => new SparkPoint(h.Hour, h.Score)).ToList();
+            if (_uplink != null)
+            {
+                var hours = await LanHealth.GetLinkScoreHistoryAsync(_uplink.Link.Id, 24, _uplink.Score);
+                _uplinkPoints = hours.Select(h => new SparkPoint(h.Hour, h.Score)).ToList();
+            }
+            var mesh = new List<DeviceMeshCards.MeshLinkView>();
+            foreach (var l in report.Links
+                         .Where(l => l.Link.IsMesh && (Norm(l.Link.Downstream.DeviceMac) == Norm(NormalizedMac) || Norm(l.Link.Upstream.DeviceMac) == Norm(NormalizedMac)))
+                         .OrderByDescending(l => Norm(l.Link.Downstream.DeviceMac) == Norm(NormalizedMac))
+                         .ThenBy(l => l.Link.Downstream.DeviceName, StringComparer.OrdinalIgnoreCase))
+                mesh.Add(new(l, await LanHealth.GetMeshBackhaulAsync(l.Link.Id, DeviceMeshCards.Hours), report.From, report.To));
+            _meshLinks = mesh;
         }
-        catch (Exception ex) { Logger.LogDebug(ex, "Device page: no LAN Health uplink score"); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: its LAN Health links could not be read"); }
+        finally { _linksReadAt = DateTime.UtcNow; }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -867,7 +911,7 @@
             await _pageModule.InvokeVoidAsync("bind", _root, _selfRef);
 
             _chartsModule = await JS.InvokeAsync<IJSObjectReference>("import", Versioned("/js/device-health-charts.js"));
-            await _chartsModule.InvokeVoidAsync("mount", "device-health-charts-container", _selfRef, new { device = NormalizedMac, user = Caller.Current?.UserId });
+            await _chartsModule.InvokeVoidAsync("mount", "device-health-charts-container", _selfRef, new { device = NormalizedMac, user = Caller.Current?.UserId, wifi = HasWifi });
             if (AtMs is long at)
                 await _chartsModule.InvokeVoidAsync("frameMoment", DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime.ToString("O"), SpanParam);
             else if (RangeParam is int hours)

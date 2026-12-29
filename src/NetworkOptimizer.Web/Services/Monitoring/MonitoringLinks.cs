@@ -170,7 +170,7 @@ public static class MonitoringLinks
     /// <summary>The device page's Port Statistics: a switch's or gateway's ports, each with its link.</summary>
     public static string PortStatistics(string deviceMac) => Device(deviceMac, LiveAtToken, PortStatisticsAnchor);
 
-    private static string NormalizeMac(string mac) => mac.Trim().ToLowerInvariant().Replace('-', ':');
+    internal static string NormalizeMac(string mac) => mac.Trim().ToLowerInvariant().Replace('-', ':');
 
     /// <summary>
     /// The ISP Health report for one WAN. The primary is named like any other: the destination

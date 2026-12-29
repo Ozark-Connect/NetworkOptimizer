@@ -437,7 +437,7 @@
                         <span class="band-badge @GetBandClass(_client.Band)">@(_client.BandDisplay ?? "—")</span>
                     }
                     <span class="identity-detail">
-                        @(_client.ApName ?? "—")@if (_client.ApModel != null)
+                        <DeviceNameLink Mac="@_client.ApMac" Name="@(_client.ApName ?? "—")" Model="@_client.ApModel" IconSize="sm" />@if (_client.ApModel != null)
                         {<span class="detail-dim"> · @_client.ApModel</span>}
                     </span>
                     <span class="identity-detail">Ch @(_client.Channel?.ToString() ?? "—")@(_client.ChannelWidth.HasValue ? $" - {_client.ChannelWidth} MHz" : "")</span>
@@ -983,7 +983,7 @@
                                                         @FormatBand(entry.Band)
                                                     }
                                                 </td>
-                                                <td>@(entry.ApName ?? "-")</td>
+                                                <td><DeviceNameLink Mac="@entry.ApMac" Name="@(entry.ApName ?? "-")" IconSize="sm" /></td>
                                                 <td>@(entry.Channel?.ToString() ?? "-")@(entry.ChannelWidth.HasValue ? $" - {entry.ChannelWidth} MHz" : "")</td>
                                                 <td>@SpeedResultFormat.Rate(entry.TxRateKbps, "speed-down")</td>
                                                 <td>@SpeedResultFormat.Rate(entry.RxRateKbps, "speed-up")</td>
@@ -1118,11 +1118,11 @@
                                                 <td>
                                                     @if (evt.Type == ClientConnectionEventType.Roamed)
                                                     {
-                                                        <span>@(evt.FromApName ?? "?") → @(evt.ToApName ?? evt.ApName ?? "?")</span>
+                                                        <span><DeviceNameLink Mac="@evt.FromApMac" Name="@(evt.FromApName ?? "?")" IconSize="sm" /> → <DeviceNameLink Mac="@(evt.ToApMac ?? evt.ApMac)" Name="@(evt.ToApName ?? evt.ApName ?? "?")" IconSize="sm" /></span>
                                                     }
                                                     else
                                                     {
-                                                        @(evt.ApName ?? "—")
+                                                        <DeviceNameLink Mac="@evt.ApMac" Name="@(evt.ApName ?? "—")" IconSize="sm" />
                                                     }
                                                 </td>
                                                 @if (!(_client?.IsWired == true))
@@ -3830,7 +3830,7 @@
     private async Task ScrollToResult(int resultId)
     {
         var index = _resultRows.FindIndex(r => r.Id == resultId);
-        if (index >= 0) _speedPage = (index / SpeedTestResultsTable.PageSize) + 1;
+        if (index >= 0) _speedPage = (index / SpeedTestResultsTable.DefaultPageSize) + 1;
 
         _expandedResultId = resultId;
         _activeTab = "speed";

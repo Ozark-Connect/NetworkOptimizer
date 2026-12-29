@@ -292,8 +292,7 @@
                             <div class="rec-row @(rec.IsChanged ? "ap-recommendation-changed" : "")">
                                 <div class="rec-col rec-name-col">
                                     <span class="ap-name">
-                                        <DeviceIcon Model="@GetApModel(rec.ApMac)" Size="md" />
-                                        @rec.ApName
+                                        <DeviceNameLink Mac="@rec.ApMac" Name="@rec.ApName" Model="@GetApModel(rec.ApMac)" />
                                         @if (rec.IsMeshConstrained)
                                         {
                                             var meshHealthUrl = LanHealthLinks.Mesh(MeshLinkIds, GetMeshParentMac(rec.ApMac), rec.ApMac);
@@ -595,7 +594,7 @@
                         var radio = ap.Radios.FirstOrDefault(r => r.Band == _selectedBand && r.Channel == _selectedChannel);
                         <div class="channel-ap-card">
                             <div class="ap-info">
-                                <span class="ap-name"><DeviceIcon Model="@ap.Model" Size="md" /> @ap.Name</span>
+                                <span class="ap-name"><DeviceNameLink Mac="@ap.Mac" Name="@ap.Name" Model="@ap.Model" /></span>
                                 <span class="ap-model">@ap.Model</span>
                             </div>
                             <div class="ap-radio-details">
@@ -684,7 +683,7 @@
                             <div class="aps-row clickable" @onclick="() => SelectApChannel(radio.Channel)">
                                 <div class="ap-col ap-name-col">
                                     <span class="ap-name">
-                                        <DeviceIcon Model="@ap.Model" Size="md" /> @ap.Name
+                                        <DeviceNameLink Mac="@ap.Mac" Name="@ap.Name" Model="@ap.Model" />
                                         @if (ap.IsMeshChild && ap.MeshUplinkUsesBand(_selectedBand))
                                         {
                                             var meshHealthUrl = LanHealthLinks.Mesh(MeshLinkIds, ap.MeshParentMac, ap.Mac);

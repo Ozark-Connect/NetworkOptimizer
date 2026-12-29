@@ -4,7 +4,7 @@
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
 import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
-import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
+import { renderFilterReset, isFiltered, attachSeriesFocus, FILTER_RESET_SVG } from './chart-filter.js?v=7';
 import { createMarkLayer, EVENT_GLYPH } from './chart-event-marks.js?v=15';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
@@ -24,7 +24,7 @@ const PINNED_WINDOW_TAB = 'device-page';
 // The device page's one device (its MAC), or null on Device Stats, where every device charts.
 let pinnedDevice = null;
 // The device page's chart group tabs. Each chart card names its group (data-health-group); the pick is kept per user.
-const HEALTH_GROUPS = [['resources', 'Resources'], ['thermal', 'Thermal'], ['network', 'Network'], ['custom', 'Custom']];
+const HEALTH_GROUPS = [['wifi', 'Wi-Fi'], ['resources', 'Resources'], ['thermal', 'Thermal'], ['network', 'Network'], ['custom', 'Custom']];
 const HEALTH_PICK = 'health';
 let healthGroup = null;
 let filterUser = '';
@@ -267,7 +267,7 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
 }
 
 
-function buildQueryParams() {
+function windowParams() {
     let params = '';
     if (isCustomRange && customFrom && customTo) {
         params = `from=${customFrom.toISOString()}&to=${customTo.toISOString()}`;
@@ -280,6 +280,11 @@ function buildQueryParams() {
     } else {
         params = `rangeHours=${currentRangeHours}`;
     }
+    return params;
+}
+
+function buildQueryParams() {
+    let params = windowParams();
     if (pinnedDevice) params += '&device=' + encodeURIComponent(pinnedDevice);
     // Asked for only when it will be drawn, so the other selections cost no WAN query. Pinned, the first load
     // knows nothing of the device yet, so it asks for both and the endpoint answers only what applies.
@@ -299,6 +304,120 @@ const RADIO_BANDS = [['2g', '2.4 GHz'], ['5g', '5 GHz'], ['6g', '6 GHz']];
 // With several APs each keeps its device color, and the band reads from the dash instead.
 const RADIO_DASH = { '2g': 2, '5g': 0, '6g': 6 };
 
+// ── Wi-Fi charts (the device page) ──────────────────────────────────────────
+// The console's own history per radio, read on its own: a slow console never holds back the charts beside it.
+const WIFI_CHARTS = [
+    { key: 'airtime', axis: 'Airtime %', unit: '%', floor: 30 },
+    { key: 'interference', axis: 'Interference %', unit: '%', floor: 30 },
+    { key: 'retries', axis: 'TX Retries %', unit: '%', floor: 10 },
+    { key: 'clients', axis: 'Clients', unit: '', floor: 5 },
+];
+// The console adds a point every 5 minutes at its finest, so asking on every poll would only load it.
+const WIFI_REFRESH_MS = 60000;
+// How long a redraw waits for the console before it draws without the Wi-Fi charts.
+const WIFI_WAIT_MS = 3000;
+let hasWifi = false;
+let wifiMetrics = null;
+let wifiFor = '';
+let wifiAt = 0;
+let wifiController = null;
+let loadSeq = 0;
+
+async function loadWifi() {
+    if (!hasWifi) return;
+    const params = windowParams();
+    if (params === wifiFor && Date.now() - wifiAt < WIFI_REFRESH_MS) return;
+    // Another window's lines never stay up under the new one's axis.
+    if (params !== wifiFor) wifiMetrics = null;
+    wifiFor = params;
+    wifiAt = Date.now();
+    wifiController?.abort();
+    const controller = wifiController = new AbortController();
+    try {
+        const resp = await fetch(`/api/monitoring/devices/${encodeURIComponent(pinnedDevice)}/wifi-metrics?${params}`, { signal: controller.signal });
+        if (!resp.ok || controller.signal.aborted) return;
+        const data = await resp.json();
+        if (wifiController === controller) wifiMetrics = data.metrics || null;
+    } catch { /* the last lines of this window stay, and the next refresh asks again */ }
+}
+
+// The bands the chips switched off, for every chart with a line per band: { '2g': false }.
+let bandsShown = {};
+const isBandShown = band => !pinnedDevice || bandsShown[band] !== false;
+
+const hasWifiMetric = key => Object.keys(wifiMetrics?.[key] || {}).length > 0;
+
+// Null with no data, so the card hides. Empty with every band switched off: the card stays, with its chips.
+function wifiSeries(key) {
+    if (!hasWifiMetric(key)) return null;
+    return RADIO_BANDS.filter(([band]) => wifiMetrics[key][band] && isBandShown(band))
+        .map(([band, label]) => ({ name: label, color: bandColor(band), data: pointsOf(wifiMetrics[key][band]) }));
+}
+
+function syncWifiChart({ key, axis, unit, floor }) {
+    const digits = unit ? 1 : 0;
+    return syncOptionalChart(`wifi-${key}`, `[data-wifi-metric="${key}"]`, `.health-wifi-${key}-chart`, () => wifiSeries(key), () => ({
+        ...baseOpts(200, axis, null, {
+            yaxis: {
+                min: 0, max: v => Math.max(v * 1.1, floor), title: { text: axis, style: { color: '#9ca3af' } },
+                labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + unit : '' },
+            },
+            tooltip: {
+                theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
+                custom: ctx => valueSortedTooltip(ctx, { format: v => v.toFixed(digits) + unit }),
+            },
+            ...(key === 'clients' ? { stroke: { curve: 'stepline', width: 2 } } : {}),
+        }),
+        colors: PALETTE,
+    }), 'wifi');
+}
+
+// A chart's own bands as chips in its header: the legend and the filter, one filter for all of them.
+function bandsOf(card) {
+    const key = card.dataset.wifiMetric;
+    const lines = key ? wifiMetrics?.[key] : (lastData?.devices || []).find(d => d.hasRadios)?.radios;
+    return RADIO_BANDS.filter(([band]) => lines?.[band]?.length);
+}
+
+function onBandChip(band, single, bands) {
+    const shown = b => bandsShown[b] !== false;
+    if (single) bandsShown[band] = !shown(band);
+    else if (shown(band) && bands.every(b => b === band || !shown(b))) bandsShown = {};
+    else if (bands.every(shown)) bands.forEach(b => { bandsShown[b] = b === band; });
+    else bandsShown[band] = !shown(band);
+    redrawBands();
+}
+
+function redrawBands() {
+    renderBandChips(document.getElementById(containerId));
+    WIFI_CHARTS.forEach(syncWifiChart);
+    syncRadioChart();
+    applyAnnotations();
+}
+
+function renderBandChips(container) {
+    if (!pinnedDevice || !container) return;
+    container.querySelectorAll('.chart-band-chips').forEach(row => {
+        const card = row.closest('.chart-card');
+        const bands = bandsOf(card);
+        const reset = isFiltered(bandsShown)
+            ? `<button type="button" class="wan-filter-reset" aria-label="Clear series filter" data-tooltip="Clear series filter">${FILTER_RESET_SVG}</button>` : '';
+        const html = reset + bands.map(([band, label]) =>
+            `<button type="button" class="band-badge band-${band === '2g' ? '2' : band[0]}ghz${isBandShown(band) ? '' : ' inactive'}" data-band="${band}">${label}</button>`).join('');
+        if (row._html !== html) { row._html = html; row.innerHTML = html; }
+        if (row._wired) return;
+        row._wired = true;
+        row.addEventListener('click', e => {
+            if (e.target.closest('.wan-filter-reset')) { bandsShown = {}; redrawBands(); return; }
+            const chip = e.target.closest('button[data-band]');
+            if (chip) onBandChip(chip.dataset.band, e.ctrlKey || e.metaKey, bandsOf(card).map(([b]) => b));
+        });
+        const names = Object.fromEntries(RADIO_BANDS);
+        attachSeriesFocus(card, { chips: row, chipKey: 'band', ids: () => bandsOf(card).map(([b]) => b),
+            seriesOf: b => [names[b]], isShown: isBandShown });
+    });
+}
+
 function radioSeries() {
     const devices = (lastData?.devices || []).filter(d => d.hasRadios && isShown(d.mac));
     const solo = devices.length === 1;
@@ -306,7 +425,7 @@ function radioSeries() {
     for (const d of devices) {
         for (const [band, label] of RADIO_BANDS) {
             const pts = d.radios?.[band];
-            if (!pts?.length) continue;
+            if (!pts?.length || !isBandShown(band)) continue;
             series.push({
                 name: solo ? label : `${d.name} ${label}`,
                 color: solo ? bandColor(band) : hashColor(d.name),
@@ -428,7 +547,7 @@ function pointsOf(arr) {
 
 // A chart card that shows only when its data came back: built when it appears, destroyed when it goes, as the WAN
 // card is (a hidden card has no width for ApexCharts to size to).
-async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf) {
+async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, group = 'network') {
     const container = document.getElementById(containerId);
     const card = container?.querySelector(cardSel);
     const el = container?.querySelector(chartSel);
@@ -437,7 +556,7 @@ async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf) {
         if (state.chart) { state.chart.destroy(); state.chart = null; delete chartEls[key]; }
         return;
     }
-    const series = groupOff('network') ? null : seriesOf();
+    const series = groupOff(group) ? null : seriesOf();
     if (!series) {
         card.style.display = 'none';
         if (state.chart) { state.chart.destroy(); state.chart = null; delete chartEls[key]; }
@@ -455,11 +574,12 @@ async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf) {
         chartEls[key] = el;
     })();
     try { await state.rendering; } finally { state.rendering = null; }
-    await syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf);
+    await syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, group);
     applyAnnotations();
 }
 
-const optionalCharts = { fabric: { chart: null, rendering: null }, latency: { chart: null, rendering: null } };
+const optionalCharts = Object.fromEntries(['fabric', 'latency', ...WIFI_CHARTS.map(c => `wifi-${c.key}`)]
+    .map(key => [key, { chart: null, rendering: null }]));
 
 function fabricSeries() {
     const f = lastData?.fabricThroughput;
@@ -615,7 +735,7 @@ function drawSeries() {
     if (fanChart && thermal) fanChart.updateSeries(padFirst(makeSeries('fan')), false);
     syncWanChart();
     syncRadioChart();
-    if (pinnedDevice) { syncFabricChart(); syncLatencyChart(); }
+    if (pinnedDevice) { syncFabricChart(); syncLatencyChart(); WIFI_CHARTS.forEach(syncWifiChart); }
     if (!custom) return;
     for (const [field, chart] of Object.entries(customCharts)) {
         if (!chart) continue;
@@ -637,6 +757,7 @@ function healthGroupCounts() {
     const devices = lastData?.devices || [];
     const has = field => devices.some(d => (d.data || []).some(p => p[field] != null)) ? 1 : 0;
     return {
+        wifi: WIFI_CHARTS.filter(c => hasWifiMetric(c.key)).length,
         resources: 2,
         thermal: has('temp') + has('fan') + (radiosOnly() && lastData?.radioTemps && radioSeries().length ? 1 : 0),
         network: (gatewaySolo() && lastData?.wanThroughput ? 1 : 0) + (fabricSeries() ? 1 : 0) + (latencySeries() ? 1 : 0),
@@ -736,8 +857,7 @@ function chartEntries() {
         [memChart, chartEls.mem],
         [wanChart, chartEls.wan],
         [radioChart, chartEls.radio],
-        [optionalCharts.fabric.chart, chartEls.fabric],
-        [optionalCharts.latency.chart, chartEls.latency],
+        ...Object.entries(optionalCharts).map(([key, s]) => [s.chart, chartEls[key]]),
         [fanChart, chartEls.fan],
         ...Object.keys(customCharts).map(k => [customCharts[k], chartEls[`custom:${k}`]]),
         ...Object.keys(checkCharts).map(k => [checkCharts[k], chartEls[`check:${k}`]]),
@@ -867,8 +987,16 @@ function renderDeviceFilters(container, resetInput = false) {
 }
 
 async function loadAndUpdateCore() {
+    const seq = ++loadSeq;
+    const wifi = loadWifi();
     const data = await fetchData();
     if (!data?.devices) return;
+    // Both at once when the console answers in time, so the charts below the Wi-Fi ones do not move down after they draw.
+    let late = true;
+    await Promise.race([wifi.then(() => { late = false; }), new Promise(done => setTimeout(done, WIFI_WAIT_MS))]);
+    // A newer load took over while this one waited, or the page is gone.
+    if (seq !== loadSeq || !containerId) return;
+    if (late) wifi.then(() => { if (seq === loadSeq && containerId) { renderHealthGroups(document.getElementById(containerId)); redrawBands(); } });
     deviceMeta = data.devices.map(d => ({
         name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway, hasRadios: !!d.hasRadios,
     }));
@@ -898,6 +1026,7 @@ async function loadAndUpdateCore() {
     updateVisibility();
     if (container) {
         renderBadges(container);
+        renderBandChips(container);
         renderStatsTable(container);
         renderDeviceFilters(container);
     }
@@ -1395,6 +1524,7 @@ export async function mount(elId, dotNetRef, opts) {
     mountGen++;
     pageRef = dotNetRef || null;
     pinnedDevice = opts?.device || null;
+    hasWifi = !!(pinnedDevice && opts?.wifi);
     filterUser = opts?.user || '';
     healthGroup = pinnedDevice ? loadPick(HEALTH_PICK, filterUser) : null;
     // frameMoment for the device page's tile strips, which seek the charts this module drew.
@@ -1617,6 +1747,13 @@ export function unmount() {
     for (const s of Object.values(optionalCharts)) { if (s.chart) { s.chart.destroy(); s.chart = null; } }
     pinnedDevice = null;
     healthGroup = null;
+    loadSeq++;
+    wifiController?.abort();
+    hasWifi = false;
+    wifiMetrics = wifiController = null;
+    wifiFor = '';
+    wifiAt = 0;
+    bandsShown = {};
     eventKinds = {};
     eventsShowAll = false;
     for (const chart of Object.values(customCharts)) chart.destroy();

@@ -16,7 +16,7 @@
             <div class="device-speed-latest">
                 <SpeedTestLatest Result="_results[0]" Caption="Latest" OnClick="OpenResultAsync" />
             </div>
-            <SpeedTestResultsTable Results="_results" HideApRates="true" ShowLiveViewLink="_liveView"
+            <SpeedTestResultsTable Results="_results" PageSize="PageSize" HideApRates="true" ShowLiveViewLink="_liveView"
                                    @bind-Page="_page" @bind-ExpandedId="_expandedId"
                                    OnDelete="DeleteAsync" OnNotesChanged="SaveNotesAsync" />
         </div>
@@ -27,8 +27,10 @@
     /// <summary>The address the device's tests are stored under. Null while it is not known: the card stays hidden.</summary>
     [Parameter] public string? Host { get; set; }
 
-    // Two pages. Each result carries its raw iperf3 output, tens of KB, so never the whole history.
-    private const int MaxResults = 2 * SpeedTestResultsTable.PageSize;
+    private const int PageSize = 10;
+
+    // Four pages. Each result carries its raw iperf3 output, tens of KB, so never the whole history.
+    private const int MaxResults = 4 * PageSize;
 
     private List<Iperf3Result> _results = [];
     private string? _loadedHost;
@@ -60,7 +62,7 @@
     private async Task OpenResultAsync(int resultId)
     {
         var index = _results.FindIndex(r => r.Id == resultId);
-        if (index >= 0) _page = (index / SpeedTestResultsTable.PageSize) + 1;
+        if (index >= 0) _page = (index / PageSize) + 1;
         _expandedId = resultId;
         StateHasChanged();
         await Task.Delay(100); // the row has to be on the page before it can be scrolled to
@@ -73,7 +75,7 @@
         if (!await SpeedTests.DeleteResultAsync(resultId)) return;
         _expandedId = null;
         await ReloadAsync();
-        _page = Math.Clamp(_page, 1, Math.Max(1, (int)Math.Ceiling(_results.Count / (double)SpeedTestResultsTable.PageSize)));
+        _page = Math.Clamp(_page, 1, Math.Max(1, (int)Math.Ceiling(_results.Count / (double)PageSize)));
     }
 
     private async Task SaveNotesAsync((int Id, string? Notes) args) => await SpeedTests.UpdateNotesAsync(args.Id, args.Notes);

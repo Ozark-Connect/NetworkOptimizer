@@ -33,6 +33,18 @@ public class WiFiAnalysisHelpersTests
             byRadio[("aa:bb:cc:dd:ee:01", RadioBand.Band5GHz)].Should().Be((15.0, 20.0));
             byRadio[("aa:bb:cc:dd:ee:02", RadioBand.Band2_4GHz)].Should().Be((40.0, 50.0));
         }
+
+        [Fact]
+        public void ClientCount_IsTheIntervalAverageRounded_AndNullWithNoReading()
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(
+                """[ { "time": 1762500000000, "ap": "aa:bb:cc:dd:ee:01", "ng-num_sta": 4.6, "na-num_sta": 0 } ]""");
+            var row = Providers.UniFiLiveDataProvider.ParseApMetrics(doc.RootElement).Single();
+
+            row.ByBand[RadioBand.Band2_4GHz].ClientCount.Should().Be(5);
+            row.ByBand[RadioBand.Band5GHz].ClientCount.Should().Be(0);
+            row.ByBand[RadioBand.Band6GHz].ClientCount.Should().BeNull();
+        }
     }
 
     public class SortByIp

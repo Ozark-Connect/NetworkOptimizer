@@ -350,7 +350,8 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
             "ng-wifi_tx_attempts", "na-wifi_tx_attempts", "6e-wifi_tx_attempts",
             "ng-wifi_tx_dropped", "na-wifi_tx_dropped", "6e-wifi_tx_dropped",
             "ng-tx_packets", "na-tx_packets", "6e-tx_packets",
-            "ng-rx_packets", "na-rx_packets", "6e-rx_packets"
+            "ng-rx_packets", "na-rx_packets", "6e-rx_packets",
+            "ng-num_sta", "na-num_sta", "6e-num_sta"
         };
 
         try
@@ -1699,7 +1700,9 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
                 WifiTxAttempts = GetLongOrNull(item, "ng-wifi_tx_attempts"),
                 WifiTxDropped = GetLongOrNull(item, "ng-wifi_tx_dropped"),
                 TxPackets = GetLongOrNull(item, "ng-tx_packets"),
-                RxPackets = GetLongOrNull(item, "ng-rx_packets")
+                RxPackets = GetLongOrNull(item, "ng-rx_packets"),
+                // An average over the interval, so it can hold a fraction.
+                ClientCount = GetDoubleOrNull(item, "ng-num_sta") is double ng ? (int)Math.Round(ng) : null
             };
 
             metric.ByBand[RadioBand.Band5GHz] = new BandMetrics
@@ -1711,7 +1714,8 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
                 WifiTxAttempts = GetLongOrNull(item, "na-wifi_tx_attempts"),
                 WifiTxDropped = GetLongOrNull(item, "na-wifi_tx_dropped"),
                 TxPackets = GetLongOrNull(item, "na-tx_packets"),
-                RxPackets = GetLongOrNull(item, "na-rx_packets")
+                RxPackets = GetLongOrNull(item, "na-rx_packets"),
+                ClientCount = GetDoubleOrNull(item, "na-num_sta") is double na ? (int)Math.Round(na) : null
             };
 
             metric.ByBand[RadioBand.Band6GHz] = new BandMetrics
@@ -1723,7 +1727,8 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
                 WifiTxAttempts = GetLongOrNull(item, "6e-wifi_tx_attempts"),
                 WifiTxDropped = GetLongOrNull(item, "6e-wifi_tx_dropped"),
                 TxPackets = GetLongOrNull(item, "6e-tx_packets"),
-                RxPackets = GetLongOrNull(item, "6e-rx_packets")
+                RxPackets = GetLongOrNull(item, "6e-rx_packets"),
+                ClientCount = GetDoubleOrNull(item, "6e-num_sta") is double ne ? (int)Math.Round(ne) : null
             };
 
             // Calculate TX retry percentages

@@ -499,10 +499,10 @@
                                         </SiteOperatorOnly>
                                     </label>
                                 </td>
-                                <td class="hide-mobile">@device.Name</td>
+                                <td class="hide-mobile"><DeviceNameLink Mac="@device.Mac" Name="@device.Name" IconSize="@null" /></td>
                                 <td class="hide-mobile"><code>@device.FriendlyModelName</code></td>
                                 <td class="show-mobile">
-                                    @device.Name<br />
+                                    <DeviceNameLink Mac="@device.Mac" Name="@device.Name" IconSize="@null" /><br />
                                     <code class="text-muted">@device.FriendlyModelName</code>
                                     <div class="device-cell-status"><span class="status-badge @badgeClass">@status.Label</span></div>
                                 </td>

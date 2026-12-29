@@ -142,7 +142,9 @@ export function bind(area) {
         if (!r || (!r.href && !r.seek)) return;
         const at = Math.round(r.t);
         // A click on the strip is the seek, not the tile's link: the tile's own click must not also fire.
-        if ('traceStrip' in host.querySelector('[data-trace-points]').dataset) e.stopPropagation();
+        // Both, never stopPropagation alone: on a tile that is a link the browser then follows it as a full page load,
+        // which starts the history numbering over and leaves the next page with no Back button.
+        if ('traceStrip' in host.querySelector('[data-trace-points]').dataset) { e.stopPropagation(); e.preventDefault(); }
         // A page that holds its own moment (the device page) takes the seek; Live View's map is the default.
         const seek = new CustomEvent('spark-seek', { bubbles: true, cancelable: true, detail: { at } });
         if (!host.dispatchEvent(seek)) return;

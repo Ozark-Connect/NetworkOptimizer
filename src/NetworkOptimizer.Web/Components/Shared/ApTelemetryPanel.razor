@@ -166,7 +166,7 @@
                                 <tr class="@RowClass(entry, CanOpenRow(entry, busy))"
                                     @onclick="@(() => IsRowOpen(mac) || CanOpenRow(entry, busy) ? ToggleDetailsAsync(entry) : Task.CompletedTask)">
                                     <td>
-                                        <span class="@(IsRowOpen(mac) ? "site-name-selected" : null)">@entry.DeviceName</span>
+                                        <span class="@(IsRowOpen(mac) ? "site-name-selected" : null)"><DeviceNameLink Mac="@mac" Name="@entry.DeviceName" Model="@entry.Model" /></span>
                                     </td>
                                     <td class="hide-mobile"><code>@entry.Model</code></td>
                                     <td>

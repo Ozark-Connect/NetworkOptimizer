@@ -24269,6 +24269,103 @@ body.kiosk-mode .status-indicators {
     padding-top: 0.25rem;
     padding-bottom: 0.25rem;
 }
+/* A chart's band chips, on its title's line and no taller than it, so every chart header is the same height. */
+.device-page #device-health-charts-container .chart-header:has(.chart-band-chips) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+.chart-band-chips {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin: -0.25rem 0;
+}
+.chart-band-chips .band-badge {
+    border: none;
+    font-family: inherit;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.chart-band-chips .band-badge.inactive {
+    opacity: 0.4;
+}
+.chart-band-chips .wan-filter-reset {
+    position: static;
+    padding: 0 0.15rem;
+}
+
+/* A device's icon and name, linked to its page: the text around it sets the size, weight, and color. */
+.device-name-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    max-width: 100%;
+    color: inherit;
+    text-decoration: none;
+    vertical-align: middle;
+}
+a.device-name-link:is(:hover, :focus-visible),
+a.device-name-link:is(:hover, :focus-visible) .ap-name {
+    color: var(--primary-hover);
+}
+.device-name-link.ap-header-link {
+    gap: 0.6rem;
+}
+
+/* Mesh links under the stat tiles: side by side while each keeps the width its table needs. */
+.mesh-link-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+.mesh-link-cards .card {
+    margin: 0;
+    min-width: 0;
+}
+.mesh-link-peer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+}
+.mesh-link-peer-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    color: var(--text-primary);
+    font-weight: 600;
+    text-decoration: none;
+}
+.mesh-link-peer-name:hover {
+    color: var(--primary-hover);
+}
+.mesh-link-card .lan-health-mesh :is(.lan-health-dbm, .speed-down, .speed-up) {
+    white-space: nowrap;
+}
+@media (max-width: 768px) {
+    /* Both directions of a rate stack, so two bands fit a phone with no sideways scroll. */
+    .mesh-link-card .lan-health-mesh :is(.speed-down, .speed-up) {
+        display: block;
+    }
+    .mesh-link-card .lan-health-mesh :is(td, th) {
+        padding-left: 0.3rem;
+        padding-right: 0.3rem;
+        white-space: normal;
+        min-width: 0;
+    }
+    .mesh-link-card table.lan-health-mesh {
+        width: 100%;
+        min-width: 0;
+    }
+}
+
 /* One device, and its lines are colored by reading: the device's own color stands for nothing here. */
 .device-page .health-stats-table .wan-badge-dot {
     display: none;

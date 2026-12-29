@@ -1,0 +1,46 @@
+@* A UniFi device's icon and name, linked to its Device Details page. Known by MAC or by name alone; a name no device on the
+   site has shows as text. Reads the last fetched device list and never asks the console: a page can show dozens of these. *@
+@using NetworkOptimizer.Web.Services.DevicePage
+@using NetworkOptimizer.Web.Services.Monitoring
+@inject UniFiConnectionService Connection
+
+@if (_href != null)
+{
+    @* Its rows and cards take clicks of their own: this one only opens the device. *@
+    <a class="device-name-link @Class" href="@_href" data-tooltip="@($"View {MonitoringLinks.DevicePageName}")" data-tooltip-hover-only @onclick:stopPropagation="true">@Body</a>
+}
+else
+{
+    <span class="device-name-link @Class">@Body</span>
+}
+
+@code {
+    [Parameter] public string? Mac { get; set; }
+    [Parameter] public string? Name { get; set; }
+
+    /// <summary>The model for the icon, when the caller has it; else the device list's.</summary>
+    [Parameter] public string? Model { get; set; }
+
+    /// <summary>The icon's size as DeviceIcon names them, or null for no icon (the row already shows it).</summary>
+    [Parameter] public string? IconSize { get; set; } = "md";
+
+    [Parameter] public string? Class { get; set; }
+
+    /// <summary>Shown beside the icon in place of the name.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private string? _href;
+    private string? _model;
+
+    private RenderFragment Body => @<text>@if (IconSize != null && !string.IsNullOrEmpty(_model)) {<DeviceIcon Model="@_model" Size="@IconSize" />}@if (ChildContent != null) {@ChildContent} else {<span>@Name</span>}</text>;
+
+    protected override void OnParametersSet()
+    {
+        var known = Connection.CachedDevices;
+        var device = known == null ? null : DeviceNameLookup.Find(known, Mac, Name);
+        // With no list to check against, a MAC still names a device. With one, a MAC it lacks is a device that is gone.
+        var mac = device?.Mac ?? (known == null ? Mac : null);
+        _href = string.IsNullOrEmpty(mac) ? null : MonitoringLinks.Device(mac);
+        _model = Model ?? device?.FriendlyModelName;
+    }
+}

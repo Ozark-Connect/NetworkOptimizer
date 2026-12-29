@@ -1,0 +1,68 @@
+using FluentAssertions;
+using NetworkOptimizer.Web.Services.DevicePage;
+using NetworkOptimizer.WiFi;
+using NetworkOptimizer.WiFi.Models;
+using Xunit;
+
+namespace NetworkOptimizer.Web.Tests.DevicePage;
+
+public class DeviceWifiMetricsTests
+{
+    private static readonly DateTime From = new(2026, 1, 5, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly TimeSpan Step = TimeSpan.FromMinutes(5);
+
+    private static SiteWiFiMetrics Row(int minute, double? airtime24, double? airtime5 = null, int? clients5 = null) => new()
+    {
+        Timestamp = new DateTimeOffset(From.AddMinutes(minute)),
+        ByBand = new()
+        {
+            [RadioBand.Band2_4GHz] = new BandMetrics { ChannelUtilization = airtime24 },
+            [RadioBand.Band5GHz] = new BandMetrics { ChannelUtilization = airtime5, ClientCount = clients5 },
+            [RadioBand.Band6GHz] = new BandMetrics(),
+        },
+    };
+
+    [Fact]
+    public void Build_KeepsOnlyTheWindow_OldestFirst()
+    {
+        var lines = DeviceWifiMetrics.Build([Row(10, 30), Row(-5, 90), Row(5, 20), Row(65, 80)], From, From.AddHours(1), Step);
+
+        lines["airtime"]["2g"].Select(p => p.Value).Should().Equal(20, 30);
+    }
+
+    [Fact]
+    public void Build_LeavesOutBandsAndMetricsWithNoReading()
+    {
+        var lines = DeviceWifiMetrics.Build([Row(0, 20, 10, 3), Row(5, 20, 11, 4)], From, From.AddHours(1), Step);
+
+        lines["airtime"].Keys.Should().Equal("2g", "5g");
+        lines["clients"].Keys.Should().Equal("5g");
+        lines.Should().NotContainKeys("interference", "retries");
+    }
+
+    [Fact]
+    public void Build_BreaksTheLineOverMissingIntervals_NotOverOneLatePoint()
+    {
+        var lines = DeviceWifiMetrics.Build([Row(0, 1), Row(10, 2), Row(40, 3)], From, From.AddHours(1), Step);
+
+        lines["airtime"]["2g"].Select(p => p.Value).Should().Equal(1, 2, null, 3);
+        lines["airtime"]["2g"][2].Time.Should().Be(From.AddMinutes(15));
+    }
+
+    [Fact]
+    public void Build_ZeroIsAReading()
+    {
+        DeviceWifiMetrics.Build([Row(0, 0, null, 0)], From, From.AddHours(1), Step)["clients"]["5g"].Single().Value.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(0.25, "FiveMinutes")]
+    [InlineData(6, "FiveMinutes,Hourly")]
+    [InlineData(24, "FiveMinutes,Hourly")]
+    [InlineData(168, "Hourly,Daily")]
+    [InlineData(720, "Daily")]
+    public void Granularities_FinestFirst_AndNoStepTooCoarseForTheWindow(double hours, string expected)
+    {
+        string.Join(",", DeviceWifiMetrics.Granularities(TimeSpan.FromHours(hours))).Should().Be(expected);
+    }
+}

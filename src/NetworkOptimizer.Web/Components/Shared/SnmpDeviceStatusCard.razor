@@ -63,7 +63,7 @@
                                     var isExpanded = _expandedDeviceMac == d.Mac;
                                     <tr class="@(isExpanded ? "snmp-row-expanded" : "")" @onclick="() => ToggleDevice(d.Mac)" style="cursor: pointer;">
                                         <td>
-                                            <span class="snmp-device-name">@d.Name</span>
+                                            <span class="snmp-device-name"><DeviceNameLink Mac="@d.Mac" Name="@d.Name" /></span>
                                             <span class="status-badge status-neutral snmp-device-type">@d.DeviceType.ToDisplayName()</span>
                                         </td>
                                         <td>
