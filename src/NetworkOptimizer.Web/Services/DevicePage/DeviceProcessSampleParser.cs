@@ -55,6 +55,17 @@ public sealed record DeviceProcessSnapshot(
     /// <summary>The core with the most <see cref="DeviceCpuParts.Network"/> time, and its share of that core. Null on the first tick.</summary>
     public (int Core, double Percent)? BusiestNetworkCore { get; init; }
 
+    /// <summary>The fastest core's clock now, in MHz. Null where the kernel does not report one (many switches).</summary>
+    public double? ClockMhz { get; init; }
+
+    /// <summary>The cores and their clock: "4 @ 2.2 GHz", or the count alone with no clock to show.</summary>
+    public string CoresText => ClockMhz switch
+    {
+        null => Cores.ToString(CultureInfo.InvariantCulture),
+        >= 1000 and var mhz => string.Create(CultureInfo.InvariantCulture, $"{Cores} @ {mhz / 1000:0.0} GHz"),
+        var mhz => string.Create(CultureInfo.InvariantCulture, $"{Cores} @ {mhz:0} MHz"),
+    };
+
     /// <summary>Interfaces with a bandwidth limit. Empty unless the script was asked for them.</summary>
     public IReadOnlyList<DeviceShaper> Shapers { get; init; } = [];
 
@@ -78,6 +89,7 @@ public sealed partial class DeviceProcessSampleParser
         "echo \"@@P $p $(grep -c ^processor /proc/cpuinfo)\"; n=0; " +
         $"while [ $n -lt {maxTicks} ]; do " +
         "echo @@T; cat /proc/stat /proc/meminfo /proc/loadavg /proc/uptime; " +
+        "echo @@F; cat /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq 2>/dev/null; " +
         "echo @@S; cat /proc/[0-9]*/stat 2>/dev/null; " +
         ShaperScript(shaperInterfaces) +
         "if [ $((n % 5)) -eq 0 ]; then echo @@C; head -c 256 /proc/[0-9]*/cmdline 2>/dev/null; echo; fi; " +
@@ -156,6 +168,7 @@ public sealed partial class DeviceProcessSampleParser
         var mem = new Dictionary<string, long>(StringComparer.Ordinal);
         double l1 = 0, l5 = 0, l15 = 0, uptime = 0;
         var loadSeen = false;
+        long clockKhz = 0;
         var procs = new List<(int Pid, string Name, char State, long Jiffies, long Rss, int Threads)>();
         int? commandPid = null;
 
@@ -164,6 +177,7 @@ public sealed partial class DeviceProcessSampleParser
             switch (line)
             {
                 case "@@T": section = 'T'; continue;
+                case "@@F": section = 'F'; continue;
                 case "@@S": section = 'S'; continue;
                 case "@@Q": section = 'Q'; continue;
                 case "@@C": section = 'C'; _commands.Clear(); continue;
@@ -200,6 +214,9 @@ public sealed partial class DeviceProcessSampleParser
                             uptime = Num(parts[0]);
                         }
                     }
+                    break;
+                case 'F':
+                    if (long.TryParse(line.AsSpan().Trim(), out var khz)) clockKhz = Math.Max(clockKhz, khz);
                     break;
                 case 'S':
                     if (ProcStat(line) is { } p) procs.Add(p);
@@ -286,6 +303,7 @@ public sealed partial class DeviceProcessSampleParser
             memTotal, available, memFree, buffersCache, mem.GetValueOrDefault("SwapTotal"), mem.GetValueOrDefault("SwapFree"),
             uptime, list)
         {
+            ClockMhz = clockKhz > 0 ? clockKhz / 1000.0 : null,
             CpuParts = cpuParts,
             BusiestNetworkCore = networkCore,
             Shapers = shapers,

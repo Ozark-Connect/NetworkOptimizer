@@ -353,7 +353,7 @@
                             <div class="device-proc-block device-proc-facts">
                                 <div class="device-detail"><span class="detail-label">Load:</span><span class="detail-value">@($"{snap.Load1:0.00} {snap.Load5:0.00} {snap.Load15:0.00}")</span></div>
                                 <div class="device-detail"><span class="detail-label">Tasks:</span><span class="detail-value">@($"{snap.Tasks} ({snap.Running} running)")</span></div>
-                                <div class="device-detail"><span class="detail-label">Cores:</span><span class="detail-value">@snap.Cores</span></div>
+                                <div class="device-detail"><span class="detail-label">Cores:</span><span class="detail-value">@snap.CoresText</span></div>
                                 <div class="device-detail"><span class="detail-label">Uptime:</span><span class="detail-value">@TimeFormatHelper.FormatDurationCompact(TimeSpan.FromSeconds(snap.UptimeSeconds))</span></div>
                                 @* Under the facts, where the column has room the CPU graph leaves; on a phone it still sits right above the table. *@
                             <div class="device-proc-filter">

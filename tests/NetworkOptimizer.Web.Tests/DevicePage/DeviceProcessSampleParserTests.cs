@@ -66,6 +66,21 @@ public class DeviceProcessSampleParserTests
         s.Processes.Single().CpuPercent.Should().BeApproximately(100, 0.01);
     }
 
+    [Theory]
+    [InlineData("2208000\n1500000\n", 2208.0, "2 @ 2.2 GHz")]
+    [InlineData("880000\n880000\n", 880.0, "2 @ 880 MHz")]
+    [InlineData("", null, "2")]
+    public void Clock_IsTheFastestCores_AndNeverReadAsUptime(string readings, double? mhz, string text)
+    {
+        var tick = Tick(100, 900, [50, 50], [450, 450], Stat(1, "init", 'S', 10, 5, 1, 250)).Replace("@@S\n", "@@F\n" + readings + "@@S\n");
+        var s = new DeviceProcessSampleParser().Feed("@@P 4096 2\n" + tick, T0).Single();
+
+        s.ClockMhz.Should().Be(mhz);
+        s.CoresText.Should().Be(text);
+        s.UptimeSeconds.Should().Be(86400.25);
+        s.Processes.Should().ContainSingle();
+    }
+
     [Fact]
     public void NameWithSpacesAndParentheses_SplitsAtTheLastParenthesis()
     {

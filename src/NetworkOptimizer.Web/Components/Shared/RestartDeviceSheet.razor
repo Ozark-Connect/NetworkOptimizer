@@ -375,7 +375,8 @@
     {
         if (_state?.PoePort is { } port && (_powerCycle || !_state.IsOnline))
             return $"Power-cycles PoE port {port.PortIdx} on {port.SwitchName}";
-        return _state?.HasSsh == true ? "Uses SSH" : "Uses the UniFi Console (SSH not set up)";
+        if (_state?.HasSsh == true) return "Uses SSH";
+        return _state?.ModelHasSsh == false ? "Uses the UniFi Console" : "Uses the UniFi Console (SSH not set up)";
     }
 
     private string PendingDetail(DeviceRestartPending p)
