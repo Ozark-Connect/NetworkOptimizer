@@ -102,17 +102,30 @@ public class LinkRepairTests
     {
         var (ev, bursts) = Errored(_ => 1e6);
         ev.Repairs = [new LinkRepair(T0, "User1", LanHealthAlertEvaluator.Errors)];
-        var r = LanHealthDetectors.RepairOf(ev, bursts, bursts.Max(b => b.End));
+        var r = LanHealthDetectors.RepairOf(ev, bursts);
         r.After.Should().BeNull();
         r.Outlived.Should().NotBeNull("bursts came after it");
     }
 
+    [Fact]
+    public void AnHourWideBurst_DatesByWhenItsErrorsCame()
+    {
+        // Stored bursts span their hour: the errors at 7:18 came before a repair at 7:26, though the hour ends at 8:00.
+        var (ev, bursts) = Errored(_ => 1e6);
+        var hourWide = new LinkIncident { Start = T0.AddHours(7), End = T0.AddHours(8), ErrorsAt = T0.AddHours(7).AddMinutes(18), Kind = IncidentKind.ErrorBurst, Count = 40 };
+        var run = bursts.Take(3).Append(hourWide).ToList();
+        ev.Repairs = [new LinkRepair(T0.AddHours(7).AddMinutes(26), "User1", LanHealthAlertEvaluator.Errors)];
+        var r = LanHealthDetectors.RepairOf(ev, run);
+        r.After.Should().NotBeNull();
+        r.Outlived.Should().BeNull();
+    }
+
     // ---- The alert ----
 
-    private static LinkHealth Health(DateTime lastIncident, params LinkRepair[] repairs)
+    private static LinkHealth Health(DateTime? outlived, params LinkRepair[] repairs)
     {
         var l = new LinkHealth { Link = Fabric(), Score = 60, Repairs = repairs.ToList() };
-        l.Findings.Add(new LinkFinding { LinkId = "l1", Class = "Link Errors", Title = "Link Errors: l1", Body = "body", Points = 10, FullPoints = 20, LastIncidentAt = lastIncident });
+        l.Findings.Add(new LinkFinding { LinkId = "l1", Class = "Link Errors", Title = "Link Errors: l1", Body = "body", Points = 10, FullPoints = 20, RepairOutlivedAt = outlived });
         return l;
     }
 
@@ -125,18 +138,18 @@ public class LinkRepairTests
         var e = new LanHealthAlertEvaluator(bus, NullLogger.Instance, "default", null);
         var now = new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc);
         var none = new HashSet<string>();
-        await e.EvaluateAsync(Report(Health(now.AddHours(-1))), none, now);
-        await e.EvaluateAsync(Report(Health(now.AddHours(-1))), none, now.AddMinutes(6));
+        await e.EvaluateAsync(Report(Health(null)), none, now);
+        await e.EvaluateAsync(Report(Health(null)), none, now.AddMinutes(6));
         bus.Published.Should().ContainSingle(a => a.EventType == LanHealthAlertEvaluator.Errors);
         bus.Published[0].Message.Should().EndWith("\n\n" + LanHealthAlertEvaluator.RepairHint);
 
         var repair = new LinkRepair(now.AddMinutes(10), "User1", LanHealthAlertEvaluator.Errors);
-        await e.EvaluateAsync(Report(Health(now.AddHours(-1), repair)), none, now.AddMinutes(11));
-        await e.EvaluateAsync(Report(Health(now.AddHours(-1), repair)), none, now.AddMinutes(20));
+        await e.EvaluateAsync(Report(Health(null, repair)), none, now.AddMinutes(11));
+        await e.EvaluateAsync(Report(Health(null, repair)), none, now.AddMinutes(20));
         bus.Published.Should().HaveCount(1, "the resolved alert closes with no recovery, and the old finding opens nothing");
 
-        await e.EvaluateAsync(Report(Health(now.AddMinutes(25), repair)), none, now.AddMinutes(26));
-        await e.EvaluateAsync(Report(Health(now.AddMinutes(25), repair)), none, now.AddMinutes(32));
+        await e.EvaluateAsync(Report(Health(repair.At, repair)), none, now.AddMinutes(26));
+        await e.EvaluateAsync(Report(Health(repair.At, repair)), none, now.AddMinutes(32));
         bus.Published.Should().HaveCount(2);
         bus.Published[1].EventType.Should().Be(LanHealthAlertEvaluator.Errors);
     }

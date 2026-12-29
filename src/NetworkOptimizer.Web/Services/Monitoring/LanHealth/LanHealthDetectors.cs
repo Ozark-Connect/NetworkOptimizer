@@ -140,10 +140,14 @@ public static class LanHealthDetectors
     /// The finding's marked repairs: the latest one after its last incident (<c>After</c>), and when the link earned
     /// Resolved since it; and the latest one the incidents outlived (<c>Outlived</c>).
     /// </summary>
-    internal static (LinkRepair? After, LinkRepair? Outlived, DateTime? ClearedAt) RepairOf(LinkEvidence ev, IReadOnlyList<LinkIncident> run, DateTime last)
+    internal static (LinkRepair? After, LinkRepair? Outlived, DateTime? ClearedAt) RepairOf(LinkEvidence ev, IReadOnlyList<LinkIncident> run)
     {
         if (ev.Repairs.Count == 0 || run.Count == 0) return default;
-        var outlived = ev.Repairs.LastOrDefault(r => r.At < last && run.Any(i => i.Start > r.At));
+        // An error burst is stored as its whole hour: when its errors came is ErrorsAt, never the hour's end.
+        static DateTime Began(LinkIncident i) => i.ErrorsAt ?? i.Start;
+        static DateTime Ended(LinkIncident i) => i.ErrorsAt ?? i.End;
+        var last = run.Max(Ended);
+        var outlived = ev.Repairs.LastOrDefault(r => r.At < last && run.Any(i => Began(i) > r.At));
         var after = ev.Repairs.LastOrDefault(r => r.At >= last);
         return (after, after == null ? outlived : null, after == null ? null : RepairClearedAt(ev, run, after.At));
     }
@@ -226,7 +230,7 @@ public static class LanHealthDetectors
             parts.Add($"Last drop: {text.Time(lastDrop)}");
         if (changeAfter != null)
             parts.Add($"{ChangeDetail.Parts(changeAfter.Detail).What} changed: {text.Time(changeAfter.At)}");
-        var repair = RepairOf(ev, InCurrentRun(ev, drops), lastDrop);
+        var repair = RepairOf(ev, InCurrentRun(ev, drops));
         if (repair.Outlived is { } ro)
             parts.Add($"After {text.Time(ro.At)} repair: {(stopped ? "still dropped" : "still dropping")}");
         if (repair.After is { } ra)
@@ -270,6 +274,7 @@ public static class LanHealthDetectors
             Chips = chips,
             Points = repair.ClearedAt != null ? 0 : full * quiet,
             ClearedAt = repair.ClearedAt,
+            RepairOutlivedAt = repair.Outlived?.At,
             FullPoints = full,
             Onset = onset,
             LastIncidentAt = lastDrop,
@@ -396,7 +401,7 @@ public static class LanHealthDetectors
                 ? $". At this rate the cable is an unlikely cause: a firmware, switching, or attached-device fault on {asym?.End ?? "either device"} is more likely."
                 : ". Check the cable, terminations, and keystones.");
         DateTime? last = bursts.Count > 0 ? bursts.Max(i => i.End) : null;
-        var repair = last is DateTime lb ? RepairOf(ev, InCurrentRun(ev, bursts), lb) : default;
+        var repair = RepairOf(ev, InCurrentRun(ev, bursts));
         if (repair.Outlived is { } ro) body += $"\nAfter {text.Time(ro.At)} repair: still erroring";
         if (repair.After is { } ra) body += $"\nRepaired: {text.Time(ra.At)}";
         var full = ScoreCurve.Interpolate(perDay, (ErrorsPerDayFloor, 0), (50, 20), (500, 45), (5000, 70));
@@ -412,6 +417,7 @@ public static class LanHealthDetectors
             Chips = ["CRC errors", ImpactChip(ev.Link)],
             Points = repair.ClearedAt != null ? 0 : full * quiet,
             ClearedAt = repair.ClearedAt,
+            RepairOutlivedAt = repair.Outlived?.At,
             FullPoints = full,
             Onset = bursts.Count > 0 ? RunOnset(ev, bursts) : null,
             LastIncidentAt = last,

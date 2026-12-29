@@ -110,7 +110,7 @@ public sealed class LanHealthAlertEvaluator
                             _faults?.Set(_slug, link.Link.Downstream.DeviceMac, false);
                         }
                     }
-                    if (finding != null && !(finding.LastIncidentAt > repair.At)) finding = null;
+                    if (finding != null && !(finding.RepairOutlivedAt >= repair.At)) finding = null;
                 }
                 var raise = finding != null && !quiet;
                 var clear = finding == null;

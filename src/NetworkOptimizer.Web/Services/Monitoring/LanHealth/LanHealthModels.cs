@@ -426,6 +426,8 @@ public sealed class LinkFinding
     public bool Quiet { get; init; }
     /// <summary>When the condition cleared, for a finding listed as Resolved; null while it lasts.</summary>
     public DateTime? ClearedAt { get; init; }
+    /// <summary>A marked repair the finding's incidents came after, when one did: only such a finding reopens its alert.</summary>
+    public DateTime? RepairOutlivedAt { get; init; }
     /// <summary>The AP radio a rate finding is about (normalized MAC, band).</summary>
     public (string ApMac, NetworkOptimizer.WiFi.Models.RadioBand Band)? Radio { get; init; }
 }
