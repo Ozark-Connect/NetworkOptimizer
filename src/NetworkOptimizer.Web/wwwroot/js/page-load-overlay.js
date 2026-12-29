@@ -50,8 +50,9 @@
     }
 
     // The same page however it is spelled: the server and the address bar can escape a path differently.
+    // Never decodeURI: it leaves %3A alone, so a device page's MAC never matched and the overlay stayed.
     function samePage(a, b) {
-        const plain = p => { try { p = decodeURI(p); } catch { } return p.replace(/\/+$/, '').toLowerCase(); };
+        const plain = p => { try { p = decodeURIComponent(p); } catch { } return p.replace(/\/+$/, '').toLowerCase(); };
         return plain(a) === plain(b);
     }
 
@@ -86,8 +87,9 @@
     }
 
     function moved() {
-        if (location.pathname === path) return;   // a tab or a filter: the page stays
+        const same = samePage(location.pathname, path);
         path = location.pathname;
+        if (same) return;   // a tab, a filter, or the same address escaped another way: the page stays
         begin();
     }
 
