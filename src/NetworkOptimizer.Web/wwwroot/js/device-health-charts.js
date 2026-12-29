@@ -137,9 +137,65 @@ function padFirst(series) {
 }
 
 
-// Pinned, every chart takes the widest axis's label width, so the stacked plots start at one left edge; Device Stats
-// keeps each axis its own width.
-const yLabelWidth = () => pinnedDevice ? 52 : 20;
+// Pinned on a desktop, the stacked plots share one left edge: every axis takes the widest one's real label width
+// (ApexCharts keeps each title beside its own numbers). A phone keeps each axis its own width: there the plot's
+// width matters more than lining up.
+let evenAxesFrame = 0;
+function scheduleEvenAxes() {
+    if (evenAxesFrame) return;
+    evenAxesFrame = requestAnimationFrame(() => { evenAxesFrame = 0; evenAxes(); });
+}
+function evenAxes() {
+    const container = document.getElementById(containerId);
+    if (!pinnedDevice || !container) return;
+    const charts = [...container.querySelectorAll('.apexcharts-canvas')]
+        .map(c => ApexCharts.getChartByID(c.id.replace(/^apexcharts/, '')))
+        .filter(c => c?.w?.config?.yaxis?.length && c.el.offsetParent);
+    const textWidth = c => {
+        const g = c.el.querySelector('.apexcharts-yaxis:not(.apexcharts-yaxis-inversed) .apexcharts-yaxis-texts-g');
+        return g ? Math.ceil(g.getBBox().width) : 0;
+    };
+    const even = !matchMedia('(max-width: 768px)').matches;
+    let changed = false;
+    const widths = charts.map(textWidth);
+    const target = even ? Math.max(20, ...widths) : 20;
+    charts.forEach((c, i) => {
+        const y0 = c.w.config.yaxis[0];
+        const minWidth = target;
+        if (y0.labels?.minWidth === minWidth) return;
+        const yaxis = c.w.config.yaxis.map((y, k) => k !== 0 ? y
+            : { ...y, labels: { ...y.labels, minWidth } });
+        c.updateOptions({ yaxis }, false, false, false);
+        changed = true;
+    });
+    if (changed) return;
+    // Then any plot still off the shared edge (Latency's hidden loss axis keeps its own room) moves by what it measures.
+    const plotLeft = c => c.el.querySelector('.apexcharts-grid')?.getBoundingClientRect().left;
+    const lefts = charts.map(plotLeft);
+    const edge = Math.max(...lefts.filter(x => x != null));
+    if (even) charts.forEach((c, i) => {
+        const off = lefts[i] == null ? 0 : Math.round(edge - lefts[i]);
+        if (Math.abs(off) < 1) return;
+        const padding = { ...c.w.config.grid.padding, left: (c.w.config.grid.padding?.left || 0) + off };
+        c.updateOptions({ grid: { padding } }, false, false, false);
+        changed = true;
+    });
+    if (changed) return;
+    // Last, a title the move left behind steps in to the gap every other title keeps from its numbers.
+    const TITLE_GAP = 7;
+    charts.forEach(c => {
+        const title = c.el.querySelector('.apexcharts-yaxis-title'), texts = c.el.querySelector('.apexcharts-yaxis-texts-g');
+        if (!title || !texts) return;
+        const drawn = [...texts.querySelectorAll('text')].map(x => x.getBoundingClientRect()).filter(r => r.width > 0);
+        if (!drawn.length) return;
+        const gap = Math.round(Math.min(...drawn.map(r => r.left)) - title.getBoundingClientRect().right);
+        if (Math.abs(gap - TITLE_GAP) < 2) return;
+        const y0 = c.w.config.yaxis[0];
+        const yaxis = c.w.config.yaxis.map((y, k) => k !== 0 ? y
+            : { ...y, title: { ...y.title, offsetX: (y0.title?.offsetX || 0) + gap - TITLE_GAP } });
+        c.updateOptions({ yaxis }, false, false, false);
+    });
+}
 
 function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
     return {
@@ -153,7 +209,10 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             background: 'transparent',
             toolbar: { show: false },
             zoom: { enabled: !matchMedia('(pointer:coarse)').matches, type: 'x', allowMouseWheelZoom: false },
-            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis) },
+            events: {
+                beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis),
+                ...(pinnedDevice ? { mounted: scheduleEvenAxes, updated: scheduleEvenAxes } : {}),
+            },
             animations: { enabled: false },
         },
         stroke: { curve: 'smooth', width: 2 },
@@ -169,7 +228,7 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
         yaxis: {
             min: 0,
             title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
         },
         // Pinned, the grid gives back Apex's top and bottom padding too: these charts stack, and that padding only spaces them.
         grid: { borderColor: '#374151', strokeDashArray: 3, ...(pinnedDevice ? { padding: { top: -12, right: 10, bottom: -6, left: 12 } } : {}) },
@@ -412,7 +471,7 @@ function syncLatencyChart() {
     return syncOptionalChart('latency', '.health-latency-card', '.health-latency-chart', latencySeries, () => {
         const opts = baseOpts(200, 'ms', v => v != null ? v.toFixed(1) + ' ms' : '');
         const axis = (title, fmt, extra) => ({ min: 0, title: { text: title, style: { color: '#9ca3af' } },
-            labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: fmt }, ...extra });
+            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: fmt }, ...extra });
         return {
             ...opts,
             // ApexCharts keeps 27 px on the left for a hidden second axis; given back, this plot starts where the others do.
@@ -1218,12 +1277,12 @@ export async function mount(elId, dotNetRef, opts) {
     tempChart = new ApexCharts(tempEl, { ...baseOpts(200, '°C', v => v != null ? v.toFixed(0) + ' °C' : ''), series: [], colors: PALETTE });
     cpuChart = new ApexCharts(cpuEl, {
         ...baseOpts(200, 'CPU %', v => v != null ? v.toFixed(0) + '%' : ''),
-        yaxis: { min: 0, max: v => Math.max(v * 1.1, 30), title: { text: 'CPU %', style: { color: '#9ca3af' } }, labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
+        yaxis: { min: 0, max: v => Math.max(v * 1.1, 30), title: { text: 'CPU %', style: { color: '#9ca3af' } }, labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
         series: [], colors: PALETTE,
     });
     memChart = new ApexCharts(memEl, {
         ...baseOpts(200, 'Memory %', v => v != null ? v.toFixed(0) + '%' : ''),
-        yaxis: { min: 0, max: v => Math.max(v * 1.1, 50), title: { text: 'Memory %', style: { color: '#9ca3af' } }, labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
+        yaxis: { min: 0, max: v => Math.max(v * 1.1, 50), title: { text: 'Memory %', style: { color: '#9ca3af' } }, labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
         series: [], colors: PALETTE,
     });
 
@@ -1231,7 +1290,7 @@ export async function mount(elId, dotNetRef, opts) {
         chartEls.fan = fanEl;
         fanChart = new ApexCharts(fanEl, {
             ...baseOpts(200, 'RPM', v => v != null ? Math.round(v).toLocaleString() + ' RPM' : ''),
-            yaxis: { min: 0, title: { text: 'RPM', style: { color: '#9ca3af' } }, labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: v => v != null ? Math.round(v).toLocaleString() : '' } },
+            yaxis: { min: 0, title: { text: 'RPM', style: { color: '#9ca3af' } }, labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? Math.round(v).toLocaleString() : '' } },
             series: [], colors: PALETTE,
         });
         await fanChart.render();
