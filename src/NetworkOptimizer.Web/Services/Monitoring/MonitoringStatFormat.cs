@@ -28,8 +28,8 @@ public static class MonitoringStatFormat
     /// </summary>
     public static string Loss(double? percent) => percent.HasValue ? $"{percent.Value:0.0}%" : "-";
 
-    /// <summary>CPU or memory load as "3.4%", or "-" when nothing has been measured.</summary>
-    public static string Percent(double? percent) => percent.HasValue ? $"{percent.Value:0.#}%" : "-";
+    /// <summary>CPU or memory load as "3.4%" or "18.0%", or "-" when nothing has been measured.</summary>
+    public static string Percent(double? percent) => percent.HasValue ? $"{percent.Value:0.0}%" : "-";
 
     /// <summary>Temperature as "61.5 °C", or "-" when nothing has been measured.</summary>
     public static string Temp(double? celsius) => celsius.HasValue ? $"{celsius.Value:0.#} °C" : "-";

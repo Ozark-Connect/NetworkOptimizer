@@ -42,7 +42,7 @@
 
     // Never read back off the path: it draws an idle core as a sliver, higher than its reading.
     private string Readings() => string.Join(',', Values.Skip(Math.Max(0, Values.Count - Capacity)).Select(v =>
-        v is double d && double.IsFinite(d) ? d.ToString("0", CultureInfo.InvariantCulture) : ""));
+        v is double d && double.IsFinite(d) ? d.ToString("0.0", CultureInfo.InvariantCulture) : ""));
 
     private readonly string _inkId = "load-ink-" + Guid.NewGuid().ToString("N")[..8];
 

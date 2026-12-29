@@ -1085,7 +1085,7 @@
 
     // ── Formatting ─────────────────────────────────────────────────────────
 
-    private static string Percent(double? v) => v is double d ? $"{d:0}%" : "-";
+    private static string Percent(double? v) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(v);
     private static double? Share(long part, long whole) => whole > 0 ? 100.0 * part / whole : null;
     private static string Width(double? pct) => $"{Math.Clamp(pct ?? 0, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%";
     private static string LoadColor(double? pct) => pct switch { >= 80 => "var(--load-high)", >= 50 => "var(--load-mid)", _ => "var(--load-low)" };
