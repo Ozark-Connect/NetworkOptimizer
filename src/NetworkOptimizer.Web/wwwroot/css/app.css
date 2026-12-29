@@ -24074,7 +24074,8 @@ body.kiosk-mode .status-indicators {
     flex: 1 1 400px;
     min-width: 0;
     display: grid;
-    grid-template-columns: auto minmax(0, 460px);
+    /* The picker keeps 300 px for a name; the links wrap onto a second line before it gives up more. */
+    grid-template-columns: minmax(0, max-content) minmax(300px, 460px);
     grid-template-rows: auto auto;
     justify-content: end;
     align-content: space-between;
@@ -24083,10 +24084,14 @@ body.kiosk-mode .status-indicators {
 .device-page .device-page-links {
     display: contents;
 }
-.device-page .device-page-links .page-title-link {
+.device-page .device-page-link-group {
     grid-row: 1;
     grid-column: 1;
     align-self: center;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.25rem 1rem;
 }
 .device-page .device-page-links .device-proc-toggle {
     grid-row: 2;

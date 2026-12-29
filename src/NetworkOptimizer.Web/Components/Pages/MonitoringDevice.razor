@@ -85,11 +85,13 @@
                 </div>
             }
             <div class="device-page-links">
+            <div class="device-page-link-group">
             <a class="page-title-link" href="@DeviceStatsHref" data-tooltip="Every device's charts, on this time range" data-tooltip-hover-only>All Device Stats</a>
             @if (_device?.Type == DeviceType.AccessPoint)
             {
                 <a class="page-title-link" href="@ClientStatsHref" data-tooltip="Wi-Fi Optimizer - Client Stats, filtered to this AP" data-tooltip-hover-only>View AP Clients</a>
             }
+            </div>
             <SiteAdminOnly>
                 @if (_procAvailability is not null)
                 {
