@@ -43,15 +43,13 @@ function series(area) {
     return points;
 }
 
-// The value at `t`, read off the line the chart draws: straight between the two samples around it, and null where they
-// are further apart than `gap` (ms), because the chart breaks its line there.
-export function valueAt(points, t, gap = Infinity) {
+// The value at `t`, read off the line the chart draws: straight between the two samples around it.
+function valueAt(points, t) {
     if (!points.length || t < points[0][0]) return null;
     for (let i = 1; i < points.length; i++) {
         const [t1, v1] = points[i];
         if (t <= t1) {
             const [t0, v0] = points[i - 1];
-            if (t1 - t0 > gap) return t === t1 ? v1 : t === t0 ? v0 : null;
             return t1 === t0 ? v1 : v0 + (v1 - v0) * (t - t0) / (t1 - t0);
         }
     }
@@ -90,7 +88,7 @@ function readAt(host, clientX, clientY) {
         [t, v] = points[index];
         x = box.left + (t - (end - windowMs)) / windowMs * box.width;
     } else {
-        v = valueAt(points, t, area.dataset.traceGap ? +area.dataset.traceGap : undefined);
+        v = valueAt(points, t);
     }
     if (v == null) return null;
     const lo = +area.dataset.traceLo, hi = +area.dataset.traceHi;

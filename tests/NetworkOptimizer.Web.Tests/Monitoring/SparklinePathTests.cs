@@ -13,7 +13,6 @@ public class SparklinePathTests
 {
     private static readonly DateTime Now = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
     private static readonly TimeSpan Day = TimeSpan.FromHours(24);
-    private static readonly TimeSpan Gap = TimeSpan.FromMinutes(45);
 
     private static List<SparkPoint> Every15Min(params double[] values) =>
         values.Select((v, i) => new SparkPoint(Now - TimeSpan.FromMinutes(15 * (values.Length - i)), v)).ToList();
@@ -21,7 +20,7 @@ public class SparklinePathTests
     [Fact]
     public void EndsOnTheLiveReading_AtTheGaugesOwnHeight()
     {
-        var r = SparklinePath.Build(Every15Min(30, 32, 34), current: 40, Now, Day, 25, 45, Gap);
+        var r = SparklinePath.Build(Every15Min(30, 32, 34), current: 40, Now, Day, 25, 45);
 
         r.EndX.Should().Be(100);
         r.EndY.Should().Be(100 - SignalGauge.Position(40, 25, 45));
@@ -31,7 +30,7 @@ public class SparklinePathTests
     [Fact]
     public void ALanding_KeepsTheLastShareOfTheWidthForTheReachToTheLiveReading()
     {
-        var r = SparklinePath.Build(Every15Min(62, 62), current: 55, Now, Day, 0, 100, Gap, landing: 6);
+        var r = SparklinePath.Build(Every15Min(62, 62), current: 55, Now, Day, 0, 100, landing: 6);
 
         // The last mean (15 minutes old) sits at 93 of the 94 history keeps, not at 99; the line then
         // reaches the live reading early in the landing and holds it flat to 100.
@@ -51,7 +50,7 @@ public class SparklinePathTests
     [Fact]
     public void NothingDraws_WithoutData()
     {
-        var r = SparklinePath.Build(null, current: null, Now, Day, 0, 100, Gap);
+        var r = SparklinePath.Build(null, current: null, Now, Day, 0, 100);
 
         r.Line.Should().BeEmpty();
         r.Area.Should().BeEmpty();
@@ -61,14 +60,14 @@ public class SparklinePathTests
     [Fact]
     public void ALoneLiveReading_GivesTheDotButNoLine()
     {
-        var r = SparklinePath.Build(null, current: 50, Now, Day, 0, 100, Gap);
+        var r = SparklinePath.Build(null, current: 50, Now, Day, 0, 100);
 
         r.Line.Should().BeEmpty();
         r.EndY.Should().Be(50);
     }
 
     [Fact]
-    public void AnOutage_BreaksTheLineInsteadOfBridgingIt()
+    public void AGapBetweenSamples_KeepsOneLine()
     {
         var points = new List<SparkPoint>
         {
@@ -76,42 +75,10 @@ public class SparklinePathTests
             new(Now.AddHours(-2), 60), new(Now.AddHours(-1.75), 61),
         };
 
-        var r = SparklinePath.Build(points, current: null, Now, Day, 0, 100, Gap);
+        var r = SparklinePath.Build(points, current: null, Now, Day, 0, 100);
 
-        r.Line.Count(c => c == 'M').Should().Be(2);
-        r.Area.Count(c => c == 'Z').Should().Be(2);
-    }
-
-    [Fact]
-    public void TheLineBreaksExactlyPastBreakAfter()
-    {
-        // The tile's hover reads this limit, so it must be the one the drawing uses.
-        var hour = TimeSpan.FromHours(1);
-        var before = Enumerable.Range(0, 10).Select(i => new SparkPoint(Now.AddMinutes(-50 + i), 60)).ToList();
-        var limit = SparklinePath.BreakAfter(before, hour / 32);
-        limit.Should().Be(TimeSpan.FromMinutes(3), "three times the series' own minute");
-
-        int Lines(TimeSpan gap) => SparklinePath.Build(
-                [.. before, .. Enumerable.Range(0, 10).Select(i => new SparkPoint(before[^1].Time + gap + TimeSpan.FromMinutes(i), 60))],
-                current: null, Now, hour, 50, 70, maxGap: hour / 32)
-            .Line.Count(c => c == 'M');
-        Lines(limit).Should().Be(1);
-        Lines(limit + TimeSpan.FromSeconds(1)).Should().Be(2);
-    }
-
-    [Fact]
-    public void ADeviceReportingEveryFewMinutes_DrawsOneLine_AndAnOutageStillBreaksIt()
-    {
-        // One-minute windows over an hour, from a gateway that reports about every three minutes.
-        var hour = TimeSpan.FromHours(1);
-        var steady = Enumerable.Range(0, 18).Select(i => new SparkPoint(Now.AddMinutes(-57 + i * 3), 60 + i % 2)).ToList();
-
-        SparklinePath.Build(steady, current: 61, Now, hour, 50, 70, maxGap: hour / 32)
-            .Line.Count(c => c == 'M').Should().Be(1);
-
-        var withOutage = steady.Where(p => p.Time < Now.AddMinutes(-40) || p.Time > Now.AddMinutes(-20)).ToList();
-        SparklinePath.Build(withOutage, current: 61, Now, hour, 50, 70, maxGap: hour / 32)
-            .Line.Count(c => c == 'M').Should().Be(2, "twenty silent minutes is an outage at any rhythm");
+        r.Line.Count(c => c == 'M').Should().Be(1);
+        r.Area.Count(c => c == 'Z').Should().Be(1);
     }
 
     [Fact]
@@ -119,7 +86,7 @@ public class SparklinePathTests
     {
         var points = new List<SparkPoint> { new(Now.AddHours(-30), 10), new(Now.AddHours(-1), 50) };
 
-        var r = SparklinePath.Build(points, current: 50, Now, Day, 0, 100, Gap);
+        var r = SparklinePath.Build(points, current: 50, Now, Day, 0, 100);
 
         r.Line.Should().NotContain("90");
     }
@@ -128,7 +95,7 @@ public class SparklinePathTests
     public void TheCurveNeverOvershootsTheBox()
     {
         // A step from the floor to the ceiling is where an unconstrained spline overshoots.
-        var r = SparklinePath.Build(Every15Min(0, 0, 100, 100, 0), current: 0, Now, Day, 0, 100, Gap);
+        var r = SparklinePath.Build(Every15Min(0, 0, 100, 100, 0), current: 0, Now, Day, 0, 100);
 
         var numbers = r.Line.Split('M', 'C', 'L', ' ', ',', 'Z')
             .Where(s => s.Length > 0)
@@ -139,7 +106,7 @@ public class SparklinePathTests
     [Fact]
     public void ReadingsOffTheScale_ClampToTheGaugesEnds()
     {
-        var r = SparklinePath.Build(Every15Min(10, 60), current: 60, Now, Day, 25, 45, Gap);
+        var r = SparklinePath.Build(Every15Min(10, 60), current: 60, Now, Day, 25, 45);
 
         r.EndY.Should().Be(0);
     }

@@ -48,17 +48,7 @@ public static class SparklinePath
     /// <summary>The transform-origin height of the taper: the line's own level inside the padded element.</summary>
     public static string TaperOrigin(double endY) => $"calc({TaperPad} + {F(endY / 100)} * (100% - 2 * {TaperPad}))";
 
-    /// <summary>
-    /// The longest time between two samples the line still bridges. An outage is a gap long against the series' own
-    /// rhythm: a device that reports every few minutes leaves empty one-minute windows that are not outages.
-    /// </summary>
-    /// <param name="points">The samples drawn, without the live reading.</param>
-    /// <param name="maxGap">The least gap that can break the line.</param>
-    public static TimeSpan BreakAfter(IReadOnlyList<SparkPoint> points, TimeSpan maxGap) =>
-        Max(maxGap, TimeSpan.FromTicks(MedianSpacing(points).Ticks * 3));
-
     /// <param name="current">The live reading, appended at <paramref name="now"/> so the line ends on the value beside it.</param>
-    /// <param name="maxGap">A longer gap between samples breaks the line instead of bridging an outage.</param>
     /// <param name="landing">
     /// Share of the width (0-100) kept for the reach from the last sample to the live reading. History
     /// is 15-minute means, so without it a change since the last one is squeezed into a few pixels
@@ -66,46 +56,42 @@ public static class SparklinePath
     /// </param>
     public static Result Build(
         IReadOnlyList<SparkPoint>? points, double? current, DateTime now, TimeSpan window,
-        double domainLow, double domainHigh, TimeSpan maxGap, double landing = 0)
+        double domainLow, double domainHigh, double landing = 0)
     {
         var hasCurrent = current is double cur && double.IsFinite(cur);
         var historyWidth = hasCurrent ? 100 - Math.Clamp(landing, 0, 50) : 100;
         var start = now - window;
         var all = (points ?? []).Where(p => p.Time >= start && p.Time < now).ToList();
-        maxGap = BreakAfter(all, maxGap);
         if (current is double c && double.IsFinite(c)) all.Add(new SparkPoint(now, c));
         if (all.Count == 0) return new Result("", "", null, null);
 
         var span = window.TotalSeconds;
-        var segments = new List<List<(double X, double Y)>> { new() };
-        DateTime? prev = null;
+        // One line whatever the gaps between samples, on purpose: a spark shows a reading's course, never whether it was up.
+        var drawn = new List<(double X, double Y)>();
         foreach (var p in all)
         {
-            if (prev is DateTime t && p.Time - t > maxGap && segments[^1].Count > 0)
-                segments.Add(new());
             var x = p.Time >= now ? 100 : Math.Clamp((p.Time - start).TotalSeconds / span * historyWidth, 0, historyWidth);
             var y = 100 - SignalGauge.Position(p.Value, domainLow, domainHigh);
-            segments[^1].Add((x, y));
-            prev = p.Time;
+            drawn.Add((x, y));
         }
 
         // Reach the live reading early in the landing and hold it, so the line meets the gauge flat
         // and in the live reading's color.
-        var last = segments[^1];
-        if (hasCurrent && historyWidth < 100 && last.Count >= 2)
-            last.Insert(last.Count - 1, (historyWidth + (100 - historyWidth) * LandingReach, last[^1].Y));
+        if (hasCurrent && historyWidth < 100 && drawn.Count >= 2)
+            drawn.Insert(drawn.Count - 1, (historyWidth + (100 - historyWidth) * LandingReach, drawn[^1].Y));
 
         var line = new StringBuilder();
         var area = new StringBuilder();
-        foreach (var seg in segments.Where(s => s.Count >= 2))
+        var end = drawn[^1];
+        if (drawn.Count >= 2)
         {
-            var curve = MonotoneCurve(seg);
-            line.Append('M').Append(F(seg[0].X)).Append(',').Append(F(seg[0].Y)).Append(curve);
-            area.Append('M').Append(F(seg[0].X)).Append(",100L").Append(F(seg[0].X)).Append(',').Append(F(seg[0].Y))
-                .Append(curve).Append('L').Append(F(seg[^1].X)).Append(",100Z");
+            var first = drawn[0];
+            var curve = MonotoneCurve(drawn);
+            line.Append('M').Append(F(first.X)).Append(',').Append(F(first.Y)).Append(curve);
+            area.Append('M').Append(F(first.X)).Append(",100L").Append(F(first.X)).Append(',').Append(F(first.Y))
+                .Append(curve).Append('L').Append(F(end.X)).Append(",100Z");
         }
 
-        var end = segments[^1][^1];
         return new Result(line.ToString(), area.ToString(), end.X, end.Y);
     }
 
@@ -173,16 +159,6 @@ public static class SparklinePath
 
     private static double Secant((double X, double Y) a, (double X, double Y) b) =>
         b.X > a.X ? (b.Y - a.Y) / (b.X - a.X) : 0;
-
-    /// <summary>The median time between consecutive samples, or zero with fewer than two gaps to judge by.</summary>
-    private static TimeSpan MedianSpacing(IReadOnlyList<SparkPoint> points)
-    {
-        if (points.Count < 3) return TimeSpan.Zero;
-        var gaps = points.Zip(points.Skip(1), (a, b) => (b.Time - a.Time).Ticks).Order().ToList();
-        return TimeSpan.FromTicks(gaps[gaps.Count / 2]);
-    }
-
-    private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
 
     private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 }
