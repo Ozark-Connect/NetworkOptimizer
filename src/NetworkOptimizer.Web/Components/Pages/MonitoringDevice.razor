@@ -519,7 +519,7 @@
                     <div class="health-wan-chart"></div>
                 </div>
                 <div class="chart-card health-fabric-card" id="device-chart-fabric" data-health-group="network" style="display:none">
-                    <div class="chart-header"><h3 class="chart-title">Throughput</h3></div>
+                    <div class="chart-header"><h3 class="chart-title">Total Throughput</h3></div>
                     <div class="health-fabric-chart"></div>
                 </div>
                 <div class="chart-card health-latency-card" id="device-chart-latency" data-health-group="network" style="display:none">
@@ -747,10 +747,15 @@
         finally { _loadingDevice = false; }
 
         _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _icons = map; StateHasChanged(); }));
+        // Each part draws as it lands, the slow one last: LAN Health's first report after a start is not cached, and
+        // the page would sit on its spinner behind it. Never together: they share the page's database context.
+        if (_disposed) return;
+        StateHasChanged();
         await LoadRestartBadgeAsync();
-        await LoadUplinkAsync();
         try { _procAvailability = await ProcessMonitor.GetAvailabilityAsync(NormalizedMac); }
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: Processes is not offered to this viewer"); }
+        if (!_disposed) StateHasChanged();
+        await LoadUplinkAsync();
         if (!_disposed) StateHasChanged();
     }
 
