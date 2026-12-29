@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
+using NetworkOptimizer.UniFi;
+using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.Authorization;
 
@@ -121,6 +123,9 @@ public static class PortStatsEndpoints
                 ? await HistoricPoeAsync(influx, at.Value, mapByKey, ct)
                 : await LivePoeAsync(connectionService, ct);
 
+            var classifiers = await PortClassifiersAsync(connectionService,
+                await db.MonitoringInterfaces.AsNoTracking().Select(i => i.Name).ToListAsync(ct), ct);
+
             // Each port's LAN Health link (today's), so a row opens its link page. Empty when LAN Health has none yet.
             var lanByPort = new Dictionary<(string Mac, int Port), NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth>();
             try
@@ -181,15 +186,22 @@ public static class PortStatsEndpoints
                     var mac = Norm(g.Key);
                     targetByMac.TryGetValue(mac, out var target);
                     var type = NormalizeType(target?.AutoLabel);
+                    var classifier = classifiers(type, mac);
                     return new
                     {
                         mac = g.Key,
                         name = !string.IsNullOrWhiteSpace(target?.Name) ? target!.Name : g.Key,
                         type,
-                        // Switches only: drop logical-interface noise before the friendly-name
-                        // resolution below. Physical and renamed ports pass through untouched.
+                        // Switches: drop logical-interface noise before the friendly-name resolution
+                        // below. Physical and renamed ports pass through untouched. APs: drop the kernel's
+                        // unused tunnel devices.
                         ports = g
-                            .Where(p => type != "switch" || !IsJunkSwitchInterface(p.IfName))
+                            .Where(p => type switch
+                            {
+                                "switch" => !IsJunkSwitchInterface(p.IfName),
+                                "ap" => !PortClassifier.IsStub(p.IfName),
+                                _ => true,
+                            })
                             .Select(p =>
                             {
                                 mapByKey.TryGetValue((mac, p.IfName), out var nm);
@@ -245,6 +257,8 @@ public static class PortStatsEndpoints
                                     ifName = p.IfName,
                                     portId = p.PortId,
                                     portNumber,
+                                    // Trunk, WAN, 5 GHz...: as configured now, on a historic scrub too.
+                                    category = classifier.CategoryOf(p.IfName, portNumber),
                                     connectedMac = clientMac,
                                     connectedIp = clientIp,
                                     connectedName = clientName,
@@ -293,6 +307,33 @@ public static class PortStatsEndpoints
 
             return Results.Ok(new { at = at?.ToUniversalTime().ToString("o"), devices });
         });
+    }
+
+    /// <summary>
+    /// The port classifier for a device type and MAC, from the console's cached devices and port profiles. With the
+    /// console not answering, interface names alone decide, so a switch's ports have no category until it is back.
+    /// </summary>
+    private static async Task<Func<string, string, PortClassifier>> PortClassifiersAsync(
+        UniFiConnectionService connection, IReadOnlyList<string> wanSideInterfaces, CancellationToken ct)
+    {
+        var devices = new Dictionary<string, UniFiDeviceResponse>();
+        var profiles = new Dictionary<string, UniFiPortProfile>();
+        if (connection.Client is { } client)
+        {
+            try
+            {
+                foreach (var device in await client.GetDevicesAsync(ct))
+                    devices[Norm(device.Mac ?? "")] = device;
+                if (devices.Values.Any(d => d.PortTable?.Any(p => !string.IsNullOrEmpty(p.PortConfId)) == true))
+                    foreach (var profile in await client.GetPortProfilesAsync(ct, useCache: true))
+                        profiles[profile.Id] = profile;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The category is a filter: the table renders without it.
+            }
+        }
+        return (type, mac) => new PortClassifier(type, devices.GetValueOrDefault(mac), profiles, wanSideInterfaces);
     }
 
     /// <summary>

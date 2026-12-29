@@ -1775,6 +1775,13 @@ public class AntennaTableEntry
 public class VapTableEntry
 {
     /// <summary>
+    /// Interface name on the AP (wifi1ap6, rai3)
+    /// </summary>
+    [JsonPropertyName("name")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? Name { get; set; }
+
+    /// <summary>
     /// SSID name
     /// </summary>
     [JsonPropertyName("essid")]

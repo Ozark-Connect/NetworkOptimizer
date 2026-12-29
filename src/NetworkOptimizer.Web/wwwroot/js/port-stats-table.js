@@ -5,6 +5,7 @@
 import { renderStatsTable as renderTable, expandBusy } from './chart-stats.js?v=16';
 import { renderFilterReset } from './chart-filter.js?v=7';
 import { syncTopScroll } from './table-top-scroll.js?v=2';
+import { loadPick, savePick, renderTabs as renderFilterTabs } from './card-filter.js?v=1';
 
 const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s == null ? '' : String(s); return _esc.innerHTML; }
@@ -70,6 +71,16 @@ let activeTab = 'infra';   // 'infra' = gateways + switches, 'aps' = access poin
 let pinnedMac = null;
 // The device page's LAN Health tile opens the uplink row once the rows are in.
 let openUplinkPending = false;
+// The device page's header filters: a search, and the category tab picked (kept per user and device type). The search
+// is for this visit: a saved one would open the next device on a table with rows missing.
+let filtersEl = null;
+let portQuery = '';
+let portCategory = null;
+let filterUser = '';
+let pickLoaded = false;
+const onFilterResize = () => { renderPortFilters(); renderTableWhenFree(); };
+const narrowScreen = matchMedia('(max-width: 768px)');
+const CATEGORY_ORDER = ['WAN', 'VPN', 'LAN', 'Trunk', 'Access', 'Uplink', 'Mesh', '2.4 GHz', '5 GHz', '6 GHz'];
 
 const STORE_TAB = 'portStats.activeTab';
 const STORE_VIS = 'portStats.visibility';
@@ -307,13 +318,93 @@ function tableColumns(poe) {
     return poe ? [COLUMNS[0], COLUMNS[1], COLUMNS[2], POE_COLUMN, ...COLUMNS.slice(3)] : COLUMNS;
 }
 
+// The ports the table can show, before the device page's filters.
+function listedPorts(d) {
+    return (d.ports || []).filter(p => p.operStatus === 1 || p.friendlyName || !NOISE_IF.test(p.ifName || ''));
+}
+
+function presentCategories() {
+    const counts = {};
+    for (const d of lastDevices) for (const p of listedPorts(d)) if (p.category) counts[p.category] = (counts[p.category] || 0) + 1;
+    return CATEGORY_ORDER.filter(c => counts[c]).map(c => ({ key: c, label: c, count: counts[c] }));
+}
+
+// The tab in force. None while the tabs are hidden (a phone, or a device with one category), so a remembered pick
+// never hides rows with no control on screen to say so.
+function effectiveCategory() {
+    if (!portCategory || narrowScreen.matches) return null;
+    const present = presentCategories();
+    return present.length > 1 && present.some(c => c.key === portCategory) ? portCategory : null;
+}
+
+const hexOf = s => (s || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+
+/** A MAC by any part of it, however it is separated, as the client search matches one. */
+function matchesMac(mac, q) {
+    if (!mac || !/^[0-9a-f:.\-]+$/.test(q)) return false;
+    const hex = hexOf(q);
+    return hex.length >= (/[:.\-]/.test(q) ? 2 : 3) && hexOf(mac).includes(hex);
+}
+
+// Every word in a name, a number whole: "1" is port 1 and eth1, never port 10. A category's own name finds its ports,
+// which is how a phone narrows to one.
+function matchesPort(p, query) {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    if (p.category && (q.length >= 3 || q.includes(' ')) && p.category.toLowerCase().startsWith(q)) return true;
+    const macs = [p.connectedMac, p.peer?.mac];
+    if (macs.some(m => matchesMac(m, q))) return true;
+    if (q.includes('.') && (p.connectedIp || '').startsWith(q)) return true;
+    const names = [p.ifName, p.friendlyName, p.portNumber != null ? `Port ${p.portNumber}` : null, p.connectedName, p.peer?.name,
+        p.lanHealth?.isUplink ? 'Uplink' : null, p.connectedIp].filter(Boolean).map(s => String(s).toLowerCase());
+    const has = (n, w) => /\d$/.test(w) && /^(port )?\d+$/.test(w) ? new RegExp(`(?<!\\d)${w}(?!\\d)`).test(n) : n.includes(w);
+    // "port 4" is that port, never also port 5 for being eth4.
+    const phrase = q.replace(/\s+/g, ' ');
+    return (/^port \d+$/.test(phrase) ? [phrase] : phrase.split(' ')).every(w => names.some(n => has(n, w)));
+}
+
+function filteredPorts(d) {
+    const ports = listedPorts(d);
+    if (!pinnedMac) return ports;
+    const category = effectiveCategory();
+    return ports.filter(p => (!category || p.category === category) && matchesPort(p, portQuery));
+}
+
+function renderPortFilters() {
+    if (!filtersEl) return;
+    // One port has nothing to search or narrow to.
+    filtersEl.style.display = lastDevices.reduce((n, d) => n + listedPorts(d).length, 0) > 1 ? '' : 'none';
+    const search = filtersEl.querySelector('.device-status-search');
+    const input = search.querySelector('input');
+    const clear = search.querySelector('.lt-search-clear');
+    const typed = portQuery.trim() !== '';
+    if (input.value !== portQuery) input.value = portQuery;
+    search.classList.toggle('is-active', typed);
+    clear.style.display = typed ? '' : 'none';
+    renderFilterTabs(filtersEl.querySelector('.device-type-tabs'), presentCategories(), effectiveCategory(), (key) => {
+        portCategory = key;
+        savePick(portPickName(), filterUser, key);
+        renderPortFilters();
+        renderTableNow();
+    });
+    if (filtersEl._wired) return;
+    filtersEl._wired = true;
+    const apply = (text) => { portQuery = text; renderPortFilters(); renderTableNow(); };
+    input.addEventListener('input', () => apply(input.value));
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && input.value) { e.preventDefault(); apply(''); }
+    });
+    clear.addEventListener('click', () => { apply(''); input.focus(); });
+}
+
+// Per device type: Trunk picked on one switch holds on the next, and says nothing about an access point.
+const portPickName = () => `ports.${(lastDevices[0]?.type || 'unknown')}`;
+
 function buildRows(poe) {
     const rows = [];
     for (const d of tabDevices()) {
         const vis = visibility[d.mac] !== false;
-        for (const p of (d.ports || [])) {
-            const down = p.operStatus !== 1;
-            if (down && !p.friendlyName && NOISE_IF.test(p.ifName || '')) continue;
+        for (const p of filteredPorts(d)) {
             rows.push({
                 // Row id is the device mac so the name-column click filter (and pills)
                 // toggle the whole device; multiple port rows share the same id.
@@ -405,6 +496,13 @@ function renderBadges() {
 
 function renderTableNow(showAll) {
     if (!tableEl) return;
+    // The LAN Health tile's uplink row shows whatever the filters say, for this visit: the saved tab stays saved.
+    if (openUplinkPending && lastDevices.some(d => listedPorts(d).some(p => p.lanHealth?.isUplink))
+        && !lastDevices.some(d => filteredPorts(d).some(p => p.lanHealth?.isUplink))) {
+        portQuery = '';
+        portCategory = null;
+        renderPortFilters();
+    }
     const poe = tabHasPoe();
     const rows = buildRows(poe);
     // When a single device is in view, the Device column is redundant - drop it on
@@ -414,7 +512,12 @@ function renderTableNow(showAll) {
     const visibleDevices = tabDevices().filter(d => visibility[d.mac] !== false).length;
     // Pinned, the table has no Device column at all, so nothing to hide.
     if (container) container.classList.toggle('port-stats-1dev', !pinnedMac && visibleDevices <= 1);
-    if (rows.length === 0) { tableEl.innerHTML = ''; syncTopScrollbar(); return; }
+    if (rows.length === 0) {
+        const filtered = pinnedMac && lastDevices.some(d => listedPorts(d).length);
+        tableEl.innerHTML = filtered ? '<div class="empty-state"><p>No ports match.</p></div>' : '';
+        syncTopScrollbar();
+        return;
+    }
     if (openUplinkPending) {
         const up = rows.find(r => r.port?.lanHealth?.isUplink);
         if (up) {
@@ -506,7 +609,10 @@ async function loadAndRender() {
         pendingScroll = false;
         requestAnimationFrame(() => container?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
+    // Read once the device's type is known; a pick made since is already in portCategory.
+    if (pinnedMac && !pickLoaded && lastDevices.length) { pickLoaded = true; portCategory = loadPick(portPickName(), filterUser); }
     renderTabs();
+    renderPortFilters();
     renderBadges();
     renderTableWhenFree();
 }
@@ -603,12 +709,17 @@ const api = {
         visibility = {};
         pinnedMac = null;
         openUplinkPending = false;
+        narrowScreen.removeEventListener('change', onFilterResize);
+        filtersEl = null;
+        portQuery = '';
+        portCategory = null;
+        pickLoaded = false;
     },
 };
 
 /**
- * Mounts the table. mountOpts.pin names the device page's one device: only its ports, no tabs, chips, name column,
- * or saved filter, and no map hand-off (the page has no map).
+ * Mounts the table. mountOpts.pin names the device page's one device: only its ports, no device tabs, chips, or name
+ * column, its own header filters (mountOpts.user keys their memory), and no map hand-off (the page has no map).
  */
 export function mount(el, mountOpts = {}) {
     container = typeof el === 'string' ? document.getElementById(el) : el;
@@ -622,6 +733,13 @@ export function mount(el, mountOpts = {}) {
         legendEl = container.querySelector('#port-stats-legend');
         topScrollEl = container.querySelector('#port-stats-scroll-top');
         tabsEl = null;
+        filtersEl = container.querySelector('#port-stats-filters');
+        filterUser = mountOpts.user || '';
+        portQuery = '';
+        portCategory = null;
+        pickLoaded = false;
+        // The tabs come and go at this width, and the pick with them.
+        narrowScreen.addEventListener('change', onFilterResize);
         renderLegend();
         currentAt = mountOpts.at || null;
         paused = false;

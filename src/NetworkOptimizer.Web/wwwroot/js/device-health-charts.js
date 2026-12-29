@@ -15,12 +15,18 @@ import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createReveal } from './chart-reveal.js?v=1';
 import { zoomResetButton } from './chart-zoom-reset.js?v=1';
 import { syncTopScroll } from './table-top-scroll.js?v=2';
+import { loadPick, savePick, renderTabs as renderFilterTabs } from './card-filter.js?v=1';
 
 // Storage scope for the remembered time window: Device Stats, or the device page, which keeps its own.
 const WINDOW_TAB = 'device-health';
 const PINNED_WINDOW_TAB = 'device-page';
 // The device page's one device (its MAC), or null on Device Stats, where every device charts.
 let pinnedDevice = null;
+// The device page's chart group tabs. Each chart card names its group (data-health-group); the pick is kept per user.
+const HEALTH_GROUPS = [['resources', 'Resources'], ['thermal', 'Thermal'], ['network', 'Network'], ['custom', 'Custom']];
+const HEALTH_PICK = 'health';
+let healthGroup = null;
+let filterUser = '';
 function windowTab() { return pinnedDevice ? PINNED_WINDOW_TAB : WINDOW_TAB; }
 
 // A device answers SNMP but can still miss a single field on a poll - a temperature or
@@ -307,7 +313,7 @@ async function syncRadioChart() {
         return;
     }
 
-    const series = radiosOnly() && lastData?.radioTemps ? radioSeries() : [];
+    const series = radiosOnly() && lastData?.radioTemps && !groupOff('thermal') ? radioSeries() : [];
     if (series.length === 0) {
         card.style.display = 'none';
         if (radioChart) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
@@ -366,7 +372,7 @@ async function syncWanChart() {
         return;
     }
 
-    if (!(gatewaySolo() && lastData?.wanThroughput)) {
+    if (!(gatewaySolo() && lastData?.wanThroughput) || groupOff('network')) {
         card.style.display = 'none';
         if (wanChart) { wanChart.destroy(); wanChart = null; delete chartEls.wan; }
         return;
@@ -410,7 +416,7 @@ async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf) {
         if (state.chart) { state.chart.destroy(); state.chart = null; delete chartEls[key]; }
         return;
     }
-    const series = seriesOf();
+    const series = groupOff('network') ? null : seriesOf();
     if (!series) {
         card.style.display = 'none';
         if (state.chart) { state.chart.destroy(); state.chart = null; delete chartEls[key]; }
@@ -568,13 +574,15 @@ function drawSeries() {
         color: hashColor(d.name),
         data: alignedPoints(d.data || [], p => p[field], 'time', GAP_BRIDGE_MS),
     }));
-    if (tempChart) tempChart.updateSeries(padFirst(makeSeries('temp')), false);
-    if (cpuChart) cpuChart.updateSeries(padFirst(makeSeries('cpu')), false);
-    if (memChart) memChart.updateSeries(padFirst(makeSeries('mem')), false);
-    if (fanChart) fanChart.updateSeries(padFirst(makeSeries('fan')), false);
+    const [resources, thermal, custom] = ['resources', 'thermal', 'custom'].map(g => !groupOff(g));
+    if (tempChart && thermal) tempChart.updateSeries(padFirst(makeSeries('temp')), false);
+    if (cpuChart && resources) cpuChart.updateSeries(padFirst(makeSeries('cpu')), false);
+    if (memChart && resources) memChart.updateSeries(padFirst(makeSeries('mem')), false);
+    if (fanChart && thermal) fanChart.updateSeries(padFirst(makeSeries('fan')), false);
     syncWanChart();
     syncRadioChart();
     if (pinnedDevice) { syncFabricChart(); syncLatencyChart(); }
+    if (!custom) return;
     for (const [field, chart] of Object.entries(customCharts)) {
         if (!chart) continue;
         chart.updateSeries(padFirst(devices.map(d => ({
@@ -588,6 +596,59 @@ function drawSeries() {
         if (!chart) continue;
         chart.updateSeries(checkSeries(def, devices), false);
     }
+}
+
+// How many charts each group has data for. CPU and Memory always chart, as they do on Device Stats.
+function healthGroupCounts() {
+    const devices = lastData?.devices || [];
+    const has = field => devices.some(d => (d.data || []).some(p => p[field] != null)) ? 1 : 0;
+    return {
+        resources: 2,
+        thermal: has('temp') + has('fan') + (radiosOnly() && lastData?.radioTemps && radioSeries().length ? 1 : 0),
+        network: (gatewaySolo() && lastData?.wanThroughput ? 1 : 0) + (fabricSeries() ? 1 : 0) + (latencySeries() ? 1 : 0),
+        custom: customFieldDefs.length + checkDefs.length,
+    };
+}
+
+function presentHealthGroups() {
+    const counts = healthGroupCounts();
+    return HEALTH_GROUPS.filter(([key]) => counts[key] > 0).map(([key, label]) => ({ key, label, count: counts[key] }));
+}
+
+// The group in force: a remembered one this device has no charts for shows everything.
+function effectiveHealthGroup() {
+    if (!pinnedDevice || !healthGroup || !lastData) return null;
+    return presentHealthGroups().some(g => g.key === healthGroup) ? healthGroup : null;
+}
+
+// Off screen by the group tab: not drawn, and redrawn at its full width when its group is back.
+function groupOff(group) {
+    const active = effectiveHealthGroup();
+    return active != null && active !== group;
+}
+
+function renderHealthGroups(container) {
+    if (!pinnedDevice || !container) return;
+    container.querySelectorAll('[data-health-group]').forEach(el =>
+        el.classList.toggle('health-group-off', groupOff(el.dataset.healthGroup)));
+    renderFilterTabs(container.querySelector('.health-group-tabs'), presentHealthGroups(), effectiveHealthGroup(), (key) => {
+        savePick(HEALTH_PICK, filterUser, key);
+        showHealthGroup(container, key);
+    });
+}
+
+function showHealthGroup(container, key) {
+    healthGroup = key;
+    renderHealthGroups(container);
+    updateVisibility();
+    renderStatsTable(container);
+    scheduleEvenAxes();
+}
+
+/** A stat tile lands on a chart (by its card's id): with its group filtered out, every group shows for this visit. */
+export function revealChart(cardId) {
+    const container = document.getElementById(containerId);
+    if (container && document.getElementById(cardId)?.closest('.health-group-off')) showHealthGroup(container, null);
 }
 
 function customPoints(d, field) {
@@ -646,7 +707,7 @@ function chartEntries() {
         [fanChart, chartEls.fan],
         ...Object.keys(customCharts).map(k => [customCharts[k], chartEls[`custom:${k}`]]),
         ...Object.keys(checkCharts).map(k => [checkCharts[k], chartEls[`check:${k}`]]),
-    ].filter(([c]) => c);
+    ].filter(([c, el]) => c && !el?.closest('.health-group-off'));
 }
 
 const markLayer = createMarkLayer({ charts: chartEntries });
@@ -794,6 +855,8 @@ async function loadAndUpdateCore() {
     if (container) await syncCustomCharts(container, data.devices, newDefs);
     if (container) await syncCheckCharts(container, data.devices, data.healthChecks || []);
 
+    // Ahead of the redraw: it draws only the group on screen.
+    renderHealthGroups(container);
     // Ahead of the redraw below - see apply().
     axisDate.apply();
     updateVisibility();
@@ -981,80 +1044,50 @@ function renderStatsTable(container, showAll) {
     if (!el || !lastData?.devices?.length) { if (el) el.innerHTML = ''; return; }
     el.dataset.tour = 'monitoring-stats-table';
 
-    const customCols = [];
-    for (const def of customFieldDefs) {
-        customCols.push(
-            { header: `${def.description} Latest`, format: fmtCustom, cls: 'stats-lead' },
-            { header: `${def.description} Mean`, format: fmtCustom },
-            { header: `${def.description} Min`, format: fmtCustom },
-            { header: `${def.description} Max`, format: fmtCustom },
-        );
-    }
-
-    const checkCols = [];
-    for (const def of checkDefs) {
-        const fmt = v => v != null ? `${fmtCustom(v)}${def.unit || ''}` : '-';
-        checkCols.push(
-            { header: `${def.name} Latest`, format: fmt, cls: 'stats-lead' },
-            { header: `${def.name} Max`, format: fmt },
-        );
-    }
-
-    const hasFanData = lastData.devices.some(d => (d.data || []).some(p => p.fan != null));
-    const fanCols = hasFanData ? [
-        { header: 'Fan Latest', format: fmtRpm, cls: 'stats-lead' },
-        { header: 'Fan Mean', format: fmtRpm }, { header: 'Fan Min', format: fmtRpm }, { header: 'Fan Max', format: fmtRpm },
-    ] : [];
-
     const listed = lastData.devices.filter(d => inFilter(d.mac));
     // A search that matches nothing leaves no rows; the charts already say there is no data.
     if (!listed.length) { el.innerHTML = ''; return; }
-    const rows = listed.map(d => {
-        const pts = d.data || [];
-        const temp = computeStats(pts.map(p => p.temp).filter(v => v != null));
-        const cpu = computeStats(pts.map(p => p.cpu).filter(v => v != null));
-        const mem = computeStats(pts.map(p => p.mem).filter(v => v != null));
-        const baseValues = [temp?.latest, temp?.mean, temp?.min, temp?.max,
-            cpu?.latest, cpu?.mean, cpu?.min, cpu?.max,
-            mem?.latest, mem?.mean, mem?.min, mem?.max];
 
-        if (hasFanData) {
-            const fan = computeStats(pts.map(p => p.fan).filter(v => v != null));
-            baseValues.push(fan?.latest, fan?.mean, fan?.min, fan?.max);
-        }
+    const fourOf = (name, format) => [
+        { header: `${name} Latest`, format, cls: 'stats-lead' },
+        { header: `${name} Mean`, format }, { header: `${name} Min`, format }, { header: `${name} Max`, format },
+    ];
+    const four = vals => { const s = computeStats(vals.filter(v => v != null)); return [s?.latest, s?.mean, s?.min, s?.max]; };
+    const field = f => d => four((d.data || []).map(p => p[f]));
+    const has = f => lastData.devices.some(d => (d.data || []).some(p => p[f] != null));
+    // Each block is its columns and the values under them, so the group tab drops both together.
+    const blocks = [
+        // Pinned, a device with no sensor drops the column as it drops the chart; Device Stats keeps it for the others.
+        ...(has('temp') || !pinnedDevice ? [{ group: 'thermal', cols: fourOf('Temp', fmtTemp), values: field('temp') }] : []),
+        { group: 'resources', cols: fourOf('CPU', fmtPct), values: field('cpu') },
+        { group: 'resources', cols: fourOf('Mem', fmtPct), values: field('mem') },
+        ...(has('fan') ? [{ group: 'thermal', cols: fourOf('Fan', fmtRpm), values: field('fan') }] : []),
+        ...customFieldDefs.map(def => ({ group: 'custom', cols: fourOf(def.description, fmtCustom),
+            values: d => four((d.custom?.[def.fieldName] || []).map(p => p.value)) })),
+        ...checkDefs.map(def => {
+            const fmt = v => v != null ? `${fmtCustom(v)}${def.unit || ''}` : '-';
+            return { group: 'custom',
+                cols: [{ header: `${def.name} Latest`, format: fmt, cls: 'stats-lead' }, { header: `${def.name} Max`, format: fmt }],
+                values: d => { const [latest, , , max] = four((d.checks?.[def.fieldName] || []).map(p => p.value)); return [latest, max]; } };
+        }),
+    ].filter(b => !groupOff(b.group));
+    // Network has charts and no statistics columns.
+    if (!blocks.length) { el.innerHTML = ''; return; }
 
-        for (const def of customFieldDefs) {
-            const vals = (d.custom?.[def.fieldName] || []).map(p => p.value).filter(v => v != null);
-            const stats = computeStats(vals);
-            baseValues.push(stats?.latest, stats?.mean, stats?.min, stats?.max);
-        }
-
-        for (const def of checkDefs) {
-            const vals = (d.checks?.[def.fieldName] || []).map(p => p.value).filter(v => v != null);
-            const stats = computeStats(vals);
-            baseValues.push(stats?.latest, stats?.max);
-        }
-
-        return { id: d.mac, label: d.name, color: hashColor(d.name),
-            visible: deviceMeta.some(dm => dm.mac === d.mac) && isShown(d.mac),
-            // The name filters the charts; the icon beside it opens the device's own page.
-            href: pinnedDevice ? null : window.noDevicePage?.href(d.mac),
-            hrefTip: `View ${window.noDevicePage?.name || 'Device Details'}`,
-            values: baseValues };
-    });
+    const rows = listed.map(d => ({
+        id: d.mac, label: d.name, color: hashColor(d.name),
+        visible: deviceMeta.some(dm => dm.mac === d.mac) && isShown(d.mac),
+        // The name filters the charts; the icon beside it opens the device's own page.
+        href: pinnedDevice ? null : window.noDevicePage?.href(d.mac),
+        hrefTip: `View ${window.noDevicePage?.name || 'Device Details'}`,
+        values: blocks.flatMap(b => b.values(d)),
+    }));
 
     renderTable(el, container, {
         nameHeader: 'Device', rows, showAllRows: showAll,
         // One device: its name is the page's title, so no column repeats it.
         nameColumn: !pinnedDevice,
-        columns: [
-            { header: 'Temp Latest', format: fmtTemp, cls: 'stats-lead' }, { header: 'Temp Mean', format: fmtTemp }, { header: 'Temp Min', format: fmtTemp }, { header: 'Temp Max', format: fmtTemp },
-            { header: 'CPU Latest', format: fmtPct, cls: 'stats-lead' }, { header: 'CPU Mean', format: fmtPct }, { header: 'CPU Min', format: fmtPct }, { header: 'CPU Max', format: fmtPct },
-            { header: 'Mem Latest', format: fmtPct, cls: 'stats-lead' }, { header: 'Mem Mean', format: fmtPct }, { header: 'Mem Min', format: fmtPct }, { header: 'Mem Max', format: fmtPct },
-            ...fanCols,
-            ...customCols,
-            ...checkCols,
-        ],
+        columns: blocks.flatMap(b => b.cols),
         filter: { meta: () => candidateMeta(), key: 'mac', visibility: () => visibility,
             resetVisibility: () => { visibility = {}; },
             onChanged: (c) => { updateVisibility(); renderBadges(c); renderStatsTable(c, true); } },
@@ -1234,16 +1267,18 @@ function readerChoseWindow() {
 }
 
 /**
- * Mounts the charts. opts.device pins them to one device (the device page): no chips, filters, or stats table,
- * and its own Fabric Throughput and Latency charts when it has them.
+ * Mounts the charts. opts.device pins them to one device (the device page): no device chips or filters, its own
+ * Fabric Throughput and Latency charts when it has them, and the chart group tabs (opts.user keys their memory).
  */
 export async function mount(elId, dotNetRef, opts) {
     containerId = elId;
     mountGen++;
     pageRef = dotNetRef || null;
     pinnedDevice = opts?.device || null;
+    filterUser = opts?.user || '';
+    healthGroup = pinnedDevice ? loadPick(HEALTH_PICK, filterUser) : null;
     // frameMoment for the device page's tile strips, which seek the charts this module drew.
-    window.__healthCharts = { unmount, frameMoment };
+    window.__healthCharts = { unmount, frameMoment, revealChart };
     // Read before the await, so the decision is made against the URL this mount was called
     // for. Null leaves this tab's own default standing.
     const restoredHours = loadWindowHours(windowTab());
@@ -1459,6 +1494,7 @@ export function unmount() {
     if (radioChart) { radioChart.destroy(); radioChart = null; }
     for (const s of Object.values(optionalCharts)) { if (s.chart) { s.chart.destroy(); s.chart = null; } }
     pinnedDevice = null;
+    healthGroup = null;
     eventKindsOff = new Set();
     eventsShowAll = false;
     for (const chart of Object.values(customCharts)) chart.destroy();

@@ -2458,6 +2458,7 @@ a.stat-card-link:active {
 #device-health-charts-container > .card-header,
 #alert-rules-card > .card-header,
 .all-clients-card > .card-header,
+#port-statistics > .card-header,
 .sites-filter-bar {
     container-type: inline-size;
 }
@@ -24125,6 +24126,11 @@ body.kiosk-mode .status-indicators {
 .device-page .device-proc-toggle.is-disabled {
     opacity: 0.55;
 }
+/* Device Health's group tab: !important, because each card's own inline display says whether it has data. */
+.health-group-off {
+    display: none !important;
+}
+
 /* The charts stack tighter than on Device Stats: one device's tooltip never needs the room (see device-health-charts.js). */
 .device-page #device-health-charts-container .chart-header {
     padding-top: 0.25rem;
@@ -24145,6 +24151,10 @@ body.kiosk-mode .status-indicators {
     align-items: center;
     gap: 0.5rem;
     margin-left: 0.75rem;
+}
+.device-proc-status .lan-flow-map-mode {
+    /* Letter spacing also follows the last letter: taken off here, the word sits centered. */
+    padding-right: calc(0.55rem - 0.05em);
 }
 .device-proc-status-text {
     display: inline-flex;

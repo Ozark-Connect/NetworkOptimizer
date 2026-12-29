@@ -5,6 +5,10 @@ let page = null;
 let onSeek = null;
 let onVisibility = null;
 let onTileClick = null;
+let onHoldOver = null;
+let onHoldLeave = null;
+let holdCell = null;
+let holdTimer = null;
 
 /**
  * Binds the page. A tile's strip seeks the charts to its moment (spark-trace.js raises spark-seek); a click on a
@@ -22,7 +26,7 @@ export function bind(root, dotNetRef) {
         window.__healthCharts.frameMoment(new Date(at).toISOString());
         window.__portStatsTable?.seekTime(new Date(at).toISOString());
         const target = e.target.closest('[data-tile-target]')?.dataset.tileTarget;
-        if (target) window.noHighlightTarget?.(target, 'center');
+        landOn(target);
     };
     onTileClick = (e) => {
         const tile = e.target.closest('[data-tile-target]');
@@ -31,6 +35,17 @@ export function bind(root, dotNetRef) {
         if (tile.dataset.tileAction === 'uplink') openUplink();
         else landOn(tile.dataset.tileTarget);
     };
+    // A process name or command under the pointer holds the table, and so does its copy card, which opens outside the
+    // table: the row would otherwise move or go while its text is read or copied. Mouse only: a tap never leaves.
+    onHoldOver = (e) => {
+        if (e.pointerType !== 'mouse') return;
+        const cell = e.target.closest?.('.device-proc-table [data-copy-card]');
+        if (cell) { hold(cell); return; }
+        if (holdCell && !holdTimer) holdTimer = setInterval(releaseWhenClosed, 150);
+    };
+    onHoldLeave = () => { if (holdCell && !holdTimer) holdTimer = setInterval(releaseWhenClosed, 150); };
+    document.addEventListener('pointerover', onHoldOver);
+    document.documentElement.addEventListener('pointerleave', onHoldLeave);
     onVisibility = () => {
         page?.ref.invokeMethodAsync('ProcessesVisibility', document.visibilityState === 'visible').catch(() => { });
     };
@@ -38,6 +53,23 @@ export function bind(root, dotNetRef) {
     root.addEventListener('click', onTileClick);
     document.addEventListener('visibilitychange', onVisibility);
     root.querySelectorAll('[data-mirror-of]').forEach(mirrorTimeControls);
+}
+
+function hold(cell) {
+    clearInterval(holdTimer);
+    holdTimer = null;
+    const was = holdCell;
+    holdCell = cell;
+    if (!was) page?.ref.invokeMethodAsync('ProcessesHold', true).catch(() => { });
+}
+
+// The pointer is off the cell: the table runs again once the cell's copy card has closed too.
+function releaseWhenClosed() {
+    if (holdCell?.isConnected && holdCell._tippy?.state.isVisible) return;
+    clearInterval(holdTimer);
+    holdTimer = null;
+    holdCell = null;
+    page?.ref.invokeMethodAsync('ProcessesHold', false).catch(() => { });
 }
 
 let mirrors = [];
@@ -84,6 +116,8 @@ function mirrorTimeControls(mirror) {
 /** Scrolls to a card and rings it, the app's landing for a target on the same page. */
 export function landOn(id) {
     if (!id) return;
+    // The chart it names may sit in a group the reader filtered out.
+    window.__healthCharts?.revealChart?.(id);
     window.noHighlightTarget?.(id, 'center');
 }
 
@@ -109,6 +143,10 @@ export function unbind() {
     if (onSeek) document.removeEventListener('spark-seek', onSeek);
     if (onVisibility) document.removeEventListener('visibilitychange', onVisibility);
     if (onTileClick && page?.root) page.root.removeEventListener('click', onTileClick);
-    onSeek = onVisibility = onTileClick = null;
+    if (onHoldOver) document.removeEventListener('pointerover', onHoldOver);
+    if (onHoldLeave) document.documentElement.removeEventListener('pointerleave', onHoldLeave);
+    clearInterval(holdTimer);
+    holdTimer = holdCell = null;
+    onSeek = onVisibility = onTileClick = onHoldOver = onHoldLeave = null;
     page = null;
 }

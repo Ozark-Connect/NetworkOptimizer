@@ -1,0 +1,147 @@
+using System.Text.Json;
+using FluentAssertions;
+using NetworkOptimizer.UniFi.Helpers;
+using NetworkOptimizer.UniFi.Models;
+using Xunit;
+
+namespace NetworkOptimizer.UniFi.Tests;
+
+public class PortClassifierTests
+{
+    private static UniFiDeviceResponse Device(string json) => JsonSerializer.Deserialize<UniFiDeviceResponse>(json)!;
+
+    [Theory]
+    [InlineData("customize", "custom", "Trunk")]
+    [InlineData("customize", "auto", "Trunk")]
+    [InlineData("all", null, "Trunk")]
+    [InlineData("all", "auto", "Trunk")]
+    [InlineData("customize", "block_all", "Access")]
+    [InlineData("all", "block_all", "Access")]
+    [InlineData("native", null, "Access")]
+    [InlineData("disabled", "block_all", null)]
+    [InlineData("", null, null)]
+    public void Switch_port_follows_its_vlan_mode(string forward, string? tagged, string? expected)
+    {
+        var device = new UniFiDeviceResponse
+        {
+            PortTable = [new SwitchPort { PortIdx = 3, Forward = forward, TaggedVlanMgmt = tagged }],
+        };
+
+        new PortClassifier("switch", device).CategoryOf("Desk", 3).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Switch_port_takes_its_mode_from_its_profile()
+    {
+        var device = new UniFiDeviceResponse
+        {
+            PortTable = [new SwitchPort { PortIdx = 1, Forward = "all", PortConfId = "p1" }],
+        };
+        var profiles = new Dictionary<string, UniFiPortProfile>
+        {
+            ["p1"] = new() { Id = "p1", Forward = "native", TaggedVlanMgmt = "block_all" },
+        };
+
+        new PortClassifier("switch", device, profiles).CategoryOf("Port 1", 1).Should().Be("Access");
+        new PortClassifier("switch", device).CategoryOf("Port 1", 1).Should().Be("Trunk");
+    }
+
+    [Fact]
+    public void Switch_interface_without_a_port_has_no_category() =>
+        new PortClassifier("switch", null).CategoryOf("vlan1", null).Should().BeNull();
+
+    private const string Gateway = """
+        { "wan1": { "name": "eth4", "ifname": "eth4", "uplink_ifname": "eth4.100", "port_idx": 5 },
+          "wan2": { "ifname": "gre1", "uplink_ifname": "gre1" } }
+        """;
+
+    [Theory]
+    [InlineData("eth4", 5, "WAN")]
+    [InlineData("eth4.100", 5, "WAN")]
+    [InlineData("eth4.200", null, "WAN")]
+    [InlineData("Fiber", 5, "WAN")]
+    [InlineData("gre1", null, "WAN")]
+    [InlineData("ppp0", null, "WAN")]
+    [InlineData("ifb0", null, "WAN")]
+    [InlineData("ifbeth4.100", null, "WAN")]
+    [InlineData("modem0", null, "WAN")]
+    [InlineData("wgclt2", null, "VPN")]
+    [InlineData("wgsrv1", null, "VPN")]
+    [InlineData("tlprt0", null, "VPN")]
+    [InlineData("tunovpnc1", null, "VPN")]
+    [InlineData("WireGuard Server", null, "VPN")]
+    [InlineData("One-Click VPN", null, "VPN")]
+    [InlineData("VPN Box", 3, "LAN")]
+    [InlineData("eth0", 1, "LAN")]
+    [InlineData("eth0.20", 1, "LAN")]
+    [InlineData("br20", null, "LAN")]
+    [InlineData("switch0", null, "LAN")]
+    [InlineData("sit0", null, null)]
+    [InlineData("gretap0", null, null)]
+    public void Gateway_interface_is_wan_vpn_or_lan(string ifName, int? port, string? expected) =>
+        new PortClassifier("gateway", Device(Gateway), wanSideInterfaces: ["modem0"])
+            .CategoryOf(ifName, port).Should().Be(expected);
+
+    private const string Ap = """
+        { "radio_table": [ { "name": "wifi0", "radio": "ng" }, { "name": "wifi1", "radio": "na" }, { "name": "wifi2", "radio": "6e" } ],
+          "vap_table": [ { "name": "wifi1ap6", "radio": "na", "essid": "Home" } ] }
+        """;
+
+    [Theory]
+    [InlineData("eth0", null, "Uplink")]
+    [InlineData("eth0.20", null, "Uplink")]
+    [InlineData("bond0", null, "Uplink")]
+    [InlineData("LAN Port", 2, "Uplink")]
+    [InlineData("vwireap10", null, "Mesh")]
+    [InlineData("vwireap10.sta1", null, "Mesh")]
+    [InlineData("vwiresta7.20", null, "Mesh")]
+    [InlineData("vwap10s1.20", null, "Mesh")]
+    [InlineData("wifi0", null, "2.4 GHz")]
+    [InlineData("wifi0ap3.20", null, "2.4 GHz")]
+    [InlineData("wifi1ap6", null, "5 GHz")]
+    [InlineData("wifi2ap11.20", null, "6 GHz")]
+    [InlineData("wifi3", null, null)]
+    [InlineData("mld0", null, null)]
+    [InlineData("br0", null, null)]
+    public void Ap_interface_is_uplink_mesh_or_its_band(string ifName, int? port, string? expected) =>
+        new PortClassifier("ap", Device(Ap)).CategoryOf(ifName, port).Should().Be(expected);
+
+    [Fact]
+    public void MediaTek_ap_names_its_mesh_vap_only_by_ssid()
+    {
+        var ap = Device("""
+            { "radio_table": [ { "name": "ra0", "radio": "ng" }, { "name": "rai0", "radio": "na" } ],
+              "vap_table": [ { "name": "ra1", "radio": "ng", "essid": "Home" }, { "name": "rai3", "radio": "na", "essid": "vwire-0123" } ] }
+            """);
+        var classifier = new PortClassifier("ap", ap);
+
+        classifier.CategoryOf("ra1", null).Should().Be("2.4 GHz");
+        classifier.CategoryOf("rai0", null).Should().Be("5 GHz");
+        classifier.CategoryOf("rai3.20", null).Should().Be("Mesh");
+    }
+
+    [Fact]
+    public void Console_down_leaves_only_what_names_decide()
+    {
+        new PortClassifier("ap", null).CategoryOf("vwireap10", null).Should().Be("Mesh");
+        new PortClassifier("ap", null).CategoryOf("wifi1ap6", null).Should().BeNull();
+        new PortClassifier("unknown", null).CategoryOf("eth0", 1).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("gre0", true)]
+    [InlineData("miireg", true)]
+    [InlineData("soc2", true)]
+    [InlineData("gre1", false)]
+    [InlineData("eth0", false)]
+    [InlineData("wifi0", false)]
+    public void Stubs_are_the_unused_kernel_devices(string ifName, bool expected) =>
+        PortClassifier.IsStub(ifName).Should().Be(expected);
+
+    [Fact]
+    public void Allow_all_carries_tagged_vlans_though_it_is_not_a_hand_picked_trunk()
+    {
+        VlanAnalysisHelper.AllowsTaggedVlans("all", null).Should().BeTrue();
+        VlanAnalysisHelper.IsTrunkPort(new EffectivePortVlanSettings { Forward = "all" }).Should().BeFalse();
+    }
+}

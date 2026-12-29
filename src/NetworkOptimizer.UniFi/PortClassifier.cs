@@ -1,0 +1,140 @@
+using System.Text.RegularExpressions;
+using NetworkOptimizer.UniFi.Helpers;
+using NetworkOptimizer.UniFi.Models;
+
+namespace NetworkOptimizer.UniFi;
+
+/// <summary>
+/// Sorts one device's interfaces into the categories Port Statistics filters by: Trunk or Access on a switch, WAN,
+/// VPN, or LAN on a gateway, and Uplink, Mesh, or the Wi-Fi band on an access point. Built once per device, then
+/// asked per interface. An interface with no category (null) shows only under All.
+/// </summary>
+public sealed class PortClassifier
+{
+    public const string Trunk = "Trunk";
+    public const string Access = "Access";
+    public const string Wan = "WAN";
+    public const string Vpn = "VPN";
+    public const string Lan = "LAN";
+    public const string Uplink = "Uplink";
+    public const string Mesh = "Mesh";
+
+    // Devices the Linux kernel and the switch driver create on every box, with no traffic of their own.
+    private static readonly Regex Stub = new(
+        @"^(gre0|gretap0|erspan0|ip6gre0|ip6tnl0|sit0|teql0|ip_vti0|ip6_vti0|miireg|soc\d+)$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // VLAN ("eth0.100") and mesh station ("vwireap10.sta1") suffixes.
+    private static readonly Regex Suffix = new(@"\.(\d+|sta\d+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // By Linux name, or by the VPN's own name: a gateway can report a tunnel under its UniFi name ("WireGuard Server").
+    private static readonly Regex VpnName = new(
+        @"^(wg|tlprt|tun|vtun|ovpn|vti|l2tp|ipsec|xfrm)|\b(WireGuard|OpenVPN|Teleport|VPN)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Cellular WANs arrive over GRE, PPPoE over ppp, and SQM shapes each WAN on an ifb device.
+    private static readonly Regex WanName = new(@"^(ifb|gre\d|ppp\d)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex WiredUplink = new(@"^(eth|bond)\d+$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // The uplink VAPs (vwireap, vwiresta) and the per-child VLAN interfaces under them (vwap10s1).
+    private static readonly Regex MeshName = new(@"^(vwire|vwap)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex VapOfRadio = new(@"^(wifi\d+)(ap\d+)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private readonly string _type;
+    private readonly Dictionary<int, string?> _switchPorts = new();
+    private readonly HashSet<string> _wanNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<int> _wanPorts = new();
+    private readonly Dictionary<string, string> _bandByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _meshVaps = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <param name="type">"switch", "gateway", or "ap"; any other type has no categories.</param>
+    /// <param name="device">The console's device, or null when it is not answering: only the names then decide.</param>
+    /// <param name="profiles">Port profiles by id, for the ports that take their VLANs from one.</param>
+    /// <param name="wanSideInterfaces">Interfaces the app adds on a gateway to reach WAN equipment (a modem's page).</param>
+    public PortClassifier(string type, UniFiDeviceResponse? device,
+        IReadOnlyDictionary<string, UniFiPortProfile>? profiles = null, IEnumerable<string>? wanSideInterfaces = null)
+    {
+        _type = type;
+        switch (type)
+        {
+            case "switch":
+                foreach (var port in device?.PortTable ?? [])
+                    _switchPorts[port.PortIdx] = SwitchCategory(port, profiles);
+                break;
+            case "gateway":
+                foreach (var name in wanSideInterfaces ?? []) _wanNames.Add(name);
+                foreach (var wan in device?.GetWanInterfaces() ?? [])
+                {
+                    foreach (var name in new[] { wan.Name, wan.IfName, wan.UplinkIfName })
+                        if (!string.IsNullOrWhiteSpace(name)) _wanNames.Add(name);
+                    if (wan.PortIdx is > 0) _wanPorts.Add(wan.PortIdx.Value);
+                }
+                break;
+            case "ap":
+                foreach (var radio in device?.RadioTable ?? [])
+                    AddBand(radio.Name, radio.Radio);
+                foreach (var vap in device?.VapTable ?? [])
+                {
+                    if (string.IsNullOrEmpty(vap.Name)) continue;
+                    // A MediaTek AP names its mesh VAP like any other (rai3); only its SSID says what it is.
+                    if (vap.Essid?.StartsWith("vwire-", StringComparison.OrdinalIgnoreCase) == true) _meshVaps.Add(vap.Name);
+                    AddBand(vap.Name, vap.Radio);
+                }
+                break;
+        }
+    }
+
+    /// <summary>True for an interface every access point has and none uses, which its port table leaves out.</summary>
+    public static bool IsStub(string ifName) => Stub.IsMatch(ifName);
+
+    /// <summary>
+    /// The interface's category, or null. <paramref name="portNumber"/> is its physical port, or its parent port for a
+    /// VLAN sub-interface.
+    /// </summary>
+    public string? CategoryOf(string ifName, int? portNumber) => _type switch
+    {
+        "switch" => portNumber is int n ? _switchPorts.GetValueOrDefault(n) : null,
+        "gateway" => GatewayCategory(ifName, portNumber),
+        "ap" => ApCategory(ifName, portNumber),
+        _ => null,
+    };
+
+    private static string? SwitchCategory(SwitchPort port, IReadOnlyDictionary<string, UniFiPortProfile>? profiles)
+    {
+        var profile = !string.IsNullOrEmpty(port.PortConfId) ? profiles?.GetValueOrDefault(port.PortConfId) : null;
+        var settings = VlanAnalysisHelper.GetEffectiveVlanSettings(port, null, profile);
+        // A disabled port is neither, and a port with no mode reported is not guessed at.
+        if (string.IsNullOrEmpty(settings.Forward) || settings.Forward.Equals("disabled", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return VlanAnalysisHelper.AllowsTaggedVlans(settings.Forward, settings.TaggedVlanMgmt) ? Trunk : Access;
+    }
+
+    private string? GatewayCategory(string ifName, int? portNumber)
+    {
+        if (Stub.IsMatch(ifName)) return null;
+        if (WanName.IsMatch(ifName) || _wanNames.Contains(ifName) || _wanNames.Contains(BaseOf(ifName))
+            || (portNumber is int n && _wanPorts.Contains(n)))
+            return Wan;
+        // A numbered port is a socket on the box, whatever its name says.
+        return portNumber == null && VpnName.IsMatch(ifName) ? Vpn : Lan;
+    }
+
+    private string? ApCategory(string ifName, int? portNumber)
+    {
+        var name = BaseOf(ifName);
+        if (MeshName.IsMatch(name) || _meshVaps.Contains(name)) return Mesh;
+        if (portNumber != null || WiredUplink.IsMatch(name)) return Uplink;
+        if (_bandByName.TryGetValue(name, out var band)) return band;
+        // A VAP the console has not listed yet still names its radio: wifi1ap6 is on wifi1.
+        var vap = VapOfRadio.Match(name);
+        return vap.Success ? _bandByName.GetValueOrDefault(vap.Groups[1].Value) : null;
+    }
+
+    private void AddBand(string? name, string? radio)
+    {
+        if (!string.IsNullOrEmpty(name) && radio is ("ng" or "na" or "6e"))
+            _bandByName[name] = RadioFormatHelper.FormatBand(radio);
+    }
+
+    private static string BaseOf(string ifName) => Suffix.Replace(ifName, "");
+}

@@ -18,6 +18,7 @@
 @inject IDisplayTimeZone DisplayTime
 @inject CircuitLink CircuitLink
 @inject IJSRuntime JS
+@inject NetworkOptimizer.Web.Services.Identity.ICallerContext Caller
 @inject NavigationManager Nav
 @inject ILogger<MonitoringDevice> Logger
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
@@ -86,10 +87,10 @@
             }
             <div class="device-page-links">
             <div class="device-page-link-group">
-            <a class="page-title-link" href="@DeviceStatsHref" data-tooltip="Every device's charts, on this time range" data-tooltip-hover-only>All Device Stats</a>
+            <a class="page-title-link" href="@DeviceStatsHref" data-tooltip="Every device's charts, on this time range" data-tooltip-hover-only><img src="/icons/port-scan.png" alt="" width="16" height="16" />All Device Stats</a>
             @if (_device?.Type == DeviceType.AccessPoint)
             {
-                <a class="page-title-link" href="@ClientStatsHref" data-tooltip="Wi-Fi Optimizer - Client Stats, filtered to this AP" data-tooltip-hover-only>View AP Clients</a>
+                <a class="page-title-link" href="@ClientStatsHref" data-tooltip="Wi-Fi Optimizer - Client Stats, filtered to this AP" data-tooltip-hover-only><img src="/icons/wifi-optimizer.png" alt="" width="16" height="16" />View AP Clients</a>
             }
             </div>
             <SiteAdminOnly>
@@ -341,7 +342,7 @@
                             </div>
                         </div>
 
-                        var rows = ProcessRows(snap);
+                        var rows = ProcessRows(_heldSnap ?? snap);
                         var shown = rows.Take(_procShown).ToList();
                         <div class="table-scroll-top" style="display: none;" @ref="_procScrollTop"><div></div></div>
                         @* In a -stats-table wrapper, so both scrollbars and their gaps are Port Statistics' own. *@
@@ -397,6 +398,10 @@
             <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">Device Health</h2>
+                @* Chart groups, drawn by device-health-charts.js. On a phone too: there is no search here to do their job. *@
+                <div class="device-status-filters">
+                    <div class="time-range-selector device-type-tabs health-group-tabs" style="display:none"></div>
+                </div>
                 <div class="chart-header-controls">
                     <div class="time-window-controls">
                         <button class="time-btn" data-shift="back" data-tooltip="Shift window back">&#x25C0;</button>
@@ -434,40 +439,40 @@
             </div>
             <div class="card-body">
                 <div class="health-filter-badges wan-filter-badges"></div>
-                <div class="chart-card" id="device-chart-temp">
+                <div class="chart-card" id="device-chart-temp" data-health-group="thermal">
                     <div class="chart-header"><h3 class="chart-title">Temperature</h3></div>
                     <div class="health-temp-chart"></div>
                 </div>
-                <div class="chart-card health-fan-card" style="display:none">
+                <div class="chart-card health-fan-card" data-health-group="thermal" style="display:none">
                     <div class="chart-header"><h3 class="chart-title">Fan Speed</h3></div>
                     <div class="health-fan-chart"></div>
                 </div>
-                <div class="chart-card health-radio-card" style="display:none">
+                <div class="chart-card health-radio-card" data-health-group="thermal" style="display:none">
                     <div class="chart-header"><h3 class="chart-title">Radio Temperatures</h3></div>
                     <div class="health-radio-chart"></div>
                 </div>
-                <div class="chart-card" id="device-chart-cpu">
+                <div class="chart-card" id="device-chart-cpu" data-health-group="resources">
                     <div class="chart-header"><h3 class="chart-title">CPU</h3></div>
                     <div class="health-cpu-chart"></div>
                 </div>
-                <div class="chart-card" id="device-chart-mem">
+                <div class="chart-card" id="device-chart-mem" data-health-group="resources">
                     <div class="chart-header"><h3 class="chart-title">Memory</h3></div>
                     <div class="health-mem-chart"></div>
                 </div>
-                <div class="chart-card health-wan-card" style="display:none">
+                <div class="chart-card health-wan-card" data-health-group="network" style="display:none">
                     <div class="chart-header"><h3 class="chart-title">WAN Throughput</h3></div>
                     <div class="health-wan-chart"></div>
                 </div>
-                <div class="chart-card health-fabric-card" id="device-chart-fabric" style="display:none">
+                <div class="chart-card health-fabric-card" id="device-chart-fabric" data-health-group="network" style="display:none">
                     <div class="chart-header"><h3 class="chart-title">Throughput</h3></div>
                     <div class="health-fabric-chart"></div>
                 </div>
-                <div class="chart-card health-latency-card" id="device-chart-latency" style="display:none">
+                <div class="chart-card health-latency-card" id="device-chart-latency" data-health-group="network" style="display:none">
                     <div class="chart-header"><h3 class="chart-title">Latency</h3></div>
                     <div class="health-latency-chart"></div>
                 </div>
-                <div class="health-custom-charts"></div>
-                <div class="health-check-charts"></div>
+                <div class="health-custom-charts" data-health-group="custom"></div>
+                <div class="health-check-charts" data-health-group="custom"></div>
                 <div class="health-stats-table"></div>
             </div>
         </div>
@@ -477,8 +482,19 @@
             @* Live View's Port Statistics for this one device: every column, sort, and filter it has, each port's
                LAN Health score, and its link in the row's detail. *@
             <div class="card" id="@MonitoringLinks.PortStatisticsAnchor" style="margin-top: 1rem;">
-                <div class="card-header">
+                <div class="card-header device-status-header">
                     <h2 class="card-title">Port Statistics</h2>
+                    @* The Dashboard Device Status filters, driven by port-stats-table.js. Hidden tabs on mobile, where a
+                       category's name ("trunk", "mesh") in the search does the same job. *@
+                    <div class="device-status-filters" id="port-stats-filters" style="display:none">
+                        <div class="lt-search device-status-search">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                            <input class="form-control" placeholder="Filter by port, name, or client" aria-label="Filter ports" />
+                            <span class="lt-search-hint" aria-hidden="true">Port, name, or client</span>
+                            <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" style="display:none">×</button>
+                        </div>
+                        <div class="time-range-selector device-type-tabs hide-mobile" style="display:none"></div>
+                    </div>
                 </div>
                 <div class="card-body">
                     <div class="table-scroll-top" id="port-stats-scroll-top" style="display: none;"><div></div></div>
@@ -578,6 +594,8 @@
     private string _procFilter = string.Empty;
     // Rows shown: Show more adds a page of ProcessPage at a time.
     private int _procShown = ProcessPage;
+    // The snapshot the table keeps showing while the pointer reads a name or command; the rest of the card stays live.
+    private DeviceProcessSnapshot? _heldSnap;
     private bool _procHover;
     private List<int>? _heldOrder;
 
@@ -676,7 +694,7 @@
             await _pageModule.InvokeVoidAsync("bind", _root, _selfRef);
 
             _chartsModule = await JS.InvokeAsync<IJSObjectReference>("import", Versioned("/js/device-health-charts.js"));
-            await _chartsModule.InvokeVoidAsync("mount", "device-health-charts-container", _selfRef, new { device = NormalizedMac });
+            await _chartsModule.InvokeVoidAsync("mount", "device-health-charts-container", _selfRef, new { device = NormalizedMac, user = Caller.Current?.UserId });
             if (AtMs is long at)
                 await _chartsModule.InvokeVoidAsync("frameMoment", DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime.ToString("O"), SpanParam);
             else if (RangeParam is int hours)
@@ -687,7 +705,7 @@
             {
                 _portsModule = await JS.InvokeAsync<IJSObjectReference>("import", Versioned("/js/port-stats-table.js"));
                 var atIso = AtMs is long a ? DateTimeOffset.FromUnixTimeMilliseconds(a).UtcDateTime.ToString("O") : null;
-                await _portsModule.InvokeVoidAsync("mount", MonitoringLinks.PortStatisticsAnchor, new { pin = NormalizedMac, at = atIso });
+                await _portsModule.InvokeVoidAsync("mount", MonitoringLinks.PortStatisticsAnchor, new { pin = NormalizedMac, at = atIso, user = Caller.Current?.UserId });
             }
 
             // A link to a card on this page (#port-statistics, #device-events) lands once the page has drawn.
@@ -793,6 +811,7 @@
     private async Task StartProcessesAsync()
     {
         _snap = null;
+        _heldSnap = null;
         _procShown = ProcessPage;
         _cpuHistory.Clear();
         _coreHistory.Clear();
@@ -808,6 +827,14 @@
             _procState = DeviceProcessState.Ended;
             _procError = ex.Message;
         }
+    }
+
+    /// <summary>The pointer is on a process name or command, or its copy card (device-page.js), or has left it.</summary>
+    [JSInvokable]
+    public void ProcessesHold(bool on)
+    {
+        _heldSnap = on ? _snap : null;
+        StateHasChanged();
     }
 
     private void StopProcesses()

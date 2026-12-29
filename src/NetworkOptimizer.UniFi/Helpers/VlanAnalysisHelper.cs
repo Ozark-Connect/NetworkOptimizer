@@ -85,6 +85,29 @@ public static class VlanAnalysisHelper
     }
 
     /// <summary>
+    /// Check if the port is configured as a trunk port (allows tagged VLANs).
+    /// A port with tagged_vlan_mgmt = "block_all" blocks all tagged VLANs
+    /// regardless of forward mode, so it's effectively an access port.
+    /// Wider than <see cref="IsTrunkPort"/> on purpose: that one finds the ports whose VLANs were chosen by hand,
+    /// so it leaves out "all", which carries every VLAN too.
+    /// </summary>
+    public static bool AllowsTaggedVlans(string? forwardMode, string? taggedVlanMgmt)
+    {
+        if (string.IsNullOrEmpty(forwardMode))
+            return false;
+
+        // "block_all" means all tagged VLANs are blocked - port is effectively access-only
+        if (string.Equals(taggedVlanMgmt, "block_all", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // "custom" and "customize" are trunk modes that allow tagged VLANs
+        // "all" also allows all VLANs
+        return forwardMode.Equals("custom", StringComparison.OrdinalIgnoreCase) ||
+               forwardMode.Equals("customize", StringComparison.OrdinalIgnoreCase) ||
+               forwardMode.Equals("all", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Get all tagged VLANs on an access port (voice + any additional explicit tags).
     /// Does not apply to trunk ports - use GetAllowedVlansOnTrunk for those.
     /// </summary>
