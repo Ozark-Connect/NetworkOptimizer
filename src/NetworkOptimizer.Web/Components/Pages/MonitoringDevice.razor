@@ -15,6 +15,8 @@
 @inject ILanHealthService LanHealth
 @inject IDeviceProcessMonitor ProcessMonitor
 @inject SiteContextService SiteCtx
+@inject SiteSwitchService SiteSwitch
+@inject AddressBarState AddressBar
 @inject IDisplayTimeZone DisplayTime
 @inject CircuitLink CircuitLink
 @inject IJSRuntime JS
@@ -88,7 +90,7 @@
             <div class="device-page-links">
             <div class="device-page-link-group">
             <a class="page-title-link" href="@DeviceStatsHref" data-tooltip="Every device's charts, on this time range" data-tooltip-hover-only><img src="/icons/port-scan.png" alt="" width="16" height="16" />All Device Stats</a>
-            @if (_device?.Type == DeviceType.AccessPoint)
+            @if (_device != null && NetworkOptimizer.UniFi.UniFiDiscovery.BroadcastsWifi(_device))
             {
                 <a class="page-title-link" href="@ClientStatsHref" data-tooltip="Wi-Fi Optimizer - Client Stats, filtered to this AP" data-tooltip-hover-only><img src="/icons/wifi-optimizer.png" alt="" width="16" height="16" />View AP Clients</a>
             }
@@ -322,6 +324,21 @@
                                     <div class="device-proc-head device-proc-head-sub"><span>Swap</span><strong>@Kb(snap.SwapTotalKb - snap.SwapFreeKb) / @Kb(snap.SwapTotalKb)</strong></div>
                                     <div class="lt-meter"><span style="width: @Width(Share(snap.SwapTotalKb - snap.SwapFreeKb, snap.SwapTotalKb)); background: var(--info-color);"></span></div>
                                 }
+                                @* What the process table cannot show: packet work and interrupts run outside any process. *@
+                                <div class="device-proc-head device-proc-head-sub"><span>CPU Breakdown</span><strong>@Percent(snap.TotalCpuPercent)</strong></div>
+                                <div class="lt-meter">
+                                    @foreach (var part in CpuParts(snap)) { <span style="width: @Width(part.Percent); background: @part.Color;"></span> }
+                                </div>
+                                <div class="device-proc-parts">
+                                    @foreach (var part in CpuParts(snap))
+                                    {
+                                        <span data-tooltip="@part.Tooltip"><i style="background: @part.Color;"></i>@part.Label <b>@Percent(part.Percent)</b></span>
+                                    }
+                                </div>
+                                @if (snap.Cores > 1)
+                                {
+                                    <div class="device-proc-hot-core">Most network load: @(snap.BusiestNetworkCore is (var hotCore, var hotPct) ? $"C{hotCore}, {hotPct:0}%" : "-")</div>
+                                }
                             </div>
                             <div class="device-proc-block device-proc-facts">
                                 <div class="device-detail"><span class="detail-label">Load:</span><span class="detail-value">@($"{snap.Load1:0.00} {snap.Load5:0.00} {snap.Load15:0.00}")</span></div>
@@ -342,6 +359,32 @@
                                 </div>
                             </div>
                             </div>
+                            @if (ShapedWans(snap) is { Count: > 0 } shaped)
+                            {
+                                <div class="device-proc-shapers">
+                                    <div class="device-proc-head"><span>Smart Queues</span><span class="device-proc-shaper-unit">Mbps / limit</span></div>
+                                    <div class="device-proc-wans">
+                                        @foreach (var (wan, down, up) in shaped)
+                                        {
+                                            <div class="device-proc-wan" @key="wan.Interface">
+                                                <div class="device-proc-wan-head">
+                                                    @if (wan.Adaptive)
+                                                    {
+                                                        <a class="device-proc-wan-name" href="/sqm" data-tooltip="Managed by Adaptive SQM" data-tooltip-hover-only><span class="device-proc-wan-label">@wan.Label</span><span class="device-proc-wan-token">@wan.Token</span></a>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="device-proc-wan-name"><span class="device-proc-wan-label">@wan.Label</span><span class="device-proc-wan-token">@wan.Token</span></span>
+                                                    }
+                                                    <span class="device-proc-wan-meta">@QueueSummary(down, up)</span>
+                                                </div>
+                                                @ShaperRow("↓", "Download", down, "var(--speed-download-color)")
+                                                @ShaperRow("↑", "Upload", up, "var(--speed-upload-color)")
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            }
                         </div>
 
                         var rows = ProcessRows(_heldSnap ?? snap);
@@ -606,7 +649,8 @@
     private bool HasFabric => _device?.Type is DeviceType.Switch or DeviceType.Gateway;
     // Ports include APs, as Live View's APs tab does; HasFabric does not: an AP's radio interfaces over-count its throughput.
     private bool HasPorts => HasFabric || _device?.Type == DeviceType.AccessPoint;
-    private long? UptimeSeconds => _stats?.UptimeSeconds ?? (_device != null && _device.Uptime > TimeSpan.Zero ? (long)_device.Uptime.TotalSeconds : null);
+    // The console's, as Device Status shows. Never _stats': SNMP counts from its own start, so restarting SNMP zeroes it.
+    private long? UptimeSeconds => _device != null && _device.Uptime > TimeSpan.Zero ? (long)_device.Uptime.TotalSeconds : null;
     private string ClientStatsHref => $"/wifi-optimizer?tab=client&ap={Uri.EscapeDataString(NormalizedMac)}";
 
     // Live: the fleet tab on the same range; otherwise on the window's center and width.
@@ -662,9 +706,26 @@
         _refreshTimer = new System.Threading.Timer(_ =>
         {
             if (!CircuitLink.IsConnected) return;
-            try { _ = InvokeAsync(() => { _stats = LiveStats.GetForDevice(NormalizedMac); StateHasChanged(); }); }
+            try { _ = InvokeAsync(RefreshReadingsAsync); }
             catch { }
         }, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
+    }
+
+    private async Task RefreshReadingsAsync()
+    {
+        _stats = LiveStats.GetForDevice(NormalizedMac);
+        try
+        {
+            // Status, firmware, and uptime from the list the whole site shares, which refetches only once it is stale.
+            if (Connection.IsConnected
+                && (await Connection.GetDiscoveredDevicesAsync()).FirstOrDefault(d => Norm(d.Mac) == Norm(NormalizedMac)) is { } device)
+            {
+                _device = device;
+                _rebootReason = Reboots.GetReasonForReportedUptime(NormalizedMac, UptimeSeconds, DateTime.UtcNow);
+            }
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: the console's device list could not be refreshed"); }
+        if (!_disposed) StateHasChanged();
     }
 
     private async Task LoadUplinkAsync()
@@ -736,7 +797,7 @@
             try { await _pageModule.InvokeVoidAsync("seekPorts", center); }
             catch (JSDisconnectedException) { }
         }
-        WriteWindowToUrl();
+        await WriteWindowToUrlAsync();
         StateHasChanged();
     }
 
@@ -764,19 +825,25 @@
     };
 
     // A full load, as Client Performance switches clients: the page reads its device, SSH session, and charts once.
-    private void SwitchDevice(string mac)
+    // Never NavigateTo(forceLoad) first: it restarts the history numbering, and the new page has no Back button.
+    private async Task SwitchDevice(string mac)
     {
         if (Norm(mac) == Norm(NormalizedMac)) return;
-        Nav.NavigateTo(WindowUrl(mac), forceLoad: true);
+        var url = await SiteSwitch.StampSiteAsync(WindowUrl(mac));
+        try { await JS.InvokeVoidAsync("__fullLoad", url, false); }
+        catch (JSDisconnectedException) { Nav.NavigateTo(url, forceLoad: true); }
     }
 
     // The URL keeps the window, so a reload or a shared link opens on it: ?range= live, ?at= and ?span= otherwise.
-    private void WriteWindowToUrl()
+    // Written by the browser, never Nav.NavigateTo: from here it can land after the reader has clicked a link, and it
+    // then replaced the page they had just opened with this one.
+    private async Task WriteWindowToUrlAsync()
     {
+        if (_disposed || _pageModule == null) return;
         var url = WindowUrl(NormalizedMac);
-        var current = new Uri(Nav.Uri);
-        if (current.PathAndQuery == url) return;
-        Nav.NavigateTo(url + current.Fragment, forceLoad: false, replace: true);
+        try { if (await _pageModule.InvokeAsync<bool>("writeWindowUrl", url)) AddressBar.Wrote(url); }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
     }
 
     // ── Processes ──────────────────────────────────────────────────────────
@@ -825,6 +892,7 @@
         _procShown = ProcessPage;
         _cpuHistory.Clear();
         _coreHistory.Clear();
+        _shaperHistory.Clear();
         _procError = null;
         _procPaused = false;
         _procUnwatchedSince = null;
@@ -984,12 +1052,66 @@
             if (i >= _coreHistory.Count) _coreHistory.Add([]);
             Push(_coreHistory[i], snap.CoreCpuPercent[i]);
         }
+        foreach (var s in snap.Shapers) _shaperHistory.TryAdd(s.Interface, []);
+        // Every known interface takes a slot each tick, so its graph stays on the CPU graph's clock.
+        foreach (var (name, history) in _shaperHistory)
+            Push(history, snap.Shapers.FirstOrDefault(s => s.Interface == name) is { RateBps: double rate } s ? 100 * rate / s.LimitBps : null);
         static void Push(List<double?> list, double? v)
         {
             list.Add(v);
             if (list.Count > HistorySlots) list.RemoveAt(0);
         }
     }
+
+    // ── CPU breakdown and Smart Queues ──────────────────────────────────────
+
+    /// <summary>Each shaped interface's rate as a share of its limit, on the CPU graph's clock.</summary>
+    private readonly Dictionary<string, List<double?>> _shaperHistory = [];
+
+    /// <summary>Past this share of its limit a direction is at it: tc's own pacing keeps it a little under.</summary>
+    private const double AtLimitPercent = 95;
+
+    private static (string Label, double? Percent, string Color, string Tooltip)[] CpuParts(DeviceProcessSnapshot snap) =>
+    [
+        ("Apps", snap.CpuParts?.Apps, "var(--info-color)", "User time: programs running their own code"),
+        ("Kernel", snap.CpuParts?.Kernel, "var(--cpu-kernel)", "System time: the kernel working for a process"),
+        ("Network", snap.CpuParts?.Network, "var(--cpu-network)", "SoftIRQ time: routing, NAT, Smart Queues, and Wi-Fi packets, plus some timers. Not in any process row."),
+        ("Interrupts", snap.CpuParts?.Interrupts, "var(--cpu-interrupts)", "IRQ time: hardware interrupts. Not in any process row."),
+    ];
+
+    /// <summary>The WANs tc shapes in at least one direction.</summary>
+    private List<(DeviceShapedWan Wan, DeviceShaper? Down, DeviceShaper? Up)> ShapedWans(DeviceProcessSnapshot snap) =>
+        (_procSub?.Wans ?? [])
+            .Select(w => (w, snap.Shapers.FirstOrDefault(s => s.Interface == w.IfbInterface), snap.Shapers.FirstOrDefault(s => s.Interface == w.Interface)))
+            .Where(x => x.Item2 != null || x.Item3 != null)
+            .ToList();
+
+    private static string QueueSummary(DeviceShaper? down, DeviceShaper? up)
+    {
+        var both = new[] { down, up }.OfType<DeviceShaper>().ToList();
+        double? drops = both.Any(s => s.DropsPerSecond != null) ? both.Sum(s => s.DropsPerSecond ?? 0) : null;
+        return $"{string.Join(" / ", both.Select(s => s.Queue).Distinct())} · {Drops(drops)} · {Bytes(both.Sum(s => s.BacklogBytes))} queued";
+    }
+
+    private static string Drops(double? perSecond) =>
+        $"{perSecond?.ToString(perSecond is > 0 and < 10 ? "0.#" : "0", System.Globalization.CultureInfo.InvariantCulture) ?? "-"} drops/s";
+
+    private static string Mbps(double bps) => bps >= 9_950_000
+        ? (bps / 1e6).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)
+        : DisplayFormatters.FormatMbpsCompact(bps / 1e6);
+
+    private RenderFragment ShaperRow(string arrow, string direction, DeviceShaper? s, string ink) => __builder =>
+    {
+        if (s == null) return;
+        double? pct = s.RateBps is double r ? 100 * r / s.LimitBps : null;
+        <div class="device-proc-shaper" data-tooltip="@($"{direction}: {s.Queue} · {Drops(s.DropsPerSecond)} · {Bytes(s.BacklogBytes)} queued")">
+            <span style="color: @ink">@arrow</span>
+            <LoadHistoryGraph Values="_shaperHistory.GetValueOrDefault(s.Interface) ?? []" Capacity="HistorySlots" Class="load-history-shaper" Ink="@ink" />
+            <div class="lt-meter"><span style="width: @Width(pct); background: @ink;"></span></div>
+            <span class="device-proc-shaper-value"><b class="@(pct >= AtLimitPercent ? "at-limit" : null)">@(s.RateBps is double rate ? Mbps(rate) : "-")</b> / @Mbps(s.LimitBps)</span>
+        </div>
+    };
+
     private static string Kb(long kb) => DisplayFormatters.FormatBytes(kb * 1024);
     private static string Bytes(long b) => DisplayFormatters.FormatBytes(b);
     private static (string Value, string? Unit) Rate(double? bps)

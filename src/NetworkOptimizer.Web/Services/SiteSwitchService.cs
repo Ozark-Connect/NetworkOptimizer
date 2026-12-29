@@ -73,6 +73,9 @@ public class SiteSwitchService
     private static readonly System.Text.RegularExpressions.Regex PlanPath =
         new("^/change-control/plans/[0-9]+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+    private static readonly System.Text.RegularExpressions.Regex DevicePath =
+        new("^/monitoring/device/[^/]+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     private static readonly Dictionary<string, string[]> SiteBoundByPath = new(StringComparer.OrdinalIgnoreCase)
     {
         // ?investigate= is an action: carried over, it re-ran the old site's search on the new one.
@@ -123,6 +126,7 @@ public class SiteSwitchService
         var path = new Uri(url).AbsolutePath.TrimEnd('/');
         // A plan's ID is a row in the old site's database: on the new site it is another plan or none.
         if (PlanPath.IsMatch(path)) return new Uri(new Uri(url), "/change-control").ToString();
+        if (DevicePath.IsMatch(path)) return DeviceStatsOnSameWindow(url);
         SiteBoundValuesByPath.TryGetValue(path, out var byValue);
         var names = SiteBoundByPath.TryGetValue(path, out var forPage)
             ? SiteBoundEverywhere.Concat(forPage)
@@ -136,6 +140,18 @@ public class SiteSwitchService
         if (path.Equals("/audit", StringComparison.OrdinalIgnoreCase) && url.EndsWith("#issues-found", StringComparison.Ordinal))
             url = url[..url.LastIndexOf('#')];
         return url;
+    }
+
+    /// <summary>A device is this site's, so its page becomes Device Stats, every device, on the time range it showed.</summary>
+    private static string DeviceStatsOnSameWindow(string url)
+    {
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(url).Query);
+        long? Number(string name) => query.TryGetValue(name, out var v) && long.TryParse(v, out var n) && n > 0 ? n : null;
+        // The device page leaves ?range= out at its one-hour default.
+        var target = Number("at") is long at
+            ? Monitoring.MonitoringLinks.DeviceStats(null, at.ToString(System.Globalization.CultureInfo.InvariantCulture), null, Number("span"))
+            : Monitoring.MonitoringLinks.DeviceStats(null, Monitoring.MonitoringLinks.LiveAtToken, (int)Math.Min(Number("range") ?? 1, int.MaxValue));
+        return new Uri(new Uri(url), target).AbsoluteUri;
     }
 
     /// <summary>

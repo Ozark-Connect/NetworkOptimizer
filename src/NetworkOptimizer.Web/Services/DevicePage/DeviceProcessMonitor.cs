@@ -1,6 +1,9 @@
 using NetworkOptimizer.Core.Enums;
+using NetworkOptimizer.Storage.Interfaces;
 using NetworkOptimizer.Storage.Models.Identity;
+using NetworkOptimizer.UniFi;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.Web.Services.Ssh;
 
 namespace NetworkOptimizer.Web.Services.DevicePage;
 
@@ -8,6 +11,14 @@ namespace NetworkOptimizer.Web.Services.DevicePage;
 /// <param name="SetupCard">The Settings - Connection card that holds its SSH: "Gateway SSH" or "Device SSH".</param>
 /// <param name="SetupAnchor">That card's anchor id on Settings - Connection.</param>
 public sealed record DeviceProcessAvailability(bool Available, string SetupCard, string SetupAnchor);
+
+/// <summary>A gateway WAN whose shapers Live Processes shows.</summary>
+/// <param name="Token">"WAN1".</param>
+/// <param name="Label">"WAN1 - Example Fiber", or the token alone when the WAN has no name of its own.</param>
+/// <param name="Interface">The data-path interface, which shapes upload.</param>
+/// <param name="IfbInterface">Its ingress companion, which shapes download.</param>
+/// <param name="Adaptive">Whether Adaptive SQM manages it.</param>
+public sealed record DeviceShapedWan(string Token, string Label, string Interface, string IfbInterface, bool Adaptive);
 
 /// <summary>
 /// The live process monitor on the device page: what a UniFi device is running, read over SSH every two seconds.
@@ -36,19 +47,31 @@ public sealed class DeviceProcessMonitor : IDeviceProcessMonitor
     private readonly GatewaySshRegistry _gatewaySsh;
     private readonly UniFiSshRegistry _deviceSsh;
     private readonly DeviceProcessSamplerHub _hub;
+    private readonly ISqmService _sqm;
+    private readonly ISpeedTestRepository _sqmConfigs;
+    private readonly ILogger<DeviceProcessMonitor> _logger;
+
+    /// <summary>How long the WAN list may hold up the session before it opens without shapers.</summary>
+    private static readonly TimeSpan WanTimeout = TimeSpan.FromSeconds(5);
 
     public DeviceProcessMonitor(
         SiteContextService site,
         UniFiConnectionService connection,
         GatewaySshRegistry gatewaySsh,
         UniFiSshRegistry deviceSsh,
-        DeviceProcessSamplerHub hub)
+        DeviceProcessSamplerHub hub,
+        ISqmService sqm,
+        ISpeedTestRepository sqmConfigs,
+        ILogger<DeviceProcessMonitor> logger)
     {
         _site = site;
         _connection = connection;
         _gatewaySsh = gatewaySsh;
         _deviceSsh = deviceSsh;
         _hub = hub;
+        _sqm = sqm;
+        _sqmConfigs = sqmConfigs;
+        _logger = logger;
     }
 
     public async Task<DeviceProcessAvailability> GetAvailabilityAsync(string deviceMac, CancellationToken cancellationToken = default)
@@ -75,8 +98,10 @@ public sealed class DeviceProcessMonitor : IDeviceProcessMonitor
         var slug = _site.Slug;
         var mac = device.Mac.ToLowerInvariant();
         Func<string, Action<string>, CancellationToken, Task<(bool, string?)>> run;
+        IReadOnlyList<DeviceShapedWan> wans = [];
         if (device.Type == DeviceType.Gateway)
         {
+            wans = await WansAsync(cancellationToken);
             var ssh = _gatewaySsh.GetFor(slug);
             run = async (script, onOutput, ct) =>
             {
@@ -94,7 +119,33 @@ public sealed class DeviceProcessMonitor : IDeviceProcessMonitor
                 return (r.Success, r.Error);
             };
         }
-        return _hub.Subscribe(slug, mac, viewer, run);
+        return _hub.Subscribe(slug, mac, viewer, run, wans);
+    }
+
+    /// <summary>
+    /// Every WAN, Smart Queues on or not: tc says which are shaped. Best effort, so a console that does not answer costs
+    /// the shapers and never the processes.
+    /// </summary>
+    private async Task<IReadOnlyList<DeviceShapedWan>> WansAsync(CancellationToken ct)
+    {
+        try
+        {
+            var found = await _sqm.GetWanInterfacesFromControllerAsync().WaitAsync(WanTimeout, ct);
+            var adaptive = (await _sqmConfigs.GetAllSqmWanConfigsAsync(ct)).Where(c => c.Enabled).Select(c => c.Interface)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return found
+                .Where(w => GatewayShaperProbe.IsValidInterfaceName(w.Interface) && GatewayShaperProbe.IsValidInterfaceName(w.TcInterface))
+                .OrderBy(w => w.WanIndex)
+                .Select(w => new DeviceShapedWan($"WAN{w.WanIndex}",
+                    GatewayWanHelper.IsPlaceholderWanName(w.Name) ? $"WAN{w.WanIndex}" : $"WAN{w.WanIndex} - {w.Name}",
+                    w.Interface, w.TcInterface, adaptive.Contains(w.Interface)))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Live Processes opens without Smart Queues: the WAN list could not be read");
+            return [];
+        }
     }
 
     private async Task<NetworkOptimizer.UniFi.DiscoveredDevice?> FindAsync(string deviceMac, CancellationToken ct)

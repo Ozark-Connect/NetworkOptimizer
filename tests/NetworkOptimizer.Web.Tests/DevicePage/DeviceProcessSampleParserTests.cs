@@ -141,4 +141,66 @@ public class DeviceProcessSampleParserTests
         script.Should().Contain("@@P").And.Contain("@@T").And.Contain("@@S").And.Contain("@@C").And.Contain("@@E");
         script.Should().Contain("-lt 900").And.Contain("sleep 2");
     }
+
+    // user nice system idle iowait irq softirq steal, for the whole device and its two cores.
+    private static string CpuTick(string all, string core0, string core1, double uptime, string tc = "") =>
+        $"@@T\ncpu  {all} 0 0\ncpu0 {core0} 0 0\ncpu1 {core1} 0 0\nMemTotal: 1000 kB\nMemFree: 500 kB\n0.50 0.40 0.30 2/180 4321\n" +
+        $"{uptime.ToString(System.Globalization.CultureInfo.InvariantCulture)} 1.00\n@@S\n{tc}@@E\n";
+
+    [Fact]
+    public void CpuParts_SplitTheBusyTime_AndNameTheCoreWithTheMostSoftirq()
+    {
+        var parser = new DeviceProcessSampleParser();
+        var first = parser.Feed(CpuTick("0 0 0 100 0 0 0 0", "0 0 0 0 0 0 0 0", "0 0 0 0 0 0 0 1", 10), T0).Single();
+        first.CpuParts.Should().BeNull();
+        first.BusiestNetworkCore.Should().BeNull();
+
+        var s = parser.Feed(CpuTick("10 10 30 200 0 10 40 0", "10 0 20 60 0 0 10 0", "0 10 10 40 0 10 30 1", 12), T0).Single();
+        s.CpuParts.Should().Be(new DeviceCpuParts(10, 15, 20, 5));
+        s.TotalCpuPercent.Should().BeApproximately(50, 0.01);
+        s.BusiestNetworkCore!.Value.Core.Should().Be(1);
+        s.BusiestNetworkCore.Value.Percent.Should().BeApproximately(30, 0.01);
+    }
+
+    private static string Tc(long caked, int cakeDrops, long htb, bool full, string ceil = "57Mbit") =>
+        "@@Q\n" +
+        "qdisc mq 0: dev eth4 root \n Sent 999 bytes 9 pkt (dropped 0, overlimits 0 requeues 0) \n backlog 0b 0p requeues 0\n" +
+        "qdisc cake ca4e: dev ifbeth4 root refcnt 2 bandwidth 1044Mbit besteffort dual-dsthost nat rtt 100ms overhead 42 \n" +
+        $" Sent {caked} bytes 800 pkt (dropped {cakeDrops}, overlimits 4 requeues 0) \n backlog 13Kb 9p requeues 0\n" +
+        "qdisc htb 1: dev gre1 root refcnt 2 r2q 10 default 0x2 direct_packets_stat 0 direct_qlen 1000\n" +
+        $" Sent {htb} bytes 10 pkt (dropped 3, overlimits 2 requeues 0) \n backlog 0b 0p requeues 0\n" +
+        (full
+            ? "qdisc fq_codel 2: dev gre1 parent 1:2 limit 2000p flows 1024 quantum 300 \n Sent 5 bytes 1 pkt (dropped 7, overlimits 0 requeues 0) \n backlog 9b 1p requeues 0\n" +
+              "qdisc ingress ffff: dev gre1 parent ffff:fff1 ---------------- \n Sent 6 bytes 1 pkt (dropped 8, overlimits 0 requeues 0) \n" +
+              $"@@K ifbeth4\n@@K gre1\nclass htb 1:1 root rate 1Mbit ceil {ceil} burst 1489b cburst 1489b \n"
+            : "--\n");
+
+    [Fact]
+    public void Shapers_ReadCakeAndHtb_AndKeepTheLimitBetweenFullReads()
+    {
+        const string cpu = "1 0 0 1 0 0 0 0";
+        var parser = new DeviceProcessSampleParser();
+        var first = parser.Feed(CpuTick(cpu, cpu, cpu, 100, Tc(1000, 10, 2000, full: true)), T0).Single();
+        first.Shapers.Should().HaveCount(2).And.AllSatisfy(x => x.RateBps.Should().BeNull());
+
+        // 2 s by the device's clock, whatever the arrival time says.
+        var s = parser.Feed(CpuTick(cpu, cpu, cpu, 102, Tc(251_000, 30, 1_002_000, full: false)), T0.AddSeconds(9)).Single();
+        s.Shapers.Should().BeEquivalentTo(new[]
+        {
+            new DeviceShaper("ifbeth4", "CAKE", 1_044_000_000, 1_000_000, 10, 13 * 1024),
+            new DeviceShaper("gre1", "FQ-CoDel", 57_000_000, 4_000_000, 0, 0),
+        });
+
+        // Counters that fell are a new shaper's, not a negative rate; a changed limit is picked up.
+        var reset = parser.Feed(CpuTick(cpu, cpu, cpu, 104, Tc(5, 0, 1_002_000, full: true, ceil: "1.5Gbit")), T0).Single();
+        reset.Shapers.Single(x => x.Interface == "ifbeth4").RateBps.Should().BeNull();
+        reset.Shapers.Single(x => x.Interface == "gre1").LimitBps.Should().Be(1_500_000_000);
+    }
+
+    [Fact]
+    public void Script_ReadsTcOnlyForTheInterfacesGiven()
+    {
+        DeviceProcessSampleParser.Script().Should().NotContain("tc ");
+        DeviceProcessSampleParser.Script(shaperInterfaces: ["eth4", "ifbeth4"]).Should().Contain("for d in eth4 ifbeth4; do").And.Contain("tc -s qdisc show");
+    }
 }

@@ -169,6 +169,19 @@ export function openUplink() {
 }
 
 /** Keeps the Processes table's upper scrollbar in step with the table after each render. */
+/** Puts the charts' window in the address, for a reload or a shared link. False once another page is open, which it leaves alone. */
+export function writeWindowUrl(url) {
+    const next = new URL(url, location.origin);
+    const plain = path => decodeURIComponent(path).toLowerCase().replace(/[:-]/g, '');
+    if (!page || plain(location.pathname) !== plain(next.pathname)) return false;
+    const site = new URLSearchParams(location.search).get('site');
+    if (site) next.searchParams.set('site', site);
+    next.hash = location.hash;
+    // The entry's own state stays: Blazor numbers its history there.
+    if (next.href !== location.href) history.replaceState(history.state, '', next);
+    return true;
+}
+
 export function syncProcessScroll(bar, wrap) {
     syncTopScroll(bar, wrap);
 }

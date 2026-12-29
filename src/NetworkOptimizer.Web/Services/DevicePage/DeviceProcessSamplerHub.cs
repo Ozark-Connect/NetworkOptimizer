@@ -20,6 +20,9 @@ public sealed class DeviceProcessSubscription : IDisposable
 {
     private Action? _release;
 
+    /// <summary>The gateway's shaped WANs, to name the snapshot's shapers by. Empty for any other device.</summary>
+    public IReadOnlyList<DeviceShapedWan> Wans { get; internal init; } = [];
+
     internal DeviceProcessSubscription(Action release) => _release = release;
 
     /// <summary>A subscription refused before it started: the site is at its cap.</summary>
@@ -55,12 +58,14 @@ public sealed class DeviceProcessSamplerHub : ISiteScopedRegistry
     /// <summary>
     /// Joins the device's sampler, starting it with <paramref name="run"/> when none is running. <paramref name="run"/>
     /// streams the sampler script's output to its callback until the token cancels or the session ends.
+    /// <paramref name="wans"/> are the WANs whose shapers the script also reads.
     /// </summary>
     public DeviceProcessSubscription Subscribe(
         string slug,
         string mac,
         DeviceProcessViewer viewer,
-        Func<string, Action<string>, CancellationToken, Task<(bool Success, string? Error)>> run)
+        Func<string, Action<string>, CancellationToken, Task<(bool Success, string? Error)>> run,
+        IReadOnlyList<DeviceShapedWan>? wans = null)
     {
         Sampler sampler;
         lock (_gate)
@@ -72,13 +77,13 @@ public sealed class DeviceProcessSamplerHub : ISiteScopedRegistry
                     viewer.OnState(DeviceProcessState.Busy, null);
                     return DeviceProcessSubscription.Refused();
                 }
-                sampler = new Sampler(this, slug, mac, run);
+                sampler = new Sampler(this, slug, mac, run, (wans ?? []).SelectMany(w => new[] { w.Interface, w.IfbInterface }).Distinct().ToList());
                 _samplers[(slug, mac)] = sampler;
             }
             sampler.Add(viewer);
         }
         sampler.EnsureStarted();
-        return new DeviceProcessSubscription(() => Leave(sampler, viewer));
+        return new DeviceProcessSubscription(() => Leave(sampler, viewer)) { Wans = wans ?? [] };
     }
 
     private void Leave(Sampler sampler, DeviceProcessViewer viewer)
@@ -112,6 +117,7 @@ public sealed class DeviceProcessSamplerHub : ISiteScopedRegistry
     {
         private readonly DeviceProcessSamplerHub _hub;
         private readonly Func<string, Action<string>, CancellationToken, Task<(bool Success, string? Error)>> _run;
+        private readonly IReadOnlyList<string> _shaperInterfaces;
         private readonly List<DeviceProcessViewer> _viewers = [];
         private readonly CancellationTokenSource _cts = new();
         private DeviceProcessSnapshot? _last;
@@ -122,9 +128,11 @@ public sealed class DeviceProcessSamplerHub : ISiteScopedRegistry
         public string Mac { get; }
 
         public Sampler(DeviceProcessSamplerHub hub, string slug, string mac,
-            Func<string, Action<string>, CancellationToken, Task<(bool Success, string? Error)>> run)
+            Func<string, Action<string>, CancellationToken, Task<(bool Success, string? Error)>> run,
+            IReadOnlyList<string> shaperInterfaces)
         {
             _hub = hub;
+            _shaperInterfaces = shaperInterfaces;
             Slug = slug;
             Mac = mac;
             _run = run;
@@ -176,7 +184,7 @@ public sealed class DeviceProcessSamplerHub : ISiteScopedRegistry
                 (bool Success, string? Error) result;
                 try
                 {
-                    result = await _run(DeviceProcessSampleParser.Script(IntervalSeconds), chunk =>
+                    result = await _run(DeviceProcessSampleParser.Script(IntervalSeconds, shaperInterfaces: _shaperInterfaces), chunk =>
                     {
                         foreach (var snap in parser.Feed(chunk, DateTime.UtcNow)) Publish(snap);
                     }, ct);

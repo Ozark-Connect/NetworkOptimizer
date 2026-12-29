@@ -83,6 +83,16 @@ public class SiteSwitchUrlTests
         SiteSwitchService.StripSiteBoundParams(Base + url).Should().Be(Base + "/change-control");
     }
 
+    [Theory]
+    [InlineData("/monitoring/device/aa%3Abb%3Acc%3Add%3Aee%3A01", "&at=live&range=1")]
+    [InlineData("/monitoring/device/aa%3Abb%3Acc%3Add%3Aee%3A01?range=24&site=branch-office#port-statistics", "&at=live&range=24")]
+    [InlineData("/monitoring/device/aa:bb:cc:dd:ee:01?at=1700000000000&span=900000", "&at=1700000000000&span=900000")]
+    [InlineData("/monitoring/device/aa:bb:cc:dd:ee:01?at=1700000000000", "&at=1700000000000")]
+    public void StripSiteBoundParams_DevicePage_LandsOnAllDeviceStatsWithItsWindow(string url, string window)
+    {
+        SiteSwitchService.StripSiteBoundParams(Base + url).Should().Be(Base + "/monitoring?tab=devices" + window);
+    }
+
     [Fact]
     public void StripSiteBoundParams_ChangeControlTabIsKept()
     {

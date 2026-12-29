@@ -82,6 +82,31 @@ public class PortClassifierTests
         new PortClassifier("gateway", Device(Gateway), wanSideInterfaces: ["modem0"])
             .CategoryOf(ifName, port).Should().Be(expected);
 
+    private const string WifiGateway = """
+        { "type": "udm", "model": "UDMA67A", "wan1": { "name": "eth4", "ifname": "eth4", "port_idx": 5 },
+          "radio_table": [ { "name": "wifi0", "radio": "ng" }, { "name": "wifi1", "radio": "na" }, { "name": "wifi2", "radio": "6e" } ],
+          "vap_table": [ { "name": "wifi1ap2", "radio": "na", "essid": "Home" } ] }
+        """;
+
+    [Theory]
+    [InlineData("wifi0", null, "2.4 GHz")]
+    [InlineData("wifi0ap1.30", null, "2.4 GHz")]
+    [InlineData("wifi1ap2", null, "5 GHz")]
+    [InlineData("wifi2ap6", null, "6 GHz")]
+    [InlineData("vwireap4", null, "Mesh")]
+    [InlineData("vwireap4.30", null, "Mesh")]
+    [InlineData("mld-wifi0", null, null)]
+    [InlineData("eth0", 1, "LAN")]
+    [InlineData("br30", null, "LAN")]
+    [InlineData("eth4", 5, "WAN")]
+    [InlineData("wgsrv1", null, "VPN")]
+    public void Gateway_with_wifi_keeps_wifi_out_of_lan(string ifName, int? port, string? expected) =>
+        new PortClassifier("gateway", Device(WifiGateway)).CategoryOf(ifName, port).Should().Be(expected);
+
+    [Fact]
+    public void Gateway_without_wifi_ignores_the_radios_its_firmware_reports() =>
+        new PortClassifier("gateway", Device(WifiGateway.Replace("UDMA67A", "UXGA6AA"))).CategoryOf("wifi1ap2", null).Should().BeNull();
+
     private const string Ap = """
         { "radio_table": [ { "name": "wifi0", "radio": "ng" }, { "name": "wifi1", "radio": "na" }, { "name": "wifi2", "radio": "6e" } ],
           "vap_table": [ { "name": "wifi1ap6", "radio": "na", "essid": "Home" } ] }

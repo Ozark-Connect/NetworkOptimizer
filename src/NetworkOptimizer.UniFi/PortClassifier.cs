@@ -6,8 +6,8 @@ namespace NetworkOptimizer.UniFi;
 
 /// <summary>
 /// Sorts one device's interfaces into the categories Port Statistics filters by: Trunk or Access on a switch, WAN,
-/// VPN, or LAN on a gateway, and Uplink, Mesh, or the Wi-Fi band on an access point. Built once per device, then
-/// asked per interface. An interface with no category (null) shows only under All.
+/// VPN, or LAN on a gateway, and Uplink, Mesh, or the Wi-Fi band on an access point. A gateway with its own Wi-Fi has
+/// Mesh and the bands too. Built once per device, then asked per interface. An interface with no category (null) shows only under All.
 /// </summary>
 public sealed class PortClassifier
 {
@@ -40,6 +40,9 @@ public sealed class PortClassifier
     private static readonly Regex MeshName = new(@"^(vwire|vwap)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex VapOfRadio = new(@"^(wifi\d+)(ap\d+)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    // Any Wi-Fi interface, by driver name: Qualcomm's wifi0ap1 and mld-wifi0, MediaTek's ra0, rai0, rax0, and apcli0.
+    private static readonly Regex WifiName = new(@"^(wifi\d|mld|ath\d|ra[ix]?\d|apcli)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     private readonly string _type;
     private readonly Dictionary<int, string?> _switchPorts = new();
     private readonly HashSet<string> _wanNames = new(StringComparer.OrdinalIgnoreCase);
@@ -69,18 +72,25 @@ public sealed class PortClassifier
                         if (!string.IsNullOrWhiteSpace(name)) _wanNames.Add(name);
                     if (wan.PortIdx is > 0) _wanPorts.Add(wan.PortIdx.Value);
                 }
+                // By model, never by the reported radios: some firmware lists radios on gateways that have none.
+                if (device != null && UniFiDiscovery.IsWifiGateway(device)) AddRadios(device);
                 break;
             case "ap":
-                foreach (var radio in device?.RadioTable ?? [])
-                    AddBand(radio.Name, radio.Radio);
-                foreach (var vap in device?.VapTable ?? [])
-                {
-                    if (string.IsNullOrEmpty(vap.Name)) continue;
-                    // A MediaTek AP names its mesh VAP like any other (rai3); only its SSID says what it is.
-                    if (vap.Essid?.StartsWith("vwire-", StringComparison.OrdinalIgnoreCase) == true) _meshVaps.Add(vap.Name);
-                    AddBand(vap.Name, vap.Radio);
-                }
+                if (device != null) AddRadios(device);
                 break;
+        }
+    }
+
+    private void AddRadios(UniFiDeviceResponse device)
+    {
+        foreach (var radio in device.RadioTable ?? [])
+            AddBand(radio.Name, radio.Radio);
+        foreach (var vap in device.VapTable ?? [])
+        {
+            if (string.IsNullOrEmpty(vap.Name)) continue;
+            // A MediaTek AP names its mesh VAP like any other (rai3); only its SSID says what it is.
+            if (vap.Essid?.StartsWith("vwire-", StringComparison.OrdinalIgnoreCase) == true) _meshVaps.Add(vap.Name);
+            AddBand(vap.Name, vap.Radio);
         }
     }
 
@@ -115,6 +125,9 @@ public sealed class PortClassifier
         if (WanName.IsMatch(ifName) || _wanNames.Contains(ifName) || _wanNames.Contains(BaseOf(ifName))
             || (portNumber is int n && _wanPorts.Contains(n)))
             return Wan;
+        var name = BaseOf(ifName);
+        if (portNumber == null && (IsMesh(name) || WifiName.IsMatch(name) || _bandByName.ContainsKey(name)))
+            return WifiCategory(name);
         // A numbered port is a socket on the box, whatever its name says.
         return portNumber == null && VpnName.IsMatch(ifName) ? Vpn : Lan;
     }
@@ -122,8 +135,17 @@ public sealed class PortClassifier
     private string? ApCategory(string ifName, int? portNumber)
     {
         var name = BaseOf(ifName);
-        if (MeshName.IsMatch(name) || _meshVaps.Contains(name)) return Mesh;
+        if (IsMesh(name)) return Mesh;
         if (portNumber != null || WiredUplink.IsMatch(name)) return Uplink;
+        return WifiCategory(name);
+    }
+
+    private bool IsMesh(string name) => MeshName.IsMatch(name) || _meshVaps.Contains(name);
+
+    /// <summary>Mesh or the radio's band; null for a Wi-Fi interface with no one band, such as an MLO link.</summary>
+    private string? WifiCategory(string name)
+    {
+        if (IsMesh(name)) return Mesh;
         if (_bandByName.TryGetValue(name, out var band)) return band;
         // A VAP the console has not listed yet still names its radio: wifi1ap6 is on wifi1.
         var vap = VapOfRadio.Match(name);

@@ -24172,6 +24172,10 @@ body.kiosk-mode .status-indicators {
     --load-low: #77ca9b;
     --load-mid: #cbc06c;
     --load-high: #dc4c4c;
+    /* CPU Breakdown's parts beside --info-color, from the chart series colors. */
+    --cpu-kernel: #a78bfa;
+    --cpu-network: #2ba89a;
+    --cpu-interrupts: #f59e0b;
 }
 .load-history {
     display: block;
@@ -24187,6 +24191,100 @@ body.kiosk-mode .status-indicators {
     height: 18px;
     border-radius: 2px;
     background: var(--bg-tertiary);
+}
+.load-history-shaper {
+    height: 24px;
+    border-radius: 2px;
+    background: var(--bg-tertiary);
+}
+/* One row, or two by two: never a wrap that a longer number can trigger, which would move the table each tick. */
+.device-proc-parts {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.2rem 0.5rem;
+    margin-top: 0.45rem;
+    white-space: nowrap;
+}
+.device-proc-parts,
+.device-proc-hot-core {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-parts i {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 0.35rem;
+    border-radius: 2px;
+}
+.device-proc-parts b,
+.device-proc-shaper-value b {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+.device-proc-hot-core {
+    margin-top: 0.35rem;
+}
+/* The WANs' shapers, across the card under the summary's columns. */
+.device-proc-shapers {
+    grid-column: 1 / -1;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color);
+}
+.device-proc-wans {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 0.9rem 1.5rem;
+}
+.device-proc-wan {
+    min-width: 0;
+}
+.device-proc-wan-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.75rem;
+    white-space: nowrap;
+}
+.device-proc-wan-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+a.device-proc-wan-name:hover {
+    color: var(--primary-hover);
+}
+.device-proc-wan-meta,
+.device-proc-shaper-unit {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-shaper {
+    display: grid;
+    grid-template-columns: 0.8rem minmax(0, 1fr) 6rem;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.3rem;
+    font-size: 0.75rem;
+}
+.device-proc-shaper-value {
+    text-align: right;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-shaper-value .at-limit {
+    color: var(--warning-color);
+}
+/* Desktop draws each direction's history; a phone has room for one meter row per WAN instead. */
+.device-proc-shaper > .lt-meter,
+.device-proc-wan-token {
+    display: none;
 }
 .device-proc-pid {
     color: var(--text-muted);
@@ -24327,6 +24425,12 @@ body.kiosk-mode .status-indicators {
     color: var(--text-secondary);
     min-width: 220px;
 }
+@media (max-width: 1500px) {
+    .device-proc-parts {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
 @media (max-width: 1024px) {
     .device-proc-summary {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -24368,6 +24472,38 @@ body.kiosk-mode .status-indicators {
     }
     .device-proc-cores {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    /* The filter closes the facts, and it stays right above the table. */
+    .device-proc-facts {
+        order: 1;
+    }
+    .device-proc-wans {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.4rem;
+    }
+    .device-proc-wan {
+        display: grid;
+        grid-template-columns: 2.9rem minmax(0, 1fr) minmax(0, 1fr);
+        align-items: center;
+        gap: 0.6rem;
+    }
+    .device-proc-wan-label,
+    .device-proc-wan-meta,
+    .device-proc-shaper > .load-history {
+        display: none;
+    }
+    .device-proc-wan-token {
+        display: inline;
+        font-size: 0.75rem;
+    }
+    .device-proc-shaper {
+        grid-template-columns: 0.6rem minmax(0, 1fr) 4.6rem;
+        gap: 0.3rem;
+        margin-top: 0;
+    }
+    .device-proc-shaper > .lt-meter {
+        display: flex;
+        margin-top: 0;
     }
     .device-proc-filter {
         max-width: none;
