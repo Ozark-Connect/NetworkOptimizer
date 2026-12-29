@@ -2,7 +2,8 @@ namespace NetworkOptimizer.Web.Services.Monitoring;
 
 /// <summary>
 /// Each UniFi device's directly connected clients, from the console's client list: a wireless client counts on its
-/// AP, a wired one on the switch or gateway port it plugs into. Keyed by lowercase colon MAC.
+/// AP, a wired one on the switch or gateway port it plugs into. Keyed by lowercase colon MAC. A gateway's own count
+/// is the site's (<see cref="Site"/>): every client reaches the network through it.
 /// </summary>
 public static class DeviceClientCounts
 {
@@ -20,4 +21,8 @@ public static class DeviceClientCounts
         }
         return counts;
     }
+
+    /// <summary>The site's clients, wired and wireless: each MAC once.</summary>
+    public static int Site(IEnumerable<string?> clientMacs) =>
+        clientMacs.Where(m => !string.IsNullOrEmpty(m)).Select(m => m!.Trim().ToLowerInvariant().Replace('-', ':')).Distinct().Count();
 }

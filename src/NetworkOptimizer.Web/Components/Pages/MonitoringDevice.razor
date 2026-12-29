@@ -2,6 +2,7 @@
 @attribute [Authorize(Policy = Policies.RequireViewer)]
 @rendermode InteractiveServer
 @implements IAsyncDisposable
+@using NetworkOptimizer.Web.Components.Shared.WiFi
 @using NetworkOptimizer.Core.Enums
 @using NetworkOptimizer.Core.Helpers
 @using NetworkOptimizer.UniFi.Models
@@ -69,12 +70,21 @@
                     }
                     @if (!string.IsNullOrEmpty(_device.Firmware))
                     {
-                        <span class="detail-id">@_device.Firmware</span>
+                        <span class="detail-id" data-tooltip="Firmware" data-tooltip-hover-only>@_device.Firmware</span>
                     }
                 </p>
             }
         </div>
         <div class="page-header-actions">
+            @* Client Performance's switcher, for devices: another device opens on this same window. *@
+            @if (_pickerItems.Count > 1)
+            {
+                <div class="device-picker">
+                    <ClientSelector Items="_pickerItems" SelectedKey="@NormalizedMac" SelectedKeyChanged="SwitchDevice"
+                                    Placeholder="Select or search for a device..." EmptyText="No devices found" />
+                </div>
+            }
+            <div class="device-page-links">
             <a class="page-title-link" href="@DeviceStatsHref" data-tooltip="Every device's charts, on this time range" data-tooltip-hover-only>All Device Stats</a>
             @if (_device?.Type == DeviceType.AccessPoint)
             {
@@ -90,6 +100,7 @@
                     </button>
                 }
             </SiteAdminOnly>
+            </div>
         </div>
     </div>
 
@@ -584,6 +595,10 @@
         {
             var devices = await Connection.GetDiscoveredDevicesAsync();
             _device = devices.FirstOrDefault(d => Norm(d.Mac) == Norm(NormalizedMac));
+            _pickerItems = devices.Where(d => !string.IsNullOrEmpty(d.Mac))
+                .Select(d => new ClientSelector.Item(Norm(d.Mac), d.Name is { Length: > 0 } n ? n : Norm(d.Mac), Norm(d.Mac),
+                    UniFiDeviceStateMap.IsOnline(d.State), d.DisplayIpAddress, Icon: AppIcon.ForDeviceType(d.Type), Group: PickerGroup(d.Type)))
+                .ToList();
         }
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: the console's device list could not be read"); }
         _loaded = true;
@@ -697,13 +712,36 @@
     [JSInvokable]
     public void DeviceWindowChosen() { }
 
+    /// <summary>A device's page on the window this one shows.</summary>
+    private string WindowUrl(string mac)
+    {
+        var path = MonitoringLinks.Device(mac);
+        return _windowLive || _windowTo <= _windowFrom
+            ? (_windowHours == 1 ? path : $"{path}?range={_windowHours}")
+            : $"{path}?at={(_windowFrom + _windowTo) / 2}&span={_windowTo - _windowFrom}";
+    }
+
+    private List<ClientSelector.Item> _pickerItems = [];
+
+    private static int PickerGroup(DeviceType type) => type switch
+    {
+        DeviceType.Gateway => 0,
+        DeviceType.Switch => 1,
+        DeviceType.AccessPoint => 2,
+        _ => 3,
+    };
+
+    // A full load, as Client Performance switches clients: the page reads its device, SSH session, and charts once.
+    private void SwitchDevice(string mac)
+    {
+        if (Norm(mac) == Norm(NormalizedMac)) return;
+        Nav.NavigateTo(WindowUrl(mac), forceLoad: true);
+    }
+
     // The URL keeps the window, so a reload or a shared link opens on it: ?range= live, ?at= and ?span= otherwise.
     private void WriteWindowToUrl()
     {
-        var path = MonitoringLinks.Device(NormalizedMac);
-        var url = _windowLive
-            ? (_windowHours == 1 ? path : $"{path}?range={_windowHours}")
-            : $"{path}?at={(_windowFrom + _windowTo) / 2}&span={_windowTo - _windowFrom}";
+        var url = WindowUrl(NormalizedMac);
         var current = new Uri(Nav.Uri);
         if (current.PathAndQuery == url) return;
         Nav.NavigateTo(url + current.Fragment, forceLoad: false, replace: true);

@@ -281,7 +281,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 - **Latency & Packet Loss** - RTT, loss, and WAN throughput charts with a stats table
   - Categories: Fabric, ISP, Transit, Internet, Custom; LAN or per-WAN scope
-  - Ranges from 15 minutes to 30 days, custom ranges, synced hover, jump to Live View
+  - Ranges from 15 minutes to 30 days, custom ranges, synced hover, jump to Live View; drag to zoom, **Reset zoom** returns to the window before it
   - Hover a host's chip, a Latency Targets address, or an Upstream Path Discovery address for its card: copy, and **Trace**
   - Opened from Live View, ISP Health, or the Dashboard, a chip beside the title names where from, with the way back and **×** for your own filters; your own WAN or LAN scope or time preset ends it
 - **Path Map** - every ISP, Transit, Internet, and Custom target's route on one map, merged where routes share hops
@@ -323,7 +323,8 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 ### Device Stats
 
-- **Device Health** charts - temperature, CPU, memory, and fan speed for every device on one screen
+- **Device Health** charts - temperature, CPU, memory, and fan speed for every device on one screen; Temperature and Fan show only with readings
+  - Drag across a chart to zoom; **Reset zoom** returns to the window before it
   - Type tabs and a search (name, type, IP, model, or firmware) beside the time controls, as on the Dashboard **Device Status** card; the search alone on mobile
 - **WAN Throughput** chart - total download and upload across every WAN, when the gateway is the only device selected
 - **Radio Temperatures** chart - each Wi-Fi radio's temperature by band, when only access points or a gateway with built-in Wi-Fi are selected (AP Telemetry); a mark where a radio throttled its transmit to shed heat
@@ -334,12 +335,12 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 ### Device Details
 
-- One page per UniFi device (`/monitoring/device/{mac}`), opened from Device Stats, Port Statistics, the 2D and 3D maps (double-click), Dashboard **Device Status**, LAN Health link ends, Live Traffic, Site Health, health checks, and alerts
-- Tiles with the last hour behind each reading, as on Live View: CPU, Memory, Temp, Uptime (with the last restart's reason), RTT and Loss to the device, Clients, Ingress and Egress (switches and gateways), and the uplink's LAN Health score over a day; hover a line to read it, click it to frame the charts on that moment
+- One page per UniFi device (`/monitoring/device/{mac}`), with a device switcher (search by name, MAC, or IP; grouped gateways, switches, APs) that opens another device on the same window; opened from Device Stats, Port Statistics, the 2D and 3D maps (double-click), Dashboard **Device Status**, LAN Health link ends, Live Traffic, Site Health, health checks, and alerts
+- Tiles with the last hour behind each reading, as on Live View: CPU, Memory, Temp, Uptime (with the last restart's reason), RTT and Loss to the device, Clients (a gateway counts the whole site), Ingress and Egress (switches and gateways), and the uplink's LAN Health score over a day; hover a line to read it, click it to frame the charts on that moment
 - **Live Processes** (Site Admin, Gateway SSH or Device SSH) - a card that streams while open: CPU history for the session, overall and per core, memory and swap, load, and a sortable, filterable process table (top 10, more on request), every 2 s over SSH; closing the card ends the session; stops after two minutes with the tab in the background, one shared session per device, four per site
 - **Device Health** charts for the device, with its reboot, health check, and alert marks, plus **Throughput** and **Latency**; **All Device Stats** opens every device on the same window
-- **Port Statistics** with each port's LAN Health link: a **Score** column, expandable rows with the link's status, drops, and findings, **View in LAN Health**, and the device at the other end with its page
-- **Device Events** - reboots, health checks, and alerts in the window, filterable by kind
+- **Port Statistics** (gateways, switches, and APs) with each port's LAN Health link: a **Score** column, expandable rows with the link's status, drops, and findings, **View in LAN Health**, and the device at the other end with its page
+- **Device Events** - reboots, health checks, and alerts in the window, filterable by kind, with the Device Health time selector in lock step
 - The Restart button and the CyberSecure upgrade notice from **Device Status**
 
 ### SFP Stats

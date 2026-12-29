@@ -24052,9 +24052,30 @@ body.kiosk-mode .status-indicators {
     gap: 0.35rem;
 }
 .device-page .page-header-actions {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.5rem;
+}
+.device-page .device-page-links {
+    display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
     gap: 0.75rem;
+}
+/* .card's overflow is not in play here, but the header's is: the list drops over the page below it. */
+.device-page .device-picker {
+    position: relative;
+    z-index: 20;
+}
+.filterable-select .option-icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    color: var(--text-secondary);
+}
+.filterable-select .option-icon svg {
+    width: 16px;
+    height: 16px;
 }
 .device-page .device-proc-toggle {
     display: inline-flex;
@@ -24248,8 +24269,16 @@ body.kiosk-mode .status-indicators {
 @media (max-width: 768px) {
     .device-page .page-header-actions {
         width: 100%;
-        justify-content: flex-start;
+        align-items: stretch;
         margin-left: 0;
+    }
+    .device-page .device-page-links {
+        justify-content: flex-start;
+    }
+    .device-page .device-picker .filterable-select {
+        min-width: 0;
+        max-width: none;
+        flex: 1;
     }
     .device-proc-summary {
         grid-template-columns: minmax(0, 1fr);

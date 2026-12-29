@@ -13,6 +13,7 @@ import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-windo
 import { downloadColor, uploadColor, bandColor, eventColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createReveal } from './chart-reveal.js?v=1';
+import { zoomResetButton } from './chart-zoom-reset.js?v=1';
 import { syncTopScroll } from './table-top-scroll.js?v=2';
 
 // Storage scope for the remembered time window: Device Stats, or the device page, which keeps its own.
@@ -719,6 +720,10 @@ async function loadAndUpdateCore() {
     const hasFan = data.devices.some(d => (d.data || []).some(p => p.fan != null));
     const fanCard = container?.querySelector('.health-fan-card');
     if (fanCard) fanCard.style.display = hasFan ? '' : 'none';
+    // Temperature hides like Fan: a device with no sensor (most APs, many switches) would show an empty chart.
+    const hasTemp = data.devices.some(d => (d.data || []).some(p => p.temp != null));
+    const tempCard = chartEls.temp?.closest('.chart-card');
+    if (tempCard) tempCard.style.display = hasTemp ? '' : 'none';
     if (container) await syncCustomCharts(container, data.devices, newDefs);
     if (container) await syncCheckCharts(container, data.devices, data.healthChecks || []);
 
@@ -1055,11 +1060,40 @@ function updateCustomLabel(container) {
     }
 }
 
+let zoomReturn = null;
+let zoomReset = null;
+
+function clearZoomReturn() {
+    zoomReturn = null;
+    zoomReset?.show(false);
+}
+
+/** Reset zoom: back to the window the first drag zoom replaced (a preset and its shift, or a custom range). */
+function resetZoom() {
+    const back = zoomReturn;
+    const container = document.getElementById(containerId);
+    if (!back || !container) return;
+    clearZoomReturn();
+    currentRangeHours = back.hours;
+    windowOffset = back.offset;
+    isCustomRange = back.custom;
+    customFrom = back.from;
+    customTo = back.to;
+    container.querySelectorAll('[data-range]').forEach(b => b.classList.toggle('active', !back.custom && b.dataset.range === String(back.hours)));
+    updateCustomLabel(container);
+    readerChoseWindow();
+    loadAndUpdate();
+    startPoll();
+}
+
 // Grafana-style drag-select on a chart becomes a custom time window,
 // synced to the range selector (custom-range button + popover inputs).
 function applyDragZoom(xaxis) {
     const container = document.getElementById(containerId);
     if (container && xaxis && Number.isFinite(xaxis.min) && Number.isFinite(xaxis.max) && xaxis.min < xaxis.max) {
+        // The first zoom keeps the window it replaced; a zoom inside a zoom keeps that first one, for Reset zoom.
+        if (!zoomReturn) zoomReturn = { hours: currentRangeHours, offset: windowOffset, custom: isCustomRange, from: customFrom, to: customTo };
+        zoomReset?.show(true);
         // The selection is in chart x (noTime.toChart); the window is real instants.
         customFrom = new Date(noTime.fromChart(xaxis.min));
         customTo = new Date(noTime.fromChart(xaxis.max));
@@ -1079,6 +1113,7 @@ function applyDragZoom(xaxis) {
 }
 
 function selectPresetRange(container, hours) {
+    clearZoomReturn();
     currentRangeHours = hours;
     windowOffset = 0;
     isCustomRange = false;
@@ -1153,6 +1188,7 @@ export async function mount(elId, dotNetRef, opts) {
     // A second mount while this one waited owns the tab now.
     if (containerId !== elId) return;
     reveal.attach(container);
+    zoomReset = zoomResetButton(container, resetZoom);
 
     if (restoredHours !== null) markActiveRange(container, restoredHours);
 
@@ -1235,6 +1271,7 @@ export async function mount(elId, dotNetRef, opts) {
         const from = fromInput?.value ? noTime.fromInputValue(fromInput.value) : null;
         const to = toInput?.value ? noTime.fromInputValue(toInput.value) : null;
         if (!from || !to || isNaN(from) || isNaN(to) || from >= to) return;
+        clearZoomReturn();
         customFrom = from;
         customTo = to;
         isCustomRange = true;
@@ -1269,6 +1306,7 @@ export async function mount(elId, dotNetRef, opts) {
 }
 
 function frameCustomWindow(ts, halfWindowMs) {
+    clearZoomReturn();
     customFrom = new Date(ts - halfWindowMs);
     customTo = new Date(ts + halfWindowMs);
     isCustomRange = true;
@@ -1335,6 +1373,9 @@ export function soloDevice(mac) {
 
 export function unmount() {
     mountGen++;
+    zoomReset?.remove();
+    zoomReset = null;
+    zoomReturn = null;
     reveal.detach();
     pageRef = null;
     stopPoll();

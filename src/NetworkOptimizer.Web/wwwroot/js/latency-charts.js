@@ -15,6 +15,7 @@ import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
 import { formatBps, formatBpsAxis, formatMs } from './chart-format.js?v=3';
 import { createReveal } from './chart-reveal.js?v=1';
+import { zoomResetButton } from './chart-zoom-reset.js?v=1';
 
 // Storage scope for this tab's remembered time window.
 const WINDOW_TAB = 'latency';
@@ -825,6 +826,7 @@ function stopPoll() {
 }
 
 function selectPresetRange(container, hours) {
+    clearZoomReturn();
     currentRangeHours = hours;
     windowOffset = 0;
     isCustomRange = false;
@@ -922,11 +924,41 @@ function updateCustomLabel(container) {
     }
 }
 
+let zoomReturn = null;
+let zoomReset = null;
+
+function clearZoomReturn() {
+    zoomReturn = null;
+    zoomReset?.show(false);
+}
+
+/** Reset zoom: back to the window the first drag zoom replaced (a preset and its shift, or a custom range). */
+function resetZoom() {
+    const back = zoomReturn;
+    const container = document.getElementById(containerId);
+    if (!back || !container) return;
+    clearZoomReturn();
+    currentRangeHours = back.hours;
+    windowOffset = back.offset;
+    isCustomRange = back.custom;
+    customFrom = back.from;
+    customTo = back.to;
+    container.querySelectorAll('[data-range]').forEach(b => b.classList.toggle('active', !back.custom && b.dataset.range === String(back.hours)));
+    syncPopoverInputs(container);
+    updateCustomLabel(container);
+    notifyTimelineMoved();
+    loadAndUpdate();
+    startPoll();
+}
+
 // Grafana-style drag-select on a chart becomes a custom time window,
 // synced to the range selector (custom-range button + popover inputs).
 function applyDragZoom(xaxis) {
     const container = document.getElementById(containerId);
     if (container && xaxis && Number.isFinite(xaxis.min) && Number.isFinite(xaxis.max) && xaxis.min < xaxis.max) {
+        // The first zoom keeps the window it replaced; a zoom inside a zoom keeps that first one, for Reset zoom.
+        if (!zoomReturn) zoomReturn = { hours: currentRangeHours, offset: windowOffset, custom: isCustomRange, from: customFrom, to: customTo };
+        zoomReset?.show(true);
         notifyTimelineMoved();
         // The selection is in chart x (noTime.toChart); the window is real instants.
         customFrom = new Date(noTime.fromChart(xaxis.min));
@@ -985,6 +1017,7 @@ export async function mount(elId, initialWanScope, initialCategory) {
     // A second mount while this one waited owns the tab now.
     if (containerId !== elId) return;
     reveal.attach(container);
+    zoomReset = zoomResetButton(container, resetZoom);
 
     // The range buttons are page markup and outlive an unmount: a link's custom window left the custom
     // range button lit, with its clear, on the next mount. Both are set from this mount's state.
@@ -1110,6 +1143,7 @@ export async function mount(elId, initialWanScope, initialCategory) {
         const to = toInput?.value ? noTime.fromInputValue(toInput.value) : null;
         if (!from || !to || isNaN(from) || isNaN(to) || from >= to) return;
         notifyTimelineMoved();
+        clearZoomReturn();
         customFrom = from;
         customTo = to;
         isCustomRange = true;
@@ -1145,6 +1179,7 @@ function stashView() {
 }
 
 function frameCustomWindow(ts, category, halfWindowMs) {
+    clearZoomReturn();
     customFrom = new Date(ts - halfWindowMs);
     customTo = new Date(ts + halfWindowMs);
     isCustomRange = true;
@@ -1330,6 +1365,9 @@ export function soloTarget(targetId) {
 }
 
 export function unmount() {
+    zoomReset?.remove();
+    zoomReset = null;
+    zoomReturn = null;
     reveal.detach();
     stopPoll();
     if (outsideClickHandler) { document.removeEventListener('click', outsideClickHandler); outsideClickHandler = null; }

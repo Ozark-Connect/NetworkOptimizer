@@ -46,4 +46,12 @@ public class DevicePageLinkTests
         });
         counts.Should().BeEquivalentTo(new Dictionary<string, int> { ["aa:bb:cc:dd:ee:01"] = 2, ["aa:bb:cc:dd:ee:02"] = 1 });
     }
+
+    [Fact]
+    public void ClientCounts_Site_CountsEachClientOnce_WiredOrNot()
+    {
+        // The gateway's count: a client with no AP or switch (behind an unmanaged switch) counts too, a missing MAC does not.
+        DeviceClientCounts.Site(new string?[] { "00:11:22:33:44:01", "00-11-22-33-44-01", "00:11:22:33:44:02", null, "" })
+            .Should().Be(2);
+    }
 }
