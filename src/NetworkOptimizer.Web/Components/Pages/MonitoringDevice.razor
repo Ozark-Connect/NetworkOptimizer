@@ -20,6 +20,8 @@
 @inject NavigationManager Nav
 @inject ILogger<MonitoringDevice> Logger
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
+@inject NetworkOptimizer.Web.Services.ClientIcons.IClientIcons ClientIcons
+@inject IWebHostEnvironment Environment
 @using Microsoft.EntityFrameworkCore
 @inject NetworkOptimizer.Web.Services.Monitoring.RebootReason.DeviceRebootTracker Reboots
 @inject NetworkOptimizer.Web.Services.DeviceRestart.IDeviceRestartService DeviceRestarts
@@ -34,7 +36,15 @@
             <div class="page-title-row">
                 @if (_device != null)
                 {
-                    <DeviceIcon Model="@_device.Model" Size="xl" />
+                    @* Device Status's lookup: the bundled image by friendly model name, else UniFi Network's for the device, else the type glyph. *@
+                    @if (HeaderImage is string img)
+                    {
+                        <img src="@img" alt="@_device.FriendlyModelName" class="device-icon device-icon-xl" />
+                    }
+                    else
+                    {
+                        <span class="device-icon-fallback device-icon-xl"><AppIcon Name="@AppIcon.ForDeviceType(_device.Type)" /></span>
+                    }
                 }
                 <h1>@DisplayName</h1>
                 @if (_device != null)
@@ -65,27 +75,19 @@
             }
         </div>
         <div class="page-header-actions">
-            <a class="page-title-link" href="@DeviceStatsHref">View in Device Stats</a>
+            <a class="page-title-link" href="@DeviceStatsHref" data-tooltip="Every device's charts, on this time range" data-tooltip-hover-only>All Device Stats</a>
             @if (_device?.Type == DeviceType.AccessPoint)
             {
-                <a class="page-title-link" href="@ClientStatsHref">View in Client Stats</a>
+                <a class="page-title-link" href="@ClientStatsHref" data-tooltip="Wi-Fi Optimizer - Client Stats, filtered to this AP" data-tooltip-hover-only>View AP Clients</a>
             }
             <SiteAdminOnly>
-                @if (_procAvailability is { } avail)
+                @if (_procAvailability is not null)
                 {
-                    @if (avail.Available)
-                    {
-                        <button type="button" class="btn btn-sm @(_procOn ? "btn-primary" : "btn-secondary") device-proc-toggle"
-                                data-tour="device-processes" aria-pressed="@(_procOn ? "true" : "false")" @onclick="ToggleProcessesAsync">
-                            Processes
-                        </button>
-                    }
-                    else
-                    {
-                        <a class="btn btn-sm btn-secondary device-proc-toggle is-disabled" data-tour="device-processes"
-                           href="@($"/settings#{avail.SetupAnchor}")"
-                           data-tooltip="@($"Set up {avail.SetupCard} in Settings - Connection to see what this device is running.")">Processes</a>
-                    }
+                    @* The card's second entry: opens it in place and lands on it; the card's own header closes it too. *@
+                    <button type="button" class="btn btn-sm @(_procOn ? "btn-primary" : "btn-secondary") device-proc-toggle"
+                            data-tour="device-processes" aria-pressed="@(_procOn ? "true" : "false")" @onclick="OpenProcessesFromHeaderAsync">
+                        Live Processes
+                    </button>
                 }
             </SiteAdminOnly>
         </div>
@@ -138,8 +140,8 @@
                     <div class="stat-label">Temp</div>
                 </div>
             }
-            <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-events">
-                <StatTileSparkline Spark="LiveViewSpark.DeviceUptime" Request="_sparkRequest" Current="@((double?)UptimeSeconds)" Traceable="true" TileLinks="true" />
+            @* No line: uptime only climbs, so its history says nothing a restart mark in Device Events does not. *@
+            <div class="monitoring-stat-card clickable-stat-card" data-tile-target="device-events">
                 @* Device Status's restart reason: the icon while the restart is under a day old, the hover for good. *@
                 <div class="stat-value">
                     @if (_rebootReason != null && UptimeSeconds is > 0 and < DeviceInfo.RecentRebootSeconds)
@@ -150,7 +152,8 @@
                 </div>
                 <div class="stat-label">Uptime</div>
             </div>
-            @if (_fabricTargetId != null)
+            @* Only with a reading: a target that never answered leaves nothing to show. *@
+            @if (_fabricTargetId != null && (_stats?.LatestRttMs != null || _stats?.LatestLossPercent != null))
             {
                 @* Device Status's Ping, as Live View's gateway tiles show it, for this device's fabric target. *@
                 <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-latency">
@@ -214,12 +217,14 @@
             }
         </div>
 
-        @if (_procOn)
+        <SiteAdminOnly>
+        @if (_procAvailability is { } procAvail)
         {
+            @* Collapsed until opened: open, it streams over SSH; closed, the session stops. *@
             <div class="card device-proc-card" id="device-processes">
-                <div class="card-header">
-                    <h2 class="card-title">Processes</h2>
-                    <div class="device-proc-status">
+                <div class="card-header card-header-collapsible" @onclick="ToggleProcessesAsync">
+                    <h2 class="card-title">Live Processes</h2>
+                    <div class="device-proc-status" @onclick:stopPropagation="true">
                         @switch (ProcStatusKind)
                         {
                             case "paused":
@@ -235,15 +240,28 @@
                                 break;
                         }
                     </div>
+                    <span class="issue-type-chevron">@(_procOn ? "▲" : "▼")</span>
                 </div>
+                <div class="expand-wrapper @(_procOn ? "expanded" : "")">
+                <div class="expand-content">
                 <div class="card-body">
-                    @if (_procState is DeviceProcessState.Ended or DeviceProcessState.Busy)
+                    @if (!procAvail.Available)
+                    {
+                        <div class="empty-state device-proc-ended">
+                            <p>@($"Set up {procAvail.SetupCard} in Settings - Connection to see what this device is running.")</p>
+                            <a class="btn btn-primary btn-sm" href="@($"/settings#{procAvail.SetupAnchor}")">@($"Set up {procAvail.SetupCard}")</a>
+                        </div>
+                    }
+                    else if (!_procOn)
+                    {
+                    }
+                    else if (_procState is DeviceProcessState.Ended or DeviceProcessState.Busy)
                     {
                         <div class="empty-state device-proc-ended">
                             <p>
                                 @if (_procState == DeviceProcessState.Busy)
                                 {
-                                    @($"Processes is already open for {DeviceProcessSamplerHub.SiteCap} devices on this site. Close one, then Retry.")
+                                    @($"Live Processes is already open for {DeviceProcessSamplerHub.SiteCap} devices on this site. Close one, then Retry.")
                                 }
                                 else
                                 {
@@ -261,16 +279,18 @@
                     {
                         var snap = _snap;
                         <div class="device-proc-summary">
-                            <div class="device-proc-block">
-                                <div class="device-proc-head"><span>CPU</span><strong>@Percent(snap.TotalCpuPercent)</strong></div>
+                            @* The session's CPU, newest at the right: the whole device above, then each core. *@
+                            <div class="device-proc-block device-proc-cpu">
+                                <div class="device-proc-head"><span>CPU</span><strong style="color: @LoadColor(snap.TotalCpuPercent)">@Percent(snap.TotalCpuPercent)</strong></div>
+                                <LoadHistoryGraph Values="_cpuHistory" Capacity="HistorySlots" Class="load-history-total" />
                                 <div class="device-proc-cores">
                                     @for (var i = 0; i < snap.CoreCpuPercent.Count; i++)
                                     {
                                         var core = snap.CoreCpuPercent[i];
                                         <div class="device-proc-core">
-                                            <span class="device-proc-core-label">@i</span>
-                                            <div class="lt-meter"><span style="width: @Width(core); background: @LoadColor(core);"></span></div>
-                                            <span class="device-proc-core-value">@Percent(core)</span>
+                                            <span class="device-proc-core-label">@($"C{i}")</span>
+                                            <LoadHistoryGraph Values="CoreHistory(i)" Capacity="CoreSlots" Class="load-history-core" />
+                                            <span class="device-proc-core-value" style="color: @LoadColor(core)">@Percent(core)</span>
                                         </div>
                                     }
                                 </div>
@@ -328,10 +348,10 @@
                                     @foreach (var p in shown)
                                     {
                                         <tr @key="p.Pid">
-                                            <td class="detail-id">@p.Pid</td>
+                                            <td class="detail-id device-proc-pid">@p.Pid</td>
                                             <td class="device-proc-name">@p.Name</td>
                                             <td class="hide-mobile">@StateLabel(p.State)</td>
-                                            <td class="device-proc-num">@(p.CpuPercent is double c ? c.ToString("0.0") : "·")</td>
+                                            <td class="device-proc-num" style="color: @(p.CpuPercent is double pc && pc >= 1 ? LoadColor(pc) : "var(--text-muted)")">@(p.CpuPercent is double c ? c.ToString("0.0") : "·")</td>
                                             <td class="device-proc-num">@Bytes(p.RssBytes)</td>
                                             <td class="device-proc-num hide-mobile">@p.MemPercent.ToString("0.0")</td>
                                             <td class="device-proc-num hide-mobile">@p.Threads</td>
@@ -349,8 +369,11 @@
                         }
                     }
                 </div>
+                </div>
+                </div>
             </div>
         }
+        </SiteAdminOnly>
 
         @* The charts Device Stats runs, pinned to this device (device-health-charts.js mount({ device })). *@
         <div class="card" id="device-health-charts-container" data-charts-loading style="margin-top: 1rem;">
@@ -450,8 +473,10 @@
 
         @* The marks the charts draw, as a list over the same window (device-health-charts.js renderDeviceEvents). *@
         <div class="card" id="device-events" style="margin-top: 1rem;">
-            <div class="card-header">
+            <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">Device Events</h2>
+                @* The Device Health time selector, mirrored: one window for the charts and this list (device-page.js mirrorTimeControls). *@
+                <div class="chart-header-controls device-events-range" data-mirror-of="device-health-charts-container"></div>
             </div>
             <div class="card-body">
                 <div class="health-filter-badges wan-filter-badges device-events-filters"></div>
@@ -469,13 +494,28 @@
     [SupplyParameterFromQuery(Name = "range")] public int? RangeParam { get; set; }
     [SupplyParameterFromQuery(Name = "span")] public long? SpanParam { get; set; }
 
-    private const int ProcessPage = 50;
+    private const int ProcessPage = 10;
 
     private ElementReference _root;
     private ElementReference _procScrollTop;
     private ElementReference _procTableWrap;
     private NetworkOptimizer.UniFi.DiscoveredDevice? _device;
     private bool _loaded;
+    private NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap _icons = NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap.Empty;
+
+    private string? HeaderImage
+    {
+        get
+        {
+            var model = _device?.FriendlyModelName;
+            if (!string.IsNullOrEmpty(model))
+            {
+                var file = $"{model.ToLowerInvariant()}.png";
+                if (File.Exists(Path.Combine(Environment.WebRootPath, "images", "devices", file))) return $"/images/devices/{file}";
+            }
+            return _icons.DeviceCatalogUrlFor(_device?.Mac);
+        }
+    }
     private string? _fabricTargetId;
     private NetworkOptimizer.Web.Services.Monitoring.RebootReason.DeviceRebootReason? _rebootReason;
     private NetworkOptimizer.Web.Services.DeviceRestart.DeviceRestartBadge? _restartBadge;
@@ -502,7 +542,7 @@
     private bool _mounted;
     private bool _disposed;
 
-    // The charts' window, reported by device-health-charts.js: the View in Device Stats link carries it.
+    // The charts' window, reported by device-health-charts.js: the All Device Stats link carries it.
     private long _windowFrom;
     private long _windowTo;
     private int _windowHours = 1;
@@ -545,6 +585,7 @@
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: the console's device list could not be read"); }
         _loaded = true;
         if (_device == null) return;
+        _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _icons = map; StateHasChanged(); }));
 
         try
         {
@@ -633,7 +674,7 @@
 
     private long? AtMs => long.TryParse(AtParam, out var ms) && ms > 0 ? ms : null;
 
-    /// <summary>device-health-charts.js reports the window it shows: the View in Device Stats link and Port Statistics follow it.</summary>
+    /// <summary>device-health-charts.js reports the window it shows: the All Device Stats link and Port Statistics follow it.</summary>
     [JSInvokable]
     public async Task DeviceChartWindow(long from, long to, int hours, bool live, bool hasDevice)
     {
@@ -668,7 +709,8 @@
     // ── Processes ──────────────────────────────────────────────────────────
 
     private string ProcStatusKind =>
-        _procPaused ? "paused"
+        !_procOn || _procAvailability?.Available != true ? ""
+        : _procPaused ? "paused"
         : _procState is DeviceProcessState.Ended or DeviceProcessState.Busy ? "ended"
         : _snap == null || _snap.TotalCpuPercent == null ? "measuring"
         : "running";
@@ -677,7 +719,20 @@
     {
         if (_procOn) { StopProcesses(); _procOn = false; return; }
         _procOn = true;
-        await StartProcessesAsync();
+        // Unavailable, the card opens on how to set it up and starts nothing.
+        if (_procAvailability?.Available == true) await StartProcessesAsync();
+    }
+
+    /// <summary>The header button: opens the card if closed, closes it if open, and lands on it when it opens.</summary>
+    private async Task OpenProcessesFromHeaderAsync()
+    {
+        var opening = !_procOn;
+        await ToggleProcessesAsync();
+        if (opening && _pageModule != null)
+        {
+            try { await _pageModule.InvokeVoidAsync("landOn", "device-processes"); }
+            catch (JSDisconnectedException) { }
+        }
     }
 
     private async Task RetryProcessesAsync() { StopProcesses(); await StartProcessesAsync(); }
@@ -685,11 +740,13 @@
     private async Task StartProcessesAsync()
     {
         _snap = null;
+        _cpuHistory.Clear();
+        _coreHistory.Clear();
         _procError = null;
         _procPaused = false;
         _procState = DeviceProcessState.Connecting;
         _procViewer = new DeviceProcessViewer(
-            snap => _ = InvokeAsync(() => { if (_procOn) { _snap = snap; _procState = DeviceProcessState.Running; StateHasChanged(); } }),
+            snap => _ = InvokeAsync(() => { if (_procOn) { _snap = snap; RecordHistory(snap); _procState = DeviceProcessState.Running; StateHasChanged(); } }),
             (state, error) => _ = InvokeAsync(() => { _procState = state; _procError = error; StateHasChanged(); }));
         try { _procSub = await ProcessMonitor.OpenAsync(NormalizedMac, _procViewer); }
         catch (Exception ex)
@@ -784,7 +841,31 @@
     private static string Percent(double? v) => v is double d ? $"{d:0}%" : "-";
     private static double? Share(long part, long whole) => whole > 0 ? 100.0 * part / whole : null;
     private static string Width(double? pct) => $"{Math.Clamp(pct ?? 0, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%";
-    private static string LoadColor(double? pct) => pct switch { >= 80 => "var(--danger-color)", >= 50 => "var(--warning-color)", _ => "var(--success-color)" };
+    private static string LoadColor(double? pct) => pct switch { >= 80 => "var(--load-high)", >= 50 => "var(--load-mid)", _ => "var(--load-low)" };
+
+    /// <summary>Two seconds a slot: the total graph holds ten minutes of the session, a core row five.</summary>
+    private const int HistorySlots = 300;
+    private const int CoreSlots = 150;
+    private readonly List<double?> _cpuHistory = [];
+    private readonly List<List<double?>> _coreHistory = [];
+
+    private IReadOnlyList<double?> CoreHistory(int core) => core < _coreHistory.Count ? _coreHistory[core] : [];
+
+    /// <summary>Appends a tick to the session's history; the oldest falls off past the total graph's width.</summary>
+    private void RecordHistory(DeviceProcessSnapshot snap)
+    {
+        Push(_cpuHistory, snap.TotalCpuPercent);
+        for (var i = 0; i < snap.CoreCpuPercent.Count; i++)
+        {
+            if (i >= _coreHistory.Count) _coreHistory.Add([]);
+            Push(_coreHistory[i], snap.CoreCpuPercent[i]);
+        }
+        static void Push(List<double?> list, double? v)
+        {
+            list.Add(v);
+            if (list.Count > HistorySlots) list.RemoveAt(0);
+        }
+    }
     private static string Kb(long kb) => DisplayFormatters.FormatBytes(kb * 1024);
     private static string Bytes(long b) => DisplayFormatters.FormatBytes(b);
     private static (string Value, string? Unit) Rate(double? bps)

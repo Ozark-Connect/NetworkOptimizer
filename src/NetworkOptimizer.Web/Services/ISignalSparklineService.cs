@@ -69,7 +69,7 @@ public sealed record LiveViewSparkRequest(
 }
 
 /// <summary>
-/// The device page's extra tiles for the device in <see cref="LiveViewSparkRequest.GatewayMac"/>: its uptime and clients,
+/// The device page's extra tiles for the device in <see cref="LiveViewSparkRequest.GatewayMac"/>: its clients,
 /// and with <paramref name="Fabric"/> its throughput summed over its ports (a gateway's ethN ports only, with <paramref name="EthOnly"/>).
 /// </summary>
 public sealed record DeviceSparkScope(bool Fabric, bool EthOnly);
@@ -82,7 +82,7 @@ public enum LiveViewSpark
     /// <summary>The WAN rate tiles, in bits per second, summed over the selected WANs.</summary>
     WanDownload, WanUpload,
     /// <summary>The device page's tiles; GatewayCpu, GatewayMemory, and GatewayTemperature read any device the request names.</summary>
-    DeviceUptime, DeviceClients, DeviceThroughputIn, DeviceThroughputOut,
+    DeviceClients, DeviceThroughputIn, DeviceThroughputOut,
     /// <summary>The device's uplink LAN Health score by hour; the page passes its points (StatTileSparkline.Points).</summary>
     DeviceLanHealth,
 }

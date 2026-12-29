@@ -16,7 +16,7 @@
                 }
                 else
                 {
-                    <span class="device-emoji"><AppIcon Name="@GetDeviceIcon(Device.Type)" /></span>
+                    <span class="device-emoji"><AppIcon Name="@AppIcon.ForDeviceType(Device.Type)" /></span>
                 }
             </div>
             <div class="device-info">
@@ -317,20 +317,4 @@
         return null;
     }
 
-    // Fallback icons when device image is unavailable
-    private string GetDeviceIcon(DeviceType deviceType)
-    {
-        return deviceType switch
-        {
-            DeviceType.Gateway => "globe",
-            DeviceType.Switch => "switch",
-            DeviceType.AccessPoint => "access-point",
-            DeviceType.CellularModem => "cellular",
-            DeviceType.BuildingBridge => "bridge",
-            DeviceType.CloudKey => "cloud",
-            DeviceType.DeviceBridge => "link",
-            DeviceType.SmartPower => "power",
-            _ => "computer"
-        };
-    }
 }

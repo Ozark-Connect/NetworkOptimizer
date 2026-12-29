@@ -81,7 +81,6 @@
     private string TraceKind => Spark switch
     {
         _ when IsRate => "bps",
-        LiveViewSpark.DeviceUptime => "duration",
         LiveViewSpark.DeviceClients => "count",
         _ => "",
     };
@@ -100,7 +99,6 @@
         LiveViewSpark.WanUpload => "var(--speed-upload-color)",
         LiveViewSpark.DeviceThroughputIn => "var(--speed-download-color)",
         LiveViewSpark.DeviceThroughputOut => "var(--speed-upload-color)",
-        LiveViewSpark.DeviceUptime => "#2ba89a",
         LiveViewSpark.DeviceClients => "#10b981",
         LiveViewSpark.DeviceLanHealth => "#22c55e",
         LiveViewSpark.GatewayCpu => "#3b82f6",
@@ -114,8 +112,6 @@
         _ when IsRtt || IsLoss => 2,
         _ when IsRate => 1_000_000,
         LiveViewSpark.GatewayTemperature => 5,
-        // A steady uptime climbs an hour in an hour; a reboot drops it to zero, the sawtooth the tile is for.
-        LiveViewSpark.DeviceUptime => 3600,
         LiveViewSpark.DeviceClients => 2,
         _ => 10,
     };

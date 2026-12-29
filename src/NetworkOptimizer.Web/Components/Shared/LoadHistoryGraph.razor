@@ -1,0 +1,51 @@
+@using System.Globalization
+@using System.Text
+
+@*
+    A load history in columns, newest at the right edge, as a top-style monitor draws it: one column per
+    sample, its height the reading (0-100), shaded by height from --load-low at the floor to --load-high
+    at the ceiling, so a tall column reads hot at a glance. The graph fills its box; empty
+    slots on the left are the time before the session started.
+*@
+<svg class="load-history @Class" viewBox="0 0 @Capacity 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+    <defs>
+        <linearGradient id="@_inkId" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="0">
+            <stop offset="0" style="stop-color: var(--load-low)" />
+            <stop offset="0.5" style="stop-color: var(--load-mid)" />
+            <stop offset="1" style="stop-color: var(--load-high)" />
+        </linearGradient>
+    </defs>
+    <path class="load-history-columns" d="@Columns()" fill="url(#@_inkId)" />
+</svg>
+
+@code {
+    /// <summary>The readings, oldest first, 0-100; a null is a missed sample and leaves its slot empty.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<double?> Values { get; set; } = [];
+
+    /// <summary>Slots across the graph: the newest <see cref="Capacity"/> readings show.</summary>
+    [Parameter] public int Capacity { get; set; } = 150;
+
+    /// <summary>Extra classes for the size (the CPU graph, a core row).</summary>
+    [Parameter] public string? Class { get; set; }
+
+    private readonly string _inkId = "load-ink-" + Guid.NewGuid().ToString("N")[..8];
+
+    // One path for every column: a graph redraws each tick, and one element diffs far cheaper than a rect per sample.
+    private string Columns()
+    {
+        var sb = new StringBuilder();
+        var shown = Math.Min(Values.Count, Capacity);
+        var first = Values.Count - shown;
+        for (var i = 0; i < shown; i++)
+        {
+            if (Values[first + i] is not double v || !double.IsFinite(v)) continue;
+            // A sliver even at idle, so a quiet core still shows it is being read.
+            var h = Math.Clamp(v, 1.5, 100);
+            var x = Capacity - shown + i + 0.15;
+            sb.Append('M').Append(F(x)).Append(",100V").Append(F(100 - h)).Append("h0.7V100Z");
+        }
+        return sb.ToString();
+    }
+
+    private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+}

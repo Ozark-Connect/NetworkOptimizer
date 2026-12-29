@@ -115,20 +115,12 @@ function show(host, r) {
     dot.style.top = `${r.y}px`;
     dot.style.color = r.color;
     const time = window.noTime ? window.noTime.timeLabel(r.t, false) : new Date(r.t).toLocaleTimeString();
-    const value = r.kind === 'bps' ? formatBps(r.v) : r.kind === 'count' ? new Intl.NumberFormat().format(Math.round(r.v))
-        : r.kind === 'duration' ? formatDuration(r.v) : r.v.toFixed(1);
+    const value = r.kind === 'bps' ? formatBps(r.v) : r.kind === 'count' ? new Intl.NumberFormat().format(Math.round(r.v)) : r.v.toFixed(1);
     label.textContent = r.note ? `${time} · ${value} · ${r.note}` : `${time} · ${value}`;
     // Above the dot, kept on screen.
     const w = label.offsetWidth;
     label.style.left = `${Math.min(window.innerWidth - w - 4, Math.max(4, r.x - w / 2))}px`;
     label.style.top = `${r.y - 30}px`;
-}
-
-// Seconds as the uptime tiles write them: "3d 4h", "5h 12m", "8m".
-function formatDuration(s) {
-    s = Math.max(0, Math.round(s));
-    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-    return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
 /** Binds a tile around its strip. Safe to call on every render: a bound tile is left as it is. */

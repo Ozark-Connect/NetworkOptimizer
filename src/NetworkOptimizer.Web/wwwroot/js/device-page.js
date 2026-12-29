@@ -37,6 +37,48 @@ export function bind(root, dotNetRef) {
     document.addEventListener('spark-seek', onSeek);
     root.addEventListener('click', onTileClick);
     document.addEventListener('visibilitychange', onVisibility);
+    root.querySelectorAll('[data-mirror-of]').forEach(mirrorTimeControls);
+}
+
+let mirrors = [];
+
+/**
+ * Shows a card's time selector on another card, in lock step: the copy is redrawn from the source on every change,
+ * and a click on it clicks the source's control, so one window drives both and neither keeps state of its own.
+ * The custom-range popover stays with the source, which scrolls into view to show it.
+ */
+function mirrorTimeControls(mirror) {
+    const card = document.getElementById(mirror.dataset.mirrorOf);
+    const source = card?.querySelector('.time-window-controls');
+    if (!source) return;
+    const draw = () => {
+        const copy = source.cloneNode(true);
+        copy.querySelector('[data-popover]')?.remove();
+        mirror.replaceChildren(copy);
+    };
+    let queued = false;
+    const observer = new MutationObserver((records) => {
+        if (records.every(r => r.target.closest?.('[data-popover]'))) return;
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; draw(); });
+    });
+    observer.observe(source, { subtree: true, childList: true, attributes: true, characterData: true });
+    const onClick = (e) => {
+        const ctl = e.target.closest('.custom-range-clear, [data-range], [data-shift], [data-action]');
+        if (!ctl || !mirror.contains(ctl)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const sel = ctl.classList.contains('custom-range-clear') ? '.custom-range-clear'
+            : ctl.dataset.range != null ? `[data-range="${ctl.dataset.range}"]`
+            : ctl.dataset.shift != null ? `[data-shift="${ctl.dataset.shift}"]`
+            : `[data-action="${ctl.dataset.action}"]`;
+        source.querySelector(sel)?.click();
+        if (ctl.dataset.action === 'custom-range') card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    mirror.addEventListener('click', onClick);
+    draw();
+    mirrors.push(() => { observer.disconnect(); mirror.removeEventListener('click', onClick); });
 }
 
 /** Scrolls to a card and rings it, the app's landing for a target on the same page. */
@@ -62,6 +104,8 @@ export function syncProcessScroll(bar, wrap) {
 }
 
 export function unbind() {
+    mirrors.forEach(release => release());
+    mirrors = [];
     if (onSeek) document.removeEventListener('spark-seek', onSeek);
     if (onVisibility) document.removeEventListener('visibilitychange', onVisibility);
     if (onTileClick && page?.root) page.root.removeEventListener('click', onTileClick);

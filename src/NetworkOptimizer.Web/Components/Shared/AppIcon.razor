@@ -13,6 +13,20 @@
     [Parameter] public string? Class { get; set; }
 
     /// <summary>The path markup for an icon name, on a 24 unit grid.</summary>
+    /// <summary>The glyph for a device of this type when no product image is available.</summary>
+    public static string ForDeviceType(NetworkOptimizer.Core.Enums.DeviceType type) => type switch
+    {
+        NetworkOptimizer.Core.Enums.DeviceType.Gateway => "globe",
+        NetworkOptimizer.Core.Enums.DeviceType.Switch => "switch",
+        NetworkOptimizer.Core.Enums.DeviceType.AccessPoint => "access-point",
+        NetworkOptimizer.Core.Enums.DeviceType.CellularModem => "cellular",
+        NetworkOptimizer.Core.Enums.DeviceType.BuildingBridge => "bridge",
+        NetworkOptimizer.Core.Enums.DeviceType.CloudKey => "cloud",
+        NetworkOptimizer.Core.Enums.DeviceType.DeviceBridge => "link",
+        NetworkOptimizer.Core.Enums.DeviceType.SmartPower => "power",
+        _ => "computer"
+    };
+
     public static string Paths(string name) => name switch
     {
         "agent" => "<path d=\"M5 8.500 7 6h10l2 2.500v8.250A1.250 1.250 0 0 1 17.750 18H6.250A1.250 1.250 0 0 1 5 16.750z\" fill=\"currentColor\" fill-opacity=\"0.18\"/><path d=\"M5 8.500 7 6h10l2 2.500z\" fill=\"currentColor\" fill-opacity=\"0.35\"/><path d=\"M8 14.750h.1M11.500 12h4M11.500 15h4\"/>",

@@ -140,6 +140,9 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
     return {
         chart: {
             type: 'line', height,
+            // Pinned to one device, a tooltip is at most three rows (its radios), so the room kept under each chart for a
+            // tall multi-device tooltip goes; Device Stats keeps it.
+            ...(pinnedDevice ? { parentHeightOffset: 0 } : {}),
             ...syncIdentity(group),
             background: 'transparent',
             toolbar: { show: false },
@@ -367,16 +370,19 @@ const optionalCharts = { fabric: { chart: null, rendering: null }, latency: { ch
 
 function fabricSeries() {
     const f = lastData?.fabricThroughput;
-    if (!f) return null;
+    if (!f || (!hasValue(f.ingress) && !hasValue(f.egress))) return null;
     return [
         { name: 'Ingress', color: downloadColor(), data: pointsOf(f.ingress) },
         { name: 'Egress', color: uploadColor(), data: pointsOf(f.egress) },
     ];
 }
 
+// Shown only with a sample in the window: a device whose fabric target never answered has no latency to chart.
+const hasValue = arr => (arr || []).some(p => p.value != null);
+
 function latencySeries() {
     const l = lastData?.fabricLatency;
-    if (!l) return null;
+    if (!l || (!hasValue(l.rtt) && !hasValue(l.loss))) return null;
     return [
         { name: 'Latency', color: '#2ba89a', data: pointsOf(l.rtt) },
         { name: 'Loss', color: '#ef5858', data: pointsOf(l.loss) },
@@ -726,7 +732,7 @@ async function loadAndUpdateCore() {
     if (pinnedDevice) renderDeviceEvents();
 }
 
-// The device page frames its events and its View in Device Stats link on the window the charts show.
+// The device page frames its events and its All Device Stats link on the window the charts show.
 function reportWindow(data) {
     if (!pinnedDevice || !pageRef) return;
     const w = effectiveWindow();

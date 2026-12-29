@@ -24061,6 +24061,10 @@ body.kiosk-mode .status-indicators {
 .device-page .device-proc-toggle.is-disabled {
     opacity: 0.55;
 }
+/* The charts stack tighter than on Device Stats: one device's tooltip never needs the room (see device-health-charts.js). */
+.device-page #device-health-charts-container .chart-header {
+    padding-top: 0.375rem;
+}
 .device-page .device-stat-cards {
     margin-bottom: 1rem;
 }
@@ -24077,6 +24081,36 @@ body.kiosk-mode .status-indicators {
     gap: 0.4rem;
     font-size: 0.8125rem;
     color: var(--text-secondary);
+}
+/* Load shades for Live Processes: soft green, sand, and brick, as a top-style monitor reads load at a glance. */
+:root {
+    --load-low: #77ca9b;
+    --load-mid: #cbc06c;
+    --load-high: #dc4c4c;
+}
+.load-history {
+    display: block;
+    width: 100%;
+}
+.load-history-total {
+    height: 96px;
+    margin-top: 0.35rem;
+    border-radius: 4px;
+    background: var(--bg-tertiary);
+}
+.load-history-core {
+    height: 18px;
+    border-radius: 2px;
+    background: var(--bg-tertiary);
+}
+.device-proc-pid {
+    color: var(--text-muted);
+}
+.device-proc-table .device-proc-name {
+    color: var(--load-low);
+}
+.device-events-range {
+    margin-left: auto;
 }
 .device-proc-summary {
     display: grid;
@@ -24103,11 +24137,12 @@ body.kiosk-mode .status-indicators {
 .device-proc-cores {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-    gap: 0.3rem 1rem;
+    gap: 0.35rem 1rem;
+    margin-top: 0.6rem;
 }
 .device-proc-core {
     display: grid;
-    grid-template-columns: 1.25rem 1fr 2.75rem;
+    grid-template-columns: 1.5rem 1fr 2.75rem;
     align-items: center;
     gap: 0.4rem;
     font-size: 0.75rem;
@@ -24126,10 +24161,6 @@ body.kiosk-mode .status-indicators {
     gap: 0.35rem;
     align-content: start;
     font-size: 0.8125rem;
-}
-/* Live Traffic's meter, in a row beside its label: its own top margin belongs under a stat, not here. */
-.device-proc-core .lt-meter {
-    margin-top: 0;
 }
 .device-proc-block > .lt-meter {
     margin-top: 0;
