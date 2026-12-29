@@ -384,7 +384,7 @@
                         @if (rows.Count > _procShown)
                         {
                             <div class="device-proc-more">
-                                <button type="button" class="btn btn-secondary btn-sm" @onclick="() => _procShown += ProcessPage">@($"Show more ({rows.Count - _procShown})")</button>
+                                <button type="button" class="btn btn-secondary btn-sm" @onclick="() => _procShown += ProcessPage">Show more</button>
                             </div>
                         }
                     }

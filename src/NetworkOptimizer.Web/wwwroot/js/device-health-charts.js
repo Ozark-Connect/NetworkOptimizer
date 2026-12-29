@@ -941,7 +941,7 @@ function renderDeviceEvents() {
             <td class="device-event-detail hide-mobile">${detail}</td></tr>`;
     }).join('');
     const more = !eventsShowAll && shown.length > EVENT_PAGE
-        ? `<div class="device-events-more"><button type="button" class="btn btn-secondary btn-sm" data-action="events-more">Show more (${shown.length - EVENT_PAGE})</button></div>` : '';
+        ? `<div class="device-events-more"><button type="button" class="btn btn-secondary btn-sm" data-action="events-more">Show ${shown.length - EVENT_PAGE} more</button></div>` : '';
     tableEl.innerHTML = `<div class="table-responsive"><table class="data-table device-events-data">
         <thead><tr><th>Time</th><th>Kind</th><th>Event</th><th class="hide-mobile">Detail</th></tr></thead>
         <tbody>${rows}</tbody></table></div>${more}`;

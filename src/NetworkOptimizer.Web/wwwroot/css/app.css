@@ -24296,9 +24296,6 @@ body.kiosk-mode .status-indicators {
 .device-proc-table th:nth-child(5) { width: 100px; }
 .device-proc-table th:nth-child(6) { width: 98px; }
 .device-proc-table th:nth-child(7) { width: 108px; }
-.device-proc-more .btn {
-    font-variant-numeric: tabular-nums;
-}
 .device-proc-table .device-proc-cmd {
     overflow: hidden;
     text-overflow: ellipsis;
