@@ -15,7 +15,7 @@
     {
         <button type="button" class="device-restart-btn device-speed-btn" disabled="@Running" aria-label="@($"Run LAN Speed Test on {Device.Name}")"
                 data-tooltip="Run LAN Speed Test" data-tooltip-hover-only @onclick="StartAsync">
-            @if (Running) { <span class="spinner spinner-sm"></span> } else { <AppIcon Name="speed" /> }
+            @if (Running) { <span class="spinner spinner-sm"></span> } else { <img src="/icons/speed-v4.png" alt="" width="22" height="22" /> }
         </button>
     }
 </SiteOperatorOnly>
