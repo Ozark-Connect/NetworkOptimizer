@@ -137,6 +137,10 @@ function padFirst(series) {
 }
 
 
+// Pinned, every chart takes the widest axis's label width, so the stacked plots start at one left edge; Device Stats
+// keeps each axis its own width.
+const yLabelWidth = () => pinnedDevice ? 52 : 20;
+
 function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
     return {
         chart: {
@@ -165,7 +169,7 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
         yaxis: {
             min: 0,
             title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: yFormatter },
         },
         // Pinned, the grid gives back Apex's top and bottom padding too: these charts stack, and that padding only spaces them.
         grid: { borderColor: '#374151', strokeDashArray: 3, ...(pinnedDevice ? { padding: { top: -12, right: 10, bottom: -6, left: 12 } } : {}) },
@@ -408,12 +412,16 @@ function syncLatencyChart() {
     return syncOptionalChart('latency', '.health-latency-card', '.health-latency-chart', latencySeries, () => {
         const opts = baseOpts(200, 'ms', v => v != null ? v.toFixed(1) + ' ms' : '');
         const axis = (title, fmt, extra) => ({ min: 0, title: { text: title, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: fmt }, ...extra });
+            labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: fmt }, ...extra });
         return {
             ...opts,
+            // ApexCharts keeps 27 px on the left for a hidden second axis; given back, this plot starts where the others do.
+            ...(pinnedDevice ? { grid: { ...opts.grid, padding: { ...opts.grid.padding, left: opts.grid.padding.left - 27 } } } : {}),
             yaxis: [
-                axis('ms', v => v != null ? v.toFixed(0) : ''),
-                axis('Loss %', v => v != null ? v.toFixed(0) + '%' : '', { opposite: true, max: v => Math.max(v * 1.1, 5) }),
+                axis('ms', v => v != null ? v.toFixed(0) : '', { seriesName: 'Latency' }),
+                // Loss keeps its own scale with no axis drawn, as Live View's comparison does: a right axis would inset this
+                // plot from every chart stacked with it. The tooltip reads the loss value.
+                axis('Loss %', v => v != null ? v.toFixed(1) + '%' : '', { seriesName: 'Loss', opposite: true, show: false, max: v => Math.max(v * 1.1, 5) }),
             ],
             tooltip: {
                 ...opts.tooltip,
@@ -1210,12 +1218,12 @@ export async function mount(elId, dotNetRef, opts) {
     tempChart = new ApexCharts(tempEl, { ...baseOpts(200, '°C', v => v != null ? v.toFixed(0) + ' °C' : ''), series: [], colors: PALETTE });
     cpuChart = new ApexCharts(cpuEl, {
         ...baseOpts(200, 'CPU %', v => v != null ? v.toFixed(0) + '%' : ''),
-        yaxis: { min: 0, max: v => Math.max(v * 1.1, 30), title: { text: 'CPU %', style: { color: '#9ca3af' } }, labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
+        yaxis: { min: 0, max: v => Math.max(v * 1.1, 30), title: { text: 'CPU %', style: { color: '#9ca3af' } }, labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
         series: [], colors: PALETTE,
     });
     memChart = new ApexCharts(memEl, {
         ...baseOpts(200, 'Memory %', v => v != null ? v.toFixed(0) + '%' : ''),
-        yaxis: { min: 0, max: v => Math.max(v * 1.1, 50), title: { text: 'Memory %', style: { color: '#9ca3af' } }, labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
+        yaxis: { min: 0, max: v => Math.max(v * 1.1, 50), title: { text: 'Memory %', style: { color: '#9ca3af' } }, labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
         series: [], colors: PALETTE,
     });
 
@@ -1223,7 +1231,7 @@ export async function mount(elId, dotNetRef, opts) {
         chartEls.fan = fanEl;
         fanChart = new ApexCharts(fanEl, {
             ...baseOpts(200, 'RPM', v => v != null ? Math.round(v).toLocaleString() + ' RPM' : ''),
-            yaxis: { min: 0, title: { text: 'RPM', style: { color: '#9ca3af' } }, labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? Math.round(v).toLocaleString() : '' } },
+            yaxis: { min: 0, title: { text: 'RPM', style: { color: '#9ca3af' } }, labels: { minWidth: yLabelWidth(), style: { colors: '#9ca3af' }, formatter: v => v != null ? Math.round(v).toLocaleString() : '' } },
             series: [], colors: PALETTE,
         });
         await fanChart.render();
