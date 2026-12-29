@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 41;
+    public const int Version = 42;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -554,6 +554,9 @@ public sealed class LanHealthEngine
                     else if (o.Collection == "portconf")
                         foreach (var l in topology.Links.Where(l => l.UpstreamPort.PortProfileId == o.ObjectId))
                             windows.Add(new ExplainWindow(change.OccurredAt, change.OccurredAt, l.Upstream.DeviceMac, ExplainReason.PortProfileChanged, detail));
+                    else if (ChangesApLock(o))
+                        foreach (var ap in RadioDevices(topology.Devices, topology.Links))
+                            windows.Add(new ExplainWindow(change.OccurredAt, change.OccurredAt, ap, ExplainReason.PortProfileChanged, detail));
                 }
             }
         }
@@ -680,6 +683,21 @@ public sealed class LanHealthEngine
                         string.IsNullOrEmpty(r.Category) ? null : r.Category);
             }
         }
+    }
+
+    /// <summary>
+    /// Whether a changed object adds, changes, or removes a client's AP lock. UniFi provisions every AP on that, and the
+    /// console often shows no Provisioning state for it, so Change Control's row is the only record.
+    /// </summary>
+    internal static bool ChangesApLock(ConfigChangeObject o) =>
+        o.Collection == "user" && o.FieldsJson.Contains("\"fixed_ap_", StringComparison.Ordinal);
+
+    /// <summary>The site's devices with radios: every Access Point, and any device serving a mesh link (a gateway or switch with Wi-Fi).</summary>
+    internal static HashSet<string> RadioDevices(IEnumerable<UniFiDeviceResponse> devices, IEnumerable<LinkRecord> links)
+    {
+        var macs = devices.Where(d => d.DeviceType == DeviceType.AccessPoint && !string.IsNullOrEmpty(d.Mac)).Select(d => LanLinkBuilder.Mac(d.Mac)).ToHashSet();
+        foreach (var l in links.Where(l => l.IsMesh)) { macs.Add(l.Upstream.DeviceMac); macs.Add(l.Downstream.DeviceMac); }
+        return macs;
     }
 
     /// <summary>Device states that explain a relink: the console is changing the device. Offline and error states never do.</summary>
