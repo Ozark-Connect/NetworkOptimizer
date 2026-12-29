@@ -907,6 +907,25 @@ const EVENT_PAGE = 50;
 let eventKindsOff = new Set();
 let eventsShowAll = false;
 
+// The title opens what the event names. One about this device alone carries its card: a plain click stays on the page.
+function eventTitle(e) {
+    const title = escapeHtml(e.title || '');
+    if (!e.link?.href) return title;
+    const here = e.link.card ? ` data-event-card="${escapeHtml(e.link.card)}" data-event-time="${escapeHtml(e.time)}"` : '';
+    return `<a class="client-link" href="${escapeHtml(e.link.href)}"${here} data-tooltip="${escapeHtml(e.link.tip)}" data-tooltip-hover-only>${title}</a>`;
+}
+
+function showEventHere(link) {
+    const { eventTime, eventCard } = link.dataset;
+    link._tippy?.hide();
+    frameMoment(eventTime);
+    window.__portStatsTable?.seekTime(eventTime);
+    revealChart(eventCard);
+    // A chart with no data is not drawn: the card that holds them all stands in for it.
+    const card = document.getElementById(eventCard);
+    window.noHighlightTarget?.(card?.offsetParent ? eventCard : containerId, card?.offsetParent && eventCard !== containerId ? 'center' : 'start');
+}
+
 function renderDeviceEvents() {
     const card = document.getElementById('device-events');
     if (!card) return;
@@ -945,7 +964,7 @@ function renderDeviceEvents() {
         const detail = [e.detail, e.reading].filter(Boolean).map(escapeHtml).join(' · ');
         return `<tr><td class="device-event-time">${escapeHtml(when)}</td>
             <td class="device-event-kind"><span class="device-event-glyph" style="color: ${eventColor(e.severity)}">${EVENT_GLYPH[e.kind] || EVENT_GLYPH.alert}</span>${escapeHtml(kind)}</td>
-            <td class="device-event-title">${escapeHtml(e.title || '')}${detail ? `<span class="device-event-sub">${detail}</span>` : ''}</td>
+            <td class="device-event-title">${eventTitle(e)}${detail ? `<span class="device-event-sub">${detail}</span>` : ''}</td>
             <td class="device-event-detail hide-mobile">${detail}</td></tr>`;
     }).join('');
     const more = !eventsShowAll && shown.length > EVENT_PAGE
@@ -956,6 +975,12 @@ function renderDeviceEvents() {
     if (!tableEl._bound) {
         tableEl._bound = true;
         tableEl.addEventListener('click', (e) => {
+            const here = e.target.closest('a[data-event-card]');
+            if (here && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) {
+                e.preventDefault();
+                showEventHere(here);
+                return;
+            }
             if (!e.target.closest('[data-action="events-more"]')) return;
             eventsShowAll = true;
             renderDeviceEvents();

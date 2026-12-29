@@ -347,6 +347,7 @@ public static class DeviceHealthChartEndpoints
         // the raw rows are collapsed to one mark per boot first.
         var reboots = CollapseToOneRecordPerBoot(
             await influx.QueryDeviceRebootsInRangeAsync(from, to, ct));
+        var rolloutSteps = reboots.Count == 0 ? [] : await RolloutStepsAsync(db, from, to, ct);
 
         foreach (var reboot in reboots)
         {
@@ -367,6 +368,7 @@ public static class DeviceHealthChartEndpoints
                         ? $"Firmware {reboot.FirmwareVersion}"
                         : $"{reboot.Detail}. Firmware {reboot.FirmwareVersion}",
                 firmware = FirmwareVersionFormat.ShortOrNull(reboot.FirmwareVersion),
+                link = DeviceEventLinks.ForReboot(series.Key, reboot.BootedAt, rolloutSteps),
             }));
         }
 
@@ -385,6 +387,7 @@ public static class DeviceHealthChartEndpoints
                 title = ActionLabel(action.CheckName, action.Remedy),
                 detail = action.Detail,
                 reading = action.Value?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+                link = DeviceEventLinks.OnPage(series.Key, action.At),
             }));
         }
 
@@ -404,6 +407,7 @@ public static class DeviceHealthChartEndpoints
                 title = $"{radio} radio thermal throttling",
                 detail = throttle.Detail,
                 reading = throttle.TempC?.ToString("0", System.Globalization.CultureInfo.InvariantCulture) is { } c ? $"{c} °C" : null,
+                link = DeviceEventLinks.ForThrottle(series.Key, throttle.At),
             }));
         }
 
@@ -424,7 +428,7 @@ public static class DeviceHealthChartEndpoints
         var alerts = await db.AlertHistory.AsNoTracking()
             .Where(a => a.DeviceId != null && macCandidates.Contains(a.DeviceId)
                 && a.TriggeredAt >= from && a.TriggeredAt <= to)
-            .Select(a => new { a.EventType, a.Severity, a.Title, a.Message, a.DeviceId, a.TriggeredAt, a.ContextJson })
+            .Select(a => new { a.EventType, a.Severity, a.Title, a.Message, a.DeviceId, a.TriggeredAt, a.ContextJson, a.SourceUrl })
             .ToListAsync(ct);
 
         foreach (var alert in alerts)
@@ -454,10 +458,24 @@ public static class DeviceHealthChartEndpoints
                 title = AlertLabel(alert.EventType, alert.Title),
                 detail = alert.Message,
                 reading = AlertReading(alert.EventType, alert.Message),
+                link = DeviceEventLinks.ForAlert(alert.EventType, alert.SourceUrl, alert.ContextJson, series.Key, triggeredAtUtc),
             }));
         }
 
         return events.OrderBy(e => e.At).Select(e => e.Payload).ToList();
+    }
+
+    /// <summary>The rollout steps commanded around the window, for a reboot's link to the rollout behind it.</summary>
+    private static async Task<List<DeviceEventLinks.RolloutStep>> RolloutStepsAsync(NetworkOptimizerDbContext db, DateTime from, DateTime to, CancellationToken ct)
+    {
+        var since = from.AddHours(-2);
+        var rows = await (from s in db.FirmwareRolloutSteps.AsNoTracking()
+                          join p in db.FirmwareRolloutPlans.AsNoTracking() on s.PlanId equals p.Id
+                          where s.CommandedAt != null && s.CommandedAt >= since && s.CommandedAt <= to
+                          select new { s.PlanId, HasReport = p.ReportJson != null, s.DeviceMac, s.CommandedAt, s.BackAt }).ToListAsync(ct);
+        return rows.Select(r => new DeviceEventLinks.RolloutStep(r.PlanId, r.HasReport, r.DeviceMac,
+            DateTime.SpecifyKind(r.CommandedAt!.Value, DateTimeKind.Utc),
+            r.BackAt is { } back ? DateTime.SpecifyKind(back, DateTimeKind.Utc) : null)).ToList();
     }
 
     /// <summary>

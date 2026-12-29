@@ -123,8 +123,8 @@ public sealed class DeviceProcessMonitor : IDeviceProcessMonitor
     }
 
     /// <summary>
-    /// Every WAN, Smart Queues on or not: tc says which are shaped. Best effort, so a console that does not answer costs
-    /// the shapers and never the processes.
+    /// The WANs with Smart Queues on. Best effort, so a console that does not answer costs the shapers and never the
+    /// processes.
     /// </summary>
     private async Task<IReadOnlyList<DeviceShapedWan>> WansAsync(CancellationToken ct)
     {
@@ -133,13 +133,7 @@ public sealed class DeviceProcessMonitor : IDeviceProcessMonitor
             var found = await _sqm.GetWanInterfacesFromControllerAsync().WaitAsync(WanTimeout, ct);
             var adaptive = (await _sqmConfigs.GetAllSqmWanConfigsAsync(ct)).Where(c => c.Enabled).Select(c => c.Interface)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return found
-                .Where(w => GatewayShaperProbe.IsValidInterfaceName(w.Interface) && GatewayShaperProbe.IsValidInterfaceName(w.TcInterface))
-                .OrderBy(w => w.WanIndex)
-                .Select(w => new DeviceShapedWan($"WAN{w.WanIndex}",
-                    GatewayWanHelper.IsPlaceholderWanName(w.Name) ? $"WAN{w.WanIndex}" : $"WAN{w.WanIndex} - {w.Name}",
-                    w.Interface, w.TcInterface, adaptive.Contains(w.Interface)))
-                .ToList();
+            return ShapedWans(found, adaptive);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -147,6 +141,18 @@ public sealed class DeviceProcessMonitor : IDeviceProcessMonitor
             return [];
         }
     }
+
+    /// <summary>
+    /// The WANs to read shapers for. Never by tc alone: UniFi puts an HTB at the port's link rate on a WAN with QoS and
+    /// no Smart Queues, which limits nothing.
+    /// </summary>
+    internal static IReadOnlyList<DeviceShapedWan> ShapedWans(IEnumerable<WanInterfaceInfo> wans, IReadOnlySet<string> adaptive) => wans
+        .Where(w => w.SmartqEnabled && GatewayShaperProbe.IsValidInterfaceName(w.Interface) && GatewayShaperProbe.IsValidInterfaceName(w.TcInterface))
+        .OrderBy(w => w.WanIndex)
+        .Select(w => new DeviceShapedWan($"WAN{w.WanIndex}",
+            GatewayWanHelper.IsPlaceholderWanName(w.Name) ? $"WAN{w.WanIndex}" : $"WAN{w.WanIndex} - {w.Name}",
+            w.Interface, w.TcInterface, adaptive.Contains(w.Interface)))
+        .ToList();
 
     private async Task<NetworkOptimizer.UniFi.DiscoveredDevice?> FindAsync(string deviceMac, CancellationToken ct)
     {
