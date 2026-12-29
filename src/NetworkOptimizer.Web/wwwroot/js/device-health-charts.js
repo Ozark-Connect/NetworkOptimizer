@@ -526,13 +526,26 @@ function renderBadges(container) {
     });
     const listed = candidateMeta();
     if (listed.length <= 1) { el.innerHTML = ''; return; }
-    el.innerHTML = listed.map(d => {
-        const vis = visibility[d.mac] !== false;
-        return `<button class="wan-filter-badge ${vis ? 'active' : 'inactive'}" data-mac="${d.mac}">
+    const html = listed.map(d => {
+        // The chip filters on click; its card (App.razor's link cards) opens the device's page.
+        const page = window.noDevicePage;
+        const card = page ? ` data-client-link="${escapeHtml(page.href(d.mac))}" data-client-name="${escapeHtml(`View ${page.name}`)}"` : '';
+        return `<button class="wan-filter-badge" data-mac="${d.mac}"${card}>
             <span class="wan-badge-dot" style="background-color: ${d.color}"></span>
             <span>${escapeHtml(d.name)}</span>
         </button>`;
     }).join('');
+    // The same devices keep their chips, and a click only switches classes: rebuilt under the pointer, a chip would
+    // drop the card the reader is moving to, or open it again over the row just clicked.
+    if (el._chipsHtml !== html || !el.querySelector('button[data-mac]')) {
+        el._chipsHtml = html;
+        el.innerHTML = html;
+    }
+    el.querySelectorAll('button[data-mac]').forEach(chip => {
+        const vis = visibility[chip.dataset.mac] !== false;
+        chip.classList.toggle('active', vis);
+        chip.classList.toggle('inactive', !vis);
+    });
     if (!el._delegated) {
         el._delegated = true;
         el.addEventListener('click', (e) => {

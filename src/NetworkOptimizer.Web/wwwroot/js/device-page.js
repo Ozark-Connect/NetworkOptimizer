@@ -9,6 +9,10 @@ let onHoldOver = null;
 let onHoldLeave = null;
 let holdCell = null;
 let holdTimer = null;
+let tickObserver = null;
+let tickTimer = null;
+let lastTickAt = 0;
+let lastResumeAt = 0;
 
 /**
  * Binds the page. A tile's strip seeks the charts to its moment (spark-trace.js raises spark-seek); a click on a
@@ -47,12 +51,44 @@ export function bind(root, dotNetRef) {
     document.addEventListener('pointerover', onHoldOver);
     document.documentElement.addEventListener('pointerleave', onHoldLeave);
     onVisibility = () => {
-        page?.ref.invokeMethodAsync('ProcessesVisibility', document.visibilityState === 'visible').catch(() => { });
+        reportVisibility();
+        checkTicks();
     };
+    lastTickAt = Date.now();
+    tickObserver = new MutationObserver(() => { lastTickAt = Date.now(); checkTicks(); });
+    tickObserver.observe(root, { subtree: true, attributes: true, attributeFilter: ['data-proc-tick'] });
+    tickTimer = setInterval(checkTicks, 1000);
     document.addEventListener('spark-seek', onSeek);
     root.addEventListener('click', onTileClick);
     document.addEventListener('visibilitychange', onVisibility);
     root.querySelectorAll('[data-mirror-of]').forEach(mirrorTimeControls);
+}
+
+function reportVisibility() {
+    page?.ref.invokeMethodAsync('ProcessesVisibility', document.visibilityState === 'visible').catch(() => { });
+}
+
+// A sample is due every 2 s; a slow device takes longer over one, so three in a row go missing before the badge changes.
+const TICK_STALE_MS = 7000;
+const RESUME_RETRY_MS = 3000;
+
+// Live Processes says Reconnecting while its samples do not arrive. Judged here, never on the server: after a sleep the
+// connection is dead but looks open for up to 30 s, and the page keeps the last Live badge it was sent.
+function checkTicks() {
+    const card = page?.root.querySelector('.device-proc-card');
+    if (!card || document.visibilityState !== 'visible') return;
+    const tick = card.querySelector('[data-proc-tick]')?.dataset.procTick;
+    const now = Date.now();
+    const paused = tick === 'paused';
+    const stale = paused || (tick != null && now - lastTickAt > TICK_STALE_MS);
+    const was = card.hasAttribute('data-proc-stale');
+    if (stale !== was) card.toggleAttribute('data-proc-stale', stale);
+    // The report that the tab is back can be lost on the dead connection: sent again while paused, and once samples
+    // return, so a pause still counting down on the server is called off.
+    if ((paused && now - lastResumeAt > RESUME_RETRY_MS) || (was && !stale)) {
+        lastResumeAt = now;
+        reportVisibility();
+    }
 }
 
 function hold(cell) {
@@ -147,6 +183,9 @@ export function unbind() {
     if (onHoldLeave) document.documentElement.removeEventListener('pointerleave', onHoldLeave);
     clearInterval(holdTimer);
     holdTimer = holdCell = null;
+    clearInterval(tickTimer);
+    tickObserver?.disconnect();
+    tickTimer = tickObserver = null;
     onSeek = onVisibility = onTileClick = onHoldOver = onHoldLeave = null;
     page = null;
 }

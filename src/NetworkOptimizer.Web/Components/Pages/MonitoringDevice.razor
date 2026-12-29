@@ -238,7 +238,9 @@
             <div class="card device-proc-card" id="device-processes">
                 <div class="card-header card-header-collapsible" @onclick="ToggleProcessesAsync">
                     <h2 class="card-title">Live Processes</h2>
-                    <div class="device-proc-status" @onclick:stopPropagation="true">
+                    <div class="device-proc-status" data-proc-tick="@ProcTick" @onclick:stopPropagation="true">
+                        @* Shown by device-page.js: with the connection gone, nothing the server renders can say so. *@
+                        <span class="device-proc-status-text device-proc-reconnecting"><span class="spinner spinner-sm"></span>Reconnecting</span>
                         @switch (ProcStatusKind)
                         {
                             case "paused":
@@ -786,6 +788,14 @@
         : _snap == null || _snap.TotalCpuPercent == null ? "measuring"
         : "running";
 
+    /// <summary>What device-page.js watches: a value that changes with every sample, "paused", or nothing to watch.</summary>
+    private string? ProcTick => ProcStatusKind switch
+    {
+        "paused" => "paused",
+        "running" => _snap!.At.Ticks.ToString(),
+        _ => null,
+    };
+
     private async Task ToggleProcessesAsync()
     {
         if (_procOn) { StopProcesses(); _procOn = false; return; }
@@ -817,9 +827,10 @@
         _coreHistory.Clear();
         _procError = null;
         _procPaused = false;
+        _procUnwatchedSince = null;
         _procState = DeviceProcessState.Connecting;
         _procViewer = new DeviceProcessViewer(
-            snap => _ = InvokeAsync(() => { if (_procOn) { _snap = snap; RecordHistory(snap); _procState = DeviceProcessState.Running; StateHasChanged(); } }),
+            snap => _ = InvokeAsync(() => OnProcessSample(snap)),
             (state, error) => _ = InvokeAsync(() => { _procState = state; _procError = error; StateHasChanged(); }));
         try { _procSub = await ProcessMonitor.OpenAsync(NormalizedMac, _procViewer); }
         catch (Exception ex)
@@ -827,6 +838,25 @@
             _procState = DeviceProcessState.Ended;
             _procError = ex.Message;
         }
+    }
+
+    private void OnProcessSample(DeviceProcessSnapshot snap)
+    {
+        if (!_procOn || _procPaused) return;
+        // A computer that sleeps with the tab in view never reports it hidden, and the circuit outlives its connection
+        // by far longer than the grace: without this the SSH session would run on for nobody.
+        if (CircuitLink.IsConnected) _procUnwatchedSince = null;
+        else if (DateTime.UtcNow - (_procUnwatchedSince ??= DateTime.UtcNow) > HiddenGrace)
+        {
+            StopProcesses();
+            _procPaused = true;
+            StateHasChanged();
+            return;
+        }
+        _snap = snap;
+        RecordHistory(snap);
+        _procState = DeviceProcessState.Running;
+        StateHasChanged();
     }
 
     /// <summary>The pointer is on a process name or command, or its copy card (device-page.js), or has left it.</summary>
@@ -847,6 +877,8 @@
     /// <summary>How long a hidden tab keeps its session: a quick tab or window switch comes back to the history it left.</summary>
     private static readonly TimeSpan HiddenGrace = TimeSpan.FromMinutes(2);
     private CancellationTokenSource? _hiddenStop;
+    // Since when samples have arrived with no browser connected; null while one is.
+    private DateTime? _procUnwatchedSince;
 
     /// <summary>The tab went to the background or came back: past <see cref="HiddenGrace"/> hidden, the SSH session stops.</summary>
     [JSInvokable]

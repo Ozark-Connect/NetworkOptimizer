@@ -820,13 +820,13 @@
         new MutationObserver(function () { if (activeLinkCard) dropOrphanedLinkCard(); })
             .observe(document.body, { childList: true, subtree: true });
         // A filter chip's click filters and re-renders the chips, which would drop the card and open it
-        // again on the new chip under the pointer. The address of the chip just clicked: its card stays
+        // again on the new chip under the pointer. The address or link of the chip just clicked: its card stays
         // away until the pointer moves off that chip.
         var clickedChipDest = null;
         document.addEventListener('click', function (e) {
-            var chip = e.target.closest && e.target.closest('.wan-filter-badge[data-dest-ip], .stat-filter-badge[data-dest-ip]');
+            var chip = e.target.closest && e.target.closest('.wan-filter-badge[data-dest-ip], .stat-filter-badge[data-dest-ip], .wan-filter-badge[data-client-link]');
             if (!chip) return;
-            clickedChipDest = chip.getAttribute('data-dest-ip');
+            clickedChipDest = chip.getAttribute('data-dest-ip') || chip.getAttribute('data-client-link');
             if (chip._tippy) chip._tippy.hide();
             clearTimeout(chip._ltShowTimer);
         }, true);
@@ -1041,7 +1041,10 @@
                 var anyDest = e.target.closest('[data-dest-ip]');
                 var anyDestIp = anyDest && anyDest.getAttribute('data-dest-ip');
                 // A clicked filter chip stays quiet until the pointer has left it (see clickedChipDest).
-                if (clickedChipDest && anyDestIp !== clickedChipDest) clickedChipDest = null;
+                var linkChip = e.target.closest('.wan-filter-badge[data-client-link]');
+                var chipLink = linkChip && linkChip.getAttribute('data-client-link');
+                if (clickedChipDest && (anyDestIp || chipLink) !== clickedChipDest) clickedChipDest = null;
+                if (chipLink) { if (chipLink !== clickedChipDest) showLinkCard(linkChip, clientHtml); return; }
                 if (anyDestIp && anyDestIp !== clickedChipDest) { showLinkCard(anyDest, destinationHtml); return; }
                 if (anyDestIp) return;
                 var copyCell = e.target.closest('[data-copy-card]');

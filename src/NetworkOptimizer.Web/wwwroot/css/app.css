@@ -24156,6 +24156,10 @@ body.kiosk-mode .status-indicators {
     /* Letter spacing also follows the last letter: taken off here, the word sits centered. */
     padding-right: calc(0.55rem - 0.05em);
 }
+.device-proc-card:not([data-proc-stale]) .device-proc-reconnecting,
+.device-proc-card[data-proc-stale] .device-proc-status > :not(.device-proc-reconnecting) {
+    display: none !important;
+}
 .device-proc-status-text {
     display: inline-flex;
     align-items: center;
