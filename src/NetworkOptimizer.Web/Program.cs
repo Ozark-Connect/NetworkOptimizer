@@ -782,6 +782,7 @@ builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.WanSummar
 // Devices UniFi reports as upgrading/provisioning, so the offline path can stay quiet for a
 // restart that was asked for. Site-keyed internally, hence one singleton rather than a registry.
 builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.DeviceTransitionTracker>();
+builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.SnmpCounterRecovery>();
 // Per-site device reboot trackers: uptime samples go in - from the collection tier where it is
 // running, and from DeviceRebootObserver regardless - and the dashboard reads the reason behind
 // each device's current boot back out.

@@ -1440,6 +1440,40 @@ public partial class UniFiApiClient : IDisposable
     }
 
     /// <summary>
+    /// PUT rest/device/{id} with only <c>snmp_location</c> and <c>snmp_contact</c>. UniFi Network turns a
+    /// device's SNMP agent on when either is set and off when both are empty, as its device panel does.
+    /// Throws <see cref="UniFiPermissionException"/> when the account may not change device settings.
+    /// </summary>
+    public async Task<bool> UpdateDeviceSnmpAsync(
+        string deviceId, string location, string contact, CancellationToken cancellationToken = default)
+    {
+        var json = new System.Text.Json.Nodes.JsonObject
+        {
+            ["snmp_location"] = location,
+            ["snmp_contact"] = contact,
+        }.ToJsonString();
+
+        var response = await ExecuteApiCallAsync<UniFiApiResponse<UniFiDeviceResponse>>(
+            () => _httpClient!.PutAsync(
+                BuildApiPath($"rest/device/{deviceId}"),
+                new StringContent(json, Encoding.UTF8, "application/json"),
+                cancellationToken),
+            cancellationToken,
+            throwOnPermissionError: true,
+            permissionErrorMessage: "The UniFi account lacks permission to change device settings. In UniFi Network, " +
+                "give this account Network: Full (Site Admin in older versions), then try again.");
+
+        if (response?.Meta.Rc == "ok")
+        {
+            _logger.LogInformation("Updated SNMP location and contact on device {DeviceId}", deviceId);
+            return true;
+        }
+
+        _logger.LogWarning("Failed to update SNMP location and contact on device {DeviceId}", deviceId);
+        return false;
+    }
+
+    /// <summary>
     /// GET v2/api/site/{site}/device - Get all device types including Protect devices
     /// This v2 API returns network_devices, protect_devices, access_devices, etc.
     /// Only available on UniFi OS controllers (UDM, UCG, etc.)

@@ -31,6 +31,7 @@ public class AgentProbeResultSink
     private readonly SiteConnectionRegistry _siteConnections;
     private readonly Monitoring.DeviceTransitionTracker _deviceTransitions;
     private readonly MonitoringAlertRegistry _alertRegistry;
+    private readonly Monitoring.SnmpCounterRecovery _snmpRecovery;
     private readonly ICredentialProtectionService _credentialProtection;
     private readonly Monitoring.IspHealth.IspHealthRegistry _ispHealthRegistry;
     private readonly Monitoring.PathLocalization.PathEpisodeRegistry _pathEpisodeRegistry;
@@ -125,6 +126,7 @@ public class AgentProbeResultSink
         SiteConnectionRegistry siteConnections,
         Monitoring.DeviceTransitionTracker deviceTransitions,
         MonitoringAlertRegistry alertRegistry,
+        Monitoring.SnmpCounterRecovery snmpRecovery,
         ICredentialProtectionService credentialProtection,
         MonitoringCollectionRegistry collectionRegistry,
         SiteAgentCoverage agentCoverage,
@@ -159,6 +161,7 @@ public class AgentProbeResultSink
         _siteConnections = siteConnections;
         _deviceTransitions = deviceTransitions;
         _alertRegistry = alertRegistry;
+        _snmpRecovery = snmpRecovery;
         _credentialProtection = credentialProtection;
         _collectionRegistry = collectionRegistry;
         _agentCoverage = agentCoverage;
@@ -1725,6 +1728,17 @@ public class AgentProbeResultSink
             .Where(d => !string.IsNullOrEmpty(d.Mac))
             .GroupBy(d => NormalizeMac(d.Mac))
             .ToDictionary(g => g.Key, g => g.First());
+
+        // The raw reads, before any guard: a device serving no 64-bit counters reads its interfaces as zero.
+        // KEEP IN SYNC with MonitoringCollectionAgent's SNMP loop.
+        var observedAt = DateTime.UtcNow;
+        foreach (var deviceReads in batch.Interfaces.GroupBy(s => NormalizeMac(s.DeviceMac)))
+        {
+            deviceByMac.TryGetValue(deviceReads.Key, out var consoleDevice);
+            _snmpRecovery.Observe(connection.SiteSlug, deviceReads.Key, consoleDevice?.Name, consoleDevice,
+                deviceReads.Select(r => new Monitoring.SnmpInterfaceRead(r.IfName, r.OperStatus == 1, r.InOctets, r.OutOctets)),
+                observedAt);
+        }
 
         // Upgrade/provisioning state for this site's devices, from the same console snapshot the
         // batch already uses, so an agent site's offline alerts stay quiet during a firmware run

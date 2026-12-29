@@ -174,6 +174,8 @@ public static class AuditActions
     public const string DeviceRestartCancelled = "device_restart.cancelled";
     /// <summary>The executor sent a restart or PoE power-cycle, skipped one already done, moved one, or gave up. System actor.</summary>
     public const string DeviceRestartRun = "device_restart.run";
+    /// <summary>The device's SNMP agent was turned off and on to bring missing interface counters back. System actor.</summary>
+    public const string DeviceSnmpRestarted = "device_snmp.restarted";
 
     /// <summary>A cellular modem's radio was power-cycled to force a fresh tower selection.</summary>
     public const string CellularRadioReset = "cellular_radio.reset";
