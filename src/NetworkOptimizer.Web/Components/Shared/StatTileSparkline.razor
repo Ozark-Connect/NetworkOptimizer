@@ -21,7 +21,7 @@
     {
         <div class="stat-spark-area" data-spark-area @ref="_area"
              data-trace-points="@TraceJson()" data-trace-lo="@F(lo)" data-trace-hi="@F(hi)"
-             data-trace-window="@F(SpanWindow.TotalMilliseconds)" data-trace-snap="@(Points != null ? "" : null)"
+             data-trace-window="@F(SpanWindow.TotalMilliseconds)" data-trace-gap="@F(TraceGap().TotalMilliseconds)" data-trace-snap="@(Points != null ? "" : null)"
              data-trace-kind="@TraceKind" data-trace-href="@TraceHref" data-trace-strip="@(TileLinks ? "" : null)"></div>
     }
     else
@@ -172,6 +172,14 @@
     {
         try { if (_module != null) await _module.DisposeAsync(); }
         catch (JSDisconnectedException) { }
+    }
+
+    // Where the chart breaks its line, so the dot never reads a value the line does not draw.
+    private TimeSpan TraceGap()
+    {
+        var endAt = Request.At?.ToUniversalTime() ?? DateTime.UtcNow;
+        var drawn = (_points ?? []).Where(p => p.Time >= endAt - SpanWindow && p.Time < endAt).ToList();
+        return SparklinePath.BreakAfter(drawn, SignalSparkline.MaxGap(SpanWindow));
     }
 
     // [[epoch ms, value], ...] oldest first, ending on the tile's reading at the window's end (now, or

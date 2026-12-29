@@ -143,8 +143,11 @@
 
     protected override void OnParametersSet() =>
         _path = SparklinePath.Build(Points, Current, End ?? DateTime.UtcNow, Window,
-            DomainLow, DomainHigh, maxGap: Window / 32,
+            DomainLow, DomainHigh, maxGap: MaxGap(Window),
             landing: Landing);
+
+    /// <summary>The least gap that breaks the line of a chart covering <paramref name="window"/>.</summary>
+    public static TimeSpan MaxGap(TimeSpan window) => window / 32;
 
     private ElementReference _chart;
     private IJSObjectReference? _module;

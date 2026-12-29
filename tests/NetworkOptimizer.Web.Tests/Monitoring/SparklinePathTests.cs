@@ -83,6 +83,23 @@ public class SparklinePathTests
     }
 
     [Fact]
+    public void TheLineBreaksExactlyPastBreakAfter()
+    {
+        // The tile's hover reads this limit, so it must be the one the drawing uses.
+        var hour = TimeSpan.FromHours(1);
+        var before = Enumerable.Range(0, 10).Select(i => new SparkPoint(Now.AddMinutes(-50 + i), 60)).ToList();
+        var limit = SparklinePath.BreakAfter(before, hour / 32);
+        limit.Should().Be(TimeSpan.FromMinutes(3), "three times the series' own minute");
+
+        int Lines(TimeSpan gap) => SparklinePath.Build(
+                [.. before, .. Enumerable.Range(0, 10).Select(i => new SparkPoint(before[^1].Time + gap + TimeSpan.FromMinutes(i), 60))],
+                current: null, Now, hour, 50, 70, maxGap: hour / 32)
+            .Line.Count(c => c == 'M');
+        Lines(limit).Should().Be(1);
+        Lines(limit + TimeSpan.FromSeconds(1)).Should().Be(2);
+    }
+
+    [Fact]
     public void ADeviceReportingEveryFewMinutes_DrawsOneLine_AndAnOutageStillBreaksIt()
     {
         // One-minute windows over an hour, from a gateway that reports about every three minutes.

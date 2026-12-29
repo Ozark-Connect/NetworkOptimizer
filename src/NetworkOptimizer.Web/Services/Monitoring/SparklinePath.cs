@@ -48,6 +48,15 @@ public static class SparklinePath
     /// <summary>The transform-origin height of the taper: the line's own level inside the padded element.</summary>
     public static string TaperOrigin(double endY) => $"calc({TaperPad} + {F(endY / 100)} * (100% - 2 * {TaperPad}))";
 
+    /// <summary>
+    /// The longest time between two samples the line still bridges. An outage is a gap long against the series' own
+    /// rhythm: a device that reports every few minutes leaves empty one-minute windows that are not outages.
+    /// </summary>
+    /// <param name="points">The samples drawn, without the live reading.</param>
+    /// <param name="maxGap">The least gap that can break the line.</param>
+    public static TimeSpan BreakAfter(IReadOnlyList<SparkPoint> points, TimeSpan maxGap) =>
+        Max(maxGap, TimeSpan.FromTicks(MedianSpacing(points).Ticks * 3));
+
     /// <param name="current">The live reading, appended at <paramref name="now"/> so the line ends on the value beside it.</param>
     /// <param name="maxGap">A longer gap between samples breaks the line instead of bridging an outage.</param>
     /// <param name="landing">
@@ -63,9 +72,7 @@ public static class SparklinePath
         var historyWidth = hasCurrent ? 100 - Math.Clamp(landing, 0, 50) : 100;
         var start = now - window;
         var all = (points ?? []).Where(p => p.Time >= start && p.Time < now).ToList();
-        // An outage is a gap long against the series' own rhythm: a device that reports every few
-        // minutes leaves empty one-minute windows that are not outages, and broke its line at each.
-        maxGap = Max(maxGap, TimeSpan.FromTicks(MedianSpacing(all).Ticks * 3));
+        maxGap = BreakAfter(all, maxGap);
         if (current is double c && double.IsFinite(c)) all.Add(new SparkPoint(now, c));
         if (all.Count == 0) return new Result("", "", null, null);
 
