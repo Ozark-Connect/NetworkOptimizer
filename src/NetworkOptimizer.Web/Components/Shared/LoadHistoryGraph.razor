@@ -3,7 +3,7 @@
 
 @*
     A load history in columns, newest at the right edge, as a top-style monitor draws it: one column per
-    sample, its height the reading (0-100), shaded by height from --load-low at the floor to --load-high
+    sample, touching its neighbors, its height the reading (0-100), shaded by height from --load-low at the floor to --load-high
     at the ceiling, so a tall column reads hot at a glance. The graph fills its box; empty
     slots on the left are the time before the session started.
 *@
@@ -41,8 +41,9 @@
             if (Values[first + i] is not double v || !double.IsFinite(v)) continue;
             // A sliver even at idle, so a quiet core still shows it is being read.
             var h = Math.Clamp(v, 1.5, 100);
-            var x = Capacity - shown + i + 0.15;
-            sb.Append('M').Append(F(x)).Append(",100V").Append(F(100 - h)).Append("h0.7V100Z");
+            // A full slot wide, with a hair of overlap: adjacent columns meet with no seam, as one filled graph.
+            var x = Capacity - shown + i;
+            sb.Append('M').Append(F(x)).Append(",100V").Append(F(100 - h)).Append("h1.05V100Z");
         }
         return sb.ToString();
     }
