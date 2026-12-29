@@ -328,7 +328,7 @@
                         </div>
 
                         var rows = ProcessRows(snap);
-                        var shown = _procShowAll ? rows : rows.Take(ProcessPage).ToList();
+                        var shown = rows.Take(_procShown).ToList();
                         <div class="table-scroll-top" style="display: none;" @ref="_procScrollTop"><div></div></div>
                         <div class="table-responsive" @ref="_procTableWrap">
                             <table class="data-table device-proc-table">
@@ -361,10 +361,10 @@
                                 </tbody>
                             </table>
                         </div>
-                        @if (!_procShowAll && rows.Count > ProcessPage)
+                        @if (rows.Count > _procShown)
                         {
                             <div class="device-proc-more">
-                                <button type="button" class="btn btn-secondary btn-sm" @onclick="() => _procShowAll = true">@($"Show more ({rows.Count - ProcessPage})")</button>
+                                <button type="button" class="btn btn-secondary btn-sm" @onclick="() => _procShown += ProcessPage">@($"Show more ({rows.Count - _procShown})")</button>
                             </div>
                         }
                     }
@@ -559,7 +559,8 @@
     private string _procSort = "cpu";
     private bool _procDesc = true;
     private string _procFilter = string.Empty;
-    private bool _procShowAll;
+    // Rows shown: Show more adds a page of ProcessPage at a time.
+    private int _procShown = ProcessPage;
     private bool _procHover;
     private List<int>? _heldOrder;
 
@@ -740,6 +741,7 @@
     private async Task StartProcessesAsync()
     {
         _snap = null;
+        _procShown = ProcessPage;
         _cpuHistory.Clear();
         _coreHistory.Clear();
         _procError = null;
