@@ -78,6 +78,10 @@ public sealed class SnmpCounterRecovery
 {
     /// <summary>Never restart the same device more often: each restart provisions it.</summary>
     public static readonly TimeSpan MinInterval = TimeSpan.FromHours(1);
+    /// <summary>The longest wait between restarts, and how long a device stays clean before the wait drops back.</summary>
+    public static readonly TimeSpan MaxInterval = TimeSpan.FromHours(24);
+    /// <summary>Restarts that worked within <see cref="MaxInterval"/> before the fault counts as recurring.</summary>
+    public const int RecurringRestarts = 3;
     /// <summary>A device that just booted fills its counters within seconds; zeros then are not the fault.</summary>
     public static readonly TimeSpan MinUptime = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan VerifyWithin = TimeSpan.FromMinutes(5);
@@ -89,7 +93,9 @@ public sealed class SnmpCounterRecovery
     {
         public readonly SnmpCounterLossDetector Detector = new();
         public int Busy;
-        public DateTime? LastAttemptAt;
+        /// <summary>Restart attempts and restarts that worked, within <see cref="MaxInterval"/>. Guarded by the state's lock.</summary>
+        public readonly List<DateTime> Attempts = [];
+        public readonly List<DateTime> Restarts = [];
         public DateTime? VerifyUntil;
         public IReadOnlyList<string> Lost = Array.Empty<string>();
         /// <summary>Set after a restart that did not help: no more restarts until the counters are seen again.</summary>
@@ -157,6 +163,17 @@ public sealed class SnmpCounterRecovery
         {
             if (state.VerifyUntil != null)
             {
+                int restarts;
+                lock (state)
+                {
+                    state.Restarts.Add(now);
+                    Prune(state.Restarts, now);
+                    restarts = state.Restarts.Count;
+                }
+                if (restarts == RecurringRestarts)
+                    _ = PublishMissingAsync(siteSlug, mac, state.Name, state.Lost,
+                        "This is the third time in 24 hours, and each SNMP restart brought them back. " +
+                        "Network Optimizer now waits longer between restarts.");
                 _logger.LogInformation("SNMP counters are back on {Device} ({Mac}, site {Slug}) after the SNMP restart",
                     state.Name, mac, siteSlug);
                 var lost = state.Lost;
@@ -184,11 +201,15 @@ public sealed class SnmpCounterRecovery
 
         // Only a device the console lists can be restarted the UniFi Network way.
         if (sustained.Count == 0 || state.GaveUp || device == null) return;
-        if (state.LastAttemptAt is { } last && now - last < MinInterval) return;
         if (device is { Uptime: > 0 } && TimeSpan.FromSeconds(device.Uptime) < MinUptime) return;
+        lock (state)
+        {
+            Prune(state.Attempts, now);
+            if (!MayAttempt(state.Attempts, now)) return;
+        }
         if (Interlocked.CompareExchange(ref state.Busy, 1, 0) != 0) return;
 
-        state.LastAttemptAt = now;
+        lock (state) state.Attempts.Add(now);
         _ = Task.Run(async () =>
         {
             try { await RecoverAsync(siteSlug, mac, state, sustained); }
@@ -196,6 +217,19 @@ public sealed class SnmpCounterRecovery
             finally { Interlocked.Exchange(ref state.Busy, 0); }
         });
     }
+
+    /// <summary>
+    /// The wait after the nth attempt in the last day: one hour, doubling each time, at most a day. Deliberate: a fault
+    /// that comes back after every restart that worked would otherwise provision the device every hour for good.
+    /// </summary>
+    public static TimeSpan Backoff(int attempts) =>
+        attempts <= 1 ? MinInterval : TimeSpan.FromTicks(Math.Min(MaxInterval.Ticks, MinInterval.Ticks << Math.Min(attempts - 1, 10)));
+
+    /// <summary>Whether a restart may start now, given the attempts in the last day (oldest first).</summary>
+    public static bool MayAttempt(IReadOnlyList<DateTime> attempts, DateTime now) =>
+        attempts.Count == 0 || now - attempts[^1] >= Backoff(attempts.Count);
+
+    private static void Prune(List<DateTime> times, DateTime now) => times.RemoveAll(t => now - t >= MaxInterval);
 
     private async Task RecoverAsync(string slug, string mac, DeviceState state, IReadOnlyList<string> zeroed)
     {

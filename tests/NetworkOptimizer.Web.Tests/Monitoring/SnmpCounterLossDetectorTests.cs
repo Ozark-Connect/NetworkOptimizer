@@ -78,4 +78,27 @@ public class SnmpCounterLossDetectorTests
         SnmpCounterLossDetector.LostAreBack(["eth1", "br0.30", "br0.40"], lost).Should().BeTrue();
         SnmpCounterLossDetector.LostAreBack(["eth1", "wifi0ap0", "vwireap2", "br0.30"], lost).Should().BeFalse();
     }
+
+    [Fact]
+    public void RepeatRestarts_WaitLongerEachTime_UpToADay()
+    {
+        SnmpCounterRecovery.Backoff(1).Should().Be(TimeSpan.FromHours(1));
+        SnmpCounterRecovery.Backoff(2).Should().Be(TimeSpan.FromHours(2));
+        SnmpCounterRecovery.Backoff(3).Should().Be(TimeSpan.FromHours(4));
+        SnmpCounterRecovery.Backoff(6).Should().Be(TimeSpan.FromHours(24));
+        SnmpCounterRecovery.Backoff(40).Should().Be(TimeSpan.FromHours(24));
+    }
+
+    [Fact]
+    public void AFaultBackEveryHour_IsNotRestartedEveryHour()
+    {
+        // Three restarts an hour apart would be the old floor; the third waits four hours after the second.
+        SnmpCounterRecovery.MayAttempt([], T0).Should().BeTrue();
+        SnmpCounterRecovery.MayAttempt([T0], T0.AddMinutes(59)).Should().BeFalse();
+        SnmpCounterRecovery.MayAttempt([T0], T0.AddHours(1)).Should().BeTrue();
+        SnmpCounterRecovery.MayAttempt([T0, T0.AddHours(1)], T0.AddHours(2)).Should().BeFalse();
+        SnmpCounterRecovery.MayAttempt([T0, T0.AddHours(1)], T0.AddHours(3)).Should().BeTrue();
+        SnmpCounterRecovery.MayAttempt([T0, T0.AddHours(1), T0.AddHours(3)], T0.AddHours(6)).Should().BeFalse();
+        SnmpCounterRecovery.MayAttempt([T0, T0.AddHours(1), T0.AddHours(3)], T0.AddHours(7)).Should().BeTrue();
+    }
 }
