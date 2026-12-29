@@ -25,6 +25,7 @@
 @inject IDisplayTimeZone DisplayTime
 @inject WanDataUsageService DataUsageService
 @inject IGatewayWanSpeedTestService GatewayWanSpeedTest
+@inject CircuitLink CircuitLink
 
 <PageTitle>Adaptive SQM - Network Optimizer</PageTitle>
 
@@ -2588,6 +2589,7 @@
             _refreshTimer = new System.Threading.Timer(
                 async _ =>
                 {
+                    if (!CircuitLink.IsConnected) return;
                     try
                     {
                         await InvokeAsync(async () =>

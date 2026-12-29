@@ -23,6 +23,7 @@
 @inject IDisplayTimeZone DisplayTime
 @inject IClientIcons ClientIcons
 @inject ITailscaleDirectory Tailscale
+@inject CircuitLink CircuitLink
 
 <PageTitle>Client WAN Speed Test - Network Optimizer</PageTitle>
 
@@ -842,6 +843,7 @@
 
         _pollTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

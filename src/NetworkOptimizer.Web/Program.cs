@@ -281,8 +281,8 @@ builder.Services.AddScoped<AddressBarState>();
 // Scoped so a host that partitions the instance can answer per caller.
 builder.Services.AddScoped<IScopeBadgeText, InstanceScopeBadgeText>();
 // Registered twice so pages can subscribe to the same instance the circuit calls.
-builder.Services.AddScoped<CircuitReconnectNotifier>();
-builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(sp => sp.GetRequiredService<CircuitReconnectNotifier>());
+builder.Services.AddScoped<CircuitLink>();
+builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(sp => sp.GetRequiredService<CircuitLink>());
 // The viewer's clock. The preference source is the seam a host decorates to add a layer between
 // the user's own choice and the install default.
 builder.Services.AddScoped<ITimeZonePreferenceSource, TimeZonePreferenceSource>();

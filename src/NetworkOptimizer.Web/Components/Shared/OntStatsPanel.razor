@@ -13,6 +13,7 @@
 @inject ISignalSparklineService SparkService
 @inject ISfpModulePollService SfpPoller
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 @if (_isLoading)
 {
@@ -438,6 +439,7 @@ else
         // toggle in Settings reaches the card without a page refresh.
         _refreshTimer = new System.Threading.Timer(_ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 _ = InvokeAsync(async () =>

@@ -39,6 +39,7 @@
 @inject IDisplayTimeZone DisplayTime
 @inject NetworkOptimizer.Web.Services.Monitoring.IHopLocationOverrideService HopLocationSets
 @inject NetworkOptimizer.Web.Services.Monitoring.LearnedHopLocations LearnedLocations
+@inject CircuitLink CircuitLink
 
 <PageTitle>Network Tools - Network Optimizer</PageTitle>
 
@@ -1344,6 +1345,7 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
         if (_disposed) return;
         _agentStatusTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

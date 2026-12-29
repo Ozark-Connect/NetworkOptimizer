@@ -21,7 +21,7 @@
 @inject IJSRuntime JS
 @inject ILogger<AllClientsCard> Logger
 @inject SiteSpeedTestTargetResolver SiteTarget
-@inject CircuitReconnectNotifier CircuitReconnect
+@inject CircuitLink CircuitLink
 @inherits FilterPillBase
 @using Filters = NetworkOptimizer.Web.Services.ValueFilters<NetworkOptimizer.Web.Services.AllClientsField>
 @implements IDisposable
@@ -334,7 +334,7 @@
         // Checked after the await: a handler added to a card already disposed is never removed.
         if (_disposed) return;
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
-        CircuitReconnect.Reconnected += OnCircuitReconnected;
+        CircuitLink.Reconnected += OnCircuitReconnected;
         _ = LoadOwnIpAsync();
         var sortSaved = await RestoreSortAsync();
         // Second on purpose: Back in this tab keeps this tab's sort, whatever another tab chose since.
@@ -348,6 +348,7 @@
         if (_disposed) return;
         _timer = new System.Threading.Timer(_ =>
         {
+            if (!CircuitLink.IsConnected) return;
             if (_disposed) return;
             try { _ = InvokeAsync(RefreshAsync); }
             catch { /* circuit going away */ }
@@ -784,7 +785,7 @@
     {
         _disposed = true;
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
-        CircuitReconnect.Reconnected -= OnCircuitReconnected;
+        CircuitLink.Reconnected -= OnCircuitReconnected;
         _timer?.Dispose();
         try { _ = LiveTraffic.ReleaseAsync(_viewerId); }
         catch { /* circuit going away */ }

@@ -31,6 +31,7 @@
 @inject IspHealthService IspHealthService
 @inject NavigationManager NavigationManager
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <PageTitle>WAN Speed Test - Network Optimizer</PageTitle>
 
@@ -1056,6 +1057,7 @@
         var attempts = 0;
         _ispHealthRefreshTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 var current = IspHealthService.GetCachedScore();
@@ -1217,6 +1219,7 @@
         if (_disposed || SiteContext.IsDefault) return;
         _agentStatusTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>
@@ -2477,6 +2480,7 @@
         if (_disposed) return;
         _pollTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 var serverRunning = await WanSpeedTestService.IsRunningAsync();

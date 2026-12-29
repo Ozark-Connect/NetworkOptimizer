@@ -65,6 +65,7 @@
 @inject IDisplayTimeZone DisplayTime
 @inject AgentProbeResultSink ProbeSink
 @inject NetworkOptimizer.Web.Services.Monitoring.LanHealth.ILanHealthService LanHealthService
+@inject CircuitLink CircuitLink
 
 <NavigationLock OnBeforeInternalNavigation="OnBeforeInternalNavigation"
                 ConfirmExternalNavigation="_upstreamDiscoveryPendingSave" />
@@ -3754,6 +3755,7 @@
         if (_disposed) return;
         _liveRefreshTimer = new System.Threading.Timer(_ =>
         {
+            if (!CircuitLink.IsConnected) return;
             if (_disposed) return;
             try { _ = InvokeAsync(StateHasChanged); }
             catch { }
@@ -3761,6 +3763,7 @@
 
         _dataRefreshTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             if (_disposed) return;
             try
             {

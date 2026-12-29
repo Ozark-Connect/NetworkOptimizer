@@ -8,6 +8,7 @@
 @inject IJSRuntime JS
 @implements IDisposable
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <div class="cellular-stats-panel" data-tour="cellular-radio-reset">
     @if (isLoading)
@@ -768,6 +769,7 @@
         _refreshTimer = new System.Threading.Timer(
             async _ => await InvokeAsync(async () =>
             {
+                if (!CircuitLink.IsConnected) return;
                 try
                 {
                     if (isRefreshing || isLoading) return;

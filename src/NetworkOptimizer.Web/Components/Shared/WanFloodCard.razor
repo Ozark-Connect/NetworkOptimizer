@@ -3,6 +3,7 @@
 @inject IWanFloodAdmin WanFlood
 @implements IDisposable
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 @* Threat Intelligence - Blocking: WAN Flood Protection's state, drops, and episodes. *@
 
@@ -174,6 +175,7 @@
         if (_disposed) return;
         _timer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

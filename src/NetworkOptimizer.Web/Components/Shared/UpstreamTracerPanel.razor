@@ -13,6 +13,7 @@
 @inject IJSRuntime JS
 @inject NetworkOptimizer.Web.Services.LanFlowMap.LanFlowMapCache FlowMapCache
 @inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authz
+@inject CircuitLink CircuitLink
 @using NetworkOptimizer.Web.Services.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 
@@ -1033,6 +1034,7 @@
         // background scheduler.
         _pollTimer = new System.Threading.Timer(_ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 _ = InvokeAsync(async () =>

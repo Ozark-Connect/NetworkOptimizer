@@ -12,6 +12,7 @@
 @inject ILogger<ApTelemetryPanel> Logger
 @inject IDisplayTimeZone DisplayTime
 @inject SiteInfluxBucketSetup InfluxSetup
+@inject CircuitLink CircuitLink
 
 <div class="card @Class" id="ap-telemetry" data-tour="ap-telemetry">
     <div class="card-header">
@@ -592,6 +593,7 @@
             if (_disposed) return;
             _refreshTimer ??= new System.Threading.Timer(async _ =>
             {
+                if (!CircuitLink.IsConnected) return;
                 try
                 {
                     if (!Active || _bulkRunning || _recheckAllRunning || !_deviceSshConfigured) return;

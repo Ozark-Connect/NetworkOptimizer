@@ -21,6 +21,7 @@
 @using NetworkOptimizer.Web.Services.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 @* Date/time filter (left) + Refresh. The live/cached view (the effective auto-computed window, which
    auto-fallback may have reduced below the configured target) is the only state where Refresh is
@@ -1881,6 +1882,7 @@ else
         // instead of sitting on a stale "Last updated" until a manual refresh.
         _ageTimer = new System.Threading.Timer(_ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try { _ = InvokeAsync(AutoReloadTickAsync); }
             catch { /* never let a render fault kill the timer */ }
         }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));

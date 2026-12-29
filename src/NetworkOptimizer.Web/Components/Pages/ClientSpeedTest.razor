@@ -27,6 +27,7 @@
 @inject ITailscaleDirectory Tailscale
 @inject IClientIcons ClientIcons
 @inject IAuthorizationService Authz
+@inject CircuitLink CircuitLink
 
 @* Uses unified Iperf3Result model with Direction field to distinguish test sources *@
 
@@ -939,6 +940,7 @@
         // Start polling for new results every 5 seconds
         _pollTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

@@ -22,6 +22,7 @@
 @using System.Text.Json
 @using NetworkOptimizer.Core.Helpers
 @inject IJSRuntime JS
+@inject CircuitLink CircuitLink
 
 <PageTitle>WAN Steering - Network Optimizer</PageTitle>
 
@@ -648,6 +649,7 @@
         // Poll status every 10 seconds
         _pollTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

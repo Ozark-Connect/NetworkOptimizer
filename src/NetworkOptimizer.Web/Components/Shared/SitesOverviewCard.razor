@@ -11,6 +11,7 @@
 @inject NetworkOptimizer.Web.Services.Licensing.LicenseStateService LicenseState
 @inject NetworkOptimizer.Web.Services.ChangeControl.IChangeControlFleetService Fleet
 @inject ILogger<SitesOverviewCard> Logger
+@inject CircuitLink CircuitLink
 
 @* Reusable multi-site summary card. Renders nothing until multi-site is enabled
    and more than one site exists, so it can sit on the Dashboard unconditionally.
@@ -129,6 +130,7 @@
             // Online tile can't drift from the other status surfaces.
             _pollTimer = new System.Threading.Timer(async _ =>
             {
+                if (!CircuitLink.IsConnected) return;
                 try
                 {
                     await InvokeAsync(async () =>

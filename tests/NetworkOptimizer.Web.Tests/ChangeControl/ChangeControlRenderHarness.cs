@@ -103,6 +103,7 @@ public class ChangeControlRenderHarness
         services.AddSingleton(site);
         services.AddSingleton<NavigationManager>(new FakeNav(path ?? "change-control"));
         services.AddSingleton<IJSRuntime>(Mock.Of<IJSRuntime>());
+        services.AddSingleton(new CircuitLink());
         var displayTime = new Mock<IDisplayTimeZone>();
         displayTime.SetupGet(d => d.Zone).Returns(TimeZoneInfo.Utc);
         displayTime.SetupGet(d => d.Now).Returns(Now);

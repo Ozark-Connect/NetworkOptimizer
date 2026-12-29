@@ -14,6 +14,7 @@
 @inject IJSRuntime JS
 @inject AgentTunnelRegistry TunnelRegistry
 @inject Microsoft.Extensions.Options.IOptions<SiteSetupOptions> SetupOptions
+@inject CircuitLink CircuitLink
 @implements IDisposable
 
 @* Step 1 creates a site, which is instance administration. Everything after it sets up an existing
@@ -476,6 +477,7 @@
 
         _tunnelPoll = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(() =>

@@ -13,6 +13,7 @@
 @inject ILogger<SitesHealthPanel> Logger
 @inject IDisplayTimeZone DisplayTime
 @inject SiteContextService SiteContext
+@inject CircuitLink CircuitLink
 
 @* The Dashboard's Sites panel: which site needs you and why, worst first. Renders nothing until
    multi-site is on with more than one site, so it sits on the Dashboard unconditionally. Reads only
@@ -222,6 +223,7 @@
             // Health moves hourly; reachability and agents can change any minute.
             _poll ??= new Timer(async _ =>
             {
+                if (!CircuitLink.IsConnected) return;
                 try { await InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); }); }
                 catch { /* prevent timer death */ }
             }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
