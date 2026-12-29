@@ -113,9 +113,12 @@ function hold(cell) {
     if (!was) page?.ref.invokeMethodAsync('ProcessesHold', true).catch(() => { });
 }
 
-// The pointer is off the cell: the table runs again once the cell's copy card has closed too.
+// The pointer is off the cell: the table runs again once no copy card is open. Any row's card, not the last cell's: on its
+// way to a card the pointer crosses other rows, and each of them takes the hold.
 function releaseWhenClosed() {
-    if (holdCell?.isConnected && holdCell._tippy?.state.isVisible) return;
+    const open = [...document.querySelectorAll('[data-tippy-root]')].some(r =>
+        r._tippy?.state.isVisible && r._tippy.reference.isConnected && r._tippy.reference.closest('.device-proc-table'));
+    if (open) return;
     clearInterval(holdTimer);
     holdTimer = null;
     holdCell = null;

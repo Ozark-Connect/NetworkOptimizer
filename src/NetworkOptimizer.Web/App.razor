@@ -881,7 +881,8 @@
             else show();
         }
         // opts.wide: room for rows of name and rate. opts.follow: the cell's data changes under an open
-        // card (a live diagram), so the card re-reads it while it shows.
+        // card (a live diagram), so the card re-reads it while it shows. opts.linger: ms the card outlasts the pointer,
+        // for one whose buttons are reached across other rows; back on the card in that time, it stays.
         function showLinkCard(cell, html, opts) {
             opts = opts || {};
             var delay = restTipDelay(cell);
@@ -902,7 +903,7 @@
                 interactiveBorder: 10,
                 trigger: 'mouseenter',
                 touch: false,
-                delay: [delay || 250, 0],
+                delay: [delay || 250, opts.linger || 0],
                 // The standard interactive model: a link click unmounts the card, or it outlives the
                 // page it came from and drops to the corner once its cell is gone.
                 onMount: function (instance) {
@@ -1061,7 +1062,7 @@
                 if (anyDestIp && anyDestIp !== clickedChipDest) { showLinkCard(anyDest, destinationHtml); return; }
                 if (anyDestIp) return;
                 var copyCell = e.target.closest('[data-copy-card]');
-                if (copyCell) { showLinkCard(copyCell, copyCardHtml, { wide: true }); return; }
+                if (copyCell) { showLinkCard(copyCell, copyCardHtml, { wide: true, linger: 350 }); return; }
                 // Client Performance's Live Traffic and Live DNS cards: a LAN peer's card, and the app cards.
                 var cardHost = e.target.closest('.lt-client');
                 var cardPeer = cardHost && e.target.closest('[data-client-link]');
