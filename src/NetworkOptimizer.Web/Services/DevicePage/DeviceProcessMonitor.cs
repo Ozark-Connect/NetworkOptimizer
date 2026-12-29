@@ -27,9 +27,9 @@ public sealed record DeviceShapedWan(string Token, string Label, string Interfac
 [MutatingService(SiteScoped = true)]
 public interface IDeviceProcessMonitor
 {
-    /// <summary>Whether this site has the SSH the device needs, and the card that sets it up.</summary>
+    /// <summary>Whether this site has the SSH the device needs, and the card that sets it up. Null for a model with no SSH.</summary>
     [RequireRole(Roles.Admin)]
-    Task<DeviceProcessAvailability> GetAvailabilityAsync(string deviceMac, CancellationToken cancellationToken = default);
+    Task<DeviceProcessAvailability?> GetAvailabilityAsync(string deviceMac, CancellationToken cancellationToken = default);
 
     /// <summary>Starts watching the device, joining a sampler already running for it. Dispose the result to stop.</summary>
     [RequireRole(Roles.Admin)]
@@ -74,7 +74,7 @@ public sealed class DeviceProcessMonitor : IDeviceProcessMonitor
         _logger = logger;
     }
 
-    public async Task<DeviceProcessAvailability> GetAvailabilityAsync(string deviceMac, CancellationToken cancellationToken = default)
+    public async Task<DeviceProcessAvailability?> GetAvailabilityAsync(string deviceMac, CancellationToken cancellationToken = default)
     {
         var device = await FindAsync(deviceMac, cancellationToken);
         if (device?.Type == DeviceType.Gateway)
@@ -82,6 +82,8 @@ public sealed class DeviceProcessMonitor : IDeviceProcessMonitor
             var s = await _gatewaySsh.GetFor(_site.Slug).GetSettingsAsync();
             return new(s.Enabled && s.HasCredentials && !string.IsNullOrEmpty(s.Host), "Gateway SSH", "gateway-ssh");
         }
+        // Nothing to set up: these models run no SSH daemon, so the panel is not offered at all.
+        if (device != null && !UniFi.UniFiProductDatabase.HasSsh(device.Model, device.Shortname)) return null;
         if (device == null || string.IsNullOrEmpty(device.IpAddress))
             return new(false, "Device SSH", "device-ssh");
         var svc = _deviceSsh.GetFor(_site.Slug);
