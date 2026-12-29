@@ -1474,6 +1474,39 @@ public class LanHealthTests
     }
 
     [Fact]
+    public async Task FillLinkScores_ScoresTheLastDaysUnscoredHours_AndNoOthers()
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection("DataSource=:memory:");
+        connection.Open();
+        var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<NetworkOptimizer.Storage.Models.NetworkOptimizerDbContext>();
+        Microsoft.EntityFrameworkCore.SqliteDbContextOptionsBuilderExtensions.UseSqlite(options, connection);
+        NetworkOptimizer.Storage.Models.NetworkOptimizerDbContext Db() => new(options.Options);
+        var link = ApLink();
+        var latest = new DateTime(2026, 1, 20, 12, 0, 0, DateTimeKind.Utc);
+        NetworkOptimizer.Storage.Models.LanHealthLinkHour Row(int hoursAgo, string? id = null, double? score = null) =>
+            new() { LinkId = id ?? link.Id, HourStart = latest.AddHours(-hoursAgo), Kind = (int)link.Kind, Score = score };
+        await using (var db = Db())
+        {
+            await db.Database.EnsureCreatedAsync();
+            // A link gone from the site, beside a scored one: that hour is done, and stays as it is.
+            db.LanHealthLinkHours.AddRange(Row(0, score: 42), Row(0, "gone"), Row(1), Row(24), Row(25));
+            await db.SaveChangesAsync();
+        }
+        var engine = new LanHealthEngine("main", _ => Task.FromResult(Db()), () => throw new InvalidOperationException("never InfluxDB"),
+            () => throw new InvalidOperationException("never the console"), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+        await engine.FillLinkScoresAsync(new LanHealthEngine.Topology { Links = QuarterSite() }, latest, CancellationToken.None);
+
+        await using var read = Db();
+        double? Score(int hoursAgo, string id) => read.LanHealthLinkHours.Single(r => r.LinkId == id && r.HourStart == latest.AddHours(-hoursAgo)).Score;
+        Score(0, link.Id).Should().Be(42);
+        Score(0, "gone").Should().BeNull();
+        Score(1, link.Id).Should().BeInRange(1, 100);
+        Score(24, link.Id).Should().BeInRange(1, 100);
+        Score(25, link.Id).Should().BeNull();
+    }
+
+    [Fact]
     public void ScoreStoredHour_ReadsTheBaseline_AsTheLiveReportDoes()
     {
         // Drops in the window and five days before it: a chronic fault only the baseline shows.

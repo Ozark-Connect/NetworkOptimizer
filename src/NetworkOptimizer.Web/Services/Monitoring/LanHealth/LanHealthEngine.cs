@@ -35,6 +35,7 @@ public sealed class LanHealthEngine
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DateTime _next = DateTime.MinValue;
+    private bool _linkScoresFilled;
     private readonly DateTime _created = DateTime.UtcNow;
 
     private Topology? _topology;
@@ -124,6 +125,12 @@ public sealed class LanHealthEngine
                 ct.ThrowIfCancellationRequested();
                 var rows = await RollupHourAsync(hour, topology, ct);
                 await SaveHourAsync(hour, rows, topology, stored, ct);
+            }
+            // Once per run of the app, and after the roll-up, whose own hours are scored already.
+            if (!_linkScoresFilled)
+            {
+                await FillLinkScoresAsync(topology, latest, ct);
+                _linkScoresFilled = true;
             }
             if (sw.Elapsed > SlowRun)
                 _logger.LogInformation("LAN Health for {Site} rolled up {Hours} hour(s) in {Seconds:0.0} s", _slug, missing.Count, sw.Elapsed.TotalSeconds);
@@ -850,9 +857,7 @@ public sealed class LanHealthEngine
         }
         var (report, impairment, worst) = ScoreStoredHour(hour, rows, stored, topology);
         // Each link keeps the hour's score as the site hour does: the device page's LAN Health tile draws it.
-        var linkScores = report.Links.GroupBy(l => l.Link.Id).ToDictionary(g => g.Key, g => g.First().Score);
-        foreach (var r in rows)
-            r.Score = linkScores.TryGetValue(r.LinkId, out var ls) ? Math.Round(ls, 1) : null;
+        SetLinkScores(rows, report);
         var site = await db.LanHealthSiteHours.FirstOrDefaultAsync(h => h.HourStart == hour, ct);
         if (site == null) { site = new LanHealthSiteHour { HourStart = hour }; db.LanHealthSiteHours.Add(site); }
         site.Score = report.Score;
@@ -865,6 +870,35 @@ public sealed class LanHealthEngine
         site.Version = Version;
         site.ComputedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Scores the links on the last day's hours that were stored before links kept a score, or the device page's LAN
+    /// Health line covers only the hours since the upgrade. From the stored rows: nothing is read from InfluxDB. An
+    /// hour with any score is left alone, since a link gone from the site stays unscored.
+    /// </summary>
+    internal async Task FillLinkScoresAsync(Topology topology, DateTime latest, CancellationToken ct)
+    {
+        await using var db = await _db(ct);
+        var from = latest.AddHours(-24);
+        var hours = (await db.LanHealthLinkHours.Where(r => r.HourStart >= from && r.HourStart <= latest).ToListAsync(ct))
+            .GroupBy(r => r.HourStart).Where(g => g.All(r => r.Score == null)).ToList();
+        if (hours.Count == 0) return;
+        var stored = await LoadRowsAsync(db, from.AddHours(-47).AddDays(-LanHealthReportBuilder.BaselineDays), latest.AddHours(1), ct);
+        foreach (var hour in hours)
+        {
+            ct.ThrowIfCancellationRequested();
+            var rows = hour.ToList();
+            SetLinkScores(rows, ScoreStoredHour(DateTime.SpecifyKind(hour.Key, DateTimeKind.Utc), rows, stored, topology).Report);
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static void SetLinkScores(IEnumerable<LanHealthLinkHour> rows, LanHealthReport report)
+    {
+        var scores = report.Links.GroupBy(l => l.Link.Id).ToDictionary(g => g.Key, g => g.First().Score);
+        foreach (var r in rows)
+            r.Score = scores.TryGetValue(r.LinkId, out var s) ? Math.Round(s, 1) : null;
     }
 
     /// <summary>

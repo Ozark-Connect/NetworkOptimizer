@@ -932,7 +932,13 @@ function clearZoomReturn() {
     zoomReset?.show(false);
 }
 
-/** Reset zoom: back to the window the first drag zoom replaced (a preset and its shift, or a custom range). */
+/** Keeps the window a zoom replaces, for Reset zoom. A zoom inside a zoom keeps the first one. */
+function keepZoomReturn() {
+    if (!zoomReturn) zoomReturn = { hours: currentRangeHours, offset: windowOffset, custom: isCustomRange, from: customFrom, to: customTo };
+    zoomReset?.show(true);
+}
+
+/** Reset zoom: back to the window the first zoom (a drag, or a moment framed from a tile) replaced (a preset and its shift, or a custom range). */
 function resetZoom() {
     const back = zoomReturn;
     const container = document.getElementById(containerId);
@@ -956,9 +962,7 @@ function resetZoom() {
 function applyDragZoom(xaxis) {
     const container = document.getElementById(containerId);
     if (container && xaxis && Number.isFinite(xaxis.min) && Number.isFinite(xaxis.max) && xaxis.min < xaxis.max) {
-        // The first zoom keeps the window it replaced; a zoom inside a zoom keeps that first one, for Reset zoom.
-        if (!zoomReturn) zoomReturn = { hours: currentRangeHours, offset: windowOffset, custom: isCustomRange, from: customFrom, to: customTo };
-        zoomReset?.show(true);
+        keepZoomReturn();
         notifyTimelineMoved();
         // The selection is in chart x (noTime.toChart); the window is real instants.
         customFrom = new Date(noTime.fromChart(xaxis.min));
@@ -1178,8 +1182,10 @@ function stashView() {
         customFrom, customTo, isCustomRange, windowOffset, visibility: { ...visibility } };
 }
 
-function frameCustomWindow(ts, category, halfWindowMs) {
-    clearZoomReturn();
+// asZoom: a framed moment is a zoom, so Reset zoom returns to the window before it. Not an Investigate jump, which
+// has its own way back.
+function frameCustomWindow(ts, category, halfWindowMs, asZoom = false) {
+    if (asZoom) keepZoomReturn(); else clearZoomReturn();
     customFrom = new Date(ts - halfWindowMs);
     customTo = new Date(ts + halfWindowMs);
     isCustomRange = true;
@@ -1225,7 +1231,7 @@ export function navigateToTime(isoTimestamp, category, label, loaded, eventStart
  */
 export function frameWindow(isoTimestamp, category, spanMs) {
     investigateMarker = null;
-    frameCustomWindow(new Date(isoTimestamp).getTime(), category, Math.max(60000, spanMs) / 2);
+    frameCustomWindow(new Date(isoTimestamp).getTime(), category, Math.max(60000, spanMs) / 2, true);
 }
 
 /**
@@ -1236,7 +1242,7 @@ export function frameWindow(isoTimestamp, category, spanMs) {
  */
 export function frameMoment(isoTimestamp, category) {
     investigateMarker = null;
-    frameCustomWindow(new Date(isoTimestamp).getTime(), category, 7.5 * 60000);
+    frameCustomWindow(new Date(isoTimestamp).getTime(), category, 7.5 * 60000, true);
 }
 
 /**
