@@ -67,4 +67,15 @@ public class SnmpCounterLossDetectorTests
         detector.Observe(zeroed, T0.AddMinutes(5)).Should().BeEmpty();
         detector.Observe(zeroed, T0.AddMinutes(10)).Should().Equal(zeroed);
     }
+
+    [Fact]
+    public void ARestartWorked_WhenTheLostInterfacesRead_EvenWithIdleOnesStillAtZero()
+    {
+        IReadOnlyList<string> lost = ["eth1", "wifi0ap0", "vwireap2", "vwireap4"];
+
+        // Idle VLANs that never carried traffic stay at zero after a restart that worked.
+        SnmpCounterLossDetector.LostAreBack(["br0.30", "br0.40", "br0.50"], lost).Should().BeTrue();
+        SnmpCounterLossDetector.LostAreBack(["eth1", "br0.30", "br0.40"], lost).Should().BeTrue();
+        SnmpCounterLossDetector.LostAreBack(["eth1", "wifi0ap0", "vwireap2", "br0.30"], lost).Should().BeFalse();
+    }
 }

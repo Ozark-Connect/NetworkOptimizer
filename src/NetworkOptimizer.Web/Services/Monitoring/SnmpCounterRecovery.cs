@@ -59,6 +59,13 @@ public sealed class SnmpCounterLossDetector
     }
 
     public bool Healthy => _since == null;
+
+    /// <summary>
+    /// Whether the interfaces a restart set out to bring back have counters again. Only those count: a device can
+    /// keep a few idle interfaces at zero for good.
+    /// </summary>
+    public static bool LostAreBack(IReadOnlyList<string> zeroed, IReadOnlyList<string> lost) =>
+        zeroed.Count(z => lost.Contains(z, StringComparer.OrdinalIgnoreCase)) < MinLostInterfaces;
 }
 
 /// <summary>
@@ -141,7 +148,12 @@ public sealed class SnmpCounterRecovery
         var zeroed = SnmpCounterLossDetector.ZeroedInterfaces(readList);
         var sustained = state.Detector.Observe(zeroed, now);
 
-        if (state.Detector.Healthy)
+        // After a restart, only the interfaces it set out to bring back decide the outcome: a device can keep a
+        // few idle VLANs at zero for good, and counting those would report a restart that worked as failed.
+        var recovered = state.Detector.Healthy
+            || (state.Lost.Count > 0 && (state.VerifyUntil != null || state.GaveUp)
+                && SnmpCounterLossDetector.LostAreBack(zeroed, state.Lost));
+        if (recovered)
         {
             if (state.VerifyUntil != null)
             {
