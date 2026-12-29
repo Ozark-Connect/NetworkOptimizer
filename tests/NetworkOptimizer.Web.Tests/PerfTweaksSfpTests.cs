@@ -47,6 +47,8 @@ public class PerfTweaksSfpTests : IDisposable
         string portFlags = "", string globalFlags = "", string peers = "") => $"""
         ---UDM_BOOT_CHECK---
         installed
+        ---FIRMWARE_IMAGE---
+        UCGF.ipq9574.v6.0.10.0000000.260101.0000
         ---GATEWAY_MODEL---
         UCGF
         ---FIRMWARE_VERSION---
