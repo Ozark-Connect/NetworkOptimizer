@@ -22,6 +22,7 @@
 @inject NetworkOptimizer.Web.Services.Identity.IUserPreferences UserPreferences
 @inject ILogger<Sites> Logger
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <PageTitle>Sites - Network Optimizer</PageTitle>
 
@@ -268,6 +269,7 @@ else
             // console comes or goes.
             _pollTimer = new System.Threading.Timer(async _ =>
             {
+                if (!CircuitLink.IsConnected) return;
                 try
                 {
                     await InvokeAsync(async () =>

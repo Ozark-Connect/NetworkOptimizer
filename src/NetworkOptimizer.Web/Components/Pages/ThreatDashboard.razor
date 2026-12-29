@@ -25,6 +25,7 @@
 @inject PullToRefreshState PtrState
 @inject IThreatFilterAdminService ThreatFilterAdmin
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <PageTitle>Threat Intelligence - Network Optimizer</PageTitle>
 
@@ -2747,6 +2748,7 @@ else
         // Also triggers a collection cycle so backfill progresses faster while watching
         _refreshTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 if (_disposed || _lookingUpIp != null) return; // Don't refresh during CTI lookup

@@ -11,6 +11,7 @@
 @inject UniFiConnectionService ConnectionService
 @inject NetworkOptimizer.Web.Services.DeviceRestart.IDeviceRestartService DeviceRestarts
 @inject IClientIcons ClientIcons
+@inject CircuitLink CircuitLink
 @using NetworkOptimizer.Web.Services.DeviceRestart
 @using NetworkOptimizer.WiFi.Models
 @using NetworkOptimizer.Web.Components.Shared.WiFi
@@ -375,6 +376,7 @@ else
         // Live while watched: the report is cached a minute across viewers, so this costs one read a minute.
         _timer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try { await InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); }); }
             catch { /* the circuit is gone */ }
         }, null, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60));

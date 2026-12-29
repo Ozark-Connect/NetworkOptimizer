@@ -39,6 +39,7 @@
 @inject IDisplayTimeZone DisplayTime
 @inject ITailscaleDirectory Tailscale
 @inject IClientIcons ClientIcons
+@inject CircuitLink CircuitLink
 
 <PageTitle>LAN Speed Test - Network Optimizer</PageTitle>
 
@@ -487,7 +488,7 @@
                             };
                             var runnable = IsRunnable(device);
                             var rowResult = RowResultFor(_unifiRowMessages, device.IpAddress);
-                            <tr class="@(rowResult != null ? "has-result" : null)" data-row-key="@device.IpAddress">
+                            <tr class="@DeviceRowClass(rowResult != null, _selectedDevices.Contains(device.IpAddress))" data-row-key="@device.IpAddress">
                                 <td class="device-pick-cell">
                                     <label class="device-pick">
                                         <DeviceIcon Model="@device.FriendlyModelName" Size="md" />
@@ -541,7 +542,7 @@
                             </tr>
                             @if (rowResult != null)
                             {
-                                @DeviceResultRow(rowResult, 8)
+                                @DeviceResultRow(rowResult, 8, _selectedDevices.Contains(device.IpAddress))
                             }
                         }
                     </tbody>
@@ -1866,6 +1867,7 @@
         if (_disposed || SiteContext.IsDefault) return;
         _agentStatusTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>
@@ -2583,12 +2585,21 @@
     /// The result row under a device. A success links to its details; a failure shows its summary line
     /// with the raw iperf3 output collapsed beneath it.
     /// </summary>
-    private RenderFragment DeviceResultRow(RowMessage message, int colspan)
+    private static string? DeviceRowClass(bool hasResult, bool ticked) =>
+        (hasResult, ticked) switch
+        {
+            (true, true) => "has-result row-ticked",
+            (true, false) => "has-result",
+            (false, true) => "row-ticked",
+            _ => null,
+        };
+
+    private RenderFragment DeviceResultRow(RowMessage message, int colspan, bool ticked = false)
     {
         var failure = message is { Kind: "danger", Result: { } failed }
             ? SpeedTestFailureSummary.Summarize(failed.ErrorMessage)
             : null;
-        return @<tr class="device-result-row">
+        return @<tr class="@(ticked ? "device-result-row row-ticked" : "device-result-row")">
             <td colspan="@colspan">
                 @if (message.Progress && isRunningTest)
                 {

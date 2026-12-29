@@ -6,6 +6,7 @@
 @inject ILogger<ActiveAlertsPanel> Logger
 @inject NavigationManager Navigation
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 @implements IDisposable
 
 <div class="active-alerts-panel">
@@ -128,6 +129,7 @@
 
         _pollTimer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

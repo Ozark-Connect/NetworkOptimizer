@@ -4,6 +4,7 @@
 @inject ISiteManagementService SiteManagement
 @inject AuthenticationStateProvider AuthState
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 @implements IDisposable
 
 @if (_overview != null && (ShowWhenOff || _overview.Settings.Mode != BlockingMode.Off || _overview.Active.Count > 0 || _overview.Shared.Count > 0))
@@ -223,6 +224,7 @@
         if (_disposed) return;
         _timer = new System.Threading.Timer(async _ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try
             {
                 await InvokeAsync(async () =>

@@ -276,7 +276,7 @@ public class AllClientsCardRenderTests
         services.AddSingleton(Mock.Of<NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.ILiveTrafficService>());
         services.AddSingleton(Unused<LiveWanScope>());
         services.AddSingleton(Unused<SiteSpeedTestTargetResolver>());
-        services.AddSingleton(new CircuitReconnectNotifier());
+        services.AddSingleton(new CircuitLink());
         services.AddSingleton(Unused<MonitoringLiveStats>());
         return new InteractiveRenderer(services.BuildServiceProvider());
     }

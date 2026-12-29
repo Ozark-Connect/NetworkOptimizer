@@ -6,6 +6,7 @@
 @inject SiteContextService SiteContext
 @inject ISpeedTestRepository SpeedTestRepository
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <div class="sqm-status-panel">
     @if (isLoading)
@@ -137,6 +138,7 @@
         _refreshTimer = new System.Threading.Timer(
             async _ =>
             {
+                if (!CircuitLink.IsConnected) return;
                 try
                 {
                     await InvokeAsync(async () =>

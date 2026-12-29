@@ -104,6 +104,7 @@ public class SitesHealthPanelHideTests
 
         var services = new ServiceCollection();
         services.AddLogging();
+services.AddSingleton(new NetworkOptimizer.Web.Services.CircuitLink());
         services.AddSingleton(fleet.Object);
         services.AddSingleton(management.Object);
         services.AddSingleton(agents.Object);

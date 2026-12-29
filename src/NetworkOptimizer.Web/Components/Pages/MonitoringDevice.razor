@@ -11,6 +11,7 @@
 @inject NetworkOptimizer.Storage.Services.SiteDbContextFactory SiteDb
 @inject SiteContextService SiteCtx
 @inject IDisplayTimeZone DisplayTime
+@inject CircuitLink CircuitLink
 
 <PageTitle>Device @Mac - Network Optimizer</PageTitle>
 
@@ -245,6 +246,7 @@
         // Snapshot card refreshes from the in-memory cache every 5s.
         _refreshTimer = new System.Threading.Timer(_ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try { _ = InvokeAsync(() => { Refresh(); StateHasChanged(); }); }
             catch { }
         }, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
@@ -253,6 +255,7 @@
         // also tap a different time-range button to refresh immediately.
         _chartRefreshTimer = new System.Threading.Timer(_ =>
         {
+            if (!CircuitLink.IsConnected) return;
             try { _ = InvokeAsync(LoadChartsAsync); }
             catch { }
         }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
