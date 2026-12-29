@@ -31898,14 +31898,15 @@ body:has(.top-bar-hidden) .btn-fit {
     }
 }
 
-/* A snapshot ticked for Compare: the app's selected-item color, with its edge drawn down the left of a row. */
+/* A row ticked for an action (a snapshot for Compare, a device for a batch test): the app's selected-item
+   color, with its edge drawn down the left of the row. */
 .change-control .cc-snap-item.is-selected,
-.change-control .data-table tr.cc-row-selected > td {
+.data-table tr.row-ticked > td {
     background: var(--selected-bg);
 }
 
 .change-control .cc-snap-item.is-selected,
-.change-control .data-table tr.cc-row-selected > td:first-child {
+.data-table tr.row-ticked > td:first-child {
     box-shadow: inset 2px 0 0 var(--primary-hover);
 }
 
