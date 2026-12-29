@@ -299,36 +299,6 @@ function navigate(url) {
     if (window.__navigate) window.__navigate(u); else window.location.href = u;
 }
 
-// Opens Live View with a device picked in its Port Statistics table, for a page without the
-// table (the Dashboard's card). The key matches port-stats-table.js's HANDOFF_KEY.
-function openPortStatsOnLiveView(mac) {
-    try { sessionStorage.setItem('portStatsSelect', mac); }
-    catch (e) { console.debug('[lan-flow-map] session storage unavailable; Live View opens unfiltered', e); }
-    navigate('/monitoring?tab=live');
-}
-// How long the arrival focus glow shows once its node exists (mount option focusClient), and
-// how long to wait for the node before giving up.
-const FOCUS_MS = 5000;
-const FOCUS_GIVE_UP_MS = 30000;
-
-// Deterministic PRNG (mulberry32) seeded off a node id. Lets a roamed client scatter
-// near its AP using the same distribution as a freshly-added client, while staying
-// stable across scrub crossings (no re-jitter when re-pointed to the same AP).
-function _roamSeed(id) {
-    let h = 1779033703 ^ id.length;
-    for (let i = 0; i < id.length; i += 1) {
-        h = Math.imul(h ^ id.charCodeAt(i), 3432918353);
-        h = (h << 13) | (h >>> 19);
-    }
-    let a = h >>> 0;
-    return function () {
-        a = (a + 0x6D2B79F5) | 0;
-        let t = Math.imul(a ^ (a >>> 15), 1 | a);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-}
-
 const NODE_RADIUS = {
     gateway: 1.6,
     switch: 1.2,
@@ -7682,23 +7652,10 @@ export class LanFlowMap {
             navigate(`/monitoring?tab=cellular&modem=${encodeURIComponent(node.cellularModemId)}`);
             return;
         }
-        // An Access Point opens Wi-Fi Optimizer's Client Stats, filtered to its clients.
-        if (node.kind === NODE_KIND.AccessPoint && node.mac) {
-            navigate(`/wifi-optimizer?tab=client&ap=${encodeURIComponent(node.mac)}`);
-            return;
-        }
-        // Switches and gateways scroll to the port stats table and isolate that device. The
-        // Dashboard's card (the only other page with this map) has no table, so it opens Live View
-        // with the device picked there.
-        if (node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway) {
-            if (node.mac && window.__portStatsTable) {
-                // The table is under the map, so fullscreen would hide the jump.
-                if (this.stage?.classList.contains('lan-flow-map-fullscreen')) this._toggleFullscreen();
-                window.__portStatsTable.selectDevice(node.mac);
-                document.getElementById('port-stats-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            } else if (node.mac) {
-                openPortStatsOnLiveView(node.mac);
-            }
+        // A UniFi device (AP, switch, gateway) opens its device page, which holds its Port Statistics and an AP's
+        // View Clients, on Live View as well. During playback it opens on the moment the map shows.
+        if ((node.kind === NODE_KIND.AccessPoint || node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway) && node.mac) {
+            navigate(window.noDevicePage.href(node.mac, this._historicAt ? String(this._historicAt.getTime()) : null));
             return;
         }
         // A shared-port hub carries the IP of its busiest interface, so it opens like a client.
@@ -7865,8 +7822,7 @@ export class LanFlowMap {
     _openHint(node) {
         const gesture = this._touch ? 'Double-tap' : 'Double-click';
         if (node.cellularModemId != null && node.kind !== NODE_KIND.Gateway) return `${gesture} for Stats`;
-        if (node.kind === NODE_KIND.AccessPoint && node.mac) return `${gesture} for Clients`;
-        if ((node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway) && node.mac) return `${gesture} for Port Statistics`;
+        if ((node.kind === NODE_KIND.AccessPoint || node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway) && node.mac) return `${gesture} for ${window.noDevicePage.name}`;
         if ((node.kind === NODE_KIND.WifiClient || node.kind === NODE_KIND.WiredClient) && (node.mac || node.ip)) return `${gesture} for client details`;
         if (node.kind === NODE_KIND.VirtualHub && node.ip) return `${gesture} for client details`;
         return '';

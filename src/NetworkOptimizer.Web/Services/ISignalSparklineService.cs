@@ -52,7 +52,8 @@ public sealed record LiveViewSparkRequest(
     IReadOnlyList<string> IspTargetIds,
     IReadOnlyList<string> TransitTargetIds,
     IReadOnlyList<string>? WanCounterIfNames = null,
-    DateTime? At = null)
+    DateTime? At = null,
+    DeviceSparkScope? Device = null)
 {
     /// <summary>
     /// Where the hour ends: the playhead (UTC) while Live View plays back history, rounded up to the
@@ -64,8 +65,14 @@ public sealed record LiveViewSparkRequest(
 
     /// <summary>Identity for caching: the same tiles in the same scope at the same minute ask for the same thing.</summary>
     public string Key =>
-        $"{GatewayMac}|{GatewayTargetId}|{string.Join(",", IspTargetIds.Order(StringComparer.Ordinal))}|{string.Join(",", TransitTargetIds.Order(StringComparer.Ordinal))}|{string.Join(",", (WanCounterIfNames ?? []).Order(StringComparer.Ordinal))}|{EndMinute?.Ticks}";
+        $"{GatewayMac}|{GatewayTargetId}|{string.Join(",", IspTargetIds.Order(StringComparer.Ordinal))}|{string.Join(",", TransitTargetIds.Order(StringComparer.Ordinal))}|{string.Join(",", (WanCounterIfNames ?? []).Order(StringComparer.Ordinal))}|{EndMinute?.Ticks}|{Device}";
 }
+
+/// <summary>
+/// The device page's extra tiles for the device in <see cref="LiveViewSparkRequest.GatewayMac"/>: its uptime and clients,
+/// and with <paramref name="Fabric"/> its throughput summed over its ports (a gateway's ethN ports only, with <paramref name="EthOnly"/>).
+/// </summary>
+public sealed record DeviceSparkScope(bool Fabric, bool EthOnly);
 
 /// <summary>The Live View tiles that carry a sparkline.</summary>
 public enum LiveViewSpark
@@ -74,6 +81,10 @@ public enum LiveViewSpark
     IspRtt, IspLoss, TransitRtt, TransitLoss,
     /// <summary>The WAN rate tiles, in bits per second, summed over the selected WANs.</summary>
     WanDownload, WanUpload,
+    /// <summary>The device page's tiles; GatewayCpu, GatewayMemory, and GatewayTemperature read any device the request names.</summary>
+    DeviceUptime, DeviceClients, DeviceThroughputIn, DeviceThroughputOut,
+    /// <summary>The device's uplink LAN Health score by hour; the page passes its points (StatTileSparkline.Points).</summary>
+    DeviceLanHealth,
 }
 
 /// <summary>Each Live View tile's last hour; a tile with no history has no entry.</summary>

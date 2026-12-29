@@ -21780,6 +21780,15 @@ tr.stats-row-filtered {
 
 /* The ISP Health and LAN Health tiles share these: .health-tile carries the gradient and the grade accent. */
 
+/* A health tile with a spark behind it: the spark host's halo would paint over the gradient score,
+   and its position: relative would lift the score bar off the tile's bottom edge. */
+.health-tile.signal-spark-host > .health-tile-score {
+    text-shadow: none;
+}
+.health-tile.signal-spark-host > .health-tile-bar {
+    position: absolute;
+}
+
 /* LAN Health badges on the LAN maps: beside a link's rate pill (3D) or over the canvas (2D). */
 .lan-health-map-layer {
     position: absolute;
@@ -23880,6 +23889,350 @@ body.kiosk-mode .status-indicators {
     text-decoration: underline;
 }
 
+/* The Client column's icon sits beside the name; the name alone takes the underline. */
+.port-client-link:has(.port-client-icon) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.port-client-link:has(.port-client-icon):hover {
+    text-decoration: none;
+}
+
+.port-client-link:has(.port-client-icon):hover > span {
+    text-decoration: underline;
+}
+
+.port-client-icon {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+}
+
+.port-uplink-tag {
+    margin-left: 0.4rem;
+    padding: 0 0.35rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius);
+    color: var(--text-secondary);
+    font-size: 0.6875rem;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.port-score {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.port-score:hover {
+    text-decoration: underline;
+}
+
+/* Expandable stats-table rows (chart-stats.js detail): the app's expand-wrapper animation inside a full-width row. */
+.data-table tr.stats-row-expandable {
+    cursor: pointer;
+}
+
+.data-table tr.row-expanded {
+    background: var(--bg-hover);
+}
+
+.data-table tr.row-expanded:hover {
+    background: var(--bg-row-expanded-hover);
+}
+
+.data-table tr.row-detail > td {
+    padding: 0;
+    border-top: none;
+}
+
+.data-table tr.row-detail .expand-wrapper.expanded {
+    border-top: 1px solid var(--border-color);
+}
+
+/* The chevron leads the cell's own content on one line, centered on it. */
+.data-table .row-lead {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+}
+.data-table .row-lead > .row-chevron {
+    flex: 0 0 auto;
+}
+.row-detail-panel {
+    padding: 0.75rem 1rem 1rem;
+    background: var(--bg-tertiary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .data-table tr.row-detail .expand-wrapper {
+        transition: none;
+    }
+}
+
+.port-detail-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+}
+
+.port-detail-fact {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.port-detail .lan-health-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+/* On the panel's tertiary background, the chip takes the card color to stay visible. */
+.port-detail .lan-health-chip {
+    padding: 0.125rem 0.5rem;
+    border-radius: var(--border-radius);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+}
+
+.port-detail-actions {
+    margin-top: 0.75rem;
+}
+
+/* Sticks to the visible part of the scrolled table, so the button stays on screen on a phone. */
+.port-detail {
+    position: sticky;
+    left: 1rem;
+    max-width: calc(100vw - 4rem);
+}
+
+/* Device Details (/monitoring/device/{mac}) */
+.device-page .page-title-row {
+    align-items: center;
+    gap: 0.75rem;
+}
+.device-page .page-title-row .device-icon {
+    flex: 0 0 auto;
+}
+.device-page-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0;
+    margin-top: 0.35rem;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+.device-page-meta > span + span::before {
+    content: "·";
+    margin: 0 0.5rem;
+    color: var(--text-muted);
+}
+.device-page-meta .device-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+.device-page .page-header-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.75rem;
+}
+.device-page .device-proc-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+.device-page .device-proc-toggle.is-disabled {
+    opacity: 0.55;
+}
+.device-page .device-stat-cards {
+    margin-bottom: 1rem;
+}
+.device-page a.device-tile-link {
+    color: inherit;
+    text-decoration: none;
+}
+.device-proc-card {
+    margin-bottom: 1rem;
+}
+.device-proc-status-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+.device-proc-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr);
+    gap: 1rem 1.5rem;
+    margin-bottom: 1rem;
+}
+.device-proc-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    margin-bottom: 0.4rem;
+}
+.device-proc-head strong {
+    color: var(--text-primary);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-head-sub {
+    margin-top: 0.75rem;
+}
+.device-proc-cores {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 0.3rem 1rem;
+}
+.device-proc-core {
+    display: grid;
+    grid-template-columns: 1.25rem 1fr 2.75rem;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-core-label {
+    color: var(--text-muted);
+    text-align: right;
+}
+.device-proc-core-value {
+    color: var(--text-secondary);
+    text-align: right;
+}
+.device-proc-facts {
+    display: grid;
+    gap: 0.35rem;
+    align-content: start;
+    font-size: 0.8125rem;
+}
+/* Live Traffic's meter, in a row beside its label: its own top margin belongs under a stat, not here. */
+.device-proc-core .lt-meter {
+    margin-top: 0;
+}
+.device-proc-block > .lt-meter {
+    margin-top: 0;
+}
+.device-events-data .device-event-kind {
+    white-space: nowrap;
+}
+.device-event-glyph {
+    display: inline-block;
+    width: 1.1em;
+    margin-right: 0.3rem;
+    text-align: center;
+    font-weight: 600;
+}
+.device-proc-facts .detail-value {
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-filter {
+    max-width: 360px;
+    margin-bottom: 0.75rem;
+}
+.device-proc-table td {
+    white-space: nowrap;
+}
+.device-proc-table .device-proc-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-table th.sortable:nth-child(n+4):not(:nth-child(8)) {
+    text-align: right;
+}
+.device-proc-table .device-proc-name {
+    font-weight: 500;
+}
+.device-proc-table .device-proc-cmd {
+    max-width: 480px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+}
+.device-proc-more,
+.device-events-more {
+    display: flex;
+    justify-content: center;
+    margin-top: 0.75rem;
+}
+.device-proc-ended {
+    padding: 1.5rem 1rem;
+}
+.device-events-data td {
+    vertical-align: top;
+}
+.device-events-data .device-event-time {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+}
+.device-events-data .device-event-title {
+    font-weight: 500;
+}
+.device-events-data .device-event-detail {
+    color: var(--text-secondary);
+    min-width: 220px;
+}
+@media (max-width: 1024px) {
+    .device-proc-summary {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .device-proc-summary > .device-proc-block:first-child {
+        grid-column: 1 / -1;
+    }
+}
+@media (max-width: 768px) {
+    .device-page .page-header-actions {
+        width: 100%;
+        justify-content: flex-start;
+        margin-left: 0;
+    }
+    .device-proc-summary {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .device-proc-cores {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .device-proc-filter {
+        max-width: none;
+    }
+    /* Columns drop on a phone, so these two fit the screen: the table-wide 500 px floor would push CPU % off it. */
+    .device-proc-table,
+    .device-events-data {
+        min-width: 0;
+    }
+    .device-proc-table th,
+    .device-proc-table td,
+    .device-events-data th,
+    .device-events-data td {
+        padding: 0.6rem 0.5rem;
+    }
+    .device-events-data .device-event-sub {
+        display: block;
+        margin-top: 0.2rem;
+        font-weight: 400;
+        color: var(--text-secondary);
+    }
+}
+@media (min-width: 769px) {
+    .device-events-data .device-event-sub {
+        display: none;
+    }
+}
 @media (max-width: 768px) {
     .port-stats-1dev .data-table thead th:first-child,
     .port-stats-1dev .data-table td[data-stat-id] {

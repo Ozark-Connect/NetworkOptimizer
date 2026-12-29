@@ -364,7 +364,7 @@ public sealed class SnmpCounterRecovery
                 Message = message,
                 DeviceId = mac,
                 DeviceName = name,
-                SourceUrl = "/monitoring?tab=devices",
+                SourceUrl = MonitoringLinks.Device(mac, MonitoringLinks.NowMs()),
                 Tags = ["device", "snmp"],
                 Context = new Dictionary<string, string> { ["device_mac"] = mac },
             });

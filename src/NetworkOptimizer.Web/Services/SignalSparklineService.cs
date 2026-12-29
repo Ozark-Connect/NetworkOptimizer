@@ -98,14 +98,20 @@ public class SignalSparklineService : ISignalSparklineService
             var latencyTask = Influx.QueryTargetFieldSeriesAsync(targets, [RttField, LossField], from, end, TileBucket);
             var healthTask = string.IsNullOrEmpty(request.GatewayMac)
                 ? Task.FromResult(new Dictionary<string, List<(DateTime, double)>>())
-                : Influx.QueryDeviceHealthFieldSeriesAsync(request.GatewayMac, [CpuField, MemoryField, TemperatureField], from, end, TileBucket);
+                : Influx.QueryDeviceHealthFieldSeriesAsync(request.GatewayMac,
+                    request.Device != null ? [CpuField, MemoryField, TemperatureField, UptimeField, MonitoringInfluxClient.ClientCountField] : [CpuField, MemoryField, TemperatureField],
+                    from, end, TileBucket);
+            // The device page's throughput tiles: the same fabric sum its Throughput chart draws.
+            var fabricTask = request.Device is { Fabric: true } scope && !string.IsNullOrEmpty(request.GatewayMac)
+                ? Influx.QueryDeviceFabricThroughputAsync(request.GatewayMac, scope.EthOnly, from, end, TileBucket)
+                : Task.FromResult<IReadOnlyList<MonitoringInfluxClient.WanRatePoint>>([]);
             // The WAN tiles sum the selected WANs' counter interfaces; the series sums the same ones.
             var wanIfNames = request.WanCounterIfNames ?? [];
             var wanTask = string.IsNullOrEmpty(request.GatewayMac) || wanIfNames.Count == 0
                 ? Task.FromResult<IReadOnlyList<MonitoringInfluxClient.WanRatePoint>>([])
                 : Influx.QueryGatewayWanRatesAsync(request.GatewayMac, wanIfNames, from, end,
                     aggregateWindow: TileBucket, sumAcrossInterfaces: true);
-            await Task.WhenAll(latencyTask, healthTask, wanTask);
+            await Task.WhenAll(latencyTask, healthTask, wanTask, fabricTask);
             var latency = latencyTask.Result;
             var health = healthTask.Result;
             var wan = wanTask.Result;
@@ -142,6 +148,11 @@ public class SignalSparklineService : ISignalSparklineService
             Put(LiveViewSpark.GatewayTemperature, health.GetValueOrDefault(TemperatureField), stampedAtEnd: true);
             Put(LiveViewSpark.WanDownload, wan.Where(p => p.DownloadBps.HasValue).Select(p => (p.Time, p.DownloadBps!.Value)), stampedAtEnd: true);
             Put(LiveViewSpark.WanUpload, wan.Where(p => p.UploadBps.HasValue).Select(p => (p.Time, p.UploadBps!.Value)), stampedAtEnd: true);
+            Put(LiveViewSpark.DeviceUptime, health.GetValueOrDefault(UptimeField), stampedAtEnd: true);
+            Put(LiveViewSpark.DeviceClients, health.GetValueOrDefault(MonitoringInfluxClient.ClientCountField), stampedAtEnd: true);
+            var fabric = fabricTask.Result;
+            Put(LiveViewSpark.DeviceThroughputIn, fabric.Where(p => p.DownloadBps.HasValue).Select(p => (p.Time, p.DownloadBps!.Value)), stampedAtEnd: true);
+            Put(LiveViewSpark.DeviceThroughputOut, fabric.Where(p => p.UploadBps.HasValue).Select(p => (p.Time, p.UploadBps!.Value)), stampedAtEnd: true);
             return new LiveViewSparklines(series);
         }
         catch (Exception ex)
@@ -157,6 +168,7 @@ public class SignalSparklineService : ISignalSparklineService
     private const string CpuField = "cpu_percent";
     private const string MemoryField = "memory_used_percent";
     private const string TemperatureField = "temperature_c";
+    private const string UptimeField = "uptime_seconds";
 
     /// <summary>
     /// The access layer's latency exactly as ISP Health reads it (<see cref="AccessFloor"/>): per

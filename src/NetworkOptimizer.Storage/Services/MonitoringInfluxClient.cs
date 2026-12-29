@@ -1021,6 +1021,9 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
         return point;
     }
 
+    /// <summary>A device's directly connected clients, an additive <c>device_health</c> field.</summary>
+    public const string ClientCountField = "client_count";
+
     public Task WriteDeviceHealthAsync(
         string deviceMac,
         string deviceType,
@@ -3112,6 +3115,48 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
     }
 
     /// <summary>
+    /// One device's fabric throughput: its ports' ingress and egress, each summed across ports, one point per window.
+    /// The same sum the live fabric load reads (LanFabricAggregator.IncludeInFabricSum): every port on a switch, the
+    /// plain ethN interfaces on a gateway, whose VLAN, bridge, and switch-chip aliases repeat those counters.
+    /// </summary>
+    /// <remarks>
+    /// Two aggregateWindow passes, as <see cref="QueryDeviceRateTotalsAsync"/> does and for its reasons: each port's
+    /// mean per window, then those means summed per field. Never group on _time instead (one Flux table per bucket),
+    /// and keep the gateway's port filter a plain tag regex disjunction, which storage pushes down.
+    /// </remarks>
+    /// <param name="ethOnly">The gateway rule: only plain ethN interfaces count.</param>
+    public async Task<IReadOnlyList<WanRatePoint>> QueryDeviceFabricThroughputAsync(
+        string deviceMac, bool ethOnly, DateTime from, DateTime to, TimeSpan? aggregateWindow = null, CancellationToken ct = default)
+    {
+        if (!IsConfigured || to <= from) return Array.Empty<WanRatePoint>();
+        var window = aggregateWindow ?? PickAggregateWindow(to - from);
+        const string ethPattern = @"/^eth\d+$/";
+        var portFilter = ethOnly
+            ? $@"  |> filter(fn: (r) => r.port_id =~ {ethPattern} or r.if_name =~ {ethPattern})
+"
+            : "";
+        var flux = $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""interface_counters"")
+  |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))})
+  |> filter(fn: (r) => r._field == ""rate_in_bps"" or r._field == ""rate_out_bps"")
+{portFilter}  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: mean, createEmpty: false)
+  |> group(columns: [""_field""])
+  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: sum, createEmpty: false, timeSrc: ""_start"")
+";
+        var byTime = new SortedDictionary<DateTime, (double? In, double? Out)>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+        {
+            var at = ToUtc(record.GetTimeInDateTime() ?? DateTime.UtcNow);
+            var v = AsDoubleOrNull(record.GetValue());
+            byTime.TryGetValue(at, out var cur);
+            byTime[at] = record.GetField() == "rate_in_bps" ? (v, cur.Out) : (cur.In, v);
+        }
+        // Ingress is what the ports receive and egress what they send, the fabric badge's directions.
+        return byTime.Select(kv => new WanRatePoint { Time = kv.Key, DownloadBps = kv.Value.In, UploadBps = kv.Value.Out }).ToList();
+    }
+    /// <summary>
     /// Per-port time-series of computed rates for one device. Used by the diagnostic
     /// view to plot ingress/egress per ifName over a chosen window. Returns rows
     /// ordered by time.
@@ -3806,7 +3851,7 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
   |> filter(fn: (r) => r._measurement == ""device_health"")
   |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(mac)})
-  |> filter(fn: (r) => r._field == ""cpu_percent"" or r._field == ""memory_used_percent"" or r._field == ""temperature_c"" or r._field == ""uptime_seconds"" or r._field == ""fan_speed_rpm"")
+  |> filter(fn: (r) => r._field == ""cpu_percent"" or r._field == ""memory_used_percent"" or r._field == ""temperature_c"" or r._field == ""uptime_seconds"" or r._field == ""fan_speed_rpm"" or r._field == ""client_count"")
   |> map(fn: (r) => ({{ r with _value: if r._field == ""temperature_c"" and float(v: r._value) > {FluxMillidegreeThreshold} then float(v: r._value) / {FluxMillidegreeDivisor} else float(v: r._value) }}))
   |> aggregateWindow(every: {ToFluxDuration(window)}, fn: mean, createEmpty: false)
   |> pivot(rowKey:[""_time""], columnKey: [""_field""], valueColumn: ""_value"")
@@ -3821,7 +3866,8 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
                 MemoryUsedPercent = AsDoubleOrNull(record.GetValueByKey("memory_used_percent")),
                 TemperatureC = AsDoubleOrNull(record.GetValueByKey("temperature_c")),
                 UptimeSeconds = (long?)AsDoubleOrNull(record.GetValueByKey("uptime_seconds")),
-                FanSpeedRpm = (int?)AsDoubleOrNull(record.GetValueByKey("fan_speed_rpm"))
+                FanSpeedRpm = (int?)AsDoubleOrNull(record.GetValueByKey("fan_speed_rpm")),
+                ClientCount = AsDoubleOrNull(record.GetValueByKey(ClientCountField))
             });
         }
         results.Sort((a, b) => a.Time.CompareTo(b.Time));
@@ -7495,6 +7541,8 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
         public double? TemperatureC { get; init; }
         public long? UptimeSeconds { get; init; }
         public int? FanSpeedRpm { get; init; }
+        /// <summary>Directly connected clients, the window's mean (fractional over a long window).</summary>
+        public double? ClientCount { get; init; }
     }
 
     public record LatencyPoint

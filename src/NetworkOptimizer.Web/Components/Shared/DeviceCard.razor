@@ -1,6 +1,6 @@
 @if (Device != null)
 {
-    var deviceHref = $"/monitoring?tab=devices&device={Uri.EscapeDataString(Device.Mac ?? "")}";
+    var deviceHref = string.IsNullOrEmpty(Device.Mac) ? "/monitoring?tab=devices" : NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.Device(Device.Mac);
     @* The card is a div holding the link and the restart button side by side: a button inside the
        link would be invalid markup, and its click would follow the link. *@
     <div class="device-card device-@Device.StatusInfo.CssClass">

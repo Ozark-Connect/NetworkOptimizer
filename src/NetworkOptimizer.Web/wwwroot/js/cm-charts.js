@@ -2,7 +2,7 @@
 // Same control pattern as cellular-charts.js.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=15';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
@@ -10,7 +10,7 @@ import { syncIdentity } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
 import { detailsTableHtml, fmtUptime } from './detail-table.js?v=1';
-import { createMarkLayer } from './chart-event-marks.js?v=14';
+import { createMarkLayer } from './chart-event-marks.js?v=15';
 import { renderSpectrum, disposeSpectrum } from './cm-spectrum.js?v=7';
 import { createReveal } from './chart-reveal.js?v=1';
 

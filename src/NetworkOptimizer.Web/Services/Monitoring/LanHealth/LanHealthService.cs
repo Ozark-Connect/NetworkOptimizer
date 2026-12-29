@@ -37,6 +37,10 @@ public interface ILanHealthService
     [RequireRole(Roles.Viewer)]
     Task<HashSet<string>> GetMeshLinkIdsAsync(CancellationToken ct = default);
 
+    /// <summary>A link's hourly scores over the last <paramref name="hours"/> hours, oldest first, ending on its live score.</summary>
+    [RequireRole(Roles.Viewer)]
+    Task<IReadOnlyList<(DateTime Hour, double Score)>> GetLinkScoreHistoryAsync(string linkId, int hours, double? liveScore, CancellationToken ct = default);
+
     /// <summary>A mesh link's link speed and signal over the window, per band and sending end; empty on any other link or with no data.</summary>
     [RequireRole(Roles.Viewer)]
     Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct = default);
@@ -96,6 +100,15 @@ public sealed class LanHealthService : ILanHealthService
 
     /// <inheritdoc />
     public Task<HashSet<string>> GetMeshLinkIdsAsync(CancellationToken ct = default) => Engine.GetMeshLinkIdsAsync(ct);
+    public async Task<IReadOnlyList<(DateTime Hour, double Score)>> GetLinkScoreHistoryAsync(string linkId, int hours, double? liveScore, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        var hourNow = new DateTime(now.Ticks / TimeSpan.TicksPerHour * TimeSpan.TicksPerHour, DateTimeKind.Utc);
+        var list = await Engine.GetLinkScoreHoursAsync(linkId, hourNow.AddHours(-hours), hourNow, ct);
+        // The hour in progress is not stored yet: the live score stands for it, as the site's Score History does.
+        if (liveScore is double s) list.Add((hourNow, s));
+        return list;
+    }
 
     /// <inheritdoc />
     public Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct = default) =>

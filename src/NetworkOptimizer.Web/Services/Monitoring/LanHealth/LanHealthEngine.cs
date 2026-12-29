@@ -849,6 +849,10 @@ public sealed class LanHealthEngine
             list.Add(r);
         }
         var (report, impairment, worst) = ScoreStoredHour(hour, rows, stored, topology);
+        // Each link keeps the hour's score as the site hour does: the device page's LAN Health tile draws it.
+        var linkScores = report.Links.GroupBy(l => l.Link.Id).ToDictionary(g => g.Key, g => g.First().Score);
+        foreach (var r in rows)
+            r.Score = linkScores.TryGetValue(r.LinkId, out var ls) ? Math.Round(ls, 1) : null;
         var site = await db.LanHealthSiteHours.FirstOrDefaultAsync(h => h.HourStart == hour, ct);
         if (site == null) { site = new LanHealthSiteHour { HourStart = hour }; db.LanHealthSiteHours.Add(site); }
         site.Score = report.Score;
@@ -1574,6 +1578,17 @@ public sealed class LanHealthEngine
             }
         }
         return result;
+    }
+
+    /// <summary>A link's stored hourly scores in [from, to), oldest first: empty for hours stored before links kept one.</summary>
+    public async Task<List<(DateTime Hour, double Score)>> GetLinkScoreHoursAsync(string linkId, DateTime from, DateTime to, CancellationToken ct)
+    {
+        await using var db = await _db(ct);
+        return (await db.LanHealthLinkHours.AsNoTracking()
+                .Where(r => r.LinkId == linkId && r.HourStart >= from && r.HourStart < to && r.Score != null)
+                .OrderBy(r => r.HourStart)
+                .Select(r => new { r.HourStart, r.Score }).ToListAsync(ct))
+            .Select(r => (DateTime.SpecifyKind(r.HourStart, DateTimeKind.Utc), r.Score!.Value)).ToList();
     }
 
     /// <summary>When each stored LAN Health hour in [from, to) was last computed, so Site Health can redo hours scored before it.</summary>

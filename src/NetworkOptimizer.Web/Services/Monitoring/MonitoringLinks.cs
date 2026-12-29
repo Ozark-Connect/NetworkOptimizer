@@ -139,13 +139,38 @@ public static class MonitoringLinks
     public static string HardwareStats(string tab, DateTime atUtc, string extra = "") =>
         $"/monitoring?tab={tab}&at={new DateTimeOffset(DateTime.SpecifyKind(atUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds()}{extra}";
 
-    public static string DeviceStats(string? deviceMac, string at) =>
+    /// <summary>
+    /// Device Stats, the fleet comparison, at a moment. A link about one device goes to <see cref="Device"/>
+    /// instead; the device filter stays for the device page's own "View in Device Stats", which opens every
+    /// device on the same window.
+    /// </summary>
+    /// <param name="hours">The preset a live link opens on (the device page's range).</param>
+    /// <param name="spanMs">The window width a link parked on an instant opens on (the device page's custom window).</param>
+    public static string DeviceStats(string? deviceMac, string at, int? hours = null, long? spanMs = null) =>
         $"/monitoring?tab=devices&at={at}"
+        + (hours is int h ? $"&range={h}" : "")
+        + (spanMs is long s ? $"&span={s}" : "")
         + (string.IsNullOrEmpty(deviceMac) ? "" : $"&device={Uri.EscapeDataString(deviceMac)}");
 
-    /// <summary>Live View's Port Statistics, filtered to one switch or gateway.</summary>
-    public static string PortStatistics(string deviceMac) =>
-        $"/monitoring?tab=live&device={Uri.EscapeDataString(deviceMac)}";
+    /// <summary>
+    /// One device's page, at a moment (<see cref="LiveAtToken"/> or Unix ms): its readings, Device Health charts,
+    /// Port Statistics with each port's link, and its events. Every link about a single device lands here.
+    /// </summary>
+    public static string Device(string deviceMac, string at = LiveAtToken, string? fragment = null) =>
+        $"/monitoring/device/{Uri.EscapeDataString(NormalizeMac(deviceMac))}"
+        + (at == LiveAtToken ? "" : $"?at={at}")
+        + (string.IsNullOrEmpty(fragment) ? "" : $"#{fragment}");
+
+    /// <summary>What the UI calls the device page, in every hint, tooltip, and link label that points at it.</summary>
+    public const string DevicePageName = "Device Details";
+
+    /// <summary>The device page's anchor for its Port Statistics card.</summary>
+    public const string PortStatisticsAnchor = "port-statistics";
+
+    /// <summary>The device page's Port Statistics: a switch's or gateway's ports, each with its link.</summary>
+    public static string PortStatistics(string deviceMac) => Device(deviceMac, LiveAtToken, PortStatisticsAnchor);
+
+    private static string NormalizeMac(string mac) => mac.Trim().ToLowerInvariant().Replace('-', ':');
 
     /// <summary>
     /// The ISP Health report for one WAN. The primary is named like any other: the destination

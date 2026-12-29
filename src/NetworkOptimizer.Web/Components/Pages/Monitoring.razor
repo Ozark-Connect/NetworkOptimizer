@@ -2229,6 +2229,10 @@
     [SupplyParameterFromQuery(Name = "device")]
     public string? DeviceParam { get; set; }
 
+    /// <summary>A preset window in hours (0 for 15 minutes), for Device Stats opened live from a device page on its range.</summary>
+    [SupplyParameterFromQuery(Name = "range")]
+    public string? RangeParam { get; set; }
+
     /// <summary>The page a link came from (live, np, isp-health, dashboard), named by the link context chip.</summary>
     [SupplyParameterFromQuery(Name = "via")]
     public string? ViaParam { get; set; }
@@ -3439,6 +3443,8 @@
     // consumed by the latency charts' mount and cleared there, so one tab's jump would eat the
     // other's instant on a page that carries both.
     private long? _deviceAtMs;
+    private long? _deviceSpanMs;
+    private int? _deviceRangeHours;
     private bool _deviceAtTrailing;
     private string? _soloTargetId;
     private bool _mapOrder2dFirst;
@@ -3575,6 +3581,8 @@
             // Read whether or not a device rode along: a gateway the console has not named yet
             // still links here, and the moment is worth framing on its own.
             _deviceAtMs = long.TryParse(AtParam, out var deviceAtMs) && deviceAtMs > 0 ? deviceAtMs : null;
+            _deviceSpanMs = long.TryParse(SpanParam, out var deviceSpanMs) && deviceSpanMs > 0 ? deviceSpanMs : null;
+            _deviceRangeHours = int.TryParse(RangeParam, out var deviceRange) && deviceRange >= 0 ? deviceRange : null;
             _deviceAtTrailing = string.Equals(AtParam, LiveAtToken, StringComparison.OrdinalIgnoreCase);
         }
 
@@ -5920,7 +5928,7 @@
     private RenderFragment GatewayStatCards => __builder =>
     {
         var gwStats = GetGatewayStats();
-        var gwDeviceUrl = DeviceStats(_gatewayMac, CurrentAtToken());
+        var gwDeviceUrl = string.IsNullOrEmpty(_gatewayMac) ? NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.DeviceStats(null, CurrentAtToken()) : NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.Device(_gatewayMac, CurrentAtToken());
         var gwFabricUrl = FabricTarget(GetGatewayFabricTargetId(), CurrentAtToken(), LiveWan) + "&via=live";
         var gwLatency = GetGatewayLatency();
         <div class="monitoring-stat-cards" style="margin-top: 0.5rem;">
@@ -6884,13 +6892,17 @@
                 if (_deviceAtMs is { } deviceAtMs)
                 {
                     _deviceAtMs = null;
-                    await m.InvokeVoidAsync("frameMoment", DateTimeOffset.FromUnixTimeMilliseconds(deviceAtMs).UtcDateTime.ToString("O"));
+                    await m.InvokeVoidAsync("frameMoment", DateTimeOffset.FromUnixTimeMilliseconds(deviceAtMs).UtcDateTime.ToString("O"), _deviceSpanMs);
                 }
                 else if (_deviceAtTrailing)
                 {
                     _deviceAtTrailing = false;
-                    await m.InvokeVoidAsync("frameTrailing");
+                    // A device page's View in Device Stats carries its range; any other live jump opens on an hour.
+                    if (_deviceRangeHours is int hours) await m.InvokeVoidAsync("framePreset", hours);
+                    else await m.InvokeVoidAsync("frameTrailing");
                 }
+                _deviceSpanMs = null;
+                _deviceRangeHours = null;
                 if (!string.IsNullOrEmpty(_soloDeviceMac))
                 {
                     var mac = _soloDeviceMac;

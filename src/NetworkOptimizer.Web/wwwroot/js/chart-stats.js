@@ -33,9 +33,15 @@ export function computeStats(values) {
     };
 }
 
+/**
+ * Renders a stats table. Options beyond the basics:
+ * - nameColumn: false drops the name column (a table about one device, whose every row would repeat it).
+ * - detail(row): html for a row's expandable detail, or null for a row with none. Rows then need a unique `key`.
+ */
 export function renderStatsTable(el, container, opts) {
     if (!el) return;
-    const { nameHeader = 'Name', rows, columns, filter, title = 'Statistics' } = opts;
+    const { nameHeader = 'Name', rows, columns, filter, title = 'Statistics', detail } = opts;
+    const nameColumn = opts.nameColumn !== false;
 
     if (!rows || rows.length === 0) { el.innerHTML = ''; return; }
 
@@ -83,22 +89,42 @@ export function renderStatsTable(el, container, opts) {
             aria-label="${escapeHtml(resetLabel)}" data-tooltip="${escapeHtml(resetLabel)}">${FILTER_RESET_SVG}</button></span>`
         : nameHeader;
 
+    // Which rows are open survives a re-render (a live tick), and an open row renders open with no animation: the
+    // transition runs only when the class changes on an element already on screen.
+    const expanded = el._expanded || (el._expanded = new Set());
+    const colCount = columns.length + (nameColumn ? 1 : 0);
     const rowsHtml = sorted.map(r => {
         const filtered = r.visible === false;
-        const cls = filtered ? ' class="stats-row-filtered"' : '';
+        const body = detail && !filtered ? detail(r) : null;
+        const open = body != null && expanded.has(String(r.key));
+        const classes = [filtered ? 'stats-row-filtered' : '', body != null ? 'stats-row-expandable' : '', open ? 'row-expanded' : ''].filter(Boolean).join(' ');
+        const cls = classes ? ` class="${classes}"` : '';
+        // The chevron leads the first value cell, never a trailing one: these tables scroll sideways, so a trailing chevron sits
+        // off screen on a phone. Not the name cell either: a one-device table hides that column on a phone.
+        const chevron = body != null ? `<span class="expand-chevron lt-chev row-chevron" aria-hidden="true">${open ? '&#9650;' : '&#9660;'}</span>` : '';
         const cells = r.values.map((v, i) => {
             const colCls = columns[i].cls ? ` class="${columns[i].cls}"` : '';
-            return `<td${colCls}>${filtered ? '-' : columns[i].format(v)}</td>`;
+            const content = filtered ? '-' : columns[i].format(v);
+            // One flex row, so the chevron centers on the cell's content (a port glyph, a name) rather than its baseline.
+            return i === 0 && chevron
+                ? `<td${colCls}><span class="row-lead">${chevron}${content}</span></td>`
+                : `<td${colCls}>${content}</td>`;
         }).join('');
         const badge = `<span class="stat-filter-badge"${r.destIp ? ` data-dest-ip="${escapeHtml(r.destIp)}" data-dest-name="${escapeHtml(r.destName || r.label)}"${r.destFrom ? ` data-dest-from="${escapeHtml(r.destFrom)}"` : ''}` : ''}><span class="wan-badge-dot" style="background-color:${r.color}"></span>${escapeHtml(r.label)}</span>`;
         // With a link out, badge and icon share one flex row so the icon centers on the badge, not the text baseline.
         const name = r.href
             ? `<span class="stats-name-linked">${badge}<a class="stats-row-link" href="${escapeHtml(r.href)}"${r.hrefTip ? ` data-tooltip="${escapeHtml(r.hrefTip)}"` : ''} aria-label="${escapeHtml(r.hrefTip || r.label)}">${LINK_OUT_SVG}</a></span>`
             : badge;
-        return `<tr${cls}>
-            <td data-stat-id="${r.id}">${name}</td>
+        const keyAttr = body != null ? ` data-row-key="${escapeHtml(String(r.key))}"` : '';
+        const nameCell = nameColumn ? `<td data-stat-id="${r.id}">${name}</td>` : '';
+        // Always rendered when the row has a detail, so the standard expand-wrapper can animate it open and shut.
+        const detailRow = body != null
+            ? `<tr class="row-detail"><td colspan="${colCount}"><div class="expand-wrapper${open ? ' expanded' : ''}"><div class="expand-content"><div class="row-detail-panel">${body}</div></div></div></td></tr>`
+            : '';
+        return `<tr${cls}${keyAttr}>
+            ${nameCell}
             ${cells}
-        </tr>`;
+        </tr>${detailRow}`;
     }).join('');
 
     el.innerHTML = `<div class="chart-card">
@@ -106,7 +132,7 @@ export function renderStatsTable(el, container, opts) {
         <div class="table-responsive">
         <table class="data-table" style="font-size:0.8125rem">
             <thead><tr>
-                <th>${nameHead}</th>
+                ${nameColumn ? `<th>${nameHead}</th>` : ''}
                 ${headers}
             </tr></thead>
             <tbody>${rowsHtml}</tbody>
@@ -136,6 +162,32 @@ export function renderStatsTable(el, container, opts) {
         });
     }
 
+    // A click on an expandable row toggles its detail in place, with no re-render: a re-render would rebuild the
+    // detail row and cut the animation off. Links, buttons, and the name cell's filter badge keep their own clicks.
+    if (detail && !el._expandDelegated) {
+        el._expandDelegated = true;
+        el.addEventListener('click', (e) => {
+            const tr = e.target.closest('tr[data-row-key]');
+            if (!tr || !el.contains(tr)) return;
+            const onChevron = !!e.target.closest('.row-chevron');
+            if (!onChevron && e.target.closest('a, button, input, .stat-filter-badge')) return;
+            const detailRow = tr.nextElementSibling;
+            const wrapper = detailRow?.classList.contains('row-detail') ? detailRow.querySelector('.expand-wrapper') : null;
+            if (!wrapper) return;
+            const set = el._expanded || (el._expanded = new Set());
+            const key = tr.dataset.rowKey;
+            const open = !set.has(key);
+            if (open) set.add(key); else set.delete(key);
+            tr.classList.toggle('row-expanded', open);
+            wrapper.classList.toggle('expanded', open);
+            const chev = tr.querySelector('.row-chevron');
+            if (chev) chev.innerHTML = open ? '&#9650;' : '&#9660;';
+            // A caller's live tick holds its re-render until the animation ends (expandBusy).
+            el._transitionUntil = performance.now() + 320;
+            e.stopPropagation();
+        });
+    }
+
     if (filter && !el._filterDelegated) {
         el._filterDelegated = true;
         el.addEventListener('click', (e) => {
@@ -148,8 +200,8 @@ export function renderStatsTable(el, container, opts) {
                 return;
             }
             if (e.target.closest('th[data-sort-col]')) return;
-            // A row's link out navigates; it is not a click on the filter.
-            if (e.target.closest('.stats-row-link')) return;
+            // A row's link out navigates, and its chevron expands it; neither is a click on the filter.
+            if (e.target.closest('.stats-row-link, .row-chevron')) return;
             const td = e.target.closest('[data-stat-id]');
             if (!td) return;
             const id = td.dataset.statId;
@@ -181,4 +233,9 @@ export function renderStatsTable(el, container, opts) {
             filter.onChanged(container);
         });
     }
+}
+
+/** True while a row's expand or collapse animation runs: a live re-render now would cut it off. */
+export function expandBusy(el) {
+    return !!el && el._transitionUntil != null && performance.now() < el._transitionUntil;
 }

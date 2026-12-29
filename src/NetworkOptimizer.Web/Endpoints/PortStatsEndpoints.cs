@@ -49,6 +49,8 @@ public static class PortStatsEndpoints
             NetworkOptimizer.Web.Services.Monitoring.LanHealth.ILanHealthService lanHealth,
             NetworkOptimizer.Web.Services.LanFlowMap.LanFlowMapCache mapCache,
             NetworkOptimizer.Web.Services.WiredPortPresence.IWiredPortPresenceService portPresence,
+            NetworkOptimizer.Web.Services.ClientIcons.IClientIcons clientIcons,
+            NetworkOptimizer.Web.Services.ClientIcons.ClientIconRegistry iconRegistry,
             string? macs,
             DateTime? at,
             CancellationToken ct) =>
@@ -144,6 +146,13 @@ public static class PortStatsEndpoints
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { /* The column shows the instant's clients only. */ }
             }
+
+            // Icons for the Client column: the client's as UniFi Network shows it, a device's product image.
+            var icons = NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap.Empty;
+            try { icons = await clientIcons.GetMapAsync(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { /* The column shows names alone. */ }
+            string? DeviceImage(string? model) =>
+                iconRegistry.DeviceImageUrl(model, siteContext.Slug) ?? NetworkOptimizer.Web.Components.Shared.DeviceIcon.GetIconPath(model);
 
             NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkRecord? LanClient(string deviceMac, int port) =>
                 LanHealthPortClient(lanByPort, deviceMac, port);
@@ -244,6 +253,9 @@ public static class PortStatsEndpoints
                                     // The port's own number: a VLAN sub-interface is not a link.
                                     lanHealthHref = nm?.PortNumber is int lp && lanByPort.TryGetValue((mac, lp), out var lh)
                                         ? NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(lh.Link.Id) : null,
+                                    lanHealth = nm?.PortNumber is int sp && lanByPort.TryGetValue((mac, sp), out var sl) ? PortLink(sl, mac) : null,
+                                    peer = nm?.PortNumber is int pr && lanByPort.TryGetValue((mac, pr), out var pl) ? Peer(pl, mac, DeviceImage) : null,
+                                    connectedIconUrl = clientMac != null ? icons.UrlFor(clientMac) : null,
                                     poeWatts = nm?.PortNumber is int pp && poeByPort.TryGetValue((mac, pp), out var watts) ? watts : (double?)null,
                                     // Agent-resolved WAN/carrier label wins (e.g. gre1 ->
                                     // "WAN3 - AT&T Wireless"); otherwise the port_table /
@@ -362,6 +374,40 @@ public static class PortStatsEndpoints
         }
         if (string.IsNullOrWhiteSpace(name) && historyNames?.GetValueOrDefault(key) is { } known) name = known;
         return (clientMac, string.IsNullOrWhiteSpace(ip) ? null : ip, string.IsNullOrWhiteSpace(name) ? null : name);
+    }
+
+    /// <summary>
+    /// The port's LAN Health link for the table's Score column and its row detail: score and status as the Links table
+    /// shows them, the drops, the findings' titles, and whether the port is this device's own uplink.
+    /// </summary>
+    internal static object PortLink(NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth l, string deviceMac) => new
+    {
+        score = Math.Round(l.Score),
+        scoreClass = NetworkOptimizer.Web.Components.Shared.Monitoring.LanHealthPanel.ScoreClass(l.Score),
+        status = NetworkOptimizer.Web.Components.Shared.Monitoring.LanHealthPanel.StatusLabel(l.Status),
+        statusClass = NetworkOptimizer.Web.Components.Shared.Monitoring.LanHealthPanel.StatusClass(l.Status),
+        drops = l.Drops,
+        findings = l.Findings.Where(f => f.ClearedAt == null).Select(f => f.Class).Distinct().ToList(),
+        kind = l.Link.IsMesh ? "Mesh" : l.Link.IsFabric ? "Fabric" : "Access",
+        // The device's uplink is the fabric link it hangs below: it is that link's downstream end.
+        isUplink = l.Link.IsFabric && Norm(l.Link.Downstream.DeviceMac) == Norm(deviceMac),
+        href = NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(l.Link.Id),
+    };
+
+    /// <summary>The UniFi device at a fabric port's other end, for the Client column: its image, name, and page. Null otherwise.</summary>
+    internal static object? Peer(NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth l, string deviceMac, Func<string?, string?> image)
+    {
+        if (!l.Link.IsFabric) return null;
+        var other = Norm(l.Link.Upstream.DeviceMac) == Norm(deviceMac) ? l.Link.Downstream : l.Link.Upstream;
+        if (!other.IsUniFi || string.IsNullOrEmpty(other.DeviceMac)) return null;
+        return new
+        {
+            mac = other.DeviceMac,
+            name = other.DeviceName,
+            imageUrl = image(other.Model),
+            port = other.PortIdx is int p ? $"Port {p}" : null,
+            href = NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.Device(other.DeviceMac),
+        };
     }
 
     private static string Norm(string mac) =>

@@ -2,20 +2,25 @@
 // filter badges, poll interval scaling) into a shared module so latency-charts,
 // device-health-charts, and future chart sets share one implementation.
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=15';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
-import { createMarkLayer } from './chart-event-marks.js?v=14';
+import { createMarkLayer, EVENT_GLYPH } from './chart-event-marks.js?v=15';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
-import { downloadColor, uploadColor, bandColor } from './chart-colors.js?v=3';
+import { downloadColor, uploadColor, bandColor, eventColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createReveal } from './chart-reveal.js?v=1';
+import { syncTopScroll } from './table-top-scroll.js?v=2';
 
-// Storage scope for this tab's remembered time window.
+// Storage scope for the remembered time window: Device Stats, or the device page, which keeps its own.
 const WINDOW_TAB = 'device-health';
+const PINNED_WINDOW_TAB = 'device-page';
+// The device page's one device (its MAC), or null on Device Stats, where every device charts.
+let pinnedDevice = null;
+function windowTab() { return pinnedDevice ? PINNED_WINDOW_TAB : WINDOW_TAB; }
 
 // A device answers SNMP but can still miss a single field on a poll - a temperature or
 // memory OID that times out is written as no value rather than a zero, so the row arrives
@@ -41,7 +46,7 @@ function hashColor(id) {
     return PALETTE[idx];
 }
 const _esc = document.createElement('span');
-function escapeHtml(s) { _esc.textContent = s; return _esc.innerHTML; }
+function escapeHtml(s) { _esc.textContent = s ?? ''; return _esc.innerHTML; }
 
 const POLL_INTERVALS = { 0: 5000, 1: 5000, 6: 10000, 24: 15000, 168: 30000, 720: 30000 };
 const RANGE_MS = { 0: 15*60000, 1: 3600000, 6: 6*3600000, 24: 86400000, 168: 7*86400000, 720: 30*86400000 };
@@ -59,6 +64,11 @@ let wanChartRendering = null;
 // Built and destroyed on the same terms as the WAN chart.
 let radioChart = null;
 let radioChartRendering = null;
+// The device page's own charts: the device's fabric throughput and its fabric target's latency and loss.
+let fabricChart = null;
+let fabricChartRendering = null;
+let latencyChart = null;
+let latencyChartRendering = null;
 // Bumped by every mount and unmount, so a render that outlived its mount discards its chart
 // instead of adopting it into the next one.
 let mountGen = 0;
@@ -174,9 +184,11 @@ function buildQueryParams() {
     } else {
         params = `rangeHours=${currentRangeHours}`;
     }
-    // Asked for only when it will be drawn, so the other selections cost no WAN query.
-    if (gatewaySolo()) params += '&wanThroughput=true';
-    if (radiosOnly()) params += '&radioTemps=true';
+    if (pinnedDevice) params += '&device=' + encodeURIComponent(pinnedDevice);
+    // Asked for only when it will be drawn, so the other selections cost no WAN query. Pinned, the first load
+    // knows nothing of the device yet, so it asks for both and the endpoint answers only what applies.
+    if (gatewaySolo() || (pinnedDevice && !lastData)) params += '&wanThroughput=true';
+    if (radiosOnly() || (pinnedDevice && !lastData)) params += '&radioTemps=true';
     return params;
 }
 
@@ -314,6 +326,95 @@ async function syncWanChart() {
     applyAnnotations();
 }
 
+function pointsOf(arr) {
+    return (arr || []).map(p => ({ x: noTime.toChart(new Date(p.time).getTime()), y: p.value }));
+}
+
+// A chart card that shows only when its data came back: built when it appears, destroyed when it goes, as the WAN
+// card is (a hidden card has no width for ApexCharts to size to).
+async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf) {
+    const container = document.getElementById(containerId);
+    const card = container?.querySelector(cardSel);
+    const el = container?.querySelector(chartSel);
+    const state = optionalCharts[key];
+    if (!card || !el) {
+        if (state.chart) { state.chart.destroy(); state.chart = null; delete chartEls[key]; }
+        return;
+    }
+    const series = seriesOf();
+    if (!series) {
+        card.style.display = 'none';
+        if (state.chart) { state.chart.destroy(); state.chart = null; delete chartEls[key]; }
+        return;
+    }
+    card.style.display = '';
+    if (state.chart) { state.chart.updateSeries(padFirst(series), false); return; }
+    if (state.rendering) return;
+    const gen = mountGen;
+    state.rendering = (async () => {
+        const chart = new ApexCharts(el, { ...optionsOf(), series: padFirst(series) });
+        await chart.render();
+        if (gen !== mountGen || !el.isConnected) { chart.destroy(); return; }
+        state.chart = chart;
+        chartEls[key] = el;
+    })();
+    try { await state.rendering; } finally { state.rendering = null; }
+    await syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf);
+    applyAnnotations();
+}
+
+const optionalCharts = { fabric: { chart: null, rendering: null }, latency: { chart: null, rendering: null } };
+
+function fabricSeries() {
+    const f = lastData?.fabricThroughput;
+    if (!f) return null;
+    return [
+        { name: 'Ingress', color: downloadColor(), data: pointsOf(f.ingress) },
+        { name: 'Egress', color: uploadColor(), data: pointsOf(f.egress) },
+    ];
+}
+
+function latencySeries() {
+    const l = lastData?.fabricLatency;
+    if (!l) return null;
+    return [
+        { name: 'Latency', color: '#2ba89a', data: pointsOf(l.rtt) },
+        { name: 'Loss', color: '#ef5858', data: pointsOf(l.loss) },
+    ];
+}
+
+function syncFabricChart() {
+    return syncOptionalChart('fabric', '.health-fabric-card', '.health-fabric-chart', fabricSeries, () => ({
+        ...baseOpts(200, 'Throughput', v => v != null ? formatBpsAxis(v) : '', {
+            tooltip: {
+                theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
+                custom: ctx => valueSortedTooltip(ctx, { format: formatBps }),
+            },
+        }),
+        colors: [downloadColor(), uploadColor()],
+    }));
+}
+
+function syncLatencyChart() {
+    return syncOptionalChart('latency', '.health-latency-card', '.health-latency-chart', latencySeries, () => {
+        const opts = baseOpts(200, 'ms', v => v != null ? v.toFixed(1) + ' ms' : '');
+        const axis = (title, fmt, extra) => ({ min: 0, title: { text: title, style: { color: '#9ca3af' } },
+            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: fmt }, ...extra });
+        return {
+            ...opts,
+            yaxis: [
+                axis('ms', v => v != null ? v.toFixed(0) : ''),
+                axis('Loss %', v => v != null ? v.toFixed(0) + '%' : '', { opposite: true, max: v => Math.max(v * 1.1, 5) }),
+            ],
+            tooltip: {
+                ...opts.tooltip,
+                custom: ctx => valueSortedTooltip(ctx, { format: [v => v.toFixed(1) + ' ms', v => v.toFixed(1) + '%'] }),
+            },
+            colors: ['#2ba89a', '#ef5858'],
+        };
+    });
+}
+
 async function fetchData() {
     if (fetchController) fetchController.abort();
     fetchController = new AbortController();
@@ -397,6 +498,7 @@ function drawSeries() {
     if (fanChart) fanChart.updateSeries(padFirst(makeSeries('fan')), false);
     syncWanChart();
     syncRadioChart();
+    if (pinnedDevice) { syncFabricChart(); syncLatencyChart(); }
     for (const [field, chart] of Object.entries(customCharts)) {
         if (!chart) continue;
         chart.updateSeries(padFirst(devices.map(d => ({
@@ -463,6 +565,8 @@ function chartEntries() {
         [memChart, chartEls.mem],
         [wanChart, chartEls.wan],
         [radioChart, chartEls.radio],
+        [optionalCharts.fabric.chart, chartEls.fabric],
+        [optionalCharts.latency.chart, chartEls.latency],
         [fanChart, chartEls.fan],
         ...Object.keys(customCharts).map(k => [customCharts[k], chartEls[`custom:${k}`]]),
         ...Object.keys(checkCharts).map(k => [checkCharts[k], chartEls[`check:${k}`]]),
@@ -618,7 +722,84 @@ async function loadAndUpdateCore() {
         renderStatsTable(container);
         renderDeviceFilters(container);
     }
+    reportWindow(data);
+    if (pinnedDevice) renderDeviceEvents();
 }
+
+// The device page frames its events and its View in Device Stats link on the window the charts show.
+function reportWindow(data) {
+    if (!pinnedDevice || !pageRef) return;
+    const w = effectiveWindow();
+    const live = !isCustomRange && windowOffset === 0;
+    const d = (data?.devices || [])[0];
+    pageRef.invokeMethodAsync('DeviceChartWindow', w.from.getTime(), w.to.getTime(), currentRangeHours, live, !!d).catch(() => { });
+}
+
+// ── Device Events (the device page) ─────────────────────────────────────────
+// The marks the charts draw, as a list: one source, so the list and the marks never disagree.
+const EVENT_KINDS = [['reboot', 'Reboots'], ['action', 'Health Checks'], ['alert', 'Alerts']];
+const EVENT_KIND_LABEL = { reboot: 'Reboot', action: 'Health Check', alert: 'Alert' };
+const EVENT_PAGE = 50;
+let eventKindsOff = new Set();
+let eventsShowAll = false;
+
+function renderDeviceEvents() {
+    const card = document.getElementById('device-events');
+    if (!card) return;
+    const chipsEl = card.querySelector('.device-events-filters');
+    const tableEl = card.querySelector('.device-events-table');
+    const topEl = card.querySelector('.table-scroll-top');
+    const countEl = card.querySelector('.device-events-count');
+    const all = [...lastEvents].sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+    const counts = Object.fromEntries(EVENT_KINDS.map(([k]) => [k, all.filter(e => e.kind === k).length]));
+    if (chipsEl) {
+        chipsEl.innerHTML = EVENT_KINDS.filter(([k]) => counts[k] > 0).map(([k, label]) =>
+            `<button type="button" class="wan-filter-badge ${eventKindsOff.has(k) ? 'inactive' : 'active'}" data-kind="${k}"><span class="device-event-glyph">${EVENT_GLYPH[k]}</span><span>${label} (${counts[k]})</span></button>`).join('');
+        if (!chipsEl._bound) {
+            chipsEl._bound = true;
+            chipsEl.addEventListener('click', (e) => {
+                const b = e.target.closest('button[data-kind]');
+                if (!b) return;
+                const k = b.dataset.kind;
+                if (eventKindsOff.has(k)) eventKindsOff.delete(k); else eventKindsOff.add(k);
+                renderDeviceEvents();
+            });
+        }
+    }
+    const shown = all.filter(e => !eventKindsOff.has(e.kind));
+    if (countEl) countEl.textContent = all.length ? `${all.length}` : '';
+    if (!tableEl) return;
+    if (!all.length) {
+        tableEl.innerHTML = '<div class="empty-state"><p>No events in this window.</p></div>';
+        syncTopScroll(topEl, null);
+        return;
+    }
+    const rows = (eventsShowAll ? shown : shown.slice(0, EVENT_PAGE)).map(e => {
+        const ms = Date.parse(e.time);
+        const when = window.noTime ? window.noTime.string(ms, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : e.time;
+        const kind = EVENT_KIND_LABEL[e.kind] || e.kind;
+        const detail = [e.detail, e.reading].filter(Boolean).map(escapeHtml).join(' · ');
+        return `<tr><td class="device-event-time">${escapeHtml(when)}</td>
+            <td class="device-event-kind"><span class="device-event-glyph" style="color: ${eventColor(e.severity)}">${EVENT_GLYPH[e.kind] || EVENT_GLYPH.alert}</span>${escapeHtml(kind)}</td>
+            <td class="device-event-title">${escapeHtml(e.title || '')}${detail ? `<span class="device-event-sub">${detail}</span>` : ''}</td>
+            <td class="device-event-detail hide-mobile">${detail}</td></tr>`;
+    }).join('');
+    const more = !eventsShowAll && shown.length > EVENT_PAGE
+        ? `<div class="device-events-more"><button type="button" class="btn btn-secondary btn-sm" data-action="events-more">Show more (${shown.length - EVENT_PAGE})</button></div>` : '';
+    tableEl.innerHTML = `<div class="table-responsive"><table class="data-table device-events-data">
+        <thead><tr><th>Time</th><th>Kind</th><th>Event</th><th class="hide-mobile">Detail</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>${more}`;
+    if (!tableEl._bound) {
+        tableEl._bound = true;
+        tableEl.addEventListener('click', (e) => {
+            if (!e.target.closest('[data-action="events-more"]')) return;
+            eventsShowAll = true;
+            renderDeviceEvents();
+        });
+    }
+    syncTopScroll(topEl, tableEl.querySelector('.table-responsive'));
+}
+
 
 async function syncCustomCharts(container, devices, defs) {
     const customContainer = container.querySelector('.health-custom-charts');
@@ -776,11 +957,16 @@ function renderStatsTable(container, showAll) {
 
         return { id: d.mac, label: d.name, color: hashColor(d.name),
             visible: deviceMeta.some(dm => dm.mac === d.mac) && isShown(d.mac),
+            // The name filters the charts; the icon beside it opens the device's own page.
+            href: pinnedDevice ? null : window.noDevicePage?.href(d.mac),
+            hrefTip: `View ${window.noDevicePage?.name || 'Device Details'}`,
             values: baseValues };
     });
 
     renderTable(el, container, {
         nameHeader: 'Device', rows, showAllRows: showAll,
+        // One device: its name is the page's title, so no column repeats it.
+        nameColumn: !pinnedDevice,
         columns: [
             { header: 'Temp Latest', format: fmtTemp, cls: 'stats-lead' }, { header: 'Temp Mean', format: fmtTemp }, { header: 'Temp Min', format: fmtTemp }, { header: 'Temp Max', format: fmtTemp },
             { header: 'CPU Latest', format: fmtPct, cls: 'stats-lead' }, { header: 'CPU Mean', format: fmtPct }, { header: 'CPU Min', format: fmtPct }, { header: 'CPU Max', format: fmtPct },
@@ -937,14 +1123,20 @@ function readerChoseWindow() {
     pageRef?.invokeMethodAsync('DeviceWindowChosen').catch(() => { });
 }
 
-export async function mount(elId, dotNetRef) {
+/**
+ * Mounts the charts. opts.device pins them to one device (the device page): no chips, filters, or stats table,
+ * and its own Fabric Throughput and Latency charts when it has them.
+ */
+export async function mount(elId, dotNetRef, opts) {
     containerId = elId;
     mountGen++;
     pageRef = dotNetRef || null;
-    window.__healthCharts = { unmount };
+    pinnedDevice = opts?.device || null;
+    // frameMoment for the device page's tile strips, which seek the charts this module drew.
+    window.__healthCharts = { unmount, frameMoment };
     // Read before the await, so the decision is made against the URL this mount was called
     // for. Null leaves this tab's own default standing.
-    const restoredHours = loadWindowHours(WINDOW_TAB);
+    const restoredHours = loadWindowHours(windowTab());
     if (restoredHours !== null) currentRangeHours = restoredHours;
 
     // Awaited, not read once: Blazor can call mount before it has rendered this tab.
@@ -1003,7 +1195,7 @@ export async function mount(elId, dotNetRef) {
             const hours = parseInt(btn.dataset.range);
             // Saved HERE rather than in selectPresetRange: a deep link's framing calls that
             // too, and a window the link chose must not become a remembered preference.
-            saveWindowHours(WINDOW_TAB, hours);
+            saveWindowHours(windowTab(), hours);
             selectPresetRange(container, hours);
             readerChoseWindow();
         });
@@ -1094,8 +1286,16 @@ function frameCustomWindow(ts, halfWindowMs) {
  * the latency charts land on. Temperature, CPU and memory drift over a shift; an hour is what
  * makes a climb read as a climb, where 15 minutes of it reads as a flat line.
  */
-export function frameMoment(isoTimestamp) {
-    frameCustomWindow(new Date(isoTimestamp).getTime(), 30 * 60000);
+export function frameMoment(isoTimestamp, spanMs) {
+    // A span rides along from a view that is itself a window (the device page), so its width survives the trip.
+    frameCustomWindow(new Date(isoTimestamp).getTime(), spanMs > 0 ? spanMs / 2 : 30 * 60000);
+}
+
+/** Frames a preset window trailing from now: the device page's ?range=, carried from Device Stats. */
+export function framePreset(hours) {
+    const container = document.getElementById(containerId);
+    if (!container || !(hours in RANGE_MS)) return;
+    selectPresetRange(container, hours);
 }
 
 /**
@@ -1141,6 +1341,10 @@ export function unmount() {
     if (fanChart) { fanChart.destroy(); fanChart = null; }
     if (wanChart) { wanChart.destroy(); wanChart = null; }
     if (radioChart) { radioChart.destroy(); radioChart = null; }
+    for (const s of Object.values(optionalCharts)) { if (s.chart) { s.chart.destroy(); s.chart = null; } }
+    pinnedDevice = null;
+    eventKindsOff = new Set();
+    eventsShowAll = false;
     for (const chart of Object.values(customCharts)) chart.destroy();
     customCharts = {};
     customFieldDefs = [];

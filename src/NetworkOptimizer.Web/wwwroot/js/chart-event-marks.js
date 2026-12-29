@@ -18,7 +18,7 @@ import { eventColor, chartSurfaceColor } from './chart-colors.js?v=3';
 // distinction the operator is actually scanning for. An action is something Network Optimizer
 // did to the device on a health check's behalf.
 // \uFE0E holds a glyph to its text form: without it iOS draws these two as color emoji.
-const EVENT_GLYPH = { reboot: '↻', alert: '⚠\uFE0E', action: '⚙\uFE0E', speedtest: '⇅' };
+export const EVENT_GLYPH = { reboot: '↻', alert: '⚠\uFE0E', action: '⚙\uFE0E', speedtest: '⇅' };
 
 const SEVERITY_RANK = { info: 0, warning: 1, critical: 2 };
 

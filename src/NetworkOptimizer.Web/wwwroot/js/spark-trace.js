@@ -63,13 +63,15 @@ function perPoint(area, attr, index) {
     try { return JSON.parse(raw)[index] || null; } catch { return null; }
 }
 
-// Where the pointer sits on the line, or null when it is off the chart.
-function readAt(host, clientX) {
+// Where the pointer sits on the line, or null when it is off the chart. A tile that is also a link (data-trace-strip)
+// traces only over its strip: above it, the pointer and the click belong to the tile's own link.
+function readAt(host, clientX, clientY) {
     const area = host.querySelector('[data-trace-points]');
     const chart = host.querySelector('.signal-spark');
     if (!area || !chart) return null;
     const box = chart.getBoundingClientRect();
     if (box.width <= 0 || clientX < box.left || clientX > box.right) return null;
+    if ('traceStrip' in area.dataset && clientY != null && clientY < area.getBoundingClientRect().top) return null;
     const points = series(area);
     if (points.length < 2) return null;
     const windowMs = +area.dataset.traceWindow;
@@ -113,12 +115,20 @@ function show(host, r) {
     dot.style.top = `${r.y}px`;
     dot.style.color = r.color;
     const time = window.noTime ? window.noTime.timeLabel(r.t, false) : new Date(r.t).toLocaleTimeString();
-    const value = r.kind === 'bps' ? formatBps(r.v) : r.kind === 'count' ? new Intl.NumberFormat().format(Math.round(r.v)) : r.v.toFixed(1);
+    const value = r.kind === 'bps' ? formatBps(r.v) : r.kind === 'count' ? new Intl.NumberFormat().format(Math.round(r.v))
+        : r.kind === 'duration' ? formatDuration(r.v) : r.v.toFixed(1);
     label.textContent = r.note ? `${time} · ${value} · ${r.note}` : `${time} · ${value}`;
     // Above the dot, kept on screen.
     const w = label.offsetWidth;
     label.style.left = `${Math.min(window.innerWidth - w - 4, Math.max(4, r.x - w / 2))}px`;
     label.style.top = `${r.y - 30}px`;
+}
+
+// Seconds as the uptime tiles write them: "3d 4h", "5h 12m", "8m".
+function formatDuration(s) {
+    s = Math.max(0, Math.round(s));
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
 /** Binds a tile around its strip. Safe to call on every render: a bound tile is left as it is. */
@@ -128,15 +138,20 @@ export function bind(area) {
     bound.add(host);
     host.classList.add('spark-traceable');
     host.addEventListener('pointermove', (e) => {
-        const r = readAt(host, e.clientX);
+        const r = readAt(host, e.clientX, e.clientY);
         if (r) show(host, r); else hide();
     });
     host.addEventListener('pointerleave', hide);
     host.addEventListener('click', (e) => {
         hide();
-        const r = readAt(host, e.clientX);
+        const r = readAt(host, e.clientX, e.clientY);
         if (!r || (!r.href && !r.seek)) return;
         const at = Math.round(r.t);
+        // A click on the strip is the seek, not the tile's link: the tile's own click must not also fire.
+        if ('traceStrip' in host.querySelector('[data-trace-points]').dataset) e.stopPropagation();
+        // A page that holds its own moment (the device page) takes the seek; Live View's map is the default.
+        const seek = new CustomEvent('spark-seek', { bubbles: true, cancelable: true, detail: { at } });
+        if (!host.dispatchEvent(seek)) return;
         // A page without a Live View map of its own opens Live View at the moment instead.
         if (r.href) {
             const url = r.href + at;

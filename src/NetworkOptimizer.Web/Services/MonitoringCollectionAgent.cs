@@ -1352,6 +1352,27 @@ public class MonitoringCollectionAgent : BackgroundService
     private readonly ConcurrentDictionary<string, ClientByteSnapshot> _wiredByteCache = new();
     private readonly record struct ClientByteSnapshot(DateTime Timestamp, long TxBytes, long RxBytes);
 
+    /// <summary>
+    /// Each UniFi device's directly connected clients on <c>device_health</c>, for the device page's Clients tile:
+    /// an AP's wireless clients, a switch's or gateway's wired ones. Every known device gets a value, zero included,
+    /// so a device that loses its last client draws a drop rather than a gap.
+    /// </summary>
+    private async Task WriteDeviceClientCountsAsync(UniFiClientResponse[] clients, DateTime now, CancellationToken ct)
+    {
+        List<NetworkOptimizer.UniFi.DiscoveredDevice> devices;
+        try { devices = await _connectionService.GetDiscoveredDevicesAsync(ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogDebug(ex, "Client counts: device list unavailable"); return; }
+        var counts = DeviceClientCounts.Count(clients.Select(c => (c.IsWired, c.ApMac, c.SwMac, (string?)c.Mac)));
+        foreach (var d in devices)
+        {
+            if (string.IsNullOrEmpty(d.Mac)) continue;
+            var n = counts.GetValueOrDefault(NormalizeMac(d.Mac));
+            await _influx.WriteDeviceFieldsAsync(d.Mac, DescribeDeviceType(d.Type),
+                [new KeyValuePair<string, object>(MonitoringInfluxClient.ClientCountField, (long)n)], now);
+            _liveStats.RecordClientCount(d.Mac, n, now);
+        }
+    }
+
     private async Task WifiClientTierCollectAsync(MonitoringSettings settings, CancellationToken ct)
     {
         if (!_connectionService.IsConnected || _connectionService.Client == null) return;
@@ -1405,6 +1426,7 @@ public class MonitoringCollectionAgent : BackgroundService
         }
         _liveStats.RecordPortClients(portClients,
             wiredByPort.Where(kv => kv.Value.Count > 1).ToDictionary(kv => kv.Key, kv => kv.Value.Count));
+        await WriteDeviceClientCountsAsync(clients, now, ct);
 
         long tickOffset = 0; // nanosecond offset per client to avoid InfluxDB dedup
         foreach (var c in clients)

@@ -34,6 +34,7 @@ public static class DeviceHealthChartEndpoints
             DateTime? to,
             bool? wanThroughput,
             bool? radioTemps,
+            string? device,
             CancellationToken ct) =>
         {
             DateTime queryFrom, queryTo;
@@ -55,6 +56,20 @@ public static class DeviceHealthChartEndpoints
                 .OrderBy(t => t.Name)
                 .Select(t => new { t.TargetId, t.Name, t.DeviceMac })
                 .ToListAsync(ct);
+
+            // The device page pins the charts to its one device. A device with no fabric target (its probe
+            // retired or never made) still has health samples, so it charts under the console's name.
+            var pin = string.IsNullOrWhiteSpace(device) ? null : NormalizeMac(device);
+            if (pin != null)
+            {
+                targets = targets.Where(t => !string.IsNullOrEmpty(t.DeviceMac) && NormalizeMac(t.DeviceMac) == pin).Take(1).ToList();
+                if (targets.Count == 0)
+                {
+                    var known = (await connectionService.GetDiscoveredDevicesAsync(ct))
+                        .FirstOrDefault(d => !string.IsNullOrEmpty(d.Mac) && NormalizeMac(d.Mac) == pin);
+                    if (known != null) targets.Add(new { TargetId = (string)null!, Name = known.Name, DeviceMac = (string?)known.Mac });
+                }
+            }
 
             if (targets.Count == 0)
                 return Results.Ok(new { devices = Array.Empty<object>(), customFields = Array.Empty<object>() });
@@ -198,7 +213,9 @@ public static class DeviceHealthChartEndpoints
                         cpu = p.CpuPercent,
                         mem = p.MemoryUsedPercent,
                         temp = p.TemperatureC,
-                        fan = p.FanSpeedRpm
+                        fan = p.FanSpeedRpm,
+                        clients = p.ClientCount,
+                        uptime = p.UptimeSeconds
                     }),
                     custom = customData?.ToDictionary(
                         kvp => kvp.Key,
@@ -219,7 +236,35 @@ public static class DeviceHealthChartEndpoints
 
             var events = await BuildAnnotationsAsync(influx, db, macsByNormalized, queryFrom, queryTo, ct);
 
+            // The device page's own charts: the device's fabric throughput (a switch or gateway: an AP's radio
+            // interfaces over-count, as the live fabric sum knows) and its fabric target's latency and loss.
+            object? fabricThroughput = null, fabricLatency = null;
+            if (pin != null)
+            {
+                var t0 = targets[0];
+                discoveredByMac.TryGetValue(pin, out var pinned);
+                if (pinned?.Type is DeviceType.Switch or DeviceType.Gateway)
+                {
+                    var rates = await influx.QueryDeviceFabricThroughputAsync(t0.DeviceMac!, pinned.Type == DeviceType.Gateway, queryFrom, queryTo, ct: ct);
+                    fabricThroughput = new
+                    {
+                        ingress = rates.Select(p => new { time = p.Time.ToString("o"), value = p.DownloadBps }),
+                        egress = rates.Select(p => new { time = p.Time.ToString("o"), value = p.UploadBps }),
+                    };
+                }
+                if (!string.IsNullOrEmpty(t0.TargetId))
+                {
+                    var lat = await influx.QueryLatencyAsync(t0.TargetId, queryFrom, queryTo, ct: ct);
+                    fabricLatency = new
+                    {
+                        rtt = lat.Select(p => new { time = p.Time.ToString("o"), value = p.RttAvgMs }),
+                        loss = lat.Select(p => new { time = p.Time.ToString("o"), value = p.LossPercent }),
+                    };
+                }
+            }
+
             return Results.Ok(new { devices = result, customFields = customFieldDefs, healthChecks = healthCheckDefs, events, wanThroughput = wanRates, radioTemps = radioTemps == true,
+                fabricThroughput, fabricLatency,
                 types = DeviceStatusFilter.PresentTypes(deviceTypes)
                     // A monitored device the console does not list (a third-party SNMP device) has no type.
                     .Select(x => new { type = x.Type.ToString(), label = x.Type == DeviceType.Unknown ? "Other" : x.Type.ToDisplayName(), count = x.Count }) });
