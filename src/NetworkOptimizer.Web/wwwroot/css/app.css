@@ -24222,8 +24222,7 @@ body.kiosk-mode .status-indicators {
     font-variant-numeric: tabular-nums;
 }
 .device-proc-filter {
-    max-width: 360px;
-    margin-bottom: 0.75rem;
+    margin-top: 0.75rem;
 }
 .device-proc-table td {
     white-space: nowrap;

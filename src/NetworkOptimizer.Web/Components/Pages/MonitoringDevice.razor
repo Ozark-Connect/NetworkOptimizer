@@ -323,18 +323,19 @@
                                 <div class="device-detail"><span class="detail-label">Tasks:</span><span class="detail-value">@($"{snap.Tasks} ({snap.Running} running)")</span></div>
                                 <div class="device-detail"><span class="detail-label">Cores:</span><span class="detail-value">@snap.Cores</span></div>
                                 <div class="device-detail"><span class="detail-label">Uptime:</span><span class="detail-value">@TimeFormatHelper.FormatDurationCompact(TimeSpan.FromSeconds(snap.UptimeSeconds))</span></div>
+                                @* Under the facts, where the column has room the CPU graph leaves; on a phone it still sits right above the table. *@
+                            <div class="device-proc-filter">
+                                <div class="lt-search">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                                    <input class="form-control" placeholder="Filter by name, command, or PID" aria-label="Filter processes"
+                                           value="@_procFilter" @oninput="e => _procFilter = e.Value?.ToString() ?? string.Empty" />
+                                    <span class="lt-search-hint" aria-hidden="true">Name, command, or PID</span>
+                                    @if (!string.IsNullOrEmpty(_procFilter))
+                                    {
+                                        <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick="() => _procFilter = string.Empty">×</button>
+                                    }
+                                </div>
                             </div>
-                        </div>
-
-                        <div class="device-proc-filter">
-                            <div class="lt-search">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
-                                <input class="form-control" placeholder="Filter by name, command, or PID" aria-label="Filter processes"
-                                       value="@_procFilter" @oninput="e => _procFilter = e.Value?.ToString() ?? string.Empty" />
-                                @if (!string.IsNullOrEmpty(_procFilter))
-                                {
-                                    <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick="() => _procFilter = string.Empty">×</button>
-                                }
                             </div>
                         </div>
 
