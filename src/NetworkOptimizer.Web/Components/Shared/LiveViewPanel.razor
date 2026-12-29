@@ -847,17 +847,9 @@ else
 
     private static string FormatLoss(double? percent) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(percent);
 
-    private static string FormatPercent(double? val)
-    {
-        if (!val.HasValue) return "-";
-        return $"{val.Value:0.#}%";
-    }
+    private static string FormatPercent(double? val) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(val);
 
-    private static string FormatTemp(double? val)
-    {
-        if (!val.HasValue) return "-";
-        return $"{val.Value:0.#} °C";
-    }
+    private static string FormatTemp(double? val) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Temp(val);
 
     private string VersionedJs(string path) => FileVersionProvider.AddFileVersionToPath("", path);
 

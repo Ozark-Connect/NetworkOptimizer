@@ -150,19 +150,19 @@
         <div class="monitoring-stat-cards device-stat-cards">
             <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-cpu">
                 <StatTileSparkline Spark="LiveViewSpark.GatewayCpu" Request="_sparkRequest" Current="_stats?.CpuPercent" Traceable="true" TileLinks="true" />
-                <div class="stat-value">@Percent(_stats?.CpuPercent)</div>
+                <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(_stats?.CpuPercent)</div>
                 <div class="stat-label">CPU</div>
             </div>
             <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-mem">
                 <StatTileSparkline Spark="LiveViewSpark.GatewayMemory" Request="_sparkRequest" Current="_stats?.MemoryUsedPercent" Traceable="true" TileLinks="true" />
-                <div class="stat-value">@Percent(_stats?.MemoryUsedPercent)</div>
+                <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(_stats?.MemoryUsedPercent)</div>
                 <div class="stat-label">Memory</div>
             </div>
             @if (_stats?.TemperatureC != null)
             {
                 <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-temp">
                     <StatTileSparkline Spark="LiveViewSpark.GatewayTemperature" Request="_sparkRequest" Current="_stats.TemperatureC" Traceable="true" TileLinks="true" />
-                    <div class="stat-value">@($"{_stats.TemperatureC:0}")<span class="stat-unit">°C</span></div>
+                    <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Temp(_stats.TemperatureC)</div>
                     <div class="stat-label">Temp</div>
                 </div>
             }
