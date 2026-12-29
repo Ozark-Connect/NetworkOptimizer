@@ -13,6 +13,7 @@ import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-windo
 import { downloadColor, uploadColor, bandColor, eventColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createReveal } from './chart-reveal.js?v=1';
+import { createBusy } from './chart-busy.js?v=1';
 import { zoomResetButton } from './chart-zoom-reset.js?v=2';
 import { syncTopScroll } from './table-top-scroll.js?v=3';
 import { loadPick, savePick, renderTabs as renderFilterTabs } from './card-filter.js?v=1';
@@ -721,9 +722,9 @@ function updateVisibility() {
     applyAnnotations();
     // Narrowed to the gateway on a response that did not carry its WAN rates: fetch them now
     // rather than leave the card waiting for the next poll.
-    if (gatewaySolo() && lastData && !lastData.wanAsked) loadAndUpdate();
+    if (gatewaySolo() && lastData && !lastData.wanAsked) loadAndUpdate(true);
     // Same for the radio temperatures once the selection narrows to access points.
-    else if (radiosOnly() && lastData && !lastData.radioAsked) loadAndUpdate();
+    else if (radiosOnly() && lastData && !lastData.radioAsked) loadAndUpdate(true);
 }
 
 // Every chart on the tab paired with the element it rendered into, which is what the mark
@@ -762,7 +763,9 @@ const fmtCustom = v => v != null ? (Number.isInteger(v) ? v.toLocaleString() : v
 
 // The loading overlay counts every load; the load itself is untouched (see chart-reveal.js).
 const reveal = createReveal();
-function loadAndUpdate() { return reveal.track(loadAndUpdateCore()); }
+// Device Events lists the marks this load brings, so it waits with the charts.
+const busy = createBusy(() => [document.getElementById(containerId), pinnedDevice ? document.getElementById('device-events') : null]);
+function loadAndUpdate(asked = false) { return reveal.track(busy.track(loadAndUpdateCore(), asked)); }
 
 /** The page's deep-link framing is done: the overlay drops once the newest load settles. */
 export function armReveal() { reveal.arm(); }
@@ -1246,7 +1249,7 @@ function resetZoom() {
     container.querySelectorAll('[data-range]').forEach(b => b.classList.toggle('active', !back.custom && b.dataset.range === String(back.hours)));
     updateCustomLabel(container);
     readerChoseWindow();
-    loadAndUpdate();
+    loadAndUpdate(true);
     startPoll();
 }
 
@@ -1267,7 +1270,7 @@ function applyDragZoom(xaxis) {
         if (fromInput) fromInput.value = toLocalDatetimeString(customFrom);
         if (toInput) toInput.value = toLocalDatetimeString(customTo);
         updateCustomLabel(container);
-        loadAndUpdate();
+        loadAndUpdate(true);
         startPoll();
     }
     // Cancel ApexCharts' client-side zoom; the refetch repaints the selected window
@@ -1294,7 +1297,7 @@ function selectPresetRange(container, hours) {
     }
     container.querySelector('[data-popover="custom-range"]')?.classList.remove('open');
     updateCustomLabel(container);
-    loadAndUpdate();
+    loadAndUpdate(true);
     startPoll();
 }
 
@@ -1317,7 +1320,7 @@ function shiftWindow(container, direction) {
     if (fromInput && ef) fromInput.value = toLocalDatetimeString(ef);
     if (toInput && et) toInput.value = toLocalDatetimeString(et);
     updateCustomLabel(container);
-    loadAndUpdate();
+    loadAndUpdate(true);
     startPoll();
 }
 
@@ -1444,7 +1447,7 @@ export async function mount(elId, dotNetRef, opts) {
         container.querySelectorAll('[data-range]').forEach(b => b.classList.remove('active'));
         popover?.classList.remove('open');
         updateCustomLabel(container);
-        loadAndUpdate();
+        loadAndUpdate(true);
         startPoll();
     });
 
@@ -1465,7 +1468,7 @@ export async function mount(elId, dotNetRef, opts) {
     }, { threshold: 0 });
     visibilityObserver.observe(container);
 
-    await loadAndUpdate();
+    await loadAndUpdate(pinnedDevice ? 'now' : false);
     startPoll();
 }
 
@@ -1487,7 +1490,7 @@ function frameCustomWindow(ts, halfWindowMs) {
         if (toInput) toInput.value = toLocalDatetimeString(customTo);
         updateCustomLabel(container);
     }
-    loadAndUpdate();
+    loadAndUpdate(true);
     startPoll();
 }
 
@@ -1542,6 +1545,7 @@ export function unmount() {
     zoomReset = null;
     zoomReturn = null;
     reveal.detach();
+    busy.clear();
     pageRef = null;
     stopPoll();
     window.removeEventListener('resize', onMarkResize);

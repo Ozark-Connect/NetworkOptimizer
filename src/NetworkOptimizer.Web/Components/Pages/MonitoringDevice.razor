@@ -416,7 +416,7 @@
                                         <th class="hide-mobile">Command</th>
                                     </tr>
                                 </thead>
-                                <tbody @onmouseenter="() => _procHover = true" @onmouseleave="() => { _procHover = false; _heldOrder = null; }">
+                                <tbody @onmouseenter="() => _procHover = true" @onmouseleave="() => { _procHover = false; if (_heldSnap == null) _heldOrder = null; }">
                                     @foreach (var p in shown)
                                     {
                                         <tr @key="p.Pid">
@@ -493,6 +493,7 @@
                 </div>
             </div>
             <div class="card-body">
+                <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
                 <div class="health-filter-badges wan-filter-badges"></div>
                 <div class="chart-card" id="device-chart-temp" data-health-group="thermal">
                     <div class="chart-header"><h3 class="chart-title">Temperature</h3></div>
@@ -552,6 +553,7 @@
                     </div>
                 </div>
                 <div class="card-body">
+                    <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
                     <div class="table-scroll-top" id="port-stats-scroll-top" style="display: none;"><div></div></div>
                     <div class="port-stats-table" id="port-stats-table"></div>
                     <div class="port-speed-legend" id="port-stats-legend"></div>
@@ -567,6 +569,7 @@
                 <div class="chart-header-controls device-events-range" data-mirror-of="device-health-charts-container"></div>
             </div>
             <div class="card-body">
+                <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
                 <div class="health-filter-badges wan-filter-badges device-events-filters"></div>
                 <div class="table-scroll-top" style="display: none;"><div></div></div>
                 <div class="device-events-table events-stats-table"></div>
@@ -1007,6 +1010,8 @@
     public void ProcessesHold(bool on)
     {
         _heldSnap = on ? _snap : null;
+        // The order outlasts the pointer's trip from the table to the card, or the rows would sort anew under the card.
+        if (!on && !_procHover) _heldOrder = null;
         StateHasChanged();
     }
 
@@ -1066,7 +1071,7 @@
         var sorted = Sort(rows).ToList();
         // Rows hold still under the pointer: a 2 s tick updates the values but keeps the order, so a row does not
         // move away as it is read. New processes join at the end; gone ones drop.
-        if (_procHover)
+        if (_procHover || _heldSnap != null)
         {
             if (_heldOrder == null) _heldOrder = sorted.Select(p => p.Pid).ToList();
             else

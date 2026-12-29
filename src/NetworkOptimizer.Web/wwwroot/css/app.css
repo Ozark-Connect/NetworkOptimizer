@@ -878,6 +878,36 @@ h1:focus {
     margin-top: min(clamp(8rem, 35vh, 18rem), calc(50cqh - 0.5rem));
 }
 
+/* A card's body while a load the reader asked for runs (chart-busy.js): the last data stays, dimmed, under a spinner that
+   keeps to the screen on a card taller than it. */
+.card-busy-overlay {
+    display: none;
+}
+
+[data-card-busy] > .card-body {
+    position: relative;
+    min-height: 7rem;
+}
+
+[data-card-busy] > .card-body > .card-busy-overlay {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    z-index: 900;
+    justify-content: center;
+    align-items: flex-start;
+    container-type: size;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--bg-card) 65%, transparent);
+    pointer-events: none;
+}
+
+.card-busy-overlay > .spinner {
+    position: sticky;
+    top: 40vh;
+    margin-top: min(8rem, calc(50cqh - 1rem));
+}
+
 @keyframes charts-loading-failsafe {
     to { visibility: hidden; }
 }

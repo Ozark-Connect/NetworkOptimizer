@@ -2,6 +2,7 @@
 // at the current map scrubber position (or live), renders them via the shared
 // renderStatsTable(), and exposes selectDevice() so a map double-click can
 // isolate a single switch/gateway.
+import { createBusy } from './chart-busy.js?v=1';
 import { renderStatsTable as renderTable, expandBusy } from './chart-stats.js?v=16';
 import { renderFilterReset } from './chart-filter.js?v=7';
 import { syncTopScroll } from './table-top-scroll.js?v=3';
@@ -606,7 +607,11 @@ function dropDegenerateFilter() {
     }
 }
 
-async function loadAndRender() {
+// Not on Live View: the map's playback seeks the table many times a minute.
+const busy = createBusy(() => [pinnedMac ? container : null]);
+function loadAndRender(asked = false) { return busy.track(loadAndRenderCore(), asked); }
+
+async function loadAndRenderCore() {
     const data = await fetchData();
     if (!data) return;
     lastDevices = data.devices || [];
@@ -654,7 +659,7 @@ function startPoll() {
     // Poll whenever live on the tab (live reads the in-memory cache, so this is
     // cheap). No viewport gating - a display:none card while the cache is cold must
     // keep polling so it recovers once data arrives, instead of dead-loading.
-    pollTimer = setInterval(loadAndRender, LIVE_POLL_MS);
+    pollTimer = setInterval(() => loadAndRender(), LIVE_POLL_MS);
 }
 function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
@@ -664,10 +669,10 @@ const api = {
         if (currentAt) {
             stopPoll();
             clearTimeout(seekDebounce);
-            seekDebounce = setTimeout(loadAndRender, 200);
+            seekDebounce = setTimeout(() => loadAndRender(true), 200);
         } else {
             // Back at the live edge: refresh + resume polling unless paused.
-            loadAndRender();
+            loadAndRender(true);
             startPoll();
         }
     },
@@ -713,6 +718,7 @@ const api = {
     },
     unmount() {
         stopPoll();
+        busy.clear();
         clearTimeout(seekDebounce);
         if (fetchController) fetchController.abort();
         if (window.__portStatsTable === api) window.__portStatsTable = null;
@@ -759,7 +765,7 @@ export function mount(el, mountOpts = {}) {
         sanitized = true;
         // The device page has no map, so nothing else claims this handle: its tiles and charts seek the table through it.
         window.__portStatsTable = api;
-        loadAndRender();
+        loadAndRender('now');
         startPoll();
         return;
     }
