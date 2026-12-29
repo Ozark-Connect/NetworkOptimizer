@@ -308,16 +308,16 @@
                         var snap = _snap;
                         <div class="device-proc-summary">
                             @* The session's CPU, newest at the right: the whole device above, then each core. *@
-                            <div class="device-proc-block device-proc-cpu">
+                            <div class="device-proc-block device-proc-cpu" data-load-times="@SampleTimes()">
                                 <div class="device-proc-head"><span>CPU</span><strong style="color: @LoadColor(snap.TotalCpuPercent)">@Percent(snap.TotalCpuPercent)</strong></div>
-                                <LoadHistoryGraph Values="_cpuHistory" Capacity="HistorySlots" Class="load-history-total" />
+                                <LoadHistoryGraph Values="_cpuHistory" Capacity="HistorySlots" Class="load-history-total" Hover="true" />
                                 <div class="device-proc-cores">
                                     @for (var i = 0; i < snap.CoreCpuPercent.Count; i++)
                                     {
                                         var core = snap.CoreCpuPercent[i];
                                         <div class="device-proc-core">
                                             <span class="device-proc-core-label">@($"C{i}")</span>
-                                            <LoadHistoryGraph Values="CoreHistory(i)" Capacity="CoreSlots" Class="load-history-core" />
+                                            <LoadHistoryGraph Values="CoreHistory(i)" Capacity="CoreSlots" Class="load-history-core" Hover="true" />
                                             <span class="device-proc-core-value" style="color: @LoadColor(core)">@Percent(core)</span>
                                         </div>
                                     }
@@ -940,6 +940,7 @@
         _heldSnap = null;
         _procShown = ProcessPage;
         _cpuHistory.Clear();
+        _sampleSeconds.Clear();
         _coreHistory.Clear();
         _shaperHistory.Clear();
         _procError = null;
@@ -1090,12 +1091,21 @@
     private readonly List<double?> _cpuHistory = [];
     private readonly List<List<double?>> _coreHistory = [];
 
+    /// <summary>When each sample was taken (Unix seconds), one per entry of <see cref="_cpuHistory"/>.</summary>
+    private readonly List<long> _sampleSeconds = [];
+
+    /// <summary>The sample times for the CPU graphs' hover line: the first, then the gap to each next one, since this goes out every tick.</summary>
+    private string SampleTimes() =>
+        string.Join(',', _sampleSeconds.Select((s, i) => i == 0 ? s : s - _sampleSeconds[i - 1]));
+
     private IReadOnlyList<double?> CoreHistory(int core) => core < _coreHistory.Count ? _coreHistory[core] : [];
 
     /// <summary>Appends a tick to the session's history; the oldest falls off past the total graph's width.</summary>
     private void RecordHistory(DeviceProcessSnapshot snap)
     {
         Push(_cpuHistory, snap.TotalCpuPercent);
+        _sampleSeconds.Add(new DateTimeOffset(DateTime.SpecifyKind(snap.At, DateTimeKind.Utc)).ToUnixTimeSeconds());
+        if (_sampleSeconds.Count > HistorySlots) _sampleSeconds.RemoveAt(0);
         for (var i = 0; i < snap.CoreCpuPercent.Count; i++)
         {
             if (i >= _coreHistory.Count) _coreHistory.Add([]);

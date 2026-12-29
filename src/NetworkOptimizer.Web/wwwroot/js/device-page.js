@@ -1,5 +1,6 @@
 // Device Details: the page glue around the shared modules (device-health-charts.js, port-stats-table.js).
 import { syncTopScroll } from './table-top-scroll.js?v=2';
+import { bindLoadHistory } from './load-history-hover.js?v=1';
 
 let page = null;
 let onSeek = null;
@@ -13,6 +14,7 @@ let tickObserver = null;
 let tickTimer = null;
 let lastTickAt = 0;
 let lastResumeAt = 0;
+let releaseLoadHistory = null;
 
 /**
  * Binds the page. A tile's strip seeks the charts to its moment (spark-trace.js raises spark-seek); a click on a
@@ -62,6 +64,7 @@ export function bind(root, dotNetRef) {
     root.addEventListener('click', onTileClick);
     document.addEventListener('visibilitychange', onVisibility);
     root.querySelectorAll('[data-mirror-of]').forEach(mirrorTimeControls);
+    releaseLoadHistory = bindLoadHistory(root);
 }
 
 function reportVisibility() {
@@ -168,7 +171,6 @@ export function openUplink() {
     landOn('port-statistics');
 }
 
-/** Keeps the Processes table's upper scrollbar in step with the table after each render. */
 /** Puts the charts' window in the address, for a reload or a shared link. False once another page is open, which it leaves alone. */
 export function writeWindowUrl(url) {
     const next = new URL(url, location.origin);
@@ -182,6 +184,7 @@ export function writeWindowUrl(url) {
     return true;
 }
 
+/** Keeps the Processes table's upper scrollbar in step with the table after each render. */
 export function syncProcessScroll(bar, wrap) {
     syncTopScroll(bar, wrap);
 }
@@ -189,6 +192,8 @@ export function syncProcessScroll(bar, wrap) {
 export function unbind() {
     mirrors.forEach(release => release());
     mirrors = [];
+    releaseLoadHistory?.();
+    releaseLoadHistory = null;
     if (onSeek) document.removeEventListener('spark-seek', onSeek);
     if (onVisibility) document.removeEventListener('visibilitychange', onVisibility);
     if (onTileClick && page?.root) page.root.removeEventListener('click', onTileClick);

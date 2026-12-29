@@ -24,8 +24,8 @@ public static class DeviceEventLinks
     /// <summary>How long a step with no return recorded can still own a boot.</summary>
     private static readonly TimeSpan OpenStep = TimeSpan.FromHours(1);
 
-    /// <summary>One device's step in a rollout, with whether the rollout has a report to open.</summary>
-    public sealed record RolloutStep(int PlanId, bool HasReport, string DeviceMac, DateTime CommandedAt, DateTime? BackAt);
+    /// <summary>One device's step in a firmware rollout.</summary>
+    public sealed record RolloutStep(int PlanId, string DeviceMac, DateTime CommandedAt, DateTime? BackAt);
 
     /// <summary>The device page itself, framed on the moment.</summary>
     public static DeviceEventLink OnPage(string deviceMac, DateTime at, string card = HealthCard) => new(
@@ -41,7 +41,7 @@ public static class DeviceEventLinks
                 && bootedAt <= (s.BackAt ?? s.CommandedAt + OpenStep) + StepSlack)
             .MaxBy(s => s.CommandedAt);
         if (step == null) return OnPage(deviceMac, bootedAt, CpuCard);
-        return new(step.HasReport ? $"/firmware-rollout?report={step.PlanId}" : "/firmware-rollout", "View in Firmware Rollout");
+        return new(Firmware.RolloutAlerts.PlanUrl(step.PlanId), "View in Firmware Rollout");
     }
 
     /// <summary>A radio thermal throttle: the temperature charts at the moment.</summary>

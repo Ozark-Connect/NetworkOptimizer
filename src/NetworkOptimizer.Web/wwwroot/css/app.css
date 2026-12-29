@@ -24205,6 +24205,15 @@ body.kiosk-mode .status-indicators {
     border-radius: 4px;
     background: var(--bg-tertiary);
 }
+/* The pointer's line over a CPU graph (load-history-hover.js). */
+.load-history-line {
+    display: none;
+    position: fixed;
+    width: 1px;
+    background: var(--text-secondary);
+    pointer-events: none;
+    z-index: 999;
+}
 .load-history-core {
     height: 18px;
     border-radius: 2px;

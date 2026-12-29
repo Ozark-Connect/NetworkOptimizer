@@ -1,3 +1,4 @@
+using FluentAssertions;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -757,7 +758,16 @@ internal sealed class RolloutHarness : IDisposable
         return new NetworkOptimizerDbContext(options);
     }
 
-    public void Dispose() => Db.Dispose();
+    /// <summary>
+    /// Every rollout alert any test published opens a rollout that exists, so a new alert cannot fall back to the bare page.
+    /// </summary>
+    public void Dispose()
+    {
+        var links = Db.FirmwareRolloutPlans.Select(p => p.Id).ToList().Select(RolloutAlerts.PlanUrl).ToHashSet();
+        Bus.Published.Where(e => e.Source == RolloutAlerts.Source && !links.Contains(e.SourceUrl ?? ""))
+            .Select(e => $"{e.EventType} -> {e.SourceUrl}").Should().BeEmpty("every rollout alert links to its rollout");
+        Db.Dispose();
+    }
 
     public Task<FirmwareRolloutSettings> SettingsAsync() => Repository.GetSettingsAsync();
 

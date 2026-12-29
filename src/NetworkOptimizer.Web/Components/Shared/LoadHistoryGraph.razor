@@ -7,7 +7,8 @@
     at the ceiling, so a tall column reads hot at a glance. The graph fills its box; empty
     slots on the left are the time before the session started.
 *@
-<svg class="load-history @Class" viewBox="0 0 @Capacity 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+<svg class="load-history @Class" viewBox="0 0 @Capacity 100" preserveAspectRatio="none" aria-hidden="true" focusable="false"
+     data-load-capacity="@(Hover ? Capacity : null)" data-load-readings="@(Hover ? Readings() : null)">
     @if (Ink == null)
     {
     <defs>
@@ -33,6 +34,15 @@
 
     /// <summary>One color for every column, for a reading where high is not bad (a WAN's rate). Null shades by height.</summary>
     [Parameter] public string? Ink { get; set; }
+
+    /// <summary>
+    /// The pointer reads a sample's time and percent (load-history-hover.js). Needs a <c>data-load-times</c> on an ancestor.
+    /// </summary>
+    [Parameter] public bool Hover { get; set; }
+
+    // Never read back off the path: it draws an idle core as a sliver, higher than its reading.
+    private string Readings() => string.Join(',', Values.Skip(Math.Max(0, Values.Count - Capacity)).Select(v =>
+        v is double d && double.IsFinite(d) ? d.ToString("0", CultureInfo.InvariantCulture) : ""));
 
     private readonly string _inkId = "load-ink-" + Guid.NewGuid().ToString("N")[..8];
 

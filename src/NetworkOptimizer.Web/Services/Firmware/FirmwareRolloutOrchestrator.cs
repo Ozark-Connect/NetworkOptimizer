@@ -827,6 +827,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         }
 
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.RollbackExecuted,
             AlertSeverity.Info,
             $"Firmware Rolled Back: {step.DeviceName}{_siteSuffix}",
@@ -955,7 +956,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         await RefreshCatalogAsync(force: true, cancellationToken);
 
         var appChannelInForce = await ApplyNetworkAppChannelAsync(plan, document, settings, cancellationToken);
-        await TriggerNetworkAppUpdateAsync(document, appChannelInForce, cancellationToken);
+        await TriggerNetworkAppUpdateAsync(plan.Id, document, appChannelInForce, cancellationToken);
 
         // The first advance pass is a full tick away and the application can drop inside it, so
         // the suppression window opens at the trigger rather than on the next pass.
@@ -969,6 +970,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
 
         var upgrading = steps.Count(s => !IsSettled(s));
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.Started,
             AlertSeverity.Info,
             $"Firmware Rollout Started{_siteSuffix}",
@@ -1057,6 +1059,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         var format = _timeZones == null ? DisplayFormat.Fallback : await _timeZones.ResolveFormatAsync(_siteSlug, cancellationToken);
 
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.StartingSoon,
             // Warning, like the announcement it restates: this is the last chance to postpone
             // before an unattended rollout reboots the site.
@@ -1228,6 +1231,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         RolloutAudit.LogSystem(_audit, NetworkOptimizer.Storage.Models.Identity.AuditActions.FirmwareRolloutAborted, _siteSlug, plan.Id,
             new { planId = plan.Id, reason = "everything it covered is already up to date" });
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.NothingLeft,
             AlertSeverity.Info,
             $"Firmware Rollout Cancelled{_siteSuffix}",
@@ -1257,6 +1261,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         var zone = _timeZones == null ? TimeZoneInfo.Local : await _timeZones.ResolveAsync(_siteSlug, cancellationToken);
         var format = _timeZones == null ? DisplayFormat.Fallback : await _timeZones.ResolveFormatAsync(_siteSlug, cancellationToken);
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.PostponedHealth,
             AlertSeverity.Info,
             $"Firmware Rollout Postponed{_siteSuffix}",
@@ -1406,7 +1411,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         _audit?.Log(Auditing.AuditEventBuilder.FromSystem(NetworkOptimizer.Storage.Models.Identity.AuditCategories.Action,
             NetworkOptimizer.Storage.Models.Identity.AuditActions.FirmwareRolloutPaused, targetType: "firmware_rollout",
             targetId: plan.Id.ToString(), siteSlug: _siteSlug, details: new Dictionary<string, object?> { ["reason"] = reason }));
-        await PublishAsync(RolloutAlerts.ConfigHeld, AlertSeverity.Warning, $"Firmware Rollout Paused for Config Review{_siteSuffix}",
+        await PublishAsync(plan.Id, RolloutAlerts.ConfigHeld, AlertSeverity.Warning, $"Firmware Rollout Paused for Config Review{_siteSuffix}",
             $"Paused after the UniFi Network update: {reason}", null, null, cancellationToken);
         _logger.LogWarning("Firmware rollout {Id} on site {Site} paused by the post-upgrade config check: {Reason}", plan.Id, _siteSlug, reason);
         return true;
@@ -1416,7 +1421,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     /// Commands the UniFi Network application update once, at rollout start. A console with nothing
     /// to install says so by refusing, which is not a failure of anything.
     /// </summary>
-    private async Task TriggerNetworkAppUpdateAsync(RolloutPlanDocument document, bool channelInForce, CancellationToken cancellationToken)
+    private async Task TriggerNetworkAppUpdateAsync(int planId, RolloutPlanDocument document, bool channelInForce, CancellationToken cancellationToken)
     {
         var state = document.NetworkAppUpdate;
         if (!document.IncludesUniFiNetworkUpdate)
@@ -1485,6 +1490,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
                 "Declining the UniFi Network update on site {Site}: the console would not take the planned channel and offers {Offered}, not the planned {Planned}",
                 _siteSlug, application.UpdateAvailable, state.TargetVersion ?? "build");
             await PublishAsync(
+                planId,
                 RolloutAlerts.NetworkAppUpdateRefused,
                 AlertSeverity.Warning,
                 $"UniFi Network Update Declined{_siteSuffix}",
@@ -1708,6 +1714,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
 
         var retried = state.SshRetriedAt != null ? " and an SSH retry did not finish either" : string.Empty;
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.NetworkAppUpdateStuck,
             AlertSeverity.Warning,
             $"UniFi Network Application Not Back{_siteSuffix}",
@@ -1822,6 +1829,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
 
             await SettleUniFiOsAsync(plan, document, "stuck", cancellationToken);
             await PublishAsync(
+                plan.Id,
                 RolloutAlerts.DeviceStuckOffline,
                 AlertSeverity.Critical,
                 $"Console Stuck Offline After UniFi OS Update{_siteSuffix}",
@@ -1899,6 +1907,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         if (installed == null || !OsVersionMatches(installed, state.TargetVersion))
         {
             await PublishAsync(
+                plan.Id,
                 RolloutAlerts.DeviceStuckOffline,
                 AlertSeverity.Critical,
                 $"Console Stuck Updating UniFi OS{_siteSuffix}",
@@ -1971,6 +1980,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
                 "Declining the UniFi OS update on site {Site}: the console would not take the planned channel and offers {Offered}, not the planned {Planned}",
                 _siteSlug, pending.Version, document.UniFiOsUpdate.TargetVersion ?? "build");
             await PublishAsync(
+                plan.Id,
                 RolloutAlerts.UniFiOsUpdateRefused,
                 AlertSeverity.Warning,
                 $"UniFi OS Update Declined{_siteSuffix}",
@@ -2288,6 +2298,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         state.Error = $"UniFi Network was unreachable after UniFi OS updated. Network Optimizer tried {tried}.";
         await PersistDocumentAsync(plan, document, cancellationToken);
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.DeviceStuckOffline,
             AlertSeverity.Critical,
             $"UniFi Network Unreachable After UniFi OS Update{_siteSuffix}",
@@ -2515,6 +2526,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             cancellationToken);
 
         await PublishAsync(
+            step.PlanId,
             RolloutAlerts.DeviceStuckOffline,
             AlertSeverity.Critical,
             $"Device Stuck Offline After Upgrade: {step.DeviceName}{_siteSuffix}",
@@ -2764,6 +2776,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             : $"{failed.DeviceName} ({model}{canary}) did not successfully upgrade to {version}.";
 
         await PublishAsync(
+            failed.PlanId,
             healthCheckFailed ? RolloutAlerts.PostUpgradeCheckFailed : RolloutAlerts.SkuAborted,
             healthCheckFailed ? AlertSeverity.Info : AlertSeverity.Warning,
             healthCheckFailed
@@ -2849,6 +2862,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             if (comparison.Verdict == ResourceComparisonVerdict.Regression)
             {
                 await PublishAsync(
+                    step.PlanId,
                     RolloutAlerts.ResourceRegression,
                     AlertSeverity.Warning,
                     $"Heavier After Upgrade: {step.DeviceName}{_siteSuffix}",
@@ -2858,6 +2872,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             else if (comparison.Verdict == ResourceComparisonVerdict.Improvement)
             {
                 await PublishAsync(
+                    step.PlanId,
                     RolloutAlerts.ResourceImprovement,
                     AlertSeverity.Info,
                     $"Lighter After Upgrade: {step.DeviceName}{_siteSuffix}",
@@ -3119,6 +3134,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         await PersistPlanAsync(plan, cancellationToken);
 
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.WaveAwaitingApproval,
             AlertSeverity.Info,
             $"Firmware Rollout Waiting on You{_siteSuffix}",
@@ -3470,6 +3486,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         var nothingToSoak = upgraded == 0 && !ConsoleSurfaceUpdated(document);
 
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.Completed,
             AlertSeverity.Info,
             $"Firmware Rollout Complete{_siteSuffix}",
@@ -3683,6 +3700,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             : $"{report.DevicesUpgraded} device{(report.DevicesUpgraded == 1 ? " has" : "s have")}";
 
         await PublishAsync(
+            plan.Id,
             RolloutAlerts.ReportReady,
             AlertSeverity.Info,
             $"Firmware Rollout Report Ready{_siteSuffix}",
@@ -3773,7 +3791,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
 
         visibility.LastTickAt = Now;
 
-        await AnnounceVisibilityAsync(visibility, blind, spell, cancellationToken);
+        await AnnounceVisibilityAsync(plan.Id, visibility, blind, spell, cancellationToken);
         await PersistDocumentAsync(plan, document, cancellationToken);
     }
 
@@ -3782,7 +3800,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     /// rollout that has stopped counting time is indistinguishable from one that is just slow.
     /// </summary>
     private async Task AnnounceVisibilityAsync(
-        RolloutVisibility visibility, bool blind, TimeSpan spell, CancellationToken cancellationToken)
+        int planId, RolloutVisibility visibility, bool blind, TimeSpan spell, CancellationToken cancellationToken)
     {
         if (blind)
         {
@@ -3795,6 +3813,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
                 _siteSlug, spell.TotalMinutes);
 
             await PublishAsync(
+                planId,
                 RolloutAlerts.VisibilityLost,
                 AlertSeverity.Warning,
                 $"Firmware Rollout Cannot See The Site{_siteSuffix}",
@@ -3811,6 +3830,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             "Firmware rollout on site {Site} can see the site again after {Minutes:0} minutes", _siteSlug, spell.TotalMinutes);
 
         await PublishAsync(
+            planId,
             RolloutAlerts.VisibilityRestored,
             AlertSeverity.Info,
             $"Firmware Rollout Can See The Site Again{_siteSuffix}",
@@ -4902,6 +4922,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         _repositories.UseAsync((r, c) => r.UpdateStepAsync(step, c), cancellationToken);
 
     private async Task PublishAsync(
+        int planId,
         string eventType,
         AlertSeverity severity,
         string title,
@@ -4919,7 +4940,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             Message = message,
             DeviceId = deviceMac,
             DeviceName = deviceName,
-            SourceUrl = RolloutAlerts.SourceUrl,
+            SourceUrl = RolloutAlerts.PlanUrl(planId),
         }, cancellationToken);
     }
 }

@@ -1083,7 +1083,7 @@ else
     /// <summary>A rollout whose report to open on arrival (<c>?report=planId</c>), from the Dashboard Sites panel.</summary>
     [SupplyParameterFromQuery(Name = "report")] public int? ReportPlanId { get; set; }
 
-    private bool _reportLinkOpened;
+    private int? _reportLinkOpened;
 
     /// <summary>Device to align, from Change Control's Replace Device or Restore (<c>?align=mac&amp;build=version</c>).</summary>
     [SupplyParameterFromQuery(Name = "align")] public string? AlignMac { get; set; }
@@ -2437,15 +2437,26 @@ else
         }
     }
 
-    private async Task OpenReportAsync(int planId)
+    private async Task OpenReportAsync(int planId, bool fromLink = false)
     {
         try
         {
-            _report = await RolloutService.GetReportAsync(planId);
+            var report = await RolloutService.GetReportAsync(planId);
+            if (fromLink && (report == null || !NetworkOptimizer.Web.Services.Firmware.RolloutAlerts.LinkOpensReport(report.IsReady, report.Status)))
+            {
+                // Another rollout's report left open would read as this one's.
+                _report = null;
+                _reportTyped = null;
+                StateHasChanged();
+                return;
+            }
+            _report = report;
             _reportTyped = RolloutReport.Parse(_report?.ReportJson);
             StateHasChanged();
-            await Task.Delay(100);
-            await JS.InvokeVoidAsync("eval", "document.getElementById('firmware-rollout-report')?.scrollIntoView({behavior:'smooth',block:'start'})");
+            // From a link the page may be new, and the scroll to its top lands after 50 ms: wait it out.
+            await Task.Delay(fromLink ? 300 : 100);
+            if (fromLink) await JS.InvokeVoidAsync("noHighlightTarget", "firmware-rollout-report", "start");
+            else await JS.InvokeVoidAsync("eval", "document.getElementById('firmware-rollout-report')?.scrollIntoView({behavior:'smooth',block:'start'})");
         }
         catch (Exception ex)
         {
@@ -2513,10 +2524,10 @@ else
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         // Once the page has loaded and rendered, so the report card exists to scroll to.
-        if (!_reportLinkOpened && !_loading && ReportPlanId is { } reportPlanId)
+        if (!_loading && ReportPlanId is { } reportPlanId && _reportLinkOpened != reportPlanId)
         {
-            _reportLinkOpened = true;
-            await OpenReportAsync(reportPlanId);
+            _reportLinkOpened = reportPlanId;
+            await OpenReportAsync(reportPlanId, fromLink: true);
         }
 
         var wantsViz =(_wizardOpen && _step == 3 && _preview != null) || ActivePlanHasMap;

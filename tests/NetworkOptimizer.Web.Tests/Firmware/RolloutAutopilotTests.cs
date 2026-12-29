@@ -83,7 +83,7 @@ public class RolloutAutopilotTests
         alert.EventType.Should().Be(RolloutAlerts.Upcoming);
         // The one chance to postpone before an unattended rollout reboots the site.
         alert.Severity.Should().Be(AlertSeverity.Warning);
-        alert.SourceUrl.Should().Be(RolloutAlerts.SourceUrl);
+        alert.SourceUrl.Should().Be(RolloutAlerts.PlanUrl(plan.Id));
         alert.Message.Should().Contain("postpone");
     }
 

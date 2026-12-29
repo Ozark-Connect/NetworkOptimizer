@@ -14,6 +14,17 @@ namespace NetworkOptimizer.Web.Tests.Firmware;
 /// </summary>
 public class RolloutReportTests
 {
+    [Theory]
+    [InlineData(true, FirmwareRolloutStatus.Reported, true)]
+    [InlineData(true, FirmwareRolloutStatus.Failed, true)]
+    [InlineData(false, FirmwareRolloutStatus.Aborted, true)]     // the card says it was stopped
+    [InlineData(false, FirmwareRolloutStatus.Announced, false)]  // the page shows it scheduled, running, or soaking
+    [InlineData(false, FirmwareRolloutStatus.Running, false)]
+    [InlineData(false, FirmwareRolloutStatus.Paused, false)]
+    [InlineData(false, FirmwareRolloutStatus.SoakWait, false)]
+    public void ALinkToARollout_OpensItsReportCard_OnlyWhenThereIsOneToShow(bool ready, FirmwareRolloutStatus status, bool opens) =>
+        RolloutAlerts.LinkOpensReport(ready, status).Should().Be(opens);
+
     private static string Stats(double cpu, double memory) =>
         JsonSerializer.Serialize(new RolloutResourceStats { CpuPercent = cpu, MemoryUsedPercent = memory, SampleCount = 12 });
 
@@ -64,7 +75,7 @@ public class RolloutReportTests
         var alert = harness.Bus.Published.Should().ContainSingle().Subject;
         alert.EventType.Should().Be(RolloutAlerts.ReportReady);
         alert.Severity.Should().Be(AlertSeverity.Info);
-        alert.SourceUrl.Should().Be(RolloutAlerts.SourceUrl);
+        alert.SourceUrl.Should().Be(RolloutAlerts.PlanUrl(plan.Id));
     }
 
     [Fact]

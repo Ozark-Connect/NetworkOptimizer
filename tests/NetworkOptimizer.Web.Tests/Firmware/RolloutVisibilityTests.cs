@@ -189,7 +189,7 @@ public class RolloutVisibilityTests
         harness.Bus.Published.Should().ContainSingle(e => e.EventType == RolloutAlerts.VisibilityRestored)
             .Which.Severity.Should().Be(AlertSeverity.Info);
         harness.Bus.Published.Where(e => e.Source == RolloutAlerts.Source)
-            .Should().OnlyContain(e => e.SourceUrl == "/firmware-rollout");
+            .Should().OnlyContain(e => e.SourceUrl!.StartsWith("/firmware-rollout?report="));
     }
 
     [Fact]

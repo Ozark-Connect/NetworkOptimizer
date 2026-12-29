@@ -8,6 +8,7 @@ using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ApAgent;
 using NetworkOptimizer.Web.Services.Authorization;
 using NetworkOptimizer.Web.Services.Monitoring;
+using NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 using NetworkOptimizer.Web.Services.Monitoring.HealthChecks;
 using NetworkOptimizer.Web.Services.Monitoring.RebootReason;
 
@@ -234,7 +235,7 @@ public static class DeviceHealthChartEndpoints
                 .GroupBy(t => NormalizeMac(t.DeviceMac!))
                 .ToDictionary(g => g.Key, g => (Key: g.First().DeviceMac!, Name: g.First().Name));
 
-            var events = await BuildAnnotationsAsync(influx, db, macsByNormalized, queryFrom, queryTo, ct);
+            var events = await BuildAnnotationsAsync(influx, db, macsByNormalized, queryFrom, queryTo, ct, linkFarEnds: pin != null);
 
             // The device page's own charts: the device's fabric throughput (a switch or gateway: an AP's radio
             // interfaces over-count, as the live fabric sum knows) and its fabric target's latency and loss.
@@ -326,6 +327,7 @@ public static class DeviceHealthChartEndpoints
     /// <param name="ct">Cancellation token.</param>
     /// <param name="excludeAlertTypes">Alert types the caller marks itself, left out here (SFP Stats' own SFP alerts).</param>
     /// <param name="excludeLinkAlerts">Leaves out alerts that carry a <c>link_id</c>, for a caller that marks them per port.</param>
+    /// <param name="linkFarEnds">Marks a link alert on the downstream device too, for a page about one device.</param>
     internal static async Task<List<object>> BuildAnnotationsAsync(
         MonitoringInfluxClient influx,
         NetworkOptimizerDbContext db,
@@ -334,7 +336,8 @@ public static class DeviceHealthChartEndpoints
         DateTime to,
         CancellationToken ct,
         IReadOnlySet<string>? excludeAlertTypes = null,
-        bool excludeLinkAlerts = false)
+        bool excludeLinkAlerts = false,
+        bool linkFarEnds = false)
     {
         // Carried alongside the payload so the two sources can be merged into one time-ordered
         // list; the payload itself stays an anonymous object to keep the JSON property names
@@ -411,32 +414,14 @@ public static class DeviceHealthChartEndpoints
             }));
         }
 
-        // Device-scoped alerts. DeviceId holds a MAC for the device evaluators but an unrelated
-        // key for others ("all-wans", a WAN key, "network-audit"), and the MAC spelling is
-        // whatever the publishing evaluator had. Narrowing in SQL to the spellings a charted
-        // device could plausibly be stored under keeps a noisy 30d window from being pulled into
-        // memory just to be discarded; the normalized compare below is still the decider.
-        var macCandidates = macsByNormalized
-            .SelectMany(kvp => new[]
-            {
-                kvp.Value.Key, kvp.Value.Key.ToLowerInvariant(), kvp.Value.Key.ToUpperInvariant(),
-                kvp.Key, kvp.Key.ToUpperInvariant(),
-            })
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-
-        var alerts = await db.AlertHistory.AsNoTracking()
-            .Where(a => a.DeviceId != null && macCandidates.Contains(a.DeviceId)
-                && a.TriggeredAt >= from && a.TriggeredAt <= to)
-            .Select(a => new { a.EventType, a.Severity, a.Title, a.Message, a.DeviceId, a.TriggeredAt, a.ContextJson, a.SourceUrl })
-            .ToListAsync(ct);
+        var alerts = await DeviceAlertsAsync(db, macsByNormalized, from, to, linkFarEnds, ct);
 
         foreach (var alert in alerts)
         {
             if (AlertTypesCoveredElsewhere.Contains(alert.EventType)) continue;
             if (excludeAlertTypes?.Contains(alert.EventType) == true) continue;
             if (excludeLinkAlerts && SfpChartEndpoints.LinkId(alert.ContextJson) != null) continue;
-            if (!macsByNormalized.TryGetValue(NormalizeMac(alert.DeviceId!), out var series)) continue;
+            var series = alert.Series;
 
             // TriggeredAt is written as UtcNow but comes back from SQLite as Unspecified, and "o"
             // on an Unspecified value emits no zone - which the browser then reads as LOCAL time,
@@ -465,15 +450,56 @@ public static class DeviceHealthChartEndpoints
         return events.OrderBy(e => e.At).Select(e => e.Payload).ToList();
     }
 
+    /// <summary>An alert with the charted device it is marked on.</summary>
+    internal sealed record DeviceAlert(string EventType, AlertSeverity Severity, string Title, string Message, DateTime TriggeredAt,
+        string? ContextJson, string? SourceUrl, (string Key, string Name) Series);
+
+    /// <summary>
+    /// The window's alerts about the charted devices. A link alert is stored on the link's upstream device;
+    /// <paramref name="linkFarEnds"/> also returns it for the downstream one. Only for a page about one device: on
+    /// charts of every device it would mark the same alert twice.
+    /// </summary>
+    internal static async Task<List<DeviceAlert>> DeviceAlertsAsync(NetworkOptimizerDbContext db,
+        IReadOnlyDictionary<string, (string Key, string Name)> macsByNormalized, DateTime from, DateTime to, bool linkFarEnds, CancellationToken ct)
+    {
+        // DeviceId holds a MAC for the device evaluators but an unrelated key for others ("all-wans", a WAN key,
+        // "network-audit"), in whatever spelling the evaluator had. Narrowing in SQL to a charted device's plausible
+        // spellings keeps a noisy 30d window out of memory; the normalized compare below is still the decider.
+        var macCandidates = macsByNormalized
+            .SelectMany(kvp => new[]
+            {
+                kvp.Value.Key, kvp.Value.Key.ToLowerInvariant(), kvp.Value.Key.ToUpperInvariant(),
+                kvp.Key, kvp.Key.ToUpperInvariant(),
+            })
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var rows = await db.AlertHistory.AsNoTracking()
+            .Where(a => a.DeviceId != null && a.TriggeredAt >= from && a.TriggeredAt <= to
+                && (macCandidates.Contains(a.DeviceId) || (linkFarEnds && a.ContextJson != null && a.ContextJson.Contains("\"link_id\""))))
+            .Select(a => new { a.EventType, a.Severity, a.Title, a.Message, a.DeviceId, a.TriggeredAt, a.ContextJson, a.SourceUrl })
+            .ToListAsync(ct);
+        var alerts = new List<DeviceAlert>();
+        foreach (var a in rows)
+        {
+            if (!macsByNormalized.TryGetValue(NormalizeMac(a.DeviceId!), out var series))
+            {
+                if (!linkFarEnds || SfpChartEndpoints.LinkId(a.ContextJson) is not { } link) continue;
+                series = macsByNormalized.Values.FirstOrDefault(s => LanLinkBuilder.Touches(link, s.Key));
+                if (series.Key == null) continue;
+            }
+            alerts.Add(new(a.EventType, a.Severity, a.Title, a.Message, a.TriggeredAt, a.ContextJson, a.SourceUrl, series));
+        }
+        return alerts;
+    }
+
     /// <summary>The rollout steps commanded around the window, for a reboot's link to the rollout behind it.</summary>
     private static async Task<List<DeviceEventLinks.RolloutStep>> RolloutStepsAsync(NetworkOptimizerDbContext db, DateTime from, DateTime to, CancellationToken ct)
     {
         var since = from.AddHours(-2);
-        var rows = await (from s in db.FirmwareRolloutSteps.AsNoTracking()
-                          join p in db.FirmwareRolloutPlans.AsNoTracking() on s.PlanId equals p.Id
-                          where s.CommandedAt != null && s.CommandedAt >= since && s.CommandedAt <= to
-                          select new { s.PlanId, HasReport = p.ReportJson != null, s.DeviceMac, s.CommandedAt, s.BackAt }).ToListAsync(ct);
-        return rows.Select(r => new DeviceEventLinks.RolloutStep(r.PlanId, r.HasReport, r.DeviceMac,
+        var rows = await db.FirmwareRolloutSteps.AsNoTracking()
+            .Where(s => s.CommandedAt != null && s.CommandedAt >= since && s.CommandedAt <= to)
+            .Select(s => new { s.PlanId, s.DeviceMac, s.CommandedAt, s.BackAt }).ToListAsync(ct);
+        return rows.Select(r => new DeviceEventLinks.RolloutStep(r.PlanId, r.DeviceMac,
             DateTime.SpecifyKind(r.CommandedAt!.Value, DateTimeKind.Utc),
             r.BackAt is { } back ? DateTime.SpecifyKind(back, DateTimeKind.Utc) : null)).ToList();
     }
