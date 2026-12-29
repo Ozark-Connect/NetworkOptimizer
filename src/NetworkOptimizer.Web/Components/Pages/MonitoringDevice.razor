@@ -37,6 +37,11 @@
                     <DeviceIcon Model="@_device.Model" Size="xl" />
                 }
                 <h1>@DisplayName</h1>
+                @if (_device != null)
+                {
+                    @* Device Status's restart control beside the name it acts on: the button and sheet for a Site Admin, the badge otherwise. *@
+                    <DeviceRestartButton Mac="@NormalizedMac" Name="@DisplayName" Restart="@_restartBadge" OnChanged="LoadRestartBadgeAsync" />
+                }
             </div>
             @if (_device != null)
             {
@@ -60,8 +65,6 @@
             }
         </div>
         <div class="page-header-actions">
-            @* Device Status's restart control: the button and its sheet for a Site Admin, the read-only badge otherwise. *@
-            <DeviceRestartButton Mac="@NormalizedMac" Name="@DisplayName" Restart="@_restartBadge" OnChanged="LoadRestartBadgeAsync" />
             <a class="page-title-link" href="@DeviceStatsHref">View in Device Stats</a>
             @if (_device?.Type == DeviceType.AccessPoint)
             {

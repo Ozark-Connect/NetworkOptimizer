@@ -24020,6 +24020,15 @@ body.kiosk-mode .status-indicators {
 .device-page .page-title-row .device-icon {
     flex: 0 0 auto;
 }
+/* The restart button at the title's scale: the Device Status card's corner size is too small beside an h1. */
+.device-page .page-title-row .device-restart-btn {
+    width: 36px;
+    height: 36px;
+}
+.device-page .page-title-row .device-restart-btn .line-icon {
+    width: 22px;
+    height: 22px;
+}
 .device-page-meta {
     display: flex;
     flex-wrap: wrap;
