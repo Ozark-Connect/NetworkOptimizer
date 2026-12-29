@@ -1,0 +1,85 @@
+@* Runs the UniFi Device LAN Speed Test on one device from its page, with DeviceSpeedTestStatus showing where the
+   test is. It runs on the server, so the page can be left meanwhile. Hidden for a Viewer, and where the device cannot run it. *@
+@using NetworkOptimizer.Core.Enums
+@using NetworkOptimizer.UniFi
+@using NetworkOptimizer.Web.Services.DevicePage
+@using NetworkOptimizer.UniFi.Models
+@implements IDisposable
+@inject DeviceSpeedTestTracker Tracker
+@inject IIperf3SpeedTestService LanSpeedTest
+@inject IGatewaySpeedTestService GatewaySpeedTest
+@inject SiteContextService SiteCtx
+
+<SiteOperatorOnly>
+    @if (CanRun)
+    {
+        <button type="button" class="device-restart-btn device-speed-btn" disabled="@Running" aria-label="@($"Run LAN Speed Test on {Device.Name}")"
+                data-tooltip="Run LAN Speed Test" data-tooltip-hover-only @onclick="StartAsync">
+            @if (Running) { <span class="spinner spinner-sm"></span> } else { <AppIcon Name="speed" /> }
+        </button>
+    }
+</SiteOperatorOnly>
+
+@code {
+    /// <summary>The device to test.</summary>
+    [Parameter, EditorRequired] public DiscoveredDevice Device { get; set; } = default!;
+
+    /// <summary>The device's MAC, as the page keys it.</summary>
+    [Parameter, EditorRequired] public string Mac { get; set; } = "";
+
+    /// <summary>Gateway SSH or Device SSH is set up for this device.</summary>
+    [Parameter] public bool SshReady { get; set; }
+
+    /// <summary>A test on this device finished, from this page or another tab.</summary>
+    [Parameter] public EventCallback OnFinished { get; set; }
+
+    private DeviceSpeedTestRun? _run;
+
+    private bool Running => _run is { Finished: false };
+
+    // LAN Speed Test's own conditions for Run Test. A running test keeps its status while the device drops offline.
+    private bool CanRun => UniFiProductDatabase.CanRunIperf3(Device.Model, Device.Shortname)
+        && (Running || (SshReady && Device.Adopted && UniFiDeviceStateMap.ToStatus(Device.State).IsOnline && !string.IsNullOrEmpty(Device.IpAddress)));
+
+    protected override void OnInitialized()
+    {
+        Tracker.Changed += OnTrackerChanged;
+        _run = Tracker.Get(SiteCtx.Slug, Mac);
+    }
+
+    private async Task StartAsync()
+    {
+        if (Running) return;
+        int duration;
+        try { duration = (await LanSpeedTest.GetSettingsAsync()).DurationSeconds; }
+        catch { duration = 10; }
+        var device = Device;
+        // Not awaited: the test outlives this click, and the tracker reports its end.
+        _ = Tracker.StartAsync(SiteCtx.Slug, Mac, duration, async () =>
+        {
+            if (device.Type == DeviceType.Gateway)
+            {
+                var gateway = await GatewaySpeedTest.RunSpeedTestAsync();
+                return gateway.Success ? null : gateway.Error ?? "Unknown error";
+            }
+            var result = await LanSpeedTest.RunSpeedTestAsync(device);
+            return result.Success ? null : result.ErrorMessage ?? "Unknown error";
+        });
+    }
+
+    private void OnTrackerChanged(string slug, string mac)
+    {
+        if (slug != SiteCtx.Slug || mac != Mac) return;
+        _ = InvokeAsync(async () =>
+        {
+            _run = Tracker.Get(slug, mac);
+            StateHasChanged();
+            if (_run is { Finished: true }) await OnFinished.InvokeAsync();
+        });
+    }
+
+    public void Dispose()
+    {
+        Tracker.Changed -= OnTrackerChanged;
+    }
+}

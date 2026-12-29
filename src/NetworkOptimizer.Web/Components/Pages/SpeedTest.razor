@@ -3027,7 +3027,6 @@
     }
 
     // Progress indicator helpers
-    // Phases: 0-3s = Starting (13%), 3-(3+duration)s = From device (43%), (3+duration)-(3+2*duration)s = To device (100%)
     private DateTime testStartTime;
     private int testDurationSeconds = 10; // Effective duration for progress calculation
 
@@ -3063,39 +3062,10 @@
         // Guard against race condition - timer callback may fire after Stop()
         if (progressTimer == null) return;
 
-        var elapsed = (DateTime.UtcNow - testStartTime).TotalSeconds;
-        var d = testDurationSeconds;
-        var phaseEnd1 = 3.0;         // End of starting phase
-        var phaseEnd2 = 3.0 + d;     // End of "from device" phase
-        var phaseEnd3 = 3.0 + d * 2; // End of "to device" phase
-
-        if (elapsed < phaseEnd1)
-        {
-            // Starting phase: 0-13%
-            testProgressPercent = (int)(elapsed / phaseEnd1 * 13);
-            testProgressPhase = "Starting";
-            testProgressPhaseVerbose = "Starting";
-        }
-        else if (elapsed < phaseEnd2)
-        {
-            // From device phase: 13-56%
-            testProgressPercent = 13 + (int)((elapsed - phaseEnd1) / d * 43);
-            testProgressPhase = "↓ Testing";
-            testProgressPhaseVerbose = "From device";
-        }
-        else if (elapsed < phaseEnd3)
-        {
-            // To device phase: 56-100%
-            testProgressPercent = 56 + (int)((elapsed - phaseEnd2) / d * 44);
-            testProgressPhase = "↑ Testing";
-            testProgressPhaseVerbose = "To device";
-        }
-        else
-        {
-            testProgressPercent = 100;
-            testProgressPhase = "Done";
-            testProgressPhaseVerbose = "Finishing";
-        }
+        var progress = LanSpeedTestProgress.At(DateTime.UtcNow - testStartTime, testDurationSeconds);
+        testProgressPercent = progress.Percent;
+        testProgressPhase = progress.Short;
+        testProgressPhaseVerbose = progress.Phase;
 
         InvokeAsync(StateHasChanged);
     }

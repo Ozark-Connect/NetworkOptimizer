@@ -451,11 +451,11 @@
                     <span class="identity-figures">
                     @if (_client.TxRateKbps.HasValue)
                     {
-                        <span class="identity-detail identity-tx" data-tooltip="AP transmit rate (to device)">AP TX @RenderRate(_client.TxRateKbps, "speed-down")</span>
+                        <span class="identity-detail identity-tx" data-tooltip="AP transmit rate (to device)">AP TX @SpeedResultFormat.Rate(_client.TxRateKbps, "speed-down")</span>
                     }
                     @if (_client.RxRateKbps.HasValue)
                     {
-                        <span class="identity-detail identity-rx" data-tooltip="AP receive rate (from device)">AP RX @RenderRate(_client.RxRateKbps, "speed-up")</span>
+                        <span class="identity-detail identity-rx" data-tooltip="AP receive rate (from device)">AP RX @SpeedResultFormat.Rate(_client.RxRateKbps, "speed-up")</span>
                     }
                     @if (_wifiThroughput?.DownloadBps is { } wifiDown)
                     {
@@ -678,49 +678,7 @@
                     @if (_latestSpeedResult != null)
                     {
                         <div class="card speed-hero" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
-                            <div class="speed-hero-results speed-hero-link"
-                                 @onclick="async () => { if (_latestSpeedResult is { } latest) await ScrollToResult(latest.Id); }">
-                                @* The device's frame: its download is what the server sent it, the stored UploadMbps. *@
-                                <div class="speed-metric download">
-                                    <span class="speed-label">Download</span>
-                                    <span class="speed-value speed-down">@FormatSpeed(_latestSpeedResult.UploadMbps, "F1")</span>
-                                    <span class="speed-unit">Mbps</span>
-                                </div>
-                                <div class="speed-metric upload">
-                                    <span class="speed-label">Upload</span>
-                                    <span class="speed-value speed-up">@FormatSpeed(_latestSpeedResult.DownloadMbps, "F1")</span>
-                                    <span class="speed-unit">Mbps</span>
-                                </div>
-                                @if (_latestSpeedResult.PingMs.HasValue)
-                                {
-                                    <div class="speed-metric ping">
-                                        <span class="speed-label">Ping</span>
-                                        <span class="speed-value">@_latestSpeedResult.PingMs.Value.ToString("F1")</span>
-                                        <span class="speed-unit">ms</span>
-                                    </div>
-                                }
-                                @if (_latestSpeedResult.JitterMs.HasValue)
-                                {
-                                    <div class="speed-metric jitter">
-                                        <span class="speed-label">Jitter</span>
-                                        <span class="speed-value">@_latestSpeedResult.JitterMs.Value.ToString("F1")</span>
-                                        <span class="speed-unit">ms</span>
-                                    </div>
-                                }
-                                @if (_latestSpeedResult.DownloadLatencyMs.HasValue || _latestSpeedResult.UploadLatencyMs.HasValue)
-                                {
-                                    <div class="speed-metric loaded-latency">
-                                        <span class="speed-label">Loaded Latency</span>
-                                        <span class="speed-value">@((_latestSpeedResult.DownloadLatencyMs ?? _latestSpeedResult.UploadLatencyMs)?.ToString("F1"))</span>
-                                        <span class="speed-unit">ms</span>
-                                    </div>
-                                }
-                            </div>
-                            <div class="speed-hero-meta">
-                                <span>Latest in range</span>
-                                <span>@_latestSpeedResult.TestTime.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture)</span>
-                                <span>@_latestSpeedResult.DurationSeconds s test</span>
-                            </div>
+                            <SpeedTestLatest Result="_latestSpeedResult" Caption="Latest in range" OnClick="ScrollToResult" />
                         </div>
                     }
                     else if (FirstTabLoad)
@@ -806,86 +764,9 @@
                     {
                         <div class="card results-card" data-charts-loading data-charts-ready="@TabReady"><CardLoadingOverlay />
                             <h3>Test Results</h3>
-                            <div class="results-table-container">
-                                <table class="results-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Time</th>
-                                            <th class="hide-mobile"><span class="lt-recent"><RecentArrow /> Download</span></th>
-                                            <th class="hide-mobile"><span class="lt-recent"><RecentArrow Up="true" /> Upload</span></th>
-                                            <th class="show-mobile">Result</th>
-                                            @if (!HidesApRates)
-                                            {
-                                                <th class="hide-mobile" data-tooltip="AP transmit rate (to device)">TX Rate</th>
-                                                <th class="hide-mobile" data-tooltip="AP receive rate (from device)">RX Rate</th>
-                                                <th class="show-mobile" data-tooltip="AP link rates (TX / RX)">TX / RX Rate</th>
-                                            }
-
-                                            <th class="hide-mobile">Ping</th>
-                                            <th class="hide-mobile">Type</th>
-                                            <th></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        @foreach (var r in GetPagedSpeedResults())
-                                        {
-                                            // A LAN result is stored from the server's side, so the device's download is
-                                            // UploadMbps; a WAN result is already the site's (and the client's) download.
-                                            var wan = IsWanResult(r);
-                                            var down = wan ? r.DownloadMbps : r.UploadMbps;
-                                            var up = wan ? r.UploadMbps : r.DownloadMbps;
-                                            <tr id="result-@r.Id" class="result-row @(_expandedResultId == r.Id ? "expanded" : "")"
-                                                @onclick="() => ToggleResultExpand(r.Id)">
-                                                <td>@FormatTimeShort(r.TestTime)</td>
-                                                <td class="hide-mobile"><span class="speed-down">@FormatSpeed(down, "F1")</span> Mbps</td>
-                                                <td class="hide-mobile"><span class="speed-up">@FormatSpeed(up, "F1")</span> Mbps</td>
-                                                <td class="show-mobile"><span class="speed-down">@FormatSpeedCompact(down)</span> / <span class="speed-up">@FormatSpeedCompact(up)</span></td>
-                                                @if (!HidesApRates)
-                                                {
-                                                    <td class="hide-mobile">@RenderRate(r.WifiTxRateKbps, "speed-down")</td>
-                                                    <td class="hide-mobile">@RenderRate(r.WifiRxRateKbps, "speed-up")</td>
-                                                    <td class="show-mobile">@RenderRateShort(r.WifiTxRateKbps, "speed-down") / @RenderRateShort(r.WifiRxRateKbps, "speed-up")</td>
-                                                }
-                                                <td class="hide-mobile">@(r.PingMs.HasValue ? $"{r.PingMs.Value:F1} ms" : "-")</td>
-                                                <td class="hide-mobile">
-                                                    @if (wan)
-                                                    {
-                                                        <span class="wan-test-icon"><AppIcon Name="globe" /></span> <text>WAN</text>
-                                                    }
-                                                    else
-                                                    {
-                                                        @(r.Direction == SpeedTestDirection.BrowserToServer ? "Browser" : "iperf3")
-                                                    }
-                                                </td>
-                                                <td class="expand-chevron"><span>@(_expandedResultId == r.Id ? "▲" : "▼")</span></td>
-                                            </tr>
-                                            @* Always rendered, so the standard expand-wrapper can animate it open and shut. *@
-                                            <tr class="result-details-row">
-                                                <td colspan="@(HidesApRates ? 6 : 8)">
-                                                    <div class="expand-wrapper @(_expandedResultId == r.Id ? "expanded" : "")">
-                                                        <div class="expand-content">
-                                                            <div class="result-details">
-                                                                <SpeedTestDetails Result="r" HideDeviceName="true" HideClientDashboardLink="true"
-                                                                                  Perspective="@(wan ? SpeedPerspective.Wan : SpeedPerspective.Device)"
-                                                                                  ShowLiveViewLink="_liveViewLinkEnabled"
-                                                                                  OnDelete="HandleDeleteResult" OnNotesChanged="HandleNotesChanged" />
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        }
-                                    </tbody>
-                                </table>
-                            </div>
-                            @if (SpeedTotalPages > 1)
-                            {
-                                <div class="pagination">
-                                    <button class="btn btn-sm btn-secondary" disabled="@(_speedPage <= 1)" @onclick="() => ChangeSpeedPage(-1)"><AppIcon Name="chevron-left" /> Prev</button>
-                                    <span class="pagination-info">Page @_speedPage of @SpeedTotalPages (@_resultRows.Count results)</span>
-                                    <button class="btn btn-sm btn-secondary" disabled="@(_speedPage >= SpeedTotalPages)" @onclick="() => ChangeSpeedPage(1)">Next <AppIcon Name="chevron-right" /></button>
-                                </div>
-                            }
+                            <SpeedTestResultsTable Results="_resultRows" HideApRates="HidesApRates" ShowLiveViewLink="_liveViewLinkEnabled"
+                                                   @bind-Page="_speedPage" @bind-ExpandedId="_expandedResultId"
+                                                   OnDelete="HandleDeleteResult" OnNotesChanged="HandleNotesChanged" />
                         </div>
                     }
                     @* Speed Map (wireless clients only) *@
@@ -1104,8 +985,8 @@
                                                 </td>
                                                 <td>@(entry.ApName ?? "-")</td>
                                                 <td>@(entry.Channel?.ToString() ?? "-")@(entry.ChannelWidth.HasValue ? $" - {entry.ChannelWidth} MHz" : "")</td>
-                                                <td>@RenderRate(entry.TxRateKbps, "speed-down")</td>
-                                                <td>@RenderRate(entry.RxRateKbps, "speed-up")</td>
+                                                <td>@SpeedResultFormat.Rate(entry.TxRateKbps, "speed-down")</td>
+                                                <td>@SpeedResultFormat.Rate(entry.RxRateKbps, "speed-up")</td>
                                                 <td>@FormatRetries(entry.TxRetryPct)</td>
                                             </tr>
                                         }
@@ -1675,7 +1556,6 @@
     private void RebuildResultRows() =>
         _resultRows = _speedResults.Concat(_wanSpeedResults).OrderByDescending(r => r.TestTime).ToList();
 
-    private static bool IsWanResult(Iperf3Result r) => r.Direction == SpeedTestDirection.OpenSpeedTestWan;
     private List<ApMapMarker> _apMapMarkers = new();
     private Iperf3Result? _latestSpeedResult;
     private List<SpeedChartPoint> _speedDownloadData = new();
@@ -1801,7 +1681,6 @@
 
     // Speed results pagination
     private int _speedPage = 1;
-    private const int SpeedPageSize = 20;
 
     // Connection tab
     private List<TraceChangeEntry> _traceHistory = new();
@@ -3947,16 +3826,11 @@
         return (from, to);
     }
 
-    private void ToggleResultExpand(int resultId)
-    {
-        _expandedResultId = _expandedResultId == resultId ? null : resultId;
-    }
-
     /// <summary>Takes the map's View link to its row, paging to it and opening it on the way.</summary>
     private async Task ScrollToResult(int resultId)
     {
         var index = _resultRows.FindIndex(r => r.Id == resultId);
-        if (index >= 0) _speedPage = (index / SpeedPageSize) + 1;
+        if (index >= 0) _speedPage = (index / SpeedTestResultsTable.PageSize) + 1;
 
         _expandedResultId = resultId;
         _activeTab = "speed";
@@ -4174,9 +4048,6 @@
         _signalPage = Math.Clamp(_signalPage + delta, 1, SignalTotalPages);
     }
 
-    // Speed results pagination
-    private int SpeedTotalPages => Math.Max(1, (int)Math.Ceiling(_resultRows.Count / (double)SpeedPageSize));
-
     // AP RX/TX rate columns only apply to Wi-Fi clients - hide for wired and VPN clients.
     private bool HidesApRates => _client?.IsWired == true || _client?.IsVpn == true;
 
@@ -4213,16 +4084,6 @@
         {
             _offlineSince ??= DateTime.UtcNow;
         }
-    }
-
-    private IEnumerable<Iperf3Result> GetPagedSpeedResults()
-    {
-        return _resultRows.Skip((_speedPage - 1) * SpeedPageSize).Take(SpeedPageSize);
-    }
-
-    private void ChangeSpeedPage(int delta)
-    {
-        _speedPage = Math.Clamp(_speedPage + delta, 1, SpeedTotalPages);
     }
 
     // Connection events pagination
@@ -4729,43 +4590,7 @@
             : local.ToString(DisplayTime.Format.DayTimeSeconds, DisplayFormat.Culture);
     }
 
-    private string FormatTimeShort(DateTime utcTimestamp)
-    {
-        var local = utcTimestamp.ToLocalTime(DisplayTime);
-        return local.Date == DisplayTime.Now.Date
-            ? local.ToString(DisplayTime.Format.Time, DisplayFormat.Culture)
-            : local.ToString(DisplayTime.Format.DayTime, DisplayFormat.Culture);
-    }
-
-    /// <summary>
-    /// Formats a speed value, showing a dash for a missing direction (a
-    /// one-directional test leaves the other direction at zero) rather than "0".
-    /// </summary>
-    private static string FormatSpeed(double mbps, string format) =>
-        mbps > 0 ? mbps.ToString(format) : "-";
-
-    /// <summary>The compact form of <see cref="FormatSpeed"/>: whole Mbps from 10, one decimal below.</summary>
-    private static string FormatSpeedCompact(double mbps) =>
-        mbps > 0 ? DisplayFormatters.FormatMbpsCompact(mbps) : "-";
-
     private static string FormatRetries(double? pct) => pct.HasValue ? $"{pct:F1}%" : "-";
-
-    private static MarkupString RenderRate(long? rateKbps, string colorClass)
-    {
-        // The dash sits in the value's own box, so it lands where the figure would.
-        if (!rateKbps.HasValue || rateKbps == 0)
-            return new MarkupString($"<span class=\"{colorClass} rate-empty\">-</span>");
-        var value = $"{rateKbps.Value / 1000.0:F0}";
-        return new MarkupString($"<span class=\"{colorClass}\">{value}</span> Mbps");
-    }
-
-    private static MarkupString RenderRateShort(long? rateKbps, string colorClass)
-    {
-        if (!rateKbps.HasValue || rateKbps == 0)
-            return new MarkupString("-");
-        var value = $"{rateKbps.Value / 1000.0:F0}";
-        return new MarkupString($"<span class=\"{colorClass}\">{value}</span>");
-    }
 
     private static string FormatBand(string? band) => band switch
     {
@@ -5116,6 +4941,7 @@
     }
 }
 
+<SpeedResultStyles />
 <style>
     /* Page-specific layout (app.css provides .page-header, .page-description, .card, .btn*, .empty-state,
        .signal-*, .band-badge.band-*, .time-range-selector, .time-btn, .detail-label, .detail-value) */
@@ -5592,57 +5418,6 @@
         margin-bottom: 0;
     }
 
-    /* Speed Hero (.card provides bg/border/radius) */
-    .speed-hero {
-        padding: 24px;
-    }
-    .speed-hero-link {
-        cursor: pointer;
-        border: 1px solid var(--bg-tertiary);
-        border-radius: var(--border-radius-lg);
-        padding: 12px 16px;
-        width: fit-content;
-        margin: 0 auto;
-    }
-    .speed-hero-link:hover {
-        background: var(--bg-hover);
-    }
-    .speed-hero-results {
-        display: flex;
-        gap: 24px;
-        flex-wrap: wrap;
-        justify-content: center;
-    }
-    .speed-metric {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 2px;
-    }
-    .speed-label {
-        font-size: 0.6875rem;
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-        color: var(--text-secondary);
-    }
-    .speed-value {
-        font-size: 2rem;
-        font-weight: 700;
-        font-variant-numeric: tabular-nums;
-    }
-    .speed-unit {
-        font-size: 0.8125rem;
-        color: var(--text-secondary);
-    }
-    .speed-hero-meta {
-        display: flex;
-        justify-content: center;
-        gap: 16px;
-        margin-top: 12px;
-        font-size: 0.75rem;
-        color: var(--text-secondary);
-    }
-
     /* Speed Actions */
     .speed-actions {
         display: flex;
@@ -5652,7 +5427,6 @@
 
     /* Card content padding (.card provides bg/border/radius) */
     .chart-card,
-    .results-card,
     .trace-card {
         padding: 20px;
     }
@@ -5943,7 +5717,6 @@
         }
     }
     .chart-card h3,
-    .results-card h3,
     .trace-card h3 {
         margin: 0 0 12px;
         font-size: 1rem;
@@ -6003,63 +5776,6 @@
     .path-ping-dot.no-reply {
         background: var(--warning-color);
         box-shadow: 0 0 0 3px rgba(231, 150, 19, 0.18);
-    }
-
-    /* Results Table */
-    .results-table-container {
-        overflow-x: auto;
-    }
-    .results-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 0.8125rem;
-    }
-    .results-table th {
-        text-align: left;
-        padding: 8px 12px;
-        border-bottom: 1px solid var(--border-color);
-        color: var(--text-secondary);
-        font-weight: 500;
-        font-size: 0.6875rem;
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-        white-space: nowrap;
-    }
-    .results-table td {
-        padding: 10px 12px;
-        border-bottom: 1px solid rgba(255,255,255,0.04);
-        white-space: nowrap;
-    }
-    .result-row {
-        cursor: pointer;
-        transition: background 0.15s;
-    }
-    .result-row:hover {
-        background: var(--bg-hover);
-    }
-    .result-row.expanded {
-        background: var(--bg-tertiary);
-    }
-    .result-details-row td {
-        padding: 0;
-        /* The row stays in the DOM when collapsed; .result-details draws the line when open. */
-        border-bottom: 0;
-    }
-    .expand-chevron {
-        width: 2rem;
-        text-align: center;
-        color: var(--text-muted);
-        font-size: 0.75rem;
-    }
-    .result-details {
-        padding: 2px 0 0;
-        margin-bottom: 0.5rem;
-        background: rgba(0,0,0,0.2);
-        border-bottom: 1px solid var(--border-color);
-    }
-    .result-details .test-details {
-        padding-left: 1rem;
-        padding-right: 1rem;
     }
 
     /* Connection History: title and summary on one line, the band legend under them. */
@@ -6298,7 +6014,6 @@
         }
         /* Card headings sit close to the top edge on a phone; the eye follows them up. */
         .chart-card,
-        .results-card,
         .trace-card {
             padding-top: 13px;
         }
@@ -6496,11 +6211,6 @@
             white-space: nowrap;
             text-align: center;
             padding: 0.5rem 0.4rem;
-        }
-        .speed-hero-results {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 16px;
         }
         .signal-summary {
             gap: 6px 16px;

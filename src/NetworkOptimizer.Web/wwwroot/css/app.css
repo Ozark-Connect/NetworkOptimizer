@@ -24128,6 +24128,53 @@ body.kiosk-mode .status-indicators {
     width: 22px;
     height: 22px;
 }
+.device-page .page-title-row .device-restart-btn:disabled {
+    cursor: default;
+}
+/* The two buttons act on the same device: closer to each other than to its name. */
+.device-page .page-title-row .device-speed-btn {
+    margin-left: -0.5rem;
+}
+/* A speed test's phase or failure, last on the line under the name, cut to one line so the header never moves. */
+.device-speed-status {
+    max-width: 17rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+}
+.device-speed-status.is-failed {
+    color: var(--danger-color);
+    cursor: help;
+}
+.device-speed-bar {
+    display: inline-block;
+    vertical-align: middle;
+    margin-left: 0.5rem;
+    width: 90px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--bg-tertiary);
+    overflow: hidden;
+}
+.device-speed-bar > span {
+    display: block;
+    height: 100%;
+    background: var(--primary-color);
+    transition: width 0.5s linear;
+}
+@media (max-width: 768px) {
+    /* Its own line, without the separator. The 17rem cap stays: a percentage lets a long failure widen the page. */
+    .device-page-meta > .device-speed-status {
+        flex: 1 0 17rem;
+    }
+    .device-page-meta > .device-speed-status::before {
+        display: none;
+    }
+}
+.device-speed-latest {
+    margin-bottom: 1.25rem;
+}
 .device-page-meta {
     display: flex;
     flex-wrap: wrap;
