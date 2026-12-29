@@ -24242,9 +24242,9 @@ body.kiosk-mode .status-indicators {
     text-align: right;
 }
 .device-proc-facts {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 0.35rem;
-    align-content: start;
     font-size: 0.8125rem;
 }
 .device-proc-block > .lt-meter {
@@ -24263,8 +24263,10 @@ body.kiosk-mode .status-indicators {
 .device-proc-facts .detail-value {
     font-variant-numeric: tabular-nums;
 }
+/* At the foot of the column, so it keeps one distance from the table however many cores the CPU block shows. */
 .device-proc-filter {
-    margin-top: 0.75rem;
+    margin-top: auto;
+    padding-top: 0.75rem;
 }
 .device-proc-table td {
     white-space: nowrap;
