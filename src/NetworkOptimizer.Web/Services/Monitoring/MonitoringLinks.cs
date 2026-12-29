@@ -141,7 +141,7 @@ public static class MonitoringLinks
 
     /// <summary>
     /// Device Stats, the fleet comparison, at a moment. A link about one device goes to <see cref="Device"/>
-    /// instead; the device filter stays for the device page's own "View in Device Stats", which opens every
+    /// instead; the device filter stays for the device page's own "All Device Stats", which opens every
     /// device on the same window.
     /// </summary>
     /// <param name="hours">The preset a live link opens on (the device page's range).</param>
