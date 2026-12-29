@@ -127,6 +127,20 @@ function releaseWhenClosed() {
 
 let mirrors = [];
 
+/** Makes one element read as another of the same shape, keeping its nodes; false when the shapes differ. */
+function syncCopy(to, from) {
+    if (to.tagName !== from.tagName || to.childNodes.length !== from.childNodes.length) return false;
+    for (const name of to.getAttributeNames()) if (!from.hasAttribute(name)) to.removeAttribute(name);
+    for (const name of from.getAttributeNames()) if (to.getAttribute(name) !== from.getAttribute(name)) to.setAttribute(name, from.getAttribute(name));
+    return [...from.childNodes].every((child, i) => {
+        const own = to.childNodes[i];
+        if (child.nodeType !== own.nodeType) return false;
+        if (child.nodeType === Node.ELEMENT_NODE) return syncCopy(own, child);
+        if (own.nodeValue !== child.nodeValue) own.nodeValue = child.nodeValue;
+        return true;
+    });
+}
+
 /**
  * Shows a card's time selector on another card, in lock step: the copy is redrawn from the source on every change,
  * and a click on it clicks the source's control, so one window drives both and neither keeps state of its own.
@@ -139,7 +153,8 @@ function mirrorTimeControls(mirror) {
     const draw = () => {
         const copy = source.cloneNode(true);
         copy.querySelector('[data-popover]')?.remove();
-        mirror.replaceChildren(copy);
+        // Changed in place: a button replaced between press and release never gets its click.
+        if (!mirror.firstElementChild || !syncCopy(mirror.firstElementChild, copy)) mirror.replaceChildren(copy);
     };
     let queued = false;
     const observer = new MutationObserver((records) => {

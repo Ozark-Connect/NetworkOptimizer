@@ -919,7 +919,8 @@ function reportWindow(data) {
 const EVENT_KINDS = [['reboot', 'Reboots'], ['action', 'Health Checks'], ['alert', 'Alerts']];
 const EVENT_KIND_LABEL = { reboot: 'Reboot', action: 'Health Check', alert: 'Alert' };
 const EVENT_PAGE = 50;
-let eventKindsOff = new Set();
+// The kinds the chips switched off, by kind: { alert: false }.
+let eventKinds = {};
 let eventsShowAll = false;
 
 // The title opens what the event names. One about this device alone carries its card: a plain click stays on the page.
@@ -941,33 +942,82 @@ function showEventHere(link) {
     window.noHighlightTarget?.(card?.offsetParent ? eventCard : containerId, card?.offsetParent && eventCard !== containerId ? 'center' : 'start');
 }
 
+/**
+ * Runs a redraw of the page's last card without letting a shorter card move the page: the browser would scroll it back
+ * down, and the chip or time button just clicked would slide out from under the pointer. The card keeps the height the
+ * scroll position needs, given back as the reader scrolls up.
+ */
+function keepScrollPlace(card, redraw) {
+    // The app scrolls a box, not the window.
+    const scroller = window.scrollRestoration?.container() ?? document.scrollingElement;
+    const needed = () => Math.max(0, card.offsetHeight - Math.floor(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight));
+    const floor = needed();
+    card.style.minHeight = `${floor}px`;
+    redraw();
+    const target = scroller === document.scrollingElement ? document : scroller;
+    card._releaseFloor?.();
+    const release = () => {
+        const now = needed();
+        if (now < parseFloat(card.style.minHeight || 0)) card.style.minHeight = `${now}px`;
+        if (!card.isConnected || now === 0) card._releaseFloor?.();
+    };
+    target.addEventListener('scroll', release, { passive: true });
+    card._releaseFloor = () => { target.removeEventListener('scroll', release); card._releaseFloor = null; };
+}
+
 function renderDeviceEvents() {
     const card = document.getElementById('device-events');
-    if (!card) return;
+    if (card) keepScrollPlace(card, () => drawDeviceEvents(card));
+}
+
+function onEventKindChip(kind, single, kinds) {
+    const shown = k => eventKinds[k] !== false;
+    if (single) eventKinds[kind] = !shown(kind);
+    else if (shown(kind) && kinds.every(k => k === kind || !shown(k))) eventKinds = {};
+    else if (kinds.every(shown)) kinds.forEach(k => { eventKinds[k] = k === kind; });
+    else eventKinds[kind] = !shown(kind);
+    renderDeviceEvents();
+}
+
+function drawDeviceEvents(card) {
     const chipsEl = card.querySelector('.device-events-filters');
     const tableEl = card.querySelector('.device-events-table');
     const topEl = card.querySelector('.table-scroll-top');
     const countEl = card.querySelector('.device-events-count');
     const all = [...lastEvents].sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
     const counts = Object.fromEntries(EVENT_KINDS.map(([k]) => [k, all.filter(e => e.kind === k).length]));
+    const kinds = EVENT_KINDS.map(([k]) => k).filter(k => counts[k] > 0);
+    // The kinds left on have no events in this window: the rest come back, rather than an empty list.
+    if (kinds.length && kinds.every(k => eventKinds[k] === false)) eventKinds = {};
     if (chipsEl) {
-        chipsEl.innerHTML = EVENT_KINDS.filter(([k]) => counts[k] > 0).map(([k, label]) =>
-            `<button type="button" class="wan-filter-badge ${eventKindsOff.has(k) ? 'inactive' : 'active'}" data-kind="${k}"><span class="device-event-glyph">${EVENT_GLYPH[k]}</span><span>${label} (${counts[k]})</span></button>`).join('');
+        const html = EVENT_KINDS.filter(([k]) => counts[k] > 0).map(([k, label]) =>
+            `<button type="button" class="wan-filter-badge" data-kind="${k}"><span class="device-event-glyph">${EVENT_GLYPH[k]}</span><span>${label} (${counts[k]})</span></button>`).join('');
+        // Rebuilt only when the kinds or counts change: a refresh that replaced a chip in mid-press lost the click.
+        if (chipsEl._chipsHtml !== html || (html && !chipsEl.querySelector('button[data-kind]'))) {
+            chipsEl._chipsHtml = html;
+            chipsEl.innerHTML = html;
+        }
+        chipsEl.querySelectorAll('button[data-kind]').forEach(chip => {
+            const on = eventKinds[chip.dataset.kind] !== false;
+            chip.classList.toggle('active', on);
+            chip.classList.toggle('inactive', !on);
+        });
+        chipsEl._kinds = kinds;
         if (!chipsEl._bound) {
             chipsEl._bound = true;
             chipsEl.addEventListener('click', (e) => {
                 const b = e.target.closest('button[data-kind]');
-                if (!b) return;
-                const k = b.dataset.kind;
-                if (eventKindsOff.has(k)) eventKindsOff.delete(k); else eventKindsOff.add(k);
-                renderDeviceEvents();
+                if (b) onEventKindChip(b.dataset.kind, e.ctrlKey || e.metaKey, chipsEl._kinds);
             });
         }
+        // Last: the chip rebuild above wipes the row, so the reset is re-added after it.
+        renderFilterReset(chipsEl, isFiltered(eventKinds), () => { eventKinds = {}; renderDeviceEvents(); }, 'Clear filter');
     }
-    const shown = all.filter(e => !eventKindsOff.has(e.kind));
+    const shown = all.filter(e => eventKinds[e.kind] !== false);
     if (countEl) countEl.textContent = all.length ? `${all.length}` : '';
     if (!tableEl) return;
     if (!all.length) {
+        tableEl._rowsHtml = null;
         tableEl.innerHTML = '<div class="empty-state"><p>No events in this window.</p></div>';
         syncTopScroll(topEl, null);
         return;
@@ -984,9 +1034,14 @@ function renderDeviceEvents() {
     }).join('');
     const more = !eventsShowAll && shown.length > EVENT_PAGE
         ? `<div class="device-events-more"><button type="button" class="btn btn-secondary btn-sm" data-action="events-more">Show ${shown.length - EVENT_PAGE} more</button></div>` : '';
-    tableEl.innerHTML = `<div class="table-responsive"><table class="data-table device-events-data">
+    const html = `<div class="table-responsive"><table class="data-table device-events-data">
         <thead><tr><th>Time</th><th>Kind</th><th>Event</th><th class="hide-mobile">Detail</th></tr></thead>
         <tbody>${rows}</tbody></table></div>${more}`;
+    // Same rows, same table: a refresh would flicker it and drop an open link card.
+    if (tableEl._rowsHtml !== html || !tableEl.querySelector('.device-events-data')) {
+        tableEl._rowsHtml = html;
+        tableEl.innerHTML = html;
+    }
     if (!tableEl._bound) {
         tableEl._bound = true;
         tableEl.addEventListener('click', (e) => {
@@ -1562,7 +1617,7 @@ export function unmount() {
     for (const s of Object.values(optionalCharts)) { if (s.chart) { s.chart.destroy(); s.chart = null; } }
     pinnedDevice = null;
     healthGroup = null;
-    eventKindsOff = new Set();
+    eventKinds = {};
     eventsShowAll = false;
     for (const chart of Object.values(customCharts)) chart.destroy();
     customCharts = {};
