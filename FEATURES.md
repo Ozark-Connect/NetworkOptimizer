@@ -142,7 +142,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - **High detail** in **Overlays** switches between full and lighter rendering; phones fall back to the lighter one when full detail fails; any device drops to it on its own when frames stay under 30 fps, and tries full detail again next view when the lighter one runs at its 60 fps cap; a paused map redraws only when something changes
   - **Mode** switch (**Map** / **Orbit**) in **Controls** (atop **Overlays** on a phone), remembered per user on every site: Orbit restores drag-to-rotate; Map turns the view round a point 2 m ahead of the camera (a room's walls from its middle) and has no zoom
   - **Reposition Device** and **Reset Position** (back to automatic placement; not for APs, whose position is their Signal Map place); **Hide Device** takes a client out of your own view of the map, and **Hide Group** removes a multi-client port's group node so its members draw from the device upstream, with **Hidden Devices** in Overlays to bring either back; run Upstream Discovery from a WAN globe, or move it with **Reposition ISP** (saved per WAN and ISP: a new ISP starts from the automatic spot) and **Reset Position**
-  - Double-click a client for Client Performance, an access point for its clients in Wi-Fi Optimizer's Client Stats, a UniFi cellular modem monitored in Cellular Stats for its series there, a switch or gateway for Port Statistics, or a WAN globe for its ISP Health
+  - Double-click a client for Client Performance, a UniFi cellular modem monitored in Cellular Stats for its series there, any other UniFi device for its [Device Details](#device-details) page, or a WAN globe for its ISP Health
 - **LAN Topology Flow Map** (2D) - the same live data as a pan-and-zoom flow diagram
   - Each client shows its UniFi Network icon, including custom icons
   - Per-client Wi-Fi LAN traffic, including LAN-only transfers ([AP Telemetry](#ap-telemetry))
@@ -330,6 +330,17 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Custom OID and Health Check charts
 - UniFi power appliances (UPS) shown as Smart Power
 - **Temperature Alert Thresholds** for switches, gateways, and access points
+- A device's name opens its **Device Details** page
+
+### Device Details
+
+- One page per UniFi device (`/monitoring/device/{mac}`), opened from Device Stats, Port Statistics, the 2D and 3D maps (double-click), Dashboard **Device Status**, LAN Health link ends, Live Traffic, Site Health, health checks, and alerts
+- Tiles with the last hour behind each reading, as on Live View: CPU, Memory, Temp, Uptime (with the last restart's reason), RTT and Loss to the device, Clients, Ingress and Egress (switches and gateways), and the uplink's LAN Health score over a day; hover a line to read it, click it to frame the charts on that moment
+- **Processes** (Site Admin, Gateway SSH or Device SSH) - live CPU per core, memory and swap, load, and a sortable, filterable process table, every 2 s over SSH; paused while the tab is in the background, one shared session per device, four per site
+- **Device Health** charts for the device, with its reboot, health check, and alert marks, plus **Throughput** and **Latency**; **View in Device Stats** opens every device on the same window
+- **Port Statistics** with each port's LAN Health link: a **Score** column, expandable rows with the link's status, drops, and findings, **View in LAN Health**, and the device at the other end with its page
+- **Device Events** - reboots, health checks, and alerts in the window, filterable by kind
+- The Restart button and the CyberSecure upgrade notice from **Device Status**
 
 ### SFP Stats
 
