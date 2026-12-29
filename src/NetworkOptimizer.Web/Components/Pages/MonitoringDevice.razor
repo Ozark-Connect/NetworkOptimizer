@@ -701,6 +701,26 @@
         await LoadDeviceAsync();
     }
 
+    // The device this page was opened on, and whether the address has since moved to another one.
+    private string? _openedOn;
+    private bool _leaving;
+
+    // Back, or a link to another device, keeps this component and only changes Mac, and the page reads its device,
+    // SSH session, and charts once. So it loads again in place, as SwitchDevice does, on the same history entry.
+    protected override async Task OnParametersSetAsync()
+    {
+        _openedOn ??= Norm(Mac);
+        if (_leaving || _openedOn == Norm(Mac)) return;
+        _leaving = true;
+        try { await JS.InvokeVoidAsync("__fullLoad", Nav.Uri, true); }
+        catch (JSDisconnectedException) { }
+        // The reload can take the circuit down before the call is answered.
+        catch (TaskCanceledException) { }
+    }
+
+    // Never a mix of the old device's readings under the new one's name while the page reloads.
+    protected override bool ShouldRender() => !_leaving;
+
     // Fires from a background thread, as the site's console or its agent comes and goes.
     private void OnConnectionChanged() => _ = InvokeAsync(async () =>
     {
