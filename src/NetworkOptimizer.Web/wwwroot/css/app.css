@@ -24098,6 +24098,8 @@ body.kiosk-mode .status-indicators {
     grid-column: 2;
     justify-self: end;
     align-self: end;
+    /* Down into the header's bottom margin, away from the picker, without making the header any taller. */
+    margin-bottom: -10px;
 }
 /* .card's overflow is not in play here, but the header's is: the list drops over the page below it. */
 .device-page .device-picker {
@@ -24311,6 +24313,9 @@ body.kiosk-mode .status-indicators {
         align-items: stretch;
         gap: 0.5rem;
         margin-left: 0;
+    }
+    .device-page .device-page-links .device-proc-toggle {
+        margin-bottom: 0;
     }
     .device-page .device-page-links {
         display: flex;
