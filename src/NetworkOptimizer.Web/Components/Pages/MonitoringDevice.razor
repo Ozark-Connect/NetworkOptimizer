@@ -417,15 +417,15 @@
                                     </tr>
                                 </thead>
                                 <tbody @onmouseenter="() => _procHover = true" @onmouseleave="() => { _procHover = false; if (_heldSnap == null) _heldOrder = null; }">
-                                    @foreach (var p in shown)
+                                    @foreach (var (i, p) in shown.Index())
                                     {
-                                        <tr @key="p.Pid">
+                                        <tr @key="p.Pid" style="@RowFade(i, shown.Count)">
                                             <td class="detail-id device-proc-pid">@p.Pid</td>
                                             <td class="device-proc-name" data-copy-card="@p.Name" data-card-filter>@p.Name</td>
                                             <td class="hide-mobile">@StateLabel(p.State)</td>
-                                            <td class="device-proc-num" style="color: @(p.CpuPercent is double pc && pc >= 1 ? LoadColor(pc) : "var(--text-muted)")">@(p.CpuPercent is double c ? c.ToString("0.0") : "·")</td>
-                                            <td class="device-proc-num">@Bytes(p.RssBytes)</td>
-                                            <td class="device-proc-num hide-mobile">@p.MemPercent.ToString("0.0")</td>
+                                            <td class="device-proc-num" style="--proc-color: @LoadGradient(p.CpuPercent)">@(p.CpuPercent is double c ? c.ToString("0.0") : "·")</td>
+                                            <td class="device-proc-num" style="--proc-color: @LoadGradient(p.MemPercent)">@Bytes(p.RssBytes)</td>
+                                            <td class="device-proc-num hide-mobile" style="--proc-color: @LoadGradient(p.MemPercent)">@p.MemPercent.ToString("0.0")</td>
                                             <td class="device-proc-num hide-mobile">@p.Threads</td>
                                             <td class="device-proc-cmd hide-mobile" data-copy-card="@(string.IsNullOrEmpty(p.Command) ? null : p.Command)">@p.Command</td>
                                         </tr>
@@ -1122,6 +1122,18 @@
     private static double? Share(long part, long whole) => whole > 0 ? 100.0 * part / whole : null;
     private static string Width(double? pct) => $"{Math.Clamp(pct ?? 0, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%";
     private static string LoadColor(double? pct) => pct switch { >= 80 => "var(--load-high)", >= 50 => "var(--load-mid)", _ => "var(--load-low)" };
+
+    /// <summary>A process's reading on the load scale without steps: low to mid by 50%, mid to high by 100%.</summary>
+    private static string LoadGradient(double? pct)
+    {
+        var v = Math.Clamp(pct ?? 0, 0, 100);
+        var (from, to, share) = v <= 50 ? ("low", "mid", v * 2) : ("mid", "high", (v - 50) * 2);
+        return $"color-mix(in srgb, var(--load-{to}) {(int)Math.Round(share)}%, var(--load-{from}))";
+    }
+
+    /// <summary>The list fades from its first row to its last, which keeps enough color to read.</summary>
+    private static string RowFade(int index, int count) =>
+        $"--proc-fade: {(count < 2 ? 100 : 100 - (int)Math.Round(40.0 * index / (count - 1)))}%";
 
     /// <summary>Two seconds a slot: the total graph holds ten minutes of the session, a core row five.</summary>
     private const int HistorySlots = 300;

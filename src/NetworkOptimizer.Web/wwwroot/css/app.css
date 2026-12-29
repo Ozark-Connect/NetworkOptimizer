@@ -24386,11 +24386,16 @@ a.device-proc-wan-name:hover {
 .device-proc-wan-token {
     display: none;
 }
-.device-proc-pid {
-    color: var(--text-muted);
+/* The list fades down its rows (--proc-fade, RowFade in MonitoringDevice.razor): the eye starts at the top of the sort.
+   By color, never opacity, which would fade the row lines too. The row under the pointer reads at full color. */
+.device-proc-table tbody td {
+    color: color-mix(in srgb, var(--proc-color, var(--text-primary)) var(--proc-fade, 100%), var(--bg-card));
+}
+.device-proc-table tbody tr:hover td {
+    --proc-fade: 100%;
 }
 .device-proc-table .device-proc-name {
-    color: var(--load-low);
+    --proc-color: var(--load-low);
 }
 .device-events-range {
     margin-left: auto;
@@ -24502,7 +24507,6 @@ a.device-proc-wan-name:hover {
 .device-proc-table .device-proc-cmd {
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: 0.75rem;
 }
