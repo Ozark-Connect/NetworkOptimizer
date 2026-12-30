@@ -218,20 +218,23 @@
                     </div>
                 }
             }
-            @if (HasFabric)
+            @if (HasFabric || IsAp)
             {
-                var rin = Rate(_stats?.FabricIngressBps);
-                var rout = Rate(_stats?.FabricEgressBps);
+                @* An access point's live pair is stored from its clients' side: Out is what it sends them (TX), In what they send (RX). *@
+                var bpsIn = IsAp ? _stats?.RateOutBps : _stats?.FabricIngressBps;
+                var bpsOut = IsAp ? _stats?.RateInBps : _stats?.FabricEgressBps;
+                var rin = Rate(bpsIn);
+                var rout = Rate(bpsOut);
                 <div class="monitoring-stat-pair">
                     <div class="monitoring-stat-card monitoring-stat-rate clickable-stat-card signal-spark-host" data-tile-target="device-chart-fabric">
-                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputIn" Request="_sparkRequest" Current="_stats?.FabricIngressBps" Traceable="true" TileLinks="true" />
+                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputIn" Request="_sparkRequest" Current="bpsIn" Traceable="true" TileLinks="true" />
                         <div class="stat-value" style="color: var(--speed-download-color);">@rin.Value@if (rin.Unit != null) {<span class="stat-unit">@rin.Unit</span>}</div>
-                        <div class="stat-label">Ingress</div>
+                        <div class="stat-label">@(IsAp ? "TX" : "Ingress")</div>
                     </div>
                     <div class="monitoring-stat-card monitoring-stat-rate clickable-stat-card signal-spark-host" data-tile-target="device-chart-fabric">
-                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputOut" Request="_sparkRequest" Current="_stats?.FabricEgressBps" Traceable="true" TileLinks="true" />
+                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputOut" Request="_sparkRequest" Current="bpsOut" Traceable="true" TileLinks="true" />
                         <div class="stat-value" style="color: var(--speed-upload-color);">@rout.Value@if (rout.Unit != null) {<span class="stat-unit">@rout.Unit</span>}</div>
-                        <div class="stat-label">Egress</div>
+                        <div class="stat-label">@(IsAp ? "RX" : "Egress")</div>
                     </div>
                 </div>
             }
@@ -756,8 +759,9 @@
     private bool HasWifi => _device != null && (_device.Type == DeviceType.AccessPoint || _device.RadioTable is { Count: > 0 });
     private bool HasOtherAps => Connection.CachedDevices?.Count(d => d.Type == DeviceType.AccessPoint || d.RadioTable is { Count: > 0 }) > 1;
     private bool HasFabric => _device?.Type is DeviceType.Switch or DeviceType.Gateway;
-    // Ports include APs, as Live View's APs tab does; HasFabric does not: an AP's radio interfaces over-count its throughput.
-    private bool HasPorts => HasFabric || _device?.Type == DeviceType.AccessPoint;
+    // Ports include APs, as Live View's APs tab does; HasFabric does not: an AP's radio interfaces over-count, so its throughput is its uplink's.
+    private bool HasPorts => HasFabric || IsAp;
+    private bool IsAp => _device?.Type == DeviceType.AccessPoint;
     // The console's, as Device Status shows. Never _stats': SNMP counts from its own start, so restarting SNMP zeroes it.
     private long? UptimeSeconds => _device != null && _device.Uptime > TimeSpan.Zero ? (long)_device.Uptime.TotalSeconds : null;
     private string ClientStatsHref => $"/wifi-optimizer?tab=client&ap={Uri.EscapeDataString(NormalizedMac)}";
@@ -851,8 +855,19 @@
             _device = devices.FirstOrDefault(d => Norm(d.Mac) == Norm(NormalizedMac));
             _missing = _device == null;
             if (_device == null) return;
+            NetworkOptimizer.Web.Services.DevicePage.ApUplinkThroughput? apUplink = null;
+            if (IsAp)
+            {
+                // Its own catch: a failed read costs the TX and RX lines, never every tile's.
+                try
+                {
+                    await using var db = SiteDb.CreateForSite(SiteCtx.Slug, SiteCtx.IsDefault);
+                    apUplink = await NetworkOptimizer.Web.Services.DevicePage.ApUplinkThroughput.ResolveAsync(db, _device);
+                }
+                catch (Exception ex) { Logger.LogDebug(ex, "Device page: the access point's uplink port could not be read"); }
+            }
             _sparkRequest = new LiveViewSparkRequest(NormalizedMac, _fabricTargetId, [], [],
-                Device: new DeviceSparkScope(HasFabric, _device.Type == DeviceType.Gateway));
+                Device: new DeviceSparkScope(HasFabric, _device.Type == DeviceType.Gateway, apUplink));
             _rebootReason = Reboots.GetReasonForReportedUptime(NormalizedMac, UptimeSeconds, DateTime.UtcNow);
         }
         catch (Exception ex)

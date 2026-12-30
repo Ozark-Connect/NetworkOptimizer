@@ -278,18 +278,23 @@ public static class DeviceHealthChartEndpoints
 
             var events = await BuildAnnotationsAsync(influx, db, macsByNormalized, queryFrom, queryTo, ct, linkFarEnds: pin != null);
 
-            // The device page's own charts: the device's fabric throughput (a switch or gateway: an AP's radio
-            // interfaces over-count, as the live fabric sum knows) and its fabric target's latency and loss.
+            // The device page's own charts: the device's throughput (an access point's from its uplink: its radio
+            // interfaces over-count) and its fabric target's latency and loss.
             object? fabricThroughput = null, fabricLatency = null;
             if (pin != null)
             {
                 var t0 = targets[0];
                 discoveredByMac.TryGetValue(pin, out var pinned);
-                if (pinned?.Type is DeviceType.Switch or DeviceType.Gateway)
+                if (pinned?.Type is DeviceType.Switch or DeviceType.Gateway or DeviceType.AccessPoint)
                 {
-                    var rates = await influx.QueryDeviceFabricThroughputAsync(t0.DeviceMac!, pinned.Type == DeviceType.Gateway, queryFrom, queryTo, ct: ct);
+                    var isAp = pinned.Type == DeviceType.AccessPoint;
+                    var rates = isAp
+                        ? await (await ApUplinkThroughput.ResolveAsync(db, pinned, ct)).QueryAsync(influx, queryFrom, queryTo, ct: ct)
+                        : await influx.QueryDeviceFabricThroughputAsync(t0.DeviceMac!, pinned.Type == DeviceType.Gateway, queryFrom, queryTo, ct: ct);
                     fabricThroughput = new
                     {
+                        // An access point's pair is TX and RX, in the order the maps' down and up arrows have.
+                        names = isAp ? new[] { "TX", "RX" } : new[] { "Ingress", "Egress" },
                         ingress = rates.Select(p => new { time = p.Time.ToString("o"), value = p.DownloadBps }),
                         egress = rates.Select(p => new { time = p.Time.ToString("o"), value = p.UploadBps }),
                     };

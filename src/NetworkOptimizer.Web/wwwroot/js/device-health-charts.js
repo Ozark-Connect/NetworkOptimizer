@@ -687,8 +687,8 @@ function fabricSeries() {
     const f = lastData?.fabricThroughput;
     if (!f || (!hasValue(f.ingress) && !hasValue(f.egress))) return null;
     return [
-        { name: 'Ingress', color: downloadColor(), data: pointsOf(f.ingress) },
-        { name: 'Egress', color: uploadColor(), data: pointsOf(f.egress) },
+        { name: f.names[0], color: downloadColor(), data: pointsOf(f.ingress) },
+        { name: f.names[1], color: uploadColor(), data: pointsOf(f.egress) },
     ];
 }
 

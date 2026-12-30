@@ -101,9 +101,10 @@ public class SignalSparklineService : ISignalSparklineService
                 : Influx.QueryDeviceHealthFieldSeriesAsync(request.GatewayMac,
                     request.Device != null ? [CpuField, MemoryField, TemperatureField, MonitoringInfluxClient.ClientCountField] : [CpuField, MemoryField, TemperatureField],
                     from, end, TileBucket);
-            // The device page's throughput tiles: the same fabric sum its Throughput chart draws.
+            // The device page's throughput tiles: the same series its Total Throughput chart draws.
             var fabricTask = request.Device is { Fabric: true } scope && !string.IsNullOrEmpty(request.GatewayMac)
                 ? Influx.QueryDeviceFabricThroughputAsync(request.GatewayMac, scope.Gateway, from, end, TileBucket)
+                : request.Device?.ApUplink is { } apUplink ? apUplink.QueryAsync(Influx, from, end, TileBucket)
                 : Task.FromResult<IReadOnlyList<MonitoringInfluxClient.WanRatePoint>>([]);
             // The WAN tiles sum the selected WANs' counter interfaces; the series sums the same ones.
             var wanIfNames = request.WanCounterIfNames ?? [];

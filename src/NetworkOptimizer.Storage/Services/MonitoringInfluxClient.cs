@@ -3132,16 +3132,44 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
     /// and keep the gateway's port filter a plain tag regex disjunction, which storage pushes down.
     /// </remarks>
     /// <param name="gateway">Applies the gateway rule, <see cref="GatewayFabricInterfaces"/>.</param>
-    public async Task<IReadOnlyList<WanRatePoint>> QueryDeviceFabricThroughputAsync(
+    public Task<IReadOnlyList<WanRatePoint>> QueryDeviceFabricThroughputAsync(
         string deviceMac, bool gateway, DateTime from, DateTime to, TimeSpan? aggregateWindow = null, CancellationToken ct = default)
     {
-        if (!IsConfigured || to <= from) return Array.Empty<WanRatePoint>();
-        var window = aggregateWindow ?? PickAggregateWindow(to - from);
         const string pattern = "/" + GatewayFabricInterfaces + "/";
         var portFilter = gateway
             ? $@"  |> filter(fn: (r) => r.port_id =~ {pattern} or r.if_name =~ {pattern})
 "
             : "";
+        return QueryCombinedRatesAsync(deviceMac, portFilter, "sum", from, to, aggregateWindow, ct);
+    }
+
+    /// <summary>
+    /// One port's throughput, one point per window: DownloadBps is what the port receives, UploadBps what it sends.
+    /// <paramref name="ifNames"/> are the names of one port, never several ports.
+    /// </summary>
+    public Task<IReadOnlyList<WanRatePoint>> QueryPortThroughputAsync(
+        string deviceMac, IReadOnlyList<string> ifNames, DateTime from, DateTime to, TimeSpan? aggregateWindow = null, CancellationToken ct = default)
+    {
+        if (ifNames.Count == 0) return Task.FromResult<IReadOnlyList<WanRatePoint>>(Array.Empty<WanRatePoint>());
+        var names = string.Join(" or ", ifNames.Select(n => $"r.if_name == {FluxLiteral.Quote(n)} or r.port_id == {FluxLiteral.Quote(n)}"));
+        // Mean, never sum: a port renamed inside a window has a series under each name, and a sum would count it twice.
+        return QueryCombinedRatesAsync(deviceMac, $"  |> filter(fn: (r) => {names})\n", "mean", from, to, aggregateWindow, ct);
+    }
+
+    /// <summary>
+    /// A mesh child's backhaul throughput, one point per window: DownloadBps is what it receives from its parent,
+    /// UploadBps what it sends. Summed, since an MLO backhaul has one interface per link.
+    /// </summary>
+    public Task<IReadOnlyList<WanRatePoint>> QueryMeshUplinkThroughputAsync(
+        string deviceMac, DateTime from, DateTime to, TimeSpan? aggregateWindow = null, CancellationToken ct = default) =>
+        QueryCombinedRatesAsync(deviceMac, "  |> filter(fn: (r) => r.if_name =~ /^vwiresta\\d+$/)\n", "sum", from, to, aggregateWindow, ct);
+
+    /// <summary>One device's interface rates per window, the interfaces <paramref name="portFilter"/> keeps combined by <paramref name="combine"/>.</summary>
+    private async Task<IReadOnlyList<WanRatePoint>> QueryCombinedRatesAsync(
+        string deviceMac, string portFilter, string combine, DateTime from, DateTime to, TimeSpan? aggregateWindow, CancellationToken ct)
+    {
+        if (!IsConfigured || to <= from) return Array.Empty<WanRatePoint>();
+        var window = aggregateWindow ?? PickAggregateWindow(to - from);
         var flux = $@"
 from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
@@ -3150,7 +3178,7 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
   |> filter(fn: (r) => r._field == ""rate_in_bps"" or r._field == ""rate_out_bps"")
 {portFilter}  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: mean, createEmpty: false)
   |> group(columns: [""_field""])
-  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: sum, createEmpty: false, timeSrc: ""_start"")
+  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: {combine}, createEmpty: false, timeSrc: ""_start"")
 ";
         var byTime = new SortedDictionary<DateTime, (double? In, double? Out)>();
         await foreach (var record in QueryFluxAsync(flux, ct))
