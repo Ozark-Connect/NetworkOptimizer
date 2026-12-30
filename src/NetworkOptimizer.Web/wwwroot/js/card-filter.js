@@ -51,3 +51,33 @@ export function renderTabs(el, items, active, onPick) {
         if (btn) el._onPick(btn.dataset.pick || null);
     });
 }
+
+const escapeText = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+/**
+ * Draws a row of device filter chips. A chip filters on click (the caller's handler); its card (App.razor's link cards)
+ * opens the device's page.
+ * @param {{ mac: string, name: string, color: string }[]} devices
+ * @param {(mac: string) => boolean} isShown
+ */
+export function renderDeviceChips(el, devices, isShown) {
+    const page = window.noDevicePage;
+    const html = devices.map(d => {
+        const card = page ? ` data-filter-hint data-client-link="${escapeText(page.href(d.mac))}" data-client-name="${escapeText(`View ${page.name}`)}"` : '';
+        return `<button class="wan-filter-badge" data-mac="${escapeText(d.mac)}"${card}>
+            <span class="wan-badge-dot" style="background-color: ${d.color}"></span>
+            <span>${escapeText(d.name)}</span>
+        </button>`;
+    }).join('');
+    // The same devices keep their chips, and a click only switches classes: rebuilt under the pointer, a chip would
+    // drop the card the reader is moving to, or open it again over the row just clicked.
+    if (el._chipsHtml !== html || !el.querySelector('button[data-mac]')) {
+        el._chipsHtml = html;
+        el.innerHTML = html;
+    }
+    el.querySelectorAll('button[data-mac]').forEach(chip => {
+        const shown = isShown(chip.dataset.mac);
+        chip.classList.toggle('active', shown);
+        chip.classList.toggle('inactive', !shown);
+    });
+}

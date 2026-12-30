@@ -16,7 +16,7 @@ import { createReveal } from './chart-reveal.js?v=1';
 import { createBusy } from './chart-busy.js?v=1';
 import { zoomResetButton } from './chart-zoom-reset.js?v=2';
 import { syncTopScroll } from './table-top-scroll.js?v=3';
-import { loadPick, savePick, renderTabs as renderFilterTabs } from './card-filter.js?v=1';
+import { loadPick, savePick, renderTabs as renderFilterTabs, renderDeviceChips } from './card-filter.js?v=2';
 
 // Storage scope for the remembered time window: Device Stats, or the device page, which keeps its own.
 const WINDOW_TAB = 'device-health';
@@ -770,26 +770,7 @@ function renderBadges(container) {
     });
     const listed = candidateMeta();
     if (listed.length <= 1) { el.innerHTML = ''; return; }
-    const html = listed.map(d => {
-        // The chip filters on click; its card (App.razor's link cards) opens the device's page.
-        const page = window.noDevicePage;
-        const card = page ? ` data-filter-hint data-client-link="${escapeHtml(page.href(d.mac))}" data-client-name="${escapeHtml(`View ${page.name}`)}"` : '';
-        return `<button class="wan-filter-badge" data-mac="${d.mac}"${card}>
-            <span class="wan-badge-dot" style="background-color: ${d.color}"></span>
-            <span>${escapeHtml(d.name)}</span>
-        </button>`;
-    }).join('');
-    // The same devices keep their chips, and a click only switches classes: rebuilt under the pointer, a chip would
-    // drop the card the reader is moving to, or open it again over the row just clicked.
-    if (el._chipsHtml !== html || !el.querySelector('button[data-mac]')) {
-        el._chipsHtml = html;
-        el.innerHTML = html;
-    }
-    el.querySelectorAll('button[data-mac]').forEach(chip => {
-        const vis = visibility[chip.dataset.mac] !== false;
-        chip.classList.toggle('active', vis);
-        chip.classList.toggle('inactive', !vis);
-    });
+    renderDeviceChips(el, listed, mac => visibility[mac] !== false);
     if (!el._delegated) {
         el._delegated = true;
         el.addEventListener('click', (e) => {
@@ -1867,6 +1848,8 @@ export function unmount() {
         if (s.chart) { s.chart.destroy(); s.chart = null; }
         if (key.startsWith('mesh:')) delete optionalCharts[key];
     }
+    // Built here, not by the page, so another device's mount would find them with no chart behind them.
+    document.getElementById(containerId)?.querySelector('.health-mesh-charts')?.replaceChildren();
     pinnedDevice = null;
     healthGroup = null;
     loadSeq++;

@@ -11,6 +11,7 @@ const MAX_SPAN_MS = 90 * 86400000;    // the primary bucket's retention
 const LIVE_WITHIN_MS = 60000;
 const DRAG_LOAD_MS = 500;
 const TICK_MS = 1000;
+const KEY_STEP_MS = 200;
 const PAUSE_ICON = '<svg viewBox="0 0 12 12" width="10" height="10" fill="currentColor" aria-hidden="true"><rect x="2" y="1.500" width="2.800" height="9" rx="0.500"/><rect x="7.200" y="1.500" width="2.800" height="9" rx="0.500"/></svg>';
 const PLAY_ICON = '<svg viewBox="0 0 12 12" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M3 1.500v9l7.500-4.500z"/></svg>';
 
@@ -91,6 +92,8 @@ export function createTimeline(host, { badge, onSeek, onPause, onResume, storage
         renderScrubberTicks(find('.lan-flow-map-scrubber-ticks'), Date.now() - span(), Date.now());
     }
 
+    const isLive = (value, ms) => value >= STEPS - 2 && Date.now() - ms < LIVE_WITHIN_MS;
+
     function stopPlaying() { clearInterval(playTimer); playTimer = null; }
 
     function goLive() {
@@ -122,6 +125,14 @@ export function createTimeline(host, { badge, onSeek, onPause, onResume, storage
         }, TICK_MS);
     }
 
+    function togglePlay() {
+        paused = !paused;
+        draw();
+        if (at != null) { clearTimeout(dragTimer); if (paused) stopPlaying(); else play(); }
+        else if (paused) onPause();
+        else onResume();
+    }
+
     function park(ms) {
         stopPlaying();
         at = ms;
@@ -147,19 +158,13 @@ export function createTimeline(host, { badge, onSeek, onPause, onResume, storage
     range.addEventListener('pointerdown', () => { if (playTimer) { stopPlaying(); paused = true; draw(); } });
     range.addEventListener('input', () => {
         const value = Number(range.value), ms = timeOf(value);
-        if (value >= STEPS - 2 && Date.now() - ms < LIVE_WITHIN_MS) goLive();
+        if (isLive(value, ms)) goLive();
         else park(ms);
     });
     select.addEventListener('change', () => setRange(select.value, true));
     const onBadge = () => { if (at != null) goLive(); };
     badge.addEventListener('click', onBadge);
-    find('[data-role="playpause"]').addEventListener('click', () => {
-        paused = !paused;
-        draw();
-        if (at != null) { clearTimeout(dragTimer); if (paused) stopPlaying(); else play(); }
-        else if (paused) onPause();
-        else onResume();
-    });
+    find('[data-role="playpause"]').addEventListener('click', togglePlay);
     for (const step of host.querySelectorAll('.lan-flow-map-speed-step')) {
         step.addEventListener('click', () => {
             const i = SPEEDS.indexOf(speed) + Number(step.dataset.dir);
@@ -170,6 +175,53 @@ export function createTimeline(host, { badge, onSeek, onPause, onResume, storage
             draw();
         });
     }
+
+    // Live View's keys, while the card is on show: Space plays and pauses; Left and Right step, faster the longer they are
+    // held, and Shift steps nine times as far.
+    let keyDir = 0, keyShift = false, keyTimer = null, keySince = 0;
+    function keyStep() {
+        const held = performance.now() - keySince;
+        const units = (held > 2000 ? 35 : held > 1000 ? 12 : 4) * (keyShift ? 9 : 1);
+        if (at == null && keyDir > 0) return;
+        const now = Date.now();
+        const ms = Math.max(now - span(), Math.min(now, (at ?? now) + keyDir * units * span() / STEPS));
+        if (isLive(valueOf(ms), ms)) goLive();
+        else park(ms);
+    }
+    function releaseKeys() { clearInterval(keyTimer); keyTimer = null; keyDir = 0; keyShift = false; }
+    function takesKeys(e) {
+        // Alt + Left is the browser's Back.
+        if (e.ctrlKey || e.altKey || e.metaKey) return false;
+        if (!host.checkVisibility({ visibilityProperty: true })) return false;
+        const el = document.activeElement;
+        if (!el || host.contains(el)) return true;
+        return !el.isContentEditable && !el.matches('input, textarea, select') && !el.closest('[role="dialog"]');
+    }
+    const onKeyDown = (e) => {
+        if (e.key === 'Shift') { keyShift = true; return; }
+        if (![' ', 'ArrowLeft', 'ArrowRight'].includes(e.key) || !takesKeys(e)) return;
+        e.preventDefault();
+        if (e.key === ' ') { if (!e.repeat) togglePlay(); return; }
+        const dir = e.key === 'ArrowLeft' ? -1 : 1;
+        if (keyTimer && dir === keyDir) return;
+        clearInterval(keyTimer);
+        keyDir = dir;
+        keyShift = e.shiftKey;
+        keySince = performance.now();
+        keyStep();
+        keyTimer = setInterval(keyStep, KEY_STEP_MS);
+    };
+    const onKeyUp = (e) => {
+        if (e.key === 'Shift') keyShift = false;
+        else if (e.key === (keyDir < 0 ? 'ArrowLeft' : 'ArrowRight')) releaseKeys();
+    };
+    // A key let go while another window has focus sends no keyup.
+    const onHide = () => { if (document.hidden) releaseKeys(); };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', releaseKeys);
+    document.addEventListener('visibilitychange', onHide);
+
     // The range trails now, so its midnights drift.
     const tickTimer = setInterval(() => { drawRange(); draw(); }, 60000);
 
@@ -203,6 +255,11 @@ export function createTimeline(host, { badge, onSeek, onPause, onResume, storage
             stopPlaying();
             clearTimeout(dragTimer);
             clearInterval(tickTimer);
+            releaseKeys();
+            document.removeEventListener('keydown', onKeyDown);
+            document.removeEventListener('keyup', onKeyUp);
+            window.removeEventListener('blur', releaseKeys);
+            document.removeEventListener('visibilitychange', onHide);
             badge.removeEventListener('click', onBadge);
             badge._tippy?.destroy();
             host.innerHTML = '';

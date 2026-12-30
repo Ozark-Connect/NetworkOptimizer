@@ -3665,11 +3665,18 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
             });
         }
 
-        // Console link-speed points land on their own timestamps and carry nothing else. Keep them
-        // out of the coalescing below so they never decide a row's time or create a row on their own
-        // (a gateway with SNMP off has only these), and attach the best one to the row afterwards.
-        var linkOnly = raw.Where(IsLinkSpeedOnly).ToList();
-        raw = raw.Where(p => !IsLinkSpeedOnly(p)).ToList();
+        return CoalescePortStats(raw, at);
+    }
+
+    /// <summary>One row per (device, interface) from the samples around <paramref name="at"/>, or the latest when null.</summary>
+    internal static IReadOnlyList<PortStatsPoint> CoalescePortStats(List<PortStatsPoint> raw, DateTime? at)
+    {
+        // The console's port snapshots land on their own timestamps and carry none of these counters, at most a link
+        // speed. Keep them out of the coalescing below so they never decide a row's time or create a row on their own:
+        // a down port SNMP no longer lists has only these, and its row had no status, so it read as up. The best link
+        // speed goes on the row afterwards.
+        var linkSpeeds = raw.Where(p => IsConsoleSnapshot(p) && p.LinkSpeedMbps.HasValue).ToList();
+        raw = raw.Where(p => !IsConsoleSnapshot(p)).ToList();
 
         // Different fields can land on different timestamps - rate_in/out are only
         // written when a rate is computable, so a fresh point may carry oper_status
@@ -3720,7 +3727,7 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
 
         IEnumerable<int?> BestLinkSpeed(string mac, string ifName)
         {
-            var points = linkOnly.Where(p => TupleMacIfComparer.Equals((p.DeviceMac, p.IfName), (mac, ifName)));
+            var points = linkSpeeds.Where(p => TupleMacIfComparer.Equals((p.DeviceMac, p.IfName), (mac, ifName)));
             var ordered = atUtc.HasValue
                 ? points.OrderBy(p => Math.Abs((p.Time - atUtc.Value).Ticks))
                 : points.OrderByDescending(p => p.Time);
@@ -3728,8 +3735,8 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         }
     }
 
-    private static bool IsLinkSpeedOnly(PortStatsPoint p) =>
-        p.LinkSpeedMbps.HasValue && p.OperStatus == null && p.SpeedBps == null
+    private static bool IsConsoleSnapshot(PortStatsPoint p) =>
+        p.OperStatus == null && p.SpeedBps == null
         && p.BytesIn == null && p.BytesOut == null && p.RateInBps == null && p.RateOutBps == null;
 
     private static readonly IEqualityComparer<(string DeviceMac, string IfName)> TupleMacIfComparer =

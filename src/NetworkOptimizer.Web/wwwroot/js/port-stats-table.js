@@ -6,8 +6,8 @@ import { createBusy } from './chart-busy.js?v=1';
 import { renderStatsTable as renderTable, expandBusy } from './chart-stats.js?v=16';
 import { renderFilterReset } from './chart-filter.js?v=7';
 import { syncTopScroll } from './table-top-scroll.js?v=3';
-import { createTimeline } from './card-timeline.js?v=1';
-import { loadPick, savePick, renderTabs as renderFilterTabs } from './card-filter.js?v=1';
+import { createTimeline } from './card-timeline.js?v=2';
+import { loadPick, savePick, renderTabs as renderFilterTabs, renderDeviceChips } from './card-filter.js?v=2';
 
 const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s == null ? '' : String(s); return _esc.innerHTML; }
@@ -475,13 +475,7 @@ function clearTabFilter() {
 function renderBadges() {
     if (!badgesEl) return;
     if (deviceMeta.length <= 1) { badgesEl.innerHTML = ''; return; }
-    badgesEl.innerHTML = deviceMeta.map(d => {
-        const vis = visibility[d.mac] !== false;
-        return `<button class="wan-filter-badge ${vis ? 'active' : 'inactive'}" data-mac="${escapeHtml(d.mac)}">
-            <span class="wan-badge-dot" style="background-color: ${d.color}"></span>
-            <span>${escapeHtml(d.name)}</span>
-        </button>`;
-    }).join('');
+    renderDeviceChips(badgesEl, deviceMeta, mac => visibility[mac] !== false);
     if (!badgesEl._delegated) {
         badgesEl._delegated = true;
         badgesEl.addEventListener('click', (e) => {
