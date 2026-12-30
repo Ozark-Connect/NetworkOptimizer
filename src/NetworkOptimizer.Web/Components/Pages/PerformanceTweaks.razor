@@ -19,7 +19,7 @@
 <div class="page-header">
     <PageBackButton />
     <h1>Performance Tweaks</h1>
-    <p class="page-description">Deploy and manage performance optimizations for your UCG-Fiber, UXG-Fiber, or UCG-Max gateway. These tweaks address eMMC write pressure, thermal management, and SFP+ link speed - all persistent across reboots via udm-boot. We have more tweaks in testing that we'll be bringing over soon, and we're always looking for ideas.</p>
+    <p class="page-description">Deploy and manage performance optimizations for your UCG-Fiber, UXG-Fiber, UCG-Max, UXG-Max, or UX7 gateway. These tweaks address eMMC write pressure, thermal management, and SFP+ link speed - all persistent across reboots via udm-boot. We have more tweaks in testing that we'll be bringing over soon, and we're always looking for ideas.</p>
 </div>
 
 <RestrictedSiteNotice />
@@ -125,7 +125,7 @@
                     @if (_gatewayConnected && _status?.FirmwareSupported == false && !string.IsNullOrEmpty(_status?.FirmwareVersion))
                     {
                         <div class="alert alert-danger" style="margin-top: 1rem;">
-                            <strong>Unsupported Firmware:</strong> Performance tweaks are currently tested and supported up to UniFi OS @_status.MaxSupportedFirmware. Your gateway is running @_status.FirmwareVersion. Deploying new tweaks is disabled until we validate compatibility with this version. Existing tweaks will continue to run and can still be updated.
+                            <strong>Unsupported Firmware:</strong> Performance tweaks are currently tested and supported @(_status.RequiredFirmware is { } required ? $"from UniFi OS {required} on this gateway" : $"up to UniFi OS {_status.MaxSupportedFirmware}"). Your gateway is running @_status.FirmwareVersion. Deploying new tweaks is disabled until we validate compatibility with this version. Existing tweaks will continue to run and can still be updated.
                         </div>
                     }
 
@@ -146,7 +146,7 @@
                     else if (_gatewayConnected && _status?.IsSupportedGateway == false)
                     {
                         <div class="alert alert-warning" style="margin-top: 1rem;">
-                            <strong>Unsupported Gateway:</strong> Performance Tweaks are designed for UCG-Fiber, UCG-Max, UXG-Fiber, and UXG-Max gateways. Your gateway (@(_status.GatewayModel ?? "unknown")) is not supported.
+                            <strong>Unsupported Gateway:</strong> Performance Tweaks are designed for UCG-Fiber, UCG-Max, UXG-Fiber, UXG-Max, and UX7 gateways. Your gateway (@(_status.GatewayModel ?? "unknown")) is not supported.
                         </div>
                     }
 
@@ -273,7 +273,7 @@
                     </div>
                 </div>
                 <div class="card-body">
-                    <p class="pt-tweak-description">@def.Description</p>
+                    <p class="pt-tweak-description">@def.DescriptionFor(_status?.Gateway)</p>
                     @if (!string.IsNullOrEmpty(def.ExtraNote))
                     {
                         <p class="pt-tweak-description" style="font-style: italic;">@def.ExtraNote</p>
@@ -1142,7 +1142,8 @@ ls -la /var/config/run-syslog.sh</code></pre>
         new("fan-control", "Fan Control Tuning",
             "Tunes the gateway's PID fan controller to engage cooling earlier, keeping CPU and switch thermals well below throttle thresholds. Uses the gateway's existing fan controller - no background process, no extra eMMC writes. Lowers setpoints for CPU (100 C to 65 C), HDD (68 C to 55 C), 10G switch (109 C to 85 C), and SFP+ PHY (103 C to 90 C).",
             ExtraNote: "These setpoints strike a good balance between thermals and fan noise - more conservative than most community fan control scripts, which tend to keep temps excessively low. If you'd like different setpoints, open an issue on GitHub and we'll be happy to add configurability.",
-            CompatibleModels: new[] { PerfTweaksGateway.UcgFiber, PerfTweaksGateway.UcgMax, PerfTweaksGateway.UxgFiber, PerfTweaksGateway.UxgMax }),
+            CompatibleModels: new[] { PerfTweaksGateway.UcgFiber, PerfTweaksGateway.UcgMax, PerfTweaksGateway.UxgFiber, PerfTweaksGateway.UxgMax, PerfTweaksGateway.Ux7 },
+            Ux7Description: "Keeps the fan running and engages cooling earlier. By default, the UX7 turns its fan off while the CPU is below 85 C. This tweak keeps the fan on at low speed and lowers the CPU setpoint (97 C to 65 C). Uses the gateway's existing fan controller - no background process, no extra eMMC writes."),
         new("mongodb-ssd", "MongoDB on SSD",
             "Bind-mounts the UniFi Network MongoDB database from eMMC to the internal NVMe SSD. MongoDB's periodic bulk deletions hammer the eMMC flash controller, triggering garbage collection stalls that cause packet loss on CPU-attached ports. Moving the database to NVMe eliminates the I/O bottleneck entirely and improves the responsiveness of the UniFi Network app. Includes daily SSD backups with weekly eMMC failover copies.",
             CompatibleModels: new[] { PerfTweaksGateway.UcgFiber, PerfTweaksGateway.UcgMax }),
@@ -1518,8 +1519,11 @@ ls -la /var/config/run-syslog.sh</code></pre>
 
     private enum TweakDisplayStatus { NotDeployed, Active, Manual, Detected, Issue }
 
-    private record TweakDefinition(string Id, string Title, string Description, string? ExtraNote = null, PerfTweaksGateway[]? CompatibleModels = null)
+    private record TweakDefinition(string Id, string Title, string Description, string? ExtraNote = null, PerfTweaksGateway[]? CompatibleModels = null, string? Ux7Description = null)
     {
+        public string DescriptionFor(PerfTweaksGateway? gateway) =>
+            gateway == PerfTweaksGateway.Ux7 && Ux7Description != null ? Ux7Description : Description;
+
         // An unidentified gateway matches nothing: these tweaks patch its firmware.
         public bool IsCompatibleWith(PerfTweaksGateway? gateway) =>
             gateway is { } g && (CompatibleModels == null || CompatibleModels.Contains(g));
