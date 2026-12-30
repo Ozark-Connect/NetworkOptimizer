@@ -475,11 +475,17 @@ function bandsOf(card) {
     return RADIO_BANDS.filter(([band]) => lines?.[band]?.length);
 }
 
+const chartedBands = () => {
+    const cards = [...document.getElementById(containerId).querySelectorAll('.chart-band-chips')].map(row => row.closest('.chart-card'));
+    return [...new Set(cards.flatMap(card => bandsOf(card).map(([b]) => b)))];
+};
+
 function onBandChip(band, single, bands) {
     const shown = b => bandsShown[b] !== false;
     if (single) bandsShown[band] = !shown(band);
-    else if (shown(band) && bands.every(b => b === band || !shown(b))) bandsShown = {};
-    else if (bands.every(shown)) bands.forEach(b => { bandsShown[b] = b === band; });
+    else if (isFiltered(bandsShown) && shown(band) && bands.every(b => b === band || !shown(b))) bandsShown = {};
+    // Every band any chart has, never only this chart's: a mesh chart has no 2.4 GHz chip, and it would stay on in the rest.
+    else if (bands.every(shown)) chartedBands().forEach(b => { bandsShown[b] = b === band; });
     else bandsShown[band] = !shown(band);
     redrawBands();
 }
