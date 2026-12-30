@@ -6787,14 +6787,13 @@ union(tables: [
     }
 
     /// <summary>
-    /// The window the device health charts aggregate on: never over 2 minutes up to a day, where the usual point budget
-    /// would add a point only every 10 minutes. Five minutes past 15 devices on purpose: every device draws at once, and
-    /// 30 of them at 2 minutes take a phone twice as long. Longer ranges keep the budget.
+    /// The window the device health charts aggregate on: never over 5 minutes up to a day, where the usual point budget
+    /// would add a point only every 10 minutes. Never finer on a day: 2 minutes drew as noise, and slowly with many devices.
     /// </summary>
-    public static TimeSpan DeviceChartWindow(TimeSpan range, int devices = 1)
+    public static TimeSpan DeviceChartWindow(TimeSpan range)
     {
         var budget = PickAggregateWindow(range);
-        var most = TimeSpan.FromMinutes(devices > 15 ? 5 : 2);
+        var most = TimeSpan.FromMinutes(5);
         return range <= TimeSpan.FromHours(25) && budget > most ? most : budget;
     }
 

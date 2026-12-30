@@ -117,7 +117,7 @@ public static class DeviceHealthChartEndpoints
             if (targets.Count == 0)
                 return Results.Ok(new { devices = Array.Empty<object>(), customFields = Array.Empty<object>() });
 
-            var window = MonitoringInfluxClient.DeviceChartWindow(queryTo - queryFrom, targets.Count);
+            var window = MonitoringInfluxClient.DeviceChartWindow(queryTo - queryFrom);
             var deviceMacs = targets
                 .Where(t => !string.IsNullOrEmpty(t.DeviceMac))
                 .Select(t => t.DeviceMac!)
