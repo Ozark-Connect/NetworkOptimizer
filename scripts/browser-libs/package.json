@@ -1,0 +1,15 @@
+{
+  "name": "networkoptimizer-browser-libs",
+  "private": true,
+  "description": "The browser libraries under wwwroot/lib and the ones loaded from unpkg, listed so CI can audit them. Checked by verify.mjs",
+  "dependencies": {
+    "@fortawesome/fontawesome-free": "6.7.2",
+    "@popperjs/core": "2.11.8",
+    "heic2any": "0.0.4",
+    "leaflet": "1.9.4",
+    "leaflet.markercluster": "1.5.3",
+    "pdfjs-dist": "4.4.168",
+    "three": "0.167.0",
+    "tippy.js": "6.3.7"
+  }
+}

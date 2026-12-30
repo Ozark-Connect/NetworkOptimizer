@@ -67,3 +67,6 @@ backup/
 
 # Layout lab: a local harness for judging 2D map packing, never shipped
 src/NetworkOptimizer.Web/wwwroot/dev/
+
+# npm ci for scripts/browser-libs/verify.mjs
+scripts/browser-libs/node_modules/

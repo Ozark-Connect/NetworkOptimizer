@@ -1,8 +1,12 @@
 name: Security Scan
 
-# Three layers, one tool each:
+# One tool per layer:
 # - Go: govulncheck reports only the vulnerabilities our code reaches through the call graph. Fails.
 # - .NET: NuGet audit on restore, honoring the NuGetAuditSuppress list. Fails on high or critical.
+# - Agent runtime: Trivy on an Agent published as separate files. The shipped single-file binary hides
+#   its .NET runtime from every scanner, the image scan below included. Fails on high or critical.
+# - Browser libraries: npm audit on the versions we vendor or load from unpkg, after a check that the
+#   files are those versions. Fails on high or critical.
 # - Images: Trivy on the published images (OS packages, .NET deps.json, Go binaries). Reports to
 #   the Security tab; it does not fail, because a fix often waits on an upstream base image.
 
@@ -60,6 +64,60 @@ jobs:
           dotnet restore NetworkOptimizer.sln
           -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=moderate
           "-p:WarningsAsErrors=NU1903%3BNU1904"
+
+  agent-runtime:
+    name: Agent .NET runtime (${{ matrix.rid }})
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [linux-x64, linux-arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The same SDK as release.yml, so this is the runtime the released Agent carries.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.405'
+
+      # Never PublishSingleFile here: Trivy reads the runtime version from deps.json, which a single file embeds.
+      - name: Publish the Agent as separate files
+        run: >
+          dotnet publish src/NetworkOptimizer.Agent/NetworkOptimizer.Agent.csproj
+          -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=false -o agent-scan
+
+      # Trivy passes when it finds nothing to read, so a renamed or missing entry has to fail here.
+      - name: Check the runtime is listed
+        run: grep -F 'runtimepack.Microsoft.NETCore.App.Runtime.${{ matrix.rid }}/' agent-scan/NetworkOptimizer.Agent.deps.json
+
+      - name: Trivy
+        run: |
+          docker run --rm -v "$PWD/agent-scan:/scan:ro" \
+            aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c \
+            rootfs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /scan
+
+  browser-libs:
+    name: Browser libraries (npm audit)
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Optional packages are left out on purpose: they are pdf.js's Node-only canvas, which never ships.
+      - name: Vendored files match their npm versions
+        working-directory: scripts/browser-libs
+        run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund && node verify.mjs
+
+      - name: npm audit (vendored and unpkg libraries)
+        if: always()
+        working-directory: scripts/browser-libs
+        run: npm audit --package-lock-only --omit=optional --audit-level=high
+
+      - name: npm audit (CodeMirror bundle)
+        if: always()
+        working-directory: scripts/codemirror-bundle
+        run: npm audit --package-lock-only --audit-level=high
 
   images:
     name: Image (${{ matrix.image }})
