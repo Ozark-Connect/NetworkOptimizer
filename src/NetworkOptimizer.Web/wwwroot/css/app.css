@@ -4751,7 +4751,8 @@ a.btn-lg {
 }
 
 select.form-control,
-select.ap-filter-select,
+select:is(.ap-filter-select, .filter-select, .time-range-select, .purpose-select, .wan-reassign-select, .cadence-select, .param-select,
+    .noise-filter-input, .fp-select, .fp-input, .lan-flow-map-scrubber-window),
 .form-control.all-clients-pick {
     padding-right: 2.5rem;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
@@ -4767,7 +4768,8 @@ select.select-wheel-wait {
 }
 
 select.form-control.select-wheel-wait,
-select.ap-filter-select.select-wheel-wait {
+select:is(.ap-filter-select, .filter-select, .time-range-select, .purpose-select, .wan-reassign-select, .cadence-select, .param-select,
+    .noise-filter-input, .fp-select, .fp-input, .lan-flow-map-scrubber-window).select-wheel-wait {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='3' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9' stroke-opacity='.25'/%3E%3Cpath d='M21 12a9 9 0 0 0-9-9'%3E%3CanimateTransform attributeName='transform' type='rotate' from='0 12 12' to='360 12 12' dur='.7s' repeatCount='indefinite'/%3E%3C/path%3E%3C/svg%3E");
 }
 
@@ -11431,11 +11433,13 @@ h4 > .tooltip-icon-sm {
 }
 
 .upnp-controls .filter-select {
-    background: var(--bg-primary);
+    min-height: 33px;
+    background-color: var(--bg-primary);
     border: 1px solid var(--border-color);
     border-radius: var(--border-radius-lg);
     color: var(--text-primary);
-    padding: 0.4rem 0.75rem;
+    padding: 0.4rem 2rem 0.4rem 0.75rem;
+    background-position: right 0.625rem center;
     font-size: 0.875rem;
 }
 
@@ -13453,11 +13457,47 @@ h4 > .tooltip-icon-sm {
     min-width: 120px;
 }
 
-/* The chevron as far from the side as from the top and bottom. */
-select.ap-filter-select {
+/* The chevron as far from the side as from the top and bottom, on every compact select. A rule more specific than these
+   sets background-color, never background: that would take the chevron away. The heights are what the browser gave each
+   one, which is two pixels less without its own arrow. */
+select:is(.ap-filter-select, .fp-select, .wan-reassign-select) {
     min-height: 27px;
+}
+
+select:is(.cadence-select, .param-select) {
+    min-height: 24px;
+}
+
+select.noise-filter-input {
+    min-height: 29px;
+}
+
+select.filter-select {
+    min-height: 31px;
+}
+
+select:is(.time-range-select, .purpose-select) {
+    min-height: 32px;
+    line-height: normal;
+}
+
+select:is(.ap-filter-select, .filter-select, .time-range-select, .fp-select, .fp-input, .noise-filter-input) {
     padding-right: 1.75rem;
     background-position: right 0.5rem center;
+}
+
+select.purpose-select {
+    padding-right: 2rem;
+    background-position: right 0.625rem center;
+}
+
+select:is(.wan-reassign-select, .cadence-select, .param-select, .lan-flow-map-scrubber-window) {
+    padding-right: 1.5rem;
+    background-position: right 0.375rem center;
+}
+
+select:is(.param-select, .lan-flow-map-scrubber-window) {
+    padding-left: 0.4rem;
 }
 
 .ap-filter-select:focus {
@@ -21057,7 +21097,7 @@ tr.stats-row-filtered {
     flex-shrink: 0;
 }
 .lan-flow-map-scrubber-window:hover {
-    background: var(--bg-hover);
+    background-color: var(--bg-hover);
     color: var(--text-primary);
 }
 .lan-flow-map-scrubber-window option {
