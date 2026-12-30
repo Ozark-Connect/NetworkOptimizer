@@ -13,6 +13,7 @@
             var link = health.Link;
             var uplink = IsUplink(link);
             var peer = uplink ? link.Upstream : link.Downstream;
+            var bands = MeshBackhaulTable.MeshBands(link);
             var (parent, child) = (link.Upstream.DeviceName, link.Downstream.DeviceName);
             <div class="mesh-link-row" @key="link.Id">
                 <h2 class="mesh-link-title">@(uplink ? "Mesh Uplink" : "Mesh Link")</h2>
@@ -20,9 +21,18 @@
                         <a class="mesh-link-peer-name" href="@DeviceHref(peer.DeviceMac)" data-tooltip="@($"View {MonitoringLinks.DevicePageName}")" data-tooltip-hover-only><DeviceIcon Model="@peer.Model" Size="md" /><span>@peer.DeviceName</span></a>
                         <span class="status-badge @LanHealthPanel.StatusClass(health.Status)">@LanHealthPanel.StatusLabel(health.Status)</span>
                 </div>
-                <a class="card-action" href="@LanHealthLinks.Link(link.Id)" data-tooltip="View in LAN Health" data-tooltip-hover-only>LAN Health: <strong class="@LanHealthPanel.ScoreClass(health.Score)">@Math.Round(health.Score)</strong></a>
+                <a class="mesh-link-score" href="@LanHealthLinks.Link(link.Id)" data-tooltip="View in LAN Health" data-tooltip-hover-only>LAN Health: <strong class="@LanHealthPanel.ScoreClass(health.Score)">@Math.Round(health.Score)</strong></a>
                 <div class="mesh-link-bands">
-                    @foreach (var b in MeshBackhaulTable.MeshBands(link))
+                    @if (bands.Count > 1)
+                    {
+                        var (down, up) = MeshBackhaulTable.CombinedKbps(bands);
+                        <div class="mesh-link-band">
+                            <span class="lan-health-sub">@MeshBackhaulTable.CombinedLabel</span>
+                            <span class="speed-down" data-tooltip="@($"{parent} to {child}")">↓ @MeshBackhaulTable.Kbps(down)</span>
+                            <span class="speed-up" data-tooltip="@($"{child} to {parent}")">↑ @MeshBackhaulTable.Kbps(up)</span>
+                        </div>
+                    }
+                    @foreach (var b in bands)
                     {
                         <div class="mesh-link-band">
                             <BandBadge Band="b.Band" />
@@ -32,7 +42,7 @@
                             }
                             <span class="speed-down" data-tooltip="@($"{parent} to {child}")">↓ @MeshBackhaulTable.Kbps(b.DownKbps)</span>
                             <span class="speed-up" data-tooltip="@($"{child} to {parent}")">↑ @MeshBackhaulTable.Kbps(b.UpKbps)</span>
-                            @if (b.Channel != null) {<span class="lan-health-sub hide-mobile">Channel @MeshBackhaulTable.ChannelText(b)</span>}
+                            @if (b.Channel != null) {<span class="lan-health-sub hide-mobile">Ch @MeshBackhaulTable.ChannelText(b)</span>}
                         </div>
                     }
                 </div>

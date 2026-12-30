@@ -42,7 +42,7 @@
                 {
                     <th><BandBadge Band="b.Band" /></th>
                 }
-                @if (mlo) { <th>Combined (MLO)</th> }
+                @if (mlo) { <th>@CombinedLabel</th> }
                 @if (bands.Count == 0) { <th></th> }
             </tr>
         </thead>
@@ -78,8 +78,7 @@
                     }
                     @if (mlo)
                     {
-                        var down = bands.Sum(b => b.DownKbps ?? 0);
-                        var up = bands.Sum(b => b.UpKbps ?? 0);
+                        var (down, up) = CombinedKbps(bands);
                         <td><span class="speed-down" data-tooltip="@downTip">↓ @Kbps(down)</span> <span class="speed-up" data-tooltip="@upTip">↑ @Kbps(up)</span></td>
                     }
                 </tr>
@@ -109,6 +108,12 @@
 
     /// <summary>One band of a mesh backhaul as the child reads it now: rates in Kbps, down is parent toward child.</summary>
     internal sealed record MeshBand(NetworkOptimizer.WiFi.Models.RadioBand Band, string Radio, int? SignalDbm, long? DownKbps, long? UpKbps, int? Channel, int? WidthMhz);
+
+    internal const string CombinedLabel = "Combined (MLO)";
+
+    /// <summary>What an MLO backhaul's bands carry together, each way.</summary>
+    internal static (long Down, long Up) CombinedKbps(IReadOnlyList<MeshBand> bands) =>
+        (bands.Sum(b => b.DownKbps ?? 0), bands.Sum(b => b.UpKbps ?? 0));
 
     /// <summary>A mesh backhaul's bands now, an MLO one link by link and a classic one (a UDB's too) as its one radio.</summary>
     internal static List<MeshBand> MeshBands(LinkRecord link) => link.Mlo.Count > 0
