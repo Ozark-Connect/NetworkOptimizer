@@ -25106,7 +25106,41 @@ a.device-proc-wan-name:hover {
     }
 }
 @media (max-width: 768px) {
+    /* The back button stands beside the title only, so the picker and links below take the full width. */
+    .device-page .page-header {
+        padding-left: 0;
+        row-gap: 0.75rem;
+    }
+    .device-page .page-header > .page-back-btn {
+        position: static;
+        flex: 0 0 32px;
+        max-height: none;
+    }
+    .device-page .device-page-title {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    /* Every item has a separator box on its left, and the first column of them is clipped: a wrapped line never starts with one. */
+    .device-page-meta {
+        margin-left: -1.25rem;
+        clip-path: inset(0 0 0 1.25rem);
+    }
+    .device-page-meta > span::before,
+    .device-page-meta > span + span::before {
+        content: "·";
+        display: inline-block;
+        width: 1.25rem;
+        margin: 0;
+        text-align: center;
+    }
+    .device-page-meta > .device-status::before {
+        margin-right: -0.35rem;
+    }
+    .device-page-meta > .device-speed-status {
+        padding-left: 1.25rem;
+    }
     .device-page .page-header-actions {
+        flex-basis: 100%;
         width: 100%;
         display: flex;
         flex-direction: column;
