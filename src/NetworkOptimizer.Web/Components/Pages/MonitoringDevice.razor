@@ -482,7 +482,7 @@
                     <div class="time-range-selector device-type-tabs health-group-tabs" style="display:none"></div>
                 </div>
                 <div class="chart-header-controls">
-                    @if (HasWifi) {<a class="card-action device-tab-only" data-tabs="wifi" href="@WifiMetricsHref" data-tooltip="View in Wi-Fi Optimizer" data-tooltip-hover-only>View Metrics</a>}
+                    @if (HasWifi && HasOtherAps) {<a class="card-action device-tab-only" data-tabs="wifi" href="@AllApMetricsHref" data-tooltip="View in Wi-Fi Optimizer" data-tooltip-hover-only>View All APs</a>}
                     <div class="time-window-controls">
                         <button class="time-btn" data-shift="back" data-tooltip="Shift window back">&#x25C0;</button>
                         <div class="time-range-selector" style="position: relative;">
@@ -754,6 +754,7 @@
 
     // An access point, or a gateway with Wi-Fi built in.
     private bool HasWifi => _device != null && (_device.Type == DeviceType.AccessPoint || _device.RadioTable is { Count: > 0 });
+    private bool HasOtherAps => Connection.CachedDevices?.Count(d => d.Type == DeviceType.AccessPoint || d.RadioTable is { Count: > 0 }) > 1;
     private bool HasFabric => _device?.Type is DeviceType.Switch or DeviceType.Gateway;
     // Ports include APs, as Live View's APs tab does; HasFabric does not: an AP's radio interfaces over-count its throughput.
     private bool HasPorts => HasFabric || _device?.Type == DeviceType.AccessPoint;
@@ -930,14 +931,14 @@
         StateHasChanged();
     }
 
-    // Wi-Fi Optimizer - Metrics on this AP, on its closest range to the one shown.
-    private string WifiMetricsHref
+    // Wi-Fi Optimizer - Metrics for every AP, on its closest range to the one shown. Never for this AP: its charts are all here.
+    private string AllApMetricsHref
     {
         get
         {
             var hours = _windowLive || _windowTo <= _windowFrom ? _windowHours : (int)Math.Ceiling((_windowTo - _windowFrom) / 3_600_000d);
             var range = hours switch { <= 0 => "30m", 1 => "1h", <= 24 => "24h", <= 168 => "7d", _ => "30d" };
-            return $"/wifi-optimizer?tab=metrics&ap={Uri.EscapeDataString(NormalizedMac)}&range={range}";
+            return $"/wifi-optimizer?tab=metrics&range={range}";
         }
     }
 
