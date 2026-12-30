@@ -176,12 +176,12 @@ function evenAxes() {
     const even = !matchMedia('(max-width: 768px)').matches;
     let changed = false;
     const widths = charts.map(textWidth);
-    const target = even ? Math.max(20, ...widths) : 20;
+    const shared = Math.max(20, ...widths);
     charts.forEach((c, i) => {
         const y0 = c.w.config.yaxis[0];
-        const minWidth = target, had = y0.labels?.minWidth;
+        const minWidth = even ? shared : Math.max(20, widths[i]), had = y0.labels?.minWidth;
         // A pixel of slack: a measured width can differ by its rounding from one draw to the next.
-        if (had === minWidth || (even && had > minWidth && had - minWidth < 2)) return;
+        if (had === minWidth || (had > minWidth && had - minWidth < 2)) return;
         const yaxis = c.w.config.yaxis.map((y, k) => k !== 0 ? y
             : { ...y, labels: { ...y.labels, minWidth } });
         c.updateOptions({ yaxis }, false, false, false);
@@ -207,24 +207,16 @@ function evenAxes() {
         c.updateOptions({ grid: { padding } }, false, false, false);
         changed = true;
     });
-    if (changed) return;
-    // Last, a title the move left behind steps in to the gap every other title keeps from its numbers.
-    const TITLE_GAP = 7;
-    charts.forEach(c => {
-        const title = c.el.querySelector('.apexcharts-yaxis-title'), texts = c.el.querySelector('.apexcharts-yaxis-texts-g');
-        if (!title || !texts) return;
-        const drawn = [...texts.querySelectorAll('text')].map(x => x.getBoundingClientRect()).filter(r => r.width > 0);
-        if (!drawn.length) return;
-        const gap = Math.round(Math.min(...drawn.map(r => r.left)) - title.getBoundingClientRect().right);
-        if (Math.abs(gap - TITLE_GAP) < 2) return;
-        const y0 = c.w.config.yaxis[0];
-        const offsetX = Math.max(-MAX_EVEN_MOVE, Math.min(MAX_EVEN_MOVE, (y0.title?.offsetX || 0) + gap - TITLE_GAP));
-        if (offsetX === (y0.title?.offsetX || 0)) return;
-        const yaxis = c.w.config.yaxis.map((y, k) => k !== 0 ? y
-            : { ...y, title: { ...y.title, offsetX } });
-        c.updateOptions({ yaxis }, false, false, false);
-    });
 }
+
+// Device Details draws none: the card's title names the reading and the axis numbers carry the unit, so it only takes width.
+const axisTitle = text => ({ text: pinnedDevice ? undefined : text, style: { color: '#9ca3af' } });
+
+// A long unit stays off a phone's axis, where it would take the width the title gave back; the tooltip has it.
+const wideUnit = unit => matchMedia('(max-width: 768px)').matches ? '' : unit;
+
+// Without the title, ApexCharts sets the numbers against the axis line.
+const axisGap = () => (pinnedDevice ? { offsetX: -8 } : {});
 
 function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
     return {
@@ -256,11 +248,11 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
         },
         yaxis: {
             min: 0,
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
+            title: axisTitle(yTitle),
+            labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: yFormatter },
         },
         // Pinned, the grid gives back Apex's top and bottom padding too: these charts stack, and that padding only spaces them.
-        grid: { borderColor: '#374151', strokeDashArray: 3, ...(pinnedDevice ? { padding: { top: -12, right: 10, bottom: -6, left: 12 } } : {}) },
+        grid: { borderColor: '#374151', strokeDashArray: 3, ...(pinnedDevice ? { padding: { top: -12, right: 10, bottom: -6, left: 0 } } : {}) },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip },
         noData: { text: 'No data in this time range', style: { color: '#64748b' } },
@@ -403,8 +395,8 @@ function syncMeshCharts() {
                 yaxis: {
                     // A signal has no zero to start from: its own range, to the 5 dB around it.
                     ...(speed ? { min: 0 } : { min: v => Math.floor((v - 2) / 5) * 5, max: v => Math.ceil((v + 2) / 5) * 5 }),
-                    title: { text: speed ? 'Link Speed' : 'dBm', style: { color: '#9ca3af' } },
-                    labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v == null ? '' : speed ? formatBpsAxis(v) : v.toFixed(0) },
+                    title: axisTitle(speed ? 'Link Speed' : 'dBm'),
+                    labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v == null ? '' : speed ? formatBpsAxis(v) : v.toFixed(0) + wideUnit(' dBm') },
                 },
                 tooltip: {
                     theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
@@ -452,8 +444,8 @@ function syncWifiChart({ key, axis, unit, floor, top }) {
     return syncOptionalChart(`wifi-${key}`, `[data-wifi-metric="${key}"]`, `.health-wifi-${key}-chart`, () => wifiSeries(key), () => ({
         ...baseOpts(200, axis, null, {
             yaxis: {
-                min: 0, max: top ?? (v => Math.max(v * 1.1, floor)), title: { text: axis, style: { color: '#9ca3af' } },
-                labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + unit : '' },
+                min: 0, max: top ?? (v => Math.max(v * 1.1, floor)), title: axisTitle(axis),
+                labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + unit : '' },
             },
             tooltip: {
                 theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
@@ -726,15 +718,16 @@ function syncFabricChart() {
 
 function syncLatencyChart() {
     return syncOptionalChart('latency', '.health-latency-card', '.health-latency-chart', latencySeries, () => {
+        const HIDDEN_AXIS = 11;
         const opts = baseOpts(200, 'ms', v => v != null ? v.toFixed(1) + ' ms' : '');
-        const axis = (title, fmt, extra) => ({ min: 0, title: { text: title, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: fmt }, ...extra });
+        const axis = (title, fmt, extra) => ({ min: 0, title: axisTitle(title),
+            labels: { minWidth: 20, offsetX: pinnedDevice ? axisGap().offsetX - HIDDEN_AXIS : 0, style: { colors: '#9ca3af' }, formatter: fmt }, ...extra });
         return {
             ...opts,
-            // ApexCharts keeps 27 px on the left for a hidden second axis; given back, this plot starts where the others do.
-            ...(pinnedDevice ? { grid: { ...opts.grid, padding: { ...opts.grid.padding, left: opts.grid.padding.left - 27 } } } : {}),
+            // ApexCharts keeps 11 px on the left for a hidden second axis; given back, this plot and its numbers start where the others do.
+            ...(pinnedDevice ? { grid: { ...opts.grid, padding: { ...opts.grid.padding, left: opts.grid.padding.left - HIDDEN_AXIS } } } : {}),
             yaxis: [
-                axis('ms', v => v != null ? v.toFixed(0) : '', { seriesName: 'Latency' }),
+                axis('ms', v => v != null ? +v.toFixed(v < 1 ? 2 : v < 10 ? 1 : 0) + ' ms' : '', { seriesName: 'Latency' }),
                 // Loss keeps its own scale with no axis drawn, as Live View's comparison does: a right axis would inset this
                 // plot from every chart stacked with it. The tooltip reads the loss value.
                 axis('Loss %', v => v != null ? v.toFixed(1) + '%' : '', { seriesName: 'Loss', opposite: true, show: false, max: v => Math.max(v * 1.1, 5) }),
@@ -1669,12 +1662,12 @@ export async function mount(elId, dotNetRef, opts) {
     tempChart = new ApexCharts(tempEl, { ...baseOpts(200, '°C', v => v != null ? v.toFixed(0) + ' °C' : ''), series: [], colors: PALETTE });
     cpuChart = new ApexCharts(cpuEl, {
         ...baseOpts(200, 'CPU %', v => v != null ? v.toFixed(0) + '%' : ''),
-        yaxis: { min: 0, max: v => Math.max(v * 1.1, 30), title: { text: 'CPU %', style: { color: '#9ca3af' } }, labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
+        yaxis: { min: 0, max: v => Math.max(v * 1.1, 30), title: axisTitle('CPU %'), labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
         series: [], colors: PALETTE,
     });
     memChart = new ApexCharts(memEl, {
         ...baseOpts(200, 'Memory %', v => v != null ? v.toFixed(0) + '%' : ''),
-        yaxis: { min: 0, max: v => Math.max(v * 1.1, 50), title: { text: 'Memory %', style: { color: '#9ca3af' } }, labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
+        yaxis: { min: 0, max: v => Math.max(v * 1.1, 50), title: axisTitle('Memory %'), labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
         series: [], colors: PALETTE,
     });
 
@@ -1682,7 +1675,7 @@ export async function mount(elId, dotNetRef, opts) {
         chartEls.fan = fanEl;
         fanChart = new ApexCharts(fanEl, {
             ...baseOpts(200, 'RPM', v => v != null ? Math.round(v).toLocaleString() + ' RPM' : ''),
-            yaxis: { min: 0, title: { text: 'RPM', style: { color: '#9ca3af' } }, labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? Math.round(v).toLocaleString() : '' } },
+            yaxis: { min: 0, title: axisTitle('RPM'), labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v != null ? Math.round(v).toLocaleString() + (pinnedDevice ? wideUnit(' RPM') : '') : '' } },
             series: [], colors: PALETTE,
         });
         await fanChart.render();
