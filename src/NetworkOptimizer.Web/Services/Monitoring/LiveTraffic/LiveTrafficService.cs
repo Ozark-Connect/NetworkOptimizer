@@ -71,6 +71,9 @@ public sealed class LiveTrafficService : ILiveTrafficService
     /// <summary>Pages per older ten-minute window: a busy site writes more than one page in ten minutes.</summary>
     private const int BackfillWindowPages = 4;
 
+    private static DateTime Oldest(IEnumerable<UniFiTrafficFlow> read) =>
+        DateTimeOffset.FromUnixTimeMilliseconds(read.Min(f => f.Time)).UtcDateTime;
+
     private readonly LiveTrafficRegistry _registry;
     private readonly AgentTunnelRegistry _tunnels;
     private readonly SiteContextService _site;
@@ -493,15 +496,19 @@ public sealed class LiveTrafficService : ILiveTrafficService
             {
                 var to = DateTime.UtcNow;
                 var from = store.UniFiFetchFrom(to);
+                var first = store.UniFiBackfilling;
+                var backfilledTo = from;
+                // Until the first read gets further back, so one that fails leaves no gap.
+                if (first) store.ContinueBackfillFrom(to);
                 // A first read takes what the client's shared cache already covers (Threat Intelligence
-                // reads every record each minute) and asks the console only for what is newer.
+                // sometimes reads every record) and asks the console only for what is newer.
                 if (store.UniFiBackfilling && client.FlowCache.Covered is { } covered
                     && covered.From <= from && covered.To > from)
                 {
                     store.MergeUniFiFlows(client.FlowCache.Since(from));
                     from = (covered.To - TimeSpan.FromSeconds(30)).UtcDateTime;
                 }
-                var pages = store.UniFiBackfilling ? BackfillPages : MaxPages;
+                var pages = first ? BackfillPages : MaxPages;
                 var read = new List<UniFiTrafficFlow>();
                 var complete = false;
                 for (var page = 0; page < pages; page++)
@@ -517,6 +524,7 @@ public sealed class LiveTrafficService : ILiveTrafficService
                     }
                 }
                 if (complete) client.FlowCache.Record(from, to, read, DateTimeOffset.UtcNow);
+                if (first && (complete || read.Count > 0)) store.ContinueBackfillFrom(complete ? backfilledTo : Oldest(read));
 
                 // One older window per refresh, until long-running flows have found their records.
                 if (store.NextBackfillWindow(to) is { } window)
@@ -527,6 +535,7 @@ public sealed class LiveTrafficService : ILiveTrafficService
                         if (result == null) break;
                         store.MergeBackfill(result.Data);
                         if (result.Data.Count < PageSize) break;
+                        if (page == BackfillWindowPages - 1) store.ContinueBackfillFrom(Oldest(result.Data));
                     }
                 }
 

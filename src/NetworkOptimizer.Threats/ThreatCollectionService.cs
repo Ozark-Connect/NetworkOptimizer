@@ -186,6 +186,20 @@ public class ThreatCollectionService : BackgroundService
     }
 
     /// <summary>
+    /// Whether a range must be read unfiltered to find devices that reached the site's public lists. The console
+    /// cannot filter on that many addresses, but where the gateway agent blocked them all, there are none to find. A
+    /// lapse the agent has not reported yet falls in the next range, which overlaps this one.
+    /// </summary>
+    internal static bool NeedsEveryFlow(int listEntries, DateTime? blockedOutboundSince, DateTimeOffset start) =>
+        listEntries > 0 && !(blockedOutboundSince <= start.UtcDateTime);
+
+    private bool NeedsEveryFlow(string? siteKey, DateTimeOffset start)
+    {
+        var site = NormalizeSite(siteKey);
+        return NeedsEveryFlow(ListsFor(siteKey).Count, _publicLists?.BlockedOutboundSince(site.Length == 0 ? null : site), start);
+    }
+
+    /// <summary>
     /// The site's netopt-waf as of its last poll, or null when the site has no WAF configured.
     /// </summary>
     public WafStatus? WafStatusFor(string? siteSlug) => _wafStatus.TryGetValue(NormalizeSite(siteSlug), out var status) ? status : null;
@@ -502,7 +516,7 @@ public class ThreatCollectionService : BackgroundService
     {
         var allEvents = new List<ThreatEvent>();
 
-        var (flowEvents, flowsRead) = await CollectTrafficFlowsAsync(apiClient, ListsFor(siteKey), start, end, maxPages, cancellationToken);
+        var (flowEvents, flowsRead) = await CollectTrafficFlowsAsync(apiClient, ListsFor(siteKey), NeedsEveryFlow(siteKey, start), start, end, maxPages, cancellationToken);
         allEvents.AddRange(flowEvents);
 
         // A failed flow read ends the range here, saving nothing: the held window is read again, IPS included, and
@@ -983,18 +997,20 @@ public class ThreatCollectionService : BackgroundService
             : "/threats?tab=drilldown&ip=" + Uri.EscapeDataString(ip);
 
     /// <summary>
-    /// Two-pass flow collection:
-    /// Pass 1 (unfiltered): Gets all flows through the page limit, FlowInterestFilter picks out
-    ///   medium/high risk detected flows + sensitive port probes. May miss some blocked flows
-    ///   buried deep in pagination (allowed flows fill up pages first).
-    /// Pass 2 (blocked-only): Gets ALL blocked flows reliably since the API only returns blocked,
+    /// Flow collection in passes:
+    /// Allowed flows: one pass per <see cref="Analysis.FlowInterestFilter.AllowedReads"/>, where the console returns
+    ///   only medium/high risk flows and sensitive port probes, and one for the gateway's own connections, which its
+    ///   agent does not block from the public lists. With <paramref name="everyFlow"/>, a single
+    ///   unfiltered pass that also finds connections to the site's public block lists. It may miss some
+    ///   blocked flows buried deep in pagination (allowed flows fill up pages first).
+    /// Blocked-only: Gets ALL blocked flows reliably since the API only returns blocked,
     ///   so pagination works through them efficiently.
-    /// Deduplication happens in SaveEventsAsync via InnerAlertId.
-    /// Read is false when either pass failed; a failed pass 1 skips pass 2, since the window is read again.
+    /// Read is false when a pass failed; a failed pass skips the rest, since the window is read again.
     /// </summary>
-    private async Task<(List<ThreatEvent> Events, bool Read)> CollectTrafficFlowsAsync(
+    internal async Task<(List<ThreatEvent> Events, bool Read)> CollectTrafficFlowsAsync(
         UniFi.UniFiApiClient apiClient,
         Blocking.PublicListMatcher lists,
+        bool everyFlow,
         DateTimeOffset start,
         DateTimeOffset end,
         int maxPages,
@@ -1002,28 +1018,52 @@ public class ThreatCollectionService : BackgroundService
     {
         var events = new List<ThreatEvent>();
 
-        // Pass 1: Unfiltered - catches medium/high risk + sensitive port probes via FlowInterestFilter,
-        // and allowed connections to the site's public block lists
-        var (pass1, pass1Read) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
-            actionFilter: null, applyInterestFilter: true, cancellationToken, lists);
-        // A failed pass 1 returns nothing: its partial events never went through the late-reply lookup, and the
-        // window is read again.
-        if (!pass1Read)
-            return ([], false);
-        events.AddRange(pass1);
+        // A flow can match more than one read.
+        var ids = new HashSet<string>();
+        List<Analysis.FlowInterestFilter.FlowReadFilter?> allowedReads = [.. Analysis.FlowInterestFilter.AllowedReads];
+        if (!everyFlow && lists.Count > 0)
+        {
+            string[] gateways = [];
+            try
+            {
+                gateways = (await apiClient.GetDevicesAsync(cancellationToken))
+                    .Where(d => d.HardwareType.IsGateway() && !string.IsNullOrEmpty(d.Mac)).Select(d => d.Mac.ToLowerInvariant()).ToArray();
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogDebug(ex, "The gateway could not be looked up; reading every traffic flow");
+            }
+            // With two gateways, the one passing traffic may be the one whose agent is offline.
+            everyFlow = gateways.Length != 1;
+            allowedReads.Add(new(SourceMacs: gateways));
+        }
+        if (everyFlow || apiClient.TrafficFlowFiltersRejected)
+            allowedReads = [null];
+        foreach (var filter in allowedReads)
+        {
+            var (allowed, allowedRead) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
+                filter, applyInterestFilter: true, cancellationToken, lists);
+            // A failed pass returns nothing: its partial events never went through the late-reply lookup, and the
+            // window is read again.
+            if (!allowedRead)
+                return filter != null && apiClient.TrafficFlowFiltersRejected
+                    ? await CollectTrafficFlowsAsync(apiClient, lists, everyFlow: true, start, end, maxPages, cancellationToken)
+                    : ([], false);
+            events.AddRange(allowed.Where(e => ids.Add(e.InnerAlertId)));
+        }
+        var allowedCount = events.Count;
 
-        // Pass 2: Blocked-only - ensures ALL blocked flows are captured regardless of pagination
-        var pass1Ids = events.Select(e => e.InnerAlertId).ToHashSet();
-        var (pass2, pass2Read) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
-            actionFilter: new[] { "blocked" }, applyInterestFilter: false, cancellationToken);
-        events.AddRange(pass2.Where(e => !pass1Ids.Contains(e.InnerAlertId)));
+        // Blocked-only - ensures ALL blocked flows are captured regardless of pagination
+        var (blocked, blockedRead) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
+            Analysis.FlowInterestFilter.BlockedRead, applyInterestFilter: false, cancellationToken);
+        events.AddRange(blocked.Where(e => ids.Add(e.InnerAlertId)));
         events = await DropLateRepliesAsync(apiClient, events, start, end, maxPages, cancellationToken);
 
         if (events.Count > 0)
-            _logger.LogDebug("Collected {Count} flow events (pass1={Pass1}, pass2={Pass2})",
-                events.Count, pass1.Count, pass2.Count);
+            _logger.LogDebug("Collected {Count} flow events (every flow read={EveryFlow}, first passes={Allowed}, blocked={Blocked})",
+                events.Count, everyFlow, allowedCount, blocked.Count);
 
-        return (events, pass2Read);
+        return (events, blockedRead);
     }
 
     // How far back a reply's connection may have been opened. Long-lived connections (push, sync) send
@@ -1106,19 +1146,20 @@ public class ThreatCollectionService : BackgroundService
         DateTimeOffset start,
         DateTimeOffset end,
         int maxPages,
-        string[]? actionFilter,
+        Analysis.FlowInterestFilter.FlowReadFilter? filter,
         bool applyInterestFilter,
         CancellationToken cancellationToken,
         Blocking.PublicListMatcher? lists = null)
     {
         var events = new List<ThreatEvent>();
-        // The unfiltered pass reads every record anyway: kept on the client for Live Traffic, which then
+        // An unfiltered pass reads every record anyway: kept on the client for Live Traffic, which then
         // opens without reading the console's last hour again. Recorded only when the pass read it all.
-        var forCache = actionFilter == null ? new List<UniFi.Models.UniFiTrafficFlow>() : null;
+        var forCache = filter == null ? new List<UniFi.Models.UniFiTrafficFlow>() : null;
 
         var outcome = await ReadFlowPagesAsync(
             page => apiClient.GetTrafficFlowsAsync(start, end, page, FlowPageSize,
-                actionFilter: actionFilter, cancellationToken: cancellationToken),
+                riskFilter: filter?.Risk, actionFilter: filter?.Action, directionFilter: filter?.Direction,
+                cancellationToken: cancellationToken, sourceMacFilter: filter?.SourceMacs, destinationPortFilter: filter?.DestinationPorts),
             () => apiClient.TrafficFlowsUnsupported,
             maxPages,
             data =>
@@ -1148,7 +1189,7 @@ public class ThreatCollectionService : BackgroundService
 
         if (outcome.Error != null)
             _logger.LogDebug(outcome.Error, "Traffic flows collection pass failed (filter={Filter})",
-                actionFilter != null ? string.Join(",", actionFilter) : "none");
+                filter == null ? "none" : JsonSerializer.Serialize(filter));
 
         if (outcome.Complete && forCache != null)
             apiClient.FlowCache.Record(start, end, forCache, DateTimeOffset.UtcNow);

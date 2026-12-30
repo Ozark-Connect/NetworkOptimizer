@@ -92,6 +92,8 @@ public class GatewayAgentBlockingTests
         }
 
         public bool IsEnforcing(string? site, string fingerprint) => Connected && Enforcing && !Offline.Contains(site);
+        public DateTime? Since { get; set; } = T0.AddDays(-1);
+        public DateTime? EnforcingSince(string? site, string fingerprint) => IsEnforcing(site, fingerprint) ? Since : null;
         public string? Problem(string? site, string fingerprint) => Connected && !Enforcing ? "Rules not in place" : null;
         public bool HasGatewayAgent(string? site) => Connected;
         public bool EnforcesExceptions(string? site) => true;
@@ -159,6 +161,106 @@ public class GatewayAgentBlockingTests
         });
 
         public Task Cycle(DateTime at) => Service.RunCycleAsync(at, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ListsBlockedOutbound_CountsFromWhenTheAgentHasConfirmed()
+    {
+        var h = new Harness();
+        h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = "true";
+        await h.Cycle(T0);
+        await h.Cycle(T0.AddMinutes(1));
+
+        h.Service.BlockedOutboundSince(null, T0.AddMinutes(1)).Should().BeCloseTo(T0.AddMinutes(2), TimeSpan.FromSeconds(30));
+
+        // An agent that dropped out and came back counts from its return, without waiting for a cycle.
+        h.Agents.Since = T0.AddMinutes(3);
+        h.Service.BlockedOutboundSince(null, T0.AddMinutes(4)).Should().BeCloseTo(T0.AddMinutes(3), TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task ListsBlockedOutbound_StartsOver_WhenAnEntryIsAdded_ButNotWhenOneGoes()
+    {
+        var urls = PublicBlockLists.All.First(l => l.Id == PublicBlockLists.SpamhausDrop).Urls;
+        var url = urls[0];
+        var bodies = new Dictionary<string, string> { [url] = SpamhausBody("203.0.112.0/24"), [urls[1]] = SpamhausBody("2a00:1450::/32") };
+        var h = new Harness(bodies);
+        h.Settings.Values[BlockingSettingKeys.Feeds] = PublicBlockLists.SpamhausDrop;
+        h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = "true";
+        await h.Cycle(T0);
+        await h.Cycle(T0.AddMinutes(1));
+        h.Service.For(null).Count.Should().Be(2);
+        h.Service.BlockedOutboundSince(null, T0.AddMinutes(1)).Should().BeCloseTo(T0.AddMinutes(2), TimeSpan.FromSeconds(30));
+
+        bodies[url] = SpamhausBody("203.0.112.0/24", "198.51.99.0/24");
+        for (var m = 2; m <= 120; m++) await h.Cycle(T0.AddMinutes(m));
+        h.Service.For(null).Count.Should().Be(3);
+        var grown = h.Service.BlockedOutboundSince(null, T0.AddMinutes(120));
+        grown.Should().BeAfter(T0.AddMinutes(2));
+
+        bodies[url] = SpamhausBody("203.0.112.0/24");
+        for (var m = 121; m <= 240; m++) await h.Cycle(T0.AddMinutes(m));
+        h.Service.For(null).Count.Should().Be(2);
+        h.Service.BlockedOutboundSince(null, T0.AddMinutes(240)).Should().Be(grown);
+    }
+
+    private static string SpamhausBody(params string[] ranges) =>
+        string.Join('\n', ranges.Select(r => $$"""{"cidr":"{{r}}","sblid":"SBL1","rir":"arin"}"""));
+
+    [Fact]
+    public async Task ListsBlockedOutbound_StartsOver_AfterMissedCycles()
+    {
+        var h = new Harness();
+        h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = "true";
+        await h.Cycle(T0);
+        h.Service.BlockedOutboundSince(null, T0.AddMinutes(6)).Should().BeNull("no cycle has checked for that long");
+
+        await h.Cycle(T0.AddMinutes(6));
+
+        h.Service.BlockedOutboundSince(null, T0.AddMinutes(6)).Should().BeCloseTo(T0.AddMinutes(8), TimeSpan.FromSeconds(30));
+    }
+
+    [Theory]
+    [InlineData(BlockingSettingKeys.FeedsOutbound, "false")]
+    [InlineData(BlockingSettingKeys.TargetGateway, "false")]
+    [InlineData(BlockingSettingKeys.Mode, "DryRun")]
+    public async Task ListsBlockedOutbound_EndsWithTheSetting(string key, string value)
+    {
+        var h = new Harness();
+        h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = "true";
+        await h.Cycle(T0);
+        h.Settings.Values[key] = value;
+        await h.Cycle(T0.AddMinutes(1));
+
+        h.Service.BlockedOutboundSince(null, T0.AddMinutes(1)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ListsBlockedOutbound_EndsWhenTheAgentStopsConfirming()
+    {
+        var h = new Harness();
+        h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = "true";
+        await h.Cycle(T0);
+        h.Agents.Enforcing = false;
+        h.Service.BlockedOutboundSince(null, T0.AddSeconds(30)).Should().BeNull("the agent is asked, not the last cycle");
+
+        await h.Cycle(T0.AddMinutes(1));
+        h.Agents.Enforcing = true;
+
+        h.Service.BlockedOutboundSince(null, T0.AddMinutes(1)).Should().BeCloseTo(T0.AddMinutes(3), TimeSpan.FromSeconds(30));
+    }
+
+    [Theory]
+    [InlineData(ExceptionDirection.Outbound, false)]
+    [InlineData(ExceptionDirection.Inbound, true)]
+    public async Task ListsBlockedOutbound_NotWhileAnExceptionLetsDevicesOut(ExceptionDirection direction, bool blocked)
+    {
+        var h = new Harness();
+        h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = "true";
+        await BlockingExceptions.SaveAsync(h.Settings, null, [new BlockingException { Direction = direction, Address = "203.0.113.9" }], default);
+        await h.Cycle(T0);
+
+        h.Service.BlockedOutboundSince(null, T0).HasValue.Should().Be(blocked);
     }
 
     [Fact]

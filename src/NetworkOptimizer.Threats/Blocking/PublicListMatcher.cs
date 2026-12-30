@@ -66,4 +66,11 @@ public interface IPublicListLookup
 {
     /// <summary>The site's enabled lists as of the last blocking cycle (null site = default site).</summary>
     PublicListMatcher For(string? site);
+
+    /// <summary>
+    /// Since when the site's gateway agent has blocked its devices from every address in <see cref="For"/>, with no
+    /// exceptions: from then until now no device's flow to one was allowed, and the agent reports the attempts. Null
+    /// while it does not. The gateway's own connections are never blocked.
+    /// </summary>
+    DateTime? BlockedOutboundSince(string? site);
 }

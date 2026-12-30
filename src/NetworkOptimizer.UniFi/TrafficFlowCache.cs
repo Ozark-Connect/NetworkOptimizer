@@ -4,7 +4,7 @@ namespace NetworkOptimizer.UniFi;
 
 /// <summary>
 /// The console's recent traffic-flows records, kept per <see cref="UniFiApiClient"/> so its readers share
-/// them: Threat Intelligence's collector reads every record each minute, and Live Traffic's views open
+/// them: Threat Intelligence's collector sometimes reads every record, and Live Traffic's views open
 /// from here instead of reading the last hour again. On a Cloud Gateway the console is the gateway, so
 /// every repeated read is load on it.
 /// Only a complete, unfiltered read (every page, to a short one) is recorded, and the span it covers is

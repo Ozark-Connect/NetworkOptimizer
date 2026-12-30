@@ -560,6 +560,12 @@ public sealed class LiveTrafficStore
     private static readonly TimeSpan BackfillStep = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan BackfillLimit = TimeSpan.FromHours(24);
 
+    /// <summary>Has the next window end at <paramref name="oldest"/>: a read that failed or stopped at its page limit got no further back.</summary>
+    public void ContinueBackfillFrom(DateTime oldest)
+    {
+        lock (_gate) _backfilledTo = oldest;
+    }
+
     /// <summary>
     /// The next older window of console records to read, or null when every unmatched live flow's start
     /// is covered. A long-running flow (a VPN tunnel, a persistent connection) has its record from when

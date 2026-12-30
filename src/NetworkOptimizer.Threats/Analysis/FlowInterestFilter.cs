@@ -31,6 +31,24 @@ public static class FlowInterestFilter
         31337 // Elite/backdoor
     };
 
+    /// <summary>What one traffic-flows read asks the console for; a null part is not filtered on.</summary>
+    public sealed record FlowReadFilter(string[]? Risk = null, string[]? Action = null, string[]? Direction = null,
+        string[]? DestinationPorts = null, string[]? SourceMacs = null);
+
+    /// <summary>Every blocked flow.</summary>
+    public static readonly FlowReadFilter BlockedRead = new(Action: ["blocked"]);
+
+    /// <summary>
+    /// The reads that, with <see cref="BlockedRead"/>, return every flow <see cref="IsInteresting"/> keeps: one per
+    /// rule there. They spare the console serving everything else, which is nearly all of its flows.
+    /// </summary>
+    public static readonly IReadOnlyList<FlowReadFilter> AllowedReads =
+    [
+        new(Risk: ["medium", "high"]),
+        new(Direction: ["incoming"], DestinationPorts: SensitivePorts.Select(p => p.ToString()).ToArray()),
+        new(Direction: ["outgoing"], DestinationPorts: SuspiciousOutboundPorts.Select(p => p.ToString()).ToArray()),
+    ];
+
     /// <summary>A flow's destination address, or null.</summary>
     [NetworkOptimizer.Core.VendorSpecific("UniFi", "traffic-flows destination.ip")]
     public static string? DestinationIp(JsonElement flow) =>

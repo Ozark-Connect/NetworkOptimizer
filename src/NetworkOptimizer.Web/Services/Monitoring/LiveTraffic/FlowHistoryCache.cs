@@ -19,7 +19,8 @@ public sealed class FlowHistoryCache
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(60);
     private static readonly TimeSpan ViewerTimeout = TimeSpan.FromMinutes(2);
     public const int PageSize = 500;
-    public const int MaxPages = 40;
+    /// <summary>As many as the records kept: a first load reads all it can hold.</summary>
+    public const int MaxPages = MaxRecords / PageSize;
     private const int MaxRecords = 25_000;
 
     private readonly object _gate = new();

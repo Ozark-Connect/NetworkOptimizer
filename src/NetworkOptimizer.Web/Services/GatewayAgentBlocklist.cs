@@ -34,6 +34,10 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
     private readonly ConcurrentDictionary<int, (string Fingerprint, DateTime At)> _sent = new();
     // What each agent last reported.
     private readonly ConcurrentDictionary<int, GatewayBlocklistStatus> _status = new();
+    // Since when each agent's rules have been in place without a break.
+    private readonly ConcurrentDictionary<int, DateTime> _enforcingSince = new();
+    // The set each agent has yet to confirm, and since when it has confirmed none: resends do not restart the wait.
+    private readonly ConcurrentDictionary<int, (string Fingerprint, DateTime Since)> _awaiting = new();
     // The set each delta-capable agent was last sent (or was found holding): the base of its next change.
     private readonly ConcurrentDictionary<int, Desired> _base = new();
 
@@ -83,6 +87,21 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
             && (s.Fingerprint == fingerprint
                 || (_sent.TryGetValue(agent.AgentId, out var sent) && sent.Fingerprint == fingerprint
                     && DateTime.UtcNow - sent.At < AckWait)));
+
+    public DateTime? EnforcingSince(string? site, string fingerprint)
+    {
+        DateTime? latest = null;
+        foreach (var agent in Capable(Slug(site)))
+        {
+            if (!_status.TryGetValue(agent.AgentId, out var s) || !_enforcingSince.TryGetValue(agent.AgentId, out var since)) return null;
+            var confirmed = s.Fingerprint == fingerprint
+                || (_awaiting.TryGetValue(agent.AgentId, out var awaited) && awaited.Fingerprint == fingerprint
+                    && DateTime.UtcNow - awaited.Since < AckWait);
+            if (!s.Ok || !s.HookPresent || !confirmed) return null;
+            if (latest == null || since > latest) latest = since;
+        }
+        return latest;
+    }
 
     public bool HasGatewayAgent(string? site) => Capable(Slug(site)).Count > 0;
 
@@ -145,6 +164,8 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
     {
         _sent.TryRemove(agentId, out _);
         _status.TryRemove(agentId, out _);
+        _enforcingSince.TryRemove(agentId, out _);
+        _awaiting.TryRemove(agentId, out _);
         _base.TryRemove(agentId, out _);
     }
 
@@ -239,6 +260,7 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
         if (deltaAgent && status.Fingerprint.Length == 0)
         {
             _status.TryRemove(connection.AgentId, out _);
+            _enforcingSince.TryRemove(connection.AgentId, out _);
             _base.TryRemove(connection.AgentId, out _);
             if (_desired.TryGetValue(connection.SiteSlug, out var whole))
                 Send(connection, whole, DateTime.UtcNow);
@@ -246,6 +268,13 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
         }
         var previous = _status.TryGetValue(connection.AgentId, out var p) ? p : null;
         _status[connection.AgentId] = status;
+        var answered = _awaiting.TryGetValue(connection.AgentId, out var awaited) && awaited.Fingerprint == status.Fingerprint
+            && _awaiting.TryRemove(connection.AgentId, out _);
+        if (status is not { Ok: true, HookPresent: true })
+            _enforcingSince.TryRemove(connection.AgentId, out _);
+        // An agent reports unasked when it has just put missing rules back: they were not in place until now.
+        else if (!answered || !_enforcingSince.ContainsKey(connection.AgentId))
+            _enforcingSince[connection.AgentId] = DateTime.UtcNow;
         // The report a delta-capable agent sends on connect: answer it now rather than at the next cycle.
         if (deltaAgent && !_sent.ContainsKey(connection.AgentId) && _desired.TryGetValue(connection.SiteSlug, out var current))
             Send(connection, current, DateTime.UtcNow);
@@ -283,6 +312,7 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
 
     private void Send(AgentTunnelConnection agent, Desired desired, DateTime now)
     {
+        _awaiting.AddOrUpdate(agent.AgentId, (desired.Fingerprint, now), (_, a) => (desired.Fingerprint, a.Since));
         if (agent.HasCapability(DeltaCapability) && agent.HasCapability(ExceptionsCapability) && desired.Enabled
             && _status.TryGetValue(agent.AgentId, out var status) && status.Ok)
         {
@@ -296,6 +326,7 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
                     _sent[agent.AgentId] = (desired.Fingerprint, now);
                     _base[agent.AgentId] = desired;
                 }
+                else _awaiting.TryRemove(agent.AgentId, out _);
                 return;
             }
         }
@@ -334,6 +365,7 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
             _sent[agent.AgentId] = (desired.Fingerprint, now);
             if (agent.HasCapability(DeltaCapability)) _base[agent.AgentId] = desired;
         }
+        else _awaiting.TryRemove(agent.AgentId, out _);
     }
 
     /// <summary>
