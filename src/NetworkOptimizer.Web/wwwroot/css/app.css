@@ -24455,9 +24455,28 @@ body.kiosk-mode .status-indicators {
 .device-page .device-proc-toggle.is-disabled {
     opacity: 0.55;
 }
-/* Device Health's group tab: !important, because each card's own inline display says whether it has data. */
-.health-group-off {
-    display: none !important;
+/* A chart group its tab does not show. Out of view at its full width on purpose, never display: none: ApexCharts redraws
+   a chart whose card changes size, twice per tab change. A card with no data keeps its own inline display: none. */
+.device-page #device-health-charts-container > .card-body {
+    position: relative;
+}
+.chart-card.health-group-off {
+    position: absolute;
+    top: 0;
+    inset-inline: 1rem;
+    visibility: hidden;
+}
+/* The card body has no side padding on a phone. */
+@media (max-width: 768px) {
+    .chart-card.health-group-off {
+        inset-inline: 0;
+    }
+}
+/* The groups that hold several cards take no room; their cards keep their size. */
+.health-group-off:not(.chart-card) {
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
 }
 
 /* The charts stack tighter than on Device Stats: one device's tooltip never needs the room (see device-health-charts.js). */

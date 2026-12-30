@@ -106,11 +106,14 @@ function foldedTooltip(marks) {
  * @param {() => Array<[object, Element]>} options.charts Every chart to mark, paired with the
  *   element it rendered into - ApexCharts draws annotation labels as SVG text, so the tooltip is
  *   attached by walking that SVG afterwards.
+ * @param {() => Array<[object, Element]>} [options.measure] More charts to take the plot's width from while none of
+ *   `charts` is drawn yet: the ones out of view.
  * @param {(mark: object) => void} [options.onAction] Called when a mark carrying `actionId` is
  *   clicked: its tooltip row (any pointer), or its box (a mouse; a tap there opens the tooltip).
  */
-export function createMarkLayer({ charts, onAction }) {
-    let lastSignature = null;
+export function createMarkLayer({ charts, measure, onAction }) {
+    // What each chart's marks were last drawn from. Per chart: one out of view misses a change, and one just built has none.
+    let drawnFrom = new WeakMap();
     let lastClusters = [];
     let healPending = false;
     const watched = new WeakSet();
@@ -148,7 +151,7 @@ export function createMarkLayer({ charts, onAction }) {
     // renders empty, so a set whose first chart has no data would otherwise lose folding on the
     // charts that do.
     function msPerPx() {
-        for (const [chart] of charts()) {
+        for (const [chart] of [...charts(), ...(measure?.() || [])]) {
             const g = chart?.w?.globals;
             if (!g || !(g.gridWidth > 0) || !(g.maxX > g.minX)) continue;
             return (g.maxX - g.minX) / g.gridWidth;
@@ -257,7 +260,60 @@ export function createMarkLayer({ charts, onAction }) {
         });
     }
 
+    // Filtering here rather than server-side keeps the badge toggles instant: hiding a series drops its marks without a
+    // refetch, the same way it drops its line.
+    const visibleOf = (events, visibility) => (events || []).filter(e => visibility[e.key] !== false);
+
+    // Covers everything a mark and its tooltip are drawn from. A poll usually returns the same, and redrawing then costs a
+    // full annotation teardown - and a Tippy rebuild - for no visible change. A resize that moves the folds changes it too.
+    const signatureOf = clusters => clusters.length ? JSON.stringify(clusters.map(c => [c.at, c.marks.map(m => ({ ...m, _action: undefined }))])) : '';
+
+    function annotationsOf(clusters) {
+        const surface = chartSurfaceColor();
+        return clusters.map(c => {
+            const lead = dominant(c.marks);
+            const color = lead.color || eventColor(lead.severity);
+            const glyph = EVENT_GLYPH[lead.kind] || EVENT_GLYPH.alert;
+            return {
+                x: c.at,
+                borderColor: color,
+                strokeDashArray: 4,
+                label: {
+                    text: c.marks.length > 1 ? `${glyph}${c.marks.length}` : glyph,
+                    borderColor: color,
+                    // ApexCharts' own stylesheet puts pointer-events: none on every
+                    // annotation label. The class lets app.css unlock it for the fallback
+                    // in hitTarget; it is concatenated onto theirs, not swapped for it,
+                    // so app.css can win on specificity without !important.
+                    style: {
+                        cssClass: 'chart-event-mark',
+                        color,
+                        background: surface,
+                        fontSize: '11px',
+                        padding: { left: 4, right: 4, top: 2, bottom: 2 },
+                    },
+                },
+            };
+        });
+    }
+
+    // Placed on the chart's own x: a wall-clock chart draws the viewer's clock.
+    const placedOn = (xaxis, w) => xaxis.map(a => ({ ...a, x: noTime.chartX(a.x, w) }));
+
     return {
+        /**
+         * The marks as options for a chart about to be built, so its first draw has them. Call drawn(chart) once it
+         * renders; the next apply() binds the tooltips, and redraws only if the marks came out different.
+         */
+        initial(events, visibility, options) {
+            const clusters = cluster(visibleOf(events, visibility));
+            const signature = signatureOf(clusters);
+            return {
+                annotations: { xaxis: placedOn(annotationsOf(clusters), { config: options }) },
+                drawn: chart => drawnFrom.set(chart, signature),
+            };
+        },
+
         /**
          * Draws the marks for the currently visible series.
          *
@@ -265,11 +321,9 @@ export function createMarkLayer({ charts, onAction }) {
          * @param {object} visibility Series key to false when hidden; anything else is visible.
          */
         apply(events, visibility) {
-            // Filtering here rather than server-side keeps the badge toggles instant: hiding a
-            // series drops its marks without a refetch, the same way it drops its line.
             actions.clear();
             let n = 0;
-            const visible = (events || []).filter(e => visibility[e.key] !== false).map(e => {
+            const visible = visibleOf(events, visibility).map(e => {
                 if (!onAction || e.actionId == null) return e;
                 const token = `${layerId}-${n++}`;
                 const mark = { ...e, _action: token };
@@ -280,58 +334,28 @@ export function createMarkLayer({ charts, onAction }) {
             lastClusters = clusters;
             for (const [, el] of charts()) watch(el);
 
-            // A poll usually returns the same events over the same geometry, and redrawing then
-            // costs a full annotation teardown - and a Tippy rebuild - for no visible change.
-            // The signature covers what the marks are drawn FROM, so a new event, a filter
-            // toggle or a resize still gets through.
-            const signature = JSON.stringify([msPerPx(), clusters.map(c => [c.at, c.marks.length])]);
-            if (signature === lastSignature) return;
-            lastSignature = signature;
-
-            const surface = chartSurfaceColor();
-            const xaxis = clusters.map(c => {
-                const lead = dominant(c.marks);
-                const color = lead.color || eventColor(lead.severity);
-                const glyph = EVENT_GLYPH[lead.kind] || EVENT_GLYPH.alert;
-                return {
-                    x: c.at,
-                    borderColor: color,
-                    strokeDashArray: 4,
-                    label: {
-                        text: c.marks.length > 1 ? `${glyph}${c.marks.length}` : glyph,
-                        borderColor: color,
-                        // ApexCharts' own stylesheet puts pointer-events: none on every
-                        // annotation label. The class lets app.css unlock it for the fallback
-                        // in hitTarget; it is concatenated onto theirs, not swapped for it,
-                        // so app.css can win on specificity without !important.
-                        style: {
-                            cssClass: 'chart-event-mark',
-                            color,
-                            background: surface,
-                            fontSize: '11px',
-                            padding: { left: 4, right: 4, top: 2, bottom: 2 },
-                        },
-                    },
-                };
-            });
-
-            for (const [chart, el] of charts()) {
-                if (!chart) continue;
+            const signature = signatureOf(clusters);
+            // Never drawn from here and carrying none: nothing to clear, so no redraw for an empty list.
+            const was = chart => drawnFrom.get(chart) ?? (chart.w.config.annotations?.xaxis?.length ? null : '');
+            const stale = charts().filter(([chart]) => chart && was(chart) !== signature);
+            const xaxis = stale.length ? annotationsOf(clusters) : [];
+            for (const [chart, el] of stale) {
+                drawnFrom.set(chart, signature);
                 untag(el);
-                // Placed on this chart's own x: a wall-clock chart draws the viewer's clock.
-                const placed = xaxis.map(a => ({ ...a, x: noTime.chartX(a.x, chart.w) }));
                 // Wrapped rather than chained directly: the labels only exist once the update
                 // has rendered, and updateOptions is not promise-returning in every build.
                 // Fourth argument false: grouped charts otherwise take each other's options,
                 // and these marks belong to the chart they were measured against.
-                Promise.resolve(chart.updateOptions({ annotations: { xaxis: placed } }, false, false, false))
+                Promise.resolve(chart.updateOptions({ annotations: { xaxis: placedOn(xaxis, chart.w) } }, false, false, false))
                     .then(() => tag(el, clusters))
                     .catch(e => console.warn('Chart event marks failed to draw', e));
             }
+            // A chart built with its marks has labels no redraw here has bound.
+            retag();
         },
 
         /** Forgets the last drawn state, so the next apply always redraws. */
-        reset() { lastSignature = null; },
+        reset() { drawnFrom = new WeakMap(); },
 
         /** Drops the document click listener, for a chart being torn down. */
         dispose() {

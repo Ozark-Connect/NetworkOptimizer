@@ -197,9 +197,9 @@ function mirrorTimeControls(mirror) {
 
 /**
  * Shows a tab. The script owns it: the tab changes at once, on a slow or lost connection too, and the server hears of
- * it for the address. A tab this device does not have opens Health.
+ * it for the address. A tab this device does not have opens Health. `landing`: the caller scrolls to something on it next.
  */
-export function showTab(tab) {
+export function showTab(tab, landing = false) {
     if (!page) return;
     const { root, ref } = page;
     const has = key => root.querySelector(`[data-tab-key="${key}"]`);
@@ -207,7 +207,7 @@ export function showTab(tab) {
     if (root.dataset.tab === tab) return;
     root.dataset.tab = tab;
     root.querySelectorAll('[data-tab-key]').forEach(b => b.classList.toggle('active', b.dataset.tabKey === tab));
-    window.__healthCharts?.setView(tab);
+    window.__healthCharts?.setView(tab, landing);
     // Scrolled down one tab, the next opens at its top, not part way into it.
     const scroller = window.scrollRestoration?.container() ?? document.scrollingElement;
     const pane = [...root.querySelectorAll('.device-tab-pane')].find(p => p.dataset.tabs.split(' ').includes(tab) && p.offsetHeight > 0);
@@ -222,8 +222,8 @@ function showTabOf(id) {
     const tabs = el?.closest('.device-tab-pane')?.dataset.tabs.split(' ');
     if (!tabs) return;
     const group = el.closest('[data-health-group]')?.dataset.healthGroup;
-    if (group) showTab(group === 'wifi' ? 'wifi' : 'health');
-    else if (!tabs.includes(page?.root.dataset.tab)) showTab(tabs[0]);
+    if (group) showTab(group === 'wifi' ? 'wifi' : 'health', true);
+    else if (!tabs.includes(page?.root.dataset.tab)) showTab(tabs[0], true);
 }
 
 /** Scrolls to a card and rings it, the app's landing for a target on the same page. */

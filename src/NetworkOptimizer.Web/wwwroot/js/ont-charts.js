@@ -5,14 +5,14 @@ import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
 import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
-import { createMarkLayer } from './chart-event-marks.js?v=15';
-import { createAxisDateCaption } from './chart-axis-date.js?v=5';
+import { createMarkLayer } from './chart-event-marks.js?v=16';
+import { createAxisDateCaption } from './chart-axis-date.js?v=6';
 import { ponSeriesFor, ponDetailsHtml, ponErrorTotalsHtml, updatePonCard, ponPayloadMbps, fmtPonLoad, ponLaunchSeries, createPonLoadMap, renderPonExtras, initPonViewTabs } from './pon-section.js?v=24';
 import { syncIdentity } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
 import { yAxisLabels } from './chart-format.js?v=4';
-import { createEvenAxes } from './chart-even-axes.js?v=1';
+import { createEvenAxes } from './chart-even-axes.js?v=2';
 import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
@@ -760,5 +760,4 @@ export function unmount() {
     customFrom = null;
     customTo = null;
     isInViewport = true;
-    axisDate.reset();
 }

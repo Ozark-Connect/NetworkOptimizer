@@ -6,8 +6,8 @@ import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
 const MAX_EVEN_MOVE = 80;
 
 /**
- * On a desktop every axis takes the widest one's real label width. A phone keeps each axis its own width: there the
- * plot's width matters more than lining up. A heatmap is left alone: its rows are not a value axis.
+ * On a desktop every axis takes the widest one's real label width. A phone keeps each axis its own width, which
+ * ApexCharts measures when the minimum is small: there the plot's width matters more than lining up. A heatmap is left alone: its rows are not a value axis.
  * @param {() => HTMLElement|null} getContainer the tab's chart container, null once it unmounts
  * @returns {() => void} for each chart's mounted and updated events; calls in one frame run once
  */
@@ -26,7 +26,8 @@ export function createEvenAxes(getContainer) {
 function evenAxes(container) {
     const charts = [...container.querySelectorAll('.apexcharts-canvas')]
         .map(c => ApexCharts.getChartByID(c.id.replace(/^apexcharts/, '')))
-        .filter(c => c?.w?.config?.yaxis?.length && c.w.config.chart.type !== 'heatmap' && c.el.offsetParent);
+        .filter(c => c?.w?.config?.yaxis?.length && c.w.config.chart.type !== 'heatmap' && c.el.offsetParent
+            && !c.el.closest('.health-group-off'));
     const textWidth = c => {
         const g = c.el.querySelector('.apexcharts-yaxis:not(.apexcharts-yaxis-inversed) .apexcharts-yaxis-texts-g');
         return g ? Math.ceil(g.getBBox().width) : 0;
@@ -37,7 +38,7 @@ function evenAxes(container) {
     const shared = Math.max(20, ...widths);
     charts.forEach((c, i) => {
         const y0 = c.w.config.yaxis[0];
-        const minWidth = even ? shared : Math.max(20, widths[i]), had = y0.labels?.minWidth;
+        const minWidth = even ? shared : 20, had = y0.labels?.minWidth;
         // A pixel of slack: a measured width can differ by its rounding from one draw to the next.
         if (had === minWidth || (had > minWidth && had - minWidth < 2)) return;
         const yaxis = c.w.config.yaxis.map((y, k) => k !== 0 ? y

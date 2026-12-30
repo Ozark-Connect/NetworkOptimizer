@@ -5,14 +5,14 @@ import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
 import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus, FILTER_RESET_SVG } from './chart-filter.js?v=7';
-import { createMarkLayer, EVENT_GLYPH } from './chart-event-marks.js?v=15';
-import { createAxisDateCaption } from './chart-axis-date.js?v=5';
+import { createMarkLayer, EVENT_GLYPH } from './chart-event-marks.js?v=16';
+import { createAxisDateCaption } from './chart-axis-date.js?v=6';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
 import { downloadColor, uploadColor, bandColor, eventColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis, yAxisLabels } from './chart-format.js?v=4';
-import { createEvenAxes } from './chart-even-axes.js?v=1';
+import { createEvenAxes } from './chart-even-axes.js?v=2';
 import { createReveal } from './chart-reveal.js?v=1';
 import { createBusy } from './chart-busy.js?v=1';
 import { pressChip } from './chart-chip-press.js?v=1';
@@ -152,6 +152,38 @@ let groupExtents = null;
 // The group's extents on every chart, so ApexCharts passes the hover between them - see spanTo.
 function padFirst(series) {
     return spanTo(series, groupExtents);
+}
+
+// The device page's Wi-Fi charts hover together and apart from Health's, which stay drawn behind them out of view.
+const WIFI_SYNC_GROUP = 'device-wifi';
+
+// What each chart last drew. On the device page one with nothing new and its width unchanged is left as it is: each redraw
+// costs a phone about a tenth of a second, and a tab change asks for all of them. Device Stats draws every time.
+let drawn = new WeakMap();
+const drawKeys = (series, stroke) => ({ series: JSON.stringify(series), stroke: JSON.stringify(stroke) });
+
+function redraw(chart, el, series, stroke = null) {
+    const was = pinnedDevice ? drawn.get(chart) : null;
+    const now = pinnedDevice ? drawKeys(series, stroke) : null;
+    // Dashes go by series order, so they follow every filter.
+    if (stroke && (!was || was.stroke !== now.stroke)) chart.updateOptions({ stroke }, false, false, false);
+    if (was && was.series === now.series && was.stroke === now.stroke
+        && Math.abs(chart.w.globals.svgWidth - (el?.clientWidth ?? -9)) <= 1) return;
+    if (now) drawn.set(chart, now);
+    chart.updateSeries(series, false);
+}
+
+// Builds a chart with its event marks in the first draw. The device page only: Device Stats marks its charts after.
+async function buildChart(el, options, series, stroke = null) {
+    const opts = { ...options, ...(stroke ? { stroke } : {}), series };
+    const marks = pinnedDevice ? markLayer.initial(lastEvents, effectiveVisibility(), opts) : null;
+    // Taken before the draw: ApexCharts writes to the series it is given.
+    const keys = pinnedDevice ? drawKeys(series, stroke) : null;
+    const chart = new ApexCharts(el, marks ? { ...opts, annotations: marks.annotations } : opts);
+    await chart.render();
+    marks?.drawn(chart);
+    if (keys) drawn.set(chart, keys);
+    return chart;
 }
 
 // The stacked plots share one left edge on a desktop: see chart-even-axes.js.
@@ -339,7 +371,7 @@ function syncMeshCharts() {
                     theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
                     custom: ctx => valueSortedTooltip(ctx, { format: speed ? formatBps : v => `${v.toFixed(0)} dBm` }),
                 },
-            }),
+            }, WIFI_SYNC_GROUP),
             colors: PALETTE,
         }), 'wifi', meshStroke);
     }
@@ -389,7 +421,7 @@ function syncWifiChart({ key, unit, floor, top }) {
                 custom: ctx => valueSortedTooltip(ctx, { format: v => v.toFixed(digits) + unit }),
             },
             ...(key === 'clients' ? { stroke: { curve: 'stepline', width: 2 } } : {}),
-        }),
+        }, WIFI_SYNC_GROUP),
         colors: PALETTE,
     }), 'wifi');
 }
@@ -482,8 +514,9 @@ async function syncRadioChart() {
         if (radioChart) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
         return;
     }
+    if (groupOff(pinnedDevice ? 'wifi' : 'thermal')) return;
 
-    const series = radiosOnly() && lastData?.radioTemps && !groupOff(pinnedDevice ? 'wifi' : 'thermal') ? radioSeries() : [];
+    const series = radiosOnly() && lastData?.radioTemps ? radioSeries() : [];
     if (series.length === 0) {
         card.style.display = 'none';
         if (radioChart) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
@@ -491,20 +524,17 @@ async function syncRadioChart() {
     }
     card.style.display = '';
     if (radioChart) {
-        radioChart.updateOptions({ stroke: radioStroke(series) }, false, false, false);
-        radioChart.updateSeries(padFirst(series), false);
+        redraw(radioChart, el, padFirst(series), radioStroke(series));
         return;
     }
     if (radioChartRendering) return;
 
     const gen = mountGen;
     radioChartRendering = (async () => {
-        const chart = new ApexCharts(el, {
-            ...baseOpts(200, v => v != null ? v.toFixed(0) + ' °C' : ''),
-            stroke: radioStroke(series),
-            series: padFirst(series), colors: PALETTE,
-        });
-        await chart.render();
+        const chart = await buildChart(el, {
+            ...baseOpts(200, v => v != null ? v.toFixed(0) + ' °C' : '', null, pinnedDevice ? WIFI_SYNC_GROUP : SYNC_GROUP),
+            colors: PALETTE,
+        }, padFirst(series), radioStroke(series));
         // A remount or unmount while this rendered owns the tab now; this chart sits on a dead element.
         if (gen !== mountGen || !el.isConnected) { chart.destroy(); return; }
         radioChart = chart;
@@ -541,27 +571,27 @@ async function syncWanChart() {
         if (wanChart) { wanChart.destroy(); wanChart = null; }
         return;
     }
+    if (groupOff('network')) return;
 
-    if (!(gatewaySolo() && lastData?.wanThroughput) || groupOff('network')) {
+    if (!(gatewaySolo() && lastData?.wanThroughput)) {
         card.style.display = 'none';
         if (wanChart) { wanChart.destroy(); wanChart = null; delete chartEls.wan; }
         return;
     }
     card.style.display = '';
-    if (wanChart) { wanChart.updateSeries(wanSeries(), false); return; }
+    if (wanChart) { redraw(wanChart, el, wanSeries()); return; }
     if (wanChartRendering) return;
 
     wanChartRendering = (async () => {
-        const chart = new ApexCharts(el, {
+        const chart = await buildChart(el, {
             ...baseOpts(200, v => v != null ? formatBpsAxis(v) : '', {
                 tooltip: {
                     theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
                     custom: ctx => valueSortedTooltip(ctx, { format: formatBps }),
                 },
             }),
-            series: wanSeries(), colors: [downloadColor(), uploadColor()],
-        });
-        await chart.render();
+            colors: [downloadColor(), uploadColor()],
+        }, wanSeries());
         wanChart = chart;
         chartEls.wan = el;
     })();
@@ -576,7 +606,8 @@ function pointsOf(arr) {
 }
 
 // A chart card that shows only when its data came back: built when it appears, destroyed when it goes, as the WAN
-// card is (a hidden card has no width for ApexCharts to size to).
+// card is (a hidden card has no width for ApexCharts to size to). One whose group is off keeps its chart: that card is
+// out of view at its full width (.health-group-off), so its tab opens with it drawn.
 async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, group = 'network', strokeOf = null) {
     const container = document.getElementById(containerId);
     const card = container?.querySelector(cardSel);
@@ -586,7 +617,8 @@ async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, gr
         if (state.chart) { state.chart.destroy(); state.chart = null; delete chartEls[key]; }
         return;
     }
-    const series = groupOff(group) ? null : seriesOf();
+    if (groupOff(group)) return;
+    const series = seriesOf();
     if (!series) {
         card.style.display = 'none';
         if (state.chart) { state.chart.destroy(); state.chart = null; delete chartEls[key]; }
@@ -594,16 +626,13 @@ async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, gr
     }
     card.style.display = '';
     if (state.chart) {
-        // Dashes go by series order, so they follow every filter.
-        if (strokeOf) state.chart.updateOptions({ stroke: strokeOf(series) }, false, false, false);
-        state.chart.updateSeries(padFirst(series), false);
+        redraw(state.chart, el, padFirst(series), strokeOf?.(series));
         return;
     }
     if (state.rendering) return;
     const gen = mountGen;
     state.rendering = (async () => {
-        const chart = new ApexCharts(el, { ...optionsOf(), ...(strokeOf ? { stroke: strokeOf(series) } : {}), series: padFirst(series) });
-        await chart.render();
+        const chart = await buildChart(el, optionsOf(), padFirst(series), strokeOf?.(series));
         if (gen !== mountGen || !el.isConnected) { chart.destroy(); return; }
         state.chart = chart;
         chartEls[key] = el;
@@ -761,26 +790,27 @@ function drawSeries() {
         data: alignedPoints(d.data || [], p => p[field], 'time', GAP_BRIDGE_MS),
     }));
     const [resources, thermal, custom] = ['resources', 'thermal', 'custom'].map(g => !groupOff(g));
-    if (tempChart && thermal) tempChart.updateSeries(padFirst(makeSeries('temp')), false);
-    if (cpuChart && resources) cpuChart.updateSeries(padFirst(makeSeries('cpu')), false);
-    if (memChart && resources) memChart.updateSeries(padFirst(makeSeries('mem')), false);
-    if (fanChart && thermal) fanChart.updateSeries(padFirst(makeSeries('fan')), false);
+    if (tempChart && thermal) redraw(tempChart, chartEls.temp, padFirst(makeSeries('temp')));
+    if (cpuChart && resources) redraw(cpuChart, chartEls.cpu, padFirst(makeSeries('cpu')));
+    if (memChart && resources) redraw(memChart, chartEls.mem, padFirst(makeSeries('mem')));
+    if (fanChart && thermal) redraw(fanChart, chartEls.fan, padFirst(makeSeries('fan')));
     syncWanChart();
     syncRadioChart();
     if (pinnedDevice) { syncFabricChart(); syncLatencyChart(); syncClientsChart(); syncMeshCharts(); WIFI_CHARTS.forEach(syncWifiChart); }
     if (!custom) return;
     for (const [field, chart] of Object.entries(customCharts)) {
         if (!chart) continue;
-        chart.updateSeries(padFirst(devices.map(d => ({
+        redraw(chart, chartEls[`custom:${field}`], padFirst(devices.map(d => ({
             name: d.name,
             color: lineColor(d, field),
             data: customPoints(d, field),
-        }))), false);
+        }))));
     }
     for (const def of checkDefs) {
         const chart = checkCharts[def.fieldName];
         if (!chart) continue;
-        chart.updateSeries(checkSeries(def, devices), false);
+        const series = checkSeries(def, devices);
+        redraw(chart, chartEls[`check:${def.fieldName}`], series, pinnedDevice ? checkStroke(series) : null);
     }
 }
 
@@ -807,7 +837,7 @@ function effectiveHealthGroup() {
     return presentHealthGroups().some(g => g.key === healthGroup) ? healthGroup : null;
 }
 
-// Off screen by the group tab: not drawn, and redrawn at its full width when its group is back.
+// Out of view by the group tab: its charts stay as they are, and take what is new when their group is back.
 function groupOff(group) {
     if (pinnedDevice && (wifiView || group === 'wifi')) return wifiView !== (group === 'wifi');
     const active = effectiveHealthGroup();
@@ -832,18 +862,35 @@ function renderHealthGroups(container) {
 function showHealthGroup(container, key) {
     healthGroup = key;
     renderHealthGroups(container);
+    drawView(container);
+}
+
+// The windows Health and Wi-Fi last drew, by view.
+let viewDrawn = {};
+
+function drawView(container) {
+    viewDrawn[wifiView] = windowParams();
+    // Those out of view when the window last changed still carry the caption from before it.
+    axisDate.apply();
     updateVisibility();
     renderStatsTable(container);
     scheduleEvenAxes();
 }
 
-/** The device page showed another tab. Ports and Speed do not show this card, so it keeps what it had. */
-export function setView(tab) {
+/**
+ * The device page showed another tab. Ports and Speed do not show this card, so it keeps what it had. A view already drawn
+ * for this window shows at once and takes what is new after the paint; `now` for a landing, which needs every card in place.
+ */
+export function setView(tab, now = false) {
     if (!pinnedDevice || (tab !== 'health' && tab !== 'wifi') || wifiView === (tab === 'wifi')) return;
     wifiView = tab === 'wifi';
     const container = document.getElementById(containerId);
     // Before the first load there is nothing to redraw: that load reads the view.
-    if (container && lastData) showHealthGroup(container, healthGroup);
+    if (!container || !lastData) return;
+    if (now || viewDrawn[wifiView] !== windowParams()) { showHealthGroup(container, healthGroup); return; }
+    renderHealthGroups(container);
+    const gen = mountGen, view = wifiView;
+    requestAnimationFrame(() => setTimeout(() => { if (gen === mountGen && view === wifiView) drawView(container); }));
 }
 
 /** A stat tile lands on a chart (by its card's id): with its group filtered out, every group shows for this visit. */
@@ -884,6 +931,8 @@ function checkDashes(series) {
     return series.map((s, i) => (i === series.length - 1 && s.color === THRESHOLD_COLOR ? 5 : 0));
 }
 
+const checkStroke = series => ({ curve: 'smooth', width: 2, dashArray: checkDashes(series) });
+
 function updateVisibility() {
     drawSeries();
     applyAnnotations();
@@ -895,8 +944,12 @@ function updateVisibility() {
 }
 
 // Every chart on the tab paired with the element it rendered into, which is what the mark
-// layer needs to reach the annotation labels it draws.
+// layer needs to reach the annotation labels it draws. Those in view: the rest catch up when their tab opens.
 function chartEntries() {
+    return allChartEntries().filter(([, el]) => !el?.closest('.health-group-off'));
+}
+
+function allChartEntries() {
     return [
         [tempChart, chartEls.temp],
         [cpuChart, chartEls.cpu],
@@ -907,10 +960,10 @@ function chartEntries() {
         [fanChart, chartEls.fan],
         ...Object.keys(customCharts).map(k => [customCharts[k], chartEls[`custom:${k}`]]),
         ...Object.keys(checkCharts).map(k => [checkCharts[k], chartEls[`check:${k}`]]),
-    ].filter(([c, el]) => c && !el?.closest('.health-group-off'));
+    ].filter(([c]) => c);
 }
 
-const markLayer = createMarkLayer({ charts: chartEntries });
+const markLayer = createMarkLayer({ charts: chartEntries, measure: allChartEntries });
 const axisDate = createAxisDateCaption({ charts: chartEntries, window: effectiveWindow });
 
 function applyAnnotations() {
@@ -1032,6 +1085,20 @@ function renderDeviceFilters(container, resetInput = false) {
     });
 }
 
+// The window changed: a chart out of view is dropped and built again when its tab opens, never carried over. ApexCharts keeps
+// some of the old window's time scale through an update.
+function dropOutOfView() {
+    const off = el => el?.closest('.health-group-off');
+    if (wanChart && off(chartEls.wan)) { wanChart.destroy(); wanChart = null; delete chartEls.wan; }
+    if (radioChart && off(chartEls.radio)) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
+    for (const [key, state] of Object.entries(optionalCharts)) {
+        if (!state.chart || !off(chartEls[key])) continue;
+        state.chart.destroy();
+        state.chart = null;
+        delete chartEls[key];
+    }
+}
+
 async function loadAndUpdateCore() {
     const seq = ++loadSeq;
     const wifi = Promise.all([loadWifi(), loadMesh()]);
@@ -1047,6 +1114,7 @@ async function loadAndUpdateCore() {
         name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway, hasRadios: !!d.hasRadios,
     }));
     groupExtents = extentsOf((data.devices || []).map(d => d.data || []));
+    if (viewDrawn[wifiView] !== windowParams()) { dropOutOfView(); viewDrawn = { [wifiView]: windowParams() }; }
     // Set before updateVisibility below, which is what draws the marks.
     lastEvents = data.events || [];
     const newDefs = data.customFields || [];
@@ -1253,7 +1321,7 @@ async function syncCustomCharts(container, devices, defs) {
         const padded = padFirst(series);
 
         if (customCharts[def.fieldName]) {
-            customCharts[def.fieldName].updateSeries(padded, false);
+            redraw(customCharts[def.fieldName], chartEls[`custom:${def.fieldName}`], padded);
         } else {
             let chartDiv = customContainer.querySelector(`[data-custom-field="${def.fieldName}"]`);
             if (!chartDiv) {
@@ -1294,8 +1362,7 @@ async function syncCheckCharts(container, devices, defs) {
         const fmt = v => v != null ? `${fmtCustom(v)}${def.unit || ''}` : '-';
 
         if (checkCharts[def.fieldName]) {
-            checkCharts[def.fieldName].updateOptions({ stroke: { curve: 'smooth', width: 2, dashArray: checkDashes(series) } }, false, false, false);
-            checkCharts[def.fieldName].updateSeries(series, false);
+            redraw(checkCharts[def.fieldName], chartEls[`check:${def.fieldName}`], series, checkStroke(series));
             continue;
         }
 
@@ -1309,7 +1376,7 @@ async function syncCheckCharts(container, devices, defs) {
         }
         const chart = new ApexCharts(chartDiv, {
             ...baseOpts(200, fmt),
-            stroke: { curve: 'smooth', width: 2, dashArray: checkDashes(series) },
+            stroke: checkStroke(series),
             series, colors: PALETTE,
         });
         await chart.render();
@@ -1805,11 +1872,12 @@ export function unmount() {
     lastData = null;
     lastEvents = [];
     markLayer.reset();
+    drawn = new WeakMap();
+    viewDrawn = {};
     currentRangeHours = 1;
     windowOffset = 0;
     isCustomRange = false;
     customFrom = null;
     customTo = null;
     isInViewport = true;
-    axisDate.reset();
 }
