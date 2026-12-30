@@ -48,22 +48,6 @@ public class DevicePageLinkTests
     }
 
     [Fact]
-    public void ClientCounts_PerBand_ZeroOnARadioWithNoClient_AndNoFieldForAMissingRadio()
-    {
-        var counts = DeviceClientCounts.CountByBand(new (string?, string, string?)[]
-        {
-            ("AA-BB-CC-DD-EE-01", "5ghz", "00:11:22:33:44:01"),
-            ("aa:bb:cc:dd:ee:01", "5ghz", "00:11:22:33:44:02"),
-            ("aa:bb:cc:dd:ee:02", "2.4ghz", "00:11:22:33:44:03"),
-            ("aa:bb:cc:dd:ee:01", "", "00:11:22:33:44:04"),
-        });
-
-        DeviceClientCounts.FieldsByBand("AA:BB:CC:DD:EE:01", ["2.4ghz", "5ghz"], counts)
-            .Should().Equal(new KeyValuePair<string, object>("client_count_2g", 0L), new KeyValuePair<string, object>("client_count_5g", 2L));
-        DeviceClientCounts.FieldsByBand("aa:bb:cc:dd:ee:03", [], counts).Should().BeEmpty();
-    }
-
-    [Fact]
     public void ClientCounts_Site_CountsEachClientOnce_WiredOrNot()
     {
         // The gateway's count: a client with no AP or switch (behind an unmanaged switch) counts too, a missing MAC does not.

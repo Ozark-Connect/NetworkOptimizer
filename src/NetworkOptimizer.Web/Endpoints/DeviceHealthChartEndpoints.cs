@@ -24,35 +24,23 @@ public static class DeviceHealthChartEndpoints
         // authentication disabled (GlobalRoleHandler).
         var group = app.MapGroup("").RequireAuthorization(Policies.RequireViewer);
 
-        // One device's Wi-Fi history for Device Details. The console holds all but the client counts, so it is its own request:
-        // a slow or absent console never holds back the charts drawn from monitoring data.
+        // One device's Wi-Fi history for Device Details. The console holds it, not InfluxDB, so it is its own request: a slow
+        // or absent console never holds back the charts drawn from monitoring data.
         group.MapGet("/api/monitoring/devices/{mac}/wifi-metrics", async (
             string mac,
             WiFiOptimizerService wifi,
-            MonitoringInfluxClient influx,
             int? rangeHours,
             DateTime? from,
-            DateTime? to,
-            CancellationToken ct) =>
+            DateTime? to) =>
         {
             var (queryFrom, queryTo) = Window(rangeHours, from, to);
-            var clientStep = DeviceWifiMetrics.ClientStep(queryTo - queryFrom);
-            var clientsTask = influx.QueryDeviceHealthFieldSeriesAsync(mac, DeviceClientCounts.BandFields, queryFrom, queryTo, clientStep, ct);
-            var metrics = new Dictionary<string, Dictionary<string, List<WifiMetricPoint>>>();
             foreach (var granularity in DeviceWifiMetrics.Granularities(queryTo - queryFrom))
             {
                 var rows = await wifi.GetApMetricsAsync([DeviceWifiMetrics.ConsoleMac(mac)], queryFrom, queryTo, granularity);
-                metrics = DeviceWifiMetrics.Build(rows, queryFrom, queryTo, DeviceWifiMetrics.Step(granularity));
-                if (metrics.Count > 0) break;
+                var metrics = DeviceWifiMetrics.Build(rows, queryFrom, queryTo, DeviceWifiMetrics.Step(granularity));
+                if (metrics.Count > 0) return Results.Ok(new { metrics });
             }
-            // Swallowed on purpose: without monitoring data only the Clients chart is missing.
-            try
-            {
-                var clients = DeviceWifiMetrics.Clients(await clientsTask, clientStep);
-                if (clients.Count > 0) metrics["clients"] = clients;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException) { }
-            return Results.Ok(new { metrics });
+            return Results.Ok(new { metrics = new Dictionary<string, object>() });
         });
 
         // One device's mesh links on the same window: each band's link speed and signal, both ways. Its own request, as the
