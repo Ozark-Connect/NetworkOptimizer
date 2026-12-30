@@ -76,10 +76,11 @@
     /// secondary text shown in place of the MAC (a Tailscale device's "Tailscale · 100.64.0.5", a network device's
     /// model and IP); the MAC still searches. Tailscale puts the Tailscale
     /// icon before the name, as the speed test tables do. DeviceModel shows that device's product image before the name
-    /// (<see cref="DeviceIcon"/>), and Group orders the list ahead of everything else (gateways, then switches, then APs).
+    /// (<see cref="DeviceIcon"/>), and Group orders the list ahead of everything else (gateways, then switches, then APs),
+    /// then SortKey where the caller has its own order.
     /// </summary>
     public sealed record Item(string Key, string Name, string? Mac, bool IsOnline, string? Ip = null, bool IsWired = false, string? Detail = null,
-        bool Tailscale = false, string? DeviceModel = null, int Group = 0);
+        bool Tailscale = false, string? DeviceModel = null, int Group = 0, string? SortKey = null);
 
     [Parameter] public IReadOnlyList<Item> Items { get; set; } = Array.Empty<Item>();
     [Parameter] public string? SelectedKey { get; set; }
@@ -379,6 +380,7 @@
         // The selector owns the order: a caller's sort would be discarded here anyway.
         return items
             .OrderBy(i => i.Group)
+            .ThenBy(i => i.SortKey, StringComparer.Ordinal)
             .ThenBy(i => i.IsWired)
             .ThenByDescending(i => i.IsOnline)
             .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase);

@@ -855,7 +855,8 @@
                 .Select(x => new ClientSelector.Item(x.Mac, x.Name, x.Mac,
                     UniFiDeviceStateMap.IsOnline(x.Device.State), x.Device.DisplayIpAddress,
                     Detail: string.Join(" · ", new[] { x.Device.FriendlyModelName, x.Device.DisplayIpAddress }.Where(s => !string.IsNullOrEmpty(s))),
-                    DeviceModel: x.Device.FriendlyModelName, Group: PickerGroup(x.Device.Type)))
+                    DeviceModel: x.Device.FriendlyModelName, Group: PickerGroup(x.Device.Type),
+                    SortKey: NetworkUtilities.IpSortKey(x.Device.DisplayIpAddress)))
                 .ToList();
             _device = devices.FirstOrDefault(d => Norm(d.Mac) == Norm(NormalizedMac));
             _missing = _device == null;
