@@ -112,7 +112,7 @@ public sealed class ProbeRunner
                 spec.Port > 0 ? spec.Port : null,
                 string.IsNullOrEmpty(spec.SourceIp) ? _defaultSourceIp : spec.SourceIp);
 
-            var pingTask = _executor.PingAsync(
+            var pingTask = _executor.PingScheduledAsync(
                 target,
                 count: Math.Max(3, Math.Min(spec.PingCount, 20)),
                 perPingTimeout: TimeSpan.FromSeconds(2),

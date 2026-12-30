@@ -1741,7 +1741,7 @@ public class MonitoringCollectionAgent : BackgroundService
                 return;
             }
 
-            var ping = await _localProbe.PingAsync(probeTarget, count: Math.Max(3, Math.Min(target.PingCount, 20)), perPingTimeout: TimeSpan.FromSeconds(2), ct: ct);
+            var ping = await _localProbe.PingScheduledAsync(probeTarget, count: Math.Max(3, Math.Min(target.PingCount, 20)), perPingTimeout: TimeSpan.FromSeconds(2), ct: ct);
 
             if (ct.IsCancellationRequested) return;
 

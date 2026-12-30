@@ -25,6 +25,7 @@ public class LocalProbeExecutor : IProbeExecutor
 {
     private readonly ILogger<LocalProbeExecutor> _logger;
     private readonly ManagedTraceroute _managedTraceroute;
+    private readonly ProbeAddressCache _addresses = new();
     private ProbeCapability? _capability;
     private readonly SemaphoreSlim _capabilityLock = new(1, 1);
     private bool _tracerouteBinaryAvailable;
@@ -265,6 +266,17 @@ public class LocalProbeExecutor : IProbeExecutor
 
         return await ManagedPingAsync(target, count, perPingTimeout ?? TimeSpan.FromSeconds(2), ct);
     }
+
+    /// <summary>
+    /// <see cref="PingAsync"/> for a target probed over and over on a schedule: a hostname's address is
+    /// reused between probes instead of being looked up each time. One-off pings use <see cref="PingAsync"/>.
+    /// </summary>
+    public Task<PingProbeResult> PingScheduledAsync(
+        ProbeTarget target,
+        int count = 10,
+        TimeSpan? perPingTimeout = null,
+        CancellationToken ct = default) =>
+        _addresses.PingAsync(target, t => PingAsync(t, count, perPingTimeout, ct));
 
     private async Task<PingProbeResult> NativePingAsync(ProbeTarget target, int count, TimeSpan timeout, CancellationToken ct)
     {

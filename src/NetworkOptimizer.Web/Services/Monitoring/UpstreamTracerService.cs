@@ -1852,10 +1852,10 @@ public class UpstreamTracerService
         // they all share Amazon's ASN, which would collapse them to one target). The surfaced set is
         // trimmed to the MaxAwsPathEndTargets best: transit-eliciting regions first (surfacing
         // transit is the point), then lowest RTT. Persist the HOSTNAME (AWS rotates the regional
-        // IPs; it re-resolves to a live in-region IP each poll) even though the trace/rank used the
-        // concrete IP. Pre-enable a region only if its trace crossed a transit ASN; the rest come in
-        // disabled for the user to tick on. Toggle survives re-discovery via the address-keyed
-        // reconcile below.
+        // IPs; polling looks the name up again every minute, and after any lost ping) even though the
+        // trace/rank used the concrete IP. Pre-enable a region only if its trace crossed a transit ASN;
+        // the rest come in disabled for the user to tick on. Toggle survives re-discovery via the
+        // address-keyed reconcile below.
         if (_awsRegionals.Count > 0)
         {
             var amazon = await _asnResolution.ResolveAsync(_awsRegionals[0].Ip, ct);
