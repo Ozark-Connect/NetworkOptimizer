@@ -1,4 +1,6 @@
 using FluentAssertions;
+using NetworkOptimizer.Core.Enums;
+using NetworkOptimizer.UniFi;
 using NetworkOptimizer.Web.Services.ApAgent;
 using Xunit;
 
@@ -33,6 +35,19 @@ public class ApAgentThermalTests
         };
 
         ApAgentThermalReader.CpuTempC(thermal).Should().Be(71.3);
+    }
+
+    [Theory]
+    [InlineData(DeviceType.AccessPoint, DeviceType.AccessPoint, 71.3)]
+    [InlineData(DeviceType.Gateway, DeviceType.AccessPoint, 71.3)] // a Wi-Fi gateway in AP mode
+    [InlineData(DeviceType.Gateway, DeviceType.Gateway, null)]
+    public void Cpu_temperature_follows_the_role_not_the_hardware(DeviceType hardware, DeviceType role, double? expected)
+    {
+        var device = new DiscoveredDevice { Type = role, HardwareType = hardware, IpAddress = "192.0.2.10", Name = "Device 1" };
+        var target = ApAgentTarget.For(device, "aa:bb:cc:dd:ee:ff", token: null);
+        var thermal = new ApAgentThermal { Soc = ApAgentThermalReader.Ipq5332, Zones = [Zone(14, 71_300)] };
+
+        ApAgentThermalCollector.CpuTempFor(target, thermal).Should().Be(expected);
     }
 
     [Fact]
