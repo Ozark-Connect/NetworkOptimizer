@@ -2612,6 +2612,11 @@ public class UpstreamTracerService
                 "poitiers3.d2m.c2d.liveservices.fr",     // Poitiers
                 "reunion3.d2m.c2d.liveservices.fr",      // Réunion
             },
+            // AS9145 EWE TEL (Germany) - Ookla speedtest host, answers ICMP.
+            [9145] = new[]
+            {
+                "net-speed1-pp.ewetel.de",   // Oldenburg
+            },
             // AS12912 T-Mobile Polska - public speedtest PoPs inside T-Mobile PL's own network.
             [12912] = new[]
             {

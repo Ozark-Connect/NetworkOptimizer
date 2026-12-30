@@ -304,7 +304,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - A transit target that leaves your path while its network stays on it is paused after three automatic runs, and the same router's interface on your path takes its place; it resumes when it is back on the path
   - Automatic runs never pause on one run's verdict: off the path and customer premises are counted over three runs too, on every WAN; they never pause a hand-added target, and only resume what they paused themselves
   - Detects hops that left the path and asks whether the ISP changed
-  - When none of your ISP's routers answer, monitors the nearest of the ISP's own speed test hosts instead (Deutsche Telekom, Orange France, T-Mobile Polska, T-Mobile Czech Republic, Intrepid Fiber, Spectrum, Verizon), by ICMP or TCP; a host the ISP retires is paused and replaced
+  - When none of your ISP's routers answer, monitors the nearest of the ISP's own speed test hosts instead (Deutsche Telekom, EWE TEL, Orange France, T-Mobile Polska, T-Mobile Czech Republic, Intrepid Fiber, Spectrum, Verizon), by ICMP or TCP; a host the ISP retires is paused and replaced
   - Metered WANs get fewer targets and a slower cadence
   - Proposes ISP gateways (passthrough or router mode) and far-slower transit routers unchecked
   - Leaves out a transit router reached by a different route than your traffic takes, checked by ping and a direct traceroute

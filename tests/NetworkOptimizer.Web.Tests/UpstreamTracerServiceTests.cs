@@ -1269,6 +1269,13 @@ public class AccessIspFallbackTests
     }
 
     [Fact]
+    public void AccessIspFallbackHosts_AS9145_has_the_ewe_tel_host_by_icmp()
+    {
+        UpstreamTracerService.AccessIspFallbackHosts[9145].Should().Equal("net-speed1-pp.ewetel.de");
+        UpstreamTracerService.AccessIspFallbackTcpPorts.Should().NotContainKey(9145);
+    }
+
+    [Fact]
     public void Every_tcp_port_has_a_curated_host_list() =>
         UpstreamTracerService.AccessIspFallbackTcpPorts.Keys.Should().BeSubsetOf(UpstreamTracerService.AccessIspFallbackHosts.Keys);
 
