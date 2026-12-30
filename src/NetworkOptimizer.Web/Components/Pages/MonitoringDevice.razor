@@ -153,6 +153,15 @@
             </div>
         }
         <div class="monitoring-stat-cards device-stat-cards">
+            @* In the order of the charts below; Uptime and LAN Health have none, so they come last. *@
+            @if (_stats?.TemperatureC != null)
+            {
+                <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-temp">
+                    <StatTileSparkline Spark="LiveViewSpark.GatewayTemperature" Request="_sparkRequest" Current="_stats.TemperatureC" Traceable="true" TileLinks="true" />
+                    <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Temp(_stats.TemperatureC)</div>
+                    <div class="stat-label">Temp</div>
+                </div>
+            }
             <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-cpu">
                 <StatTileSparkline Spark="LiveViewSpark.GatewayCpu" Request="_sparkRequest" Current="_stats?.CpuPercent" Traceable="true" TileLinks="true" />
                 <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(_stats?.CpuPercent)</div>
@@ -163,26 +172,27 @@
                 <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(_stats?.MemoryUsedPercent)</div>
                 <div class="stat-label">Memory</div>
             </div>
-            @if (_stats?.TemperatureC != null)
+            @if (HasFabric || IsAp)
             {
-                <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-temp">
-                    <StatTileSparkline Spark="LiveViewSpark.GatewayTemperature" Request="_sparkRequest" Current="_stats.TemperatureC" Traceable="true" TileLinks="true" />
-                    <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Temp(_stats.TemperatureC)</div>
-                    <div class="stat-label">Temp</div>
+                @* An access point's live pair is stored from its clients' side: Out goes toward them, In comes from them. *@
+                var bpsIn = IsAp ? _stats?.RateOutBps : _stats?.FabricIngressBps;
+                var bpsOut = IsAp ? _stats?.RateInBps : _stats?.FabricEgressBps;
+                var (inLabel, outLabel) = IsAp ? ApUplinkThroughput.RadioNames(ApUplinkThroughput.IsMesh(_device!)) : ("Ingress", "Egress");
+                var rin = Rate(bpsIn);
+                var rout = Rate(bpsOut);
+                <div class="monitoring-stat-pair">
+                    <div class="monitoring-stat-card monitoring-stat-rate clickable-stat-card signal-spark-host" data-tile-target="device-chart-fabric">
+                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputIn" Request="_sparkRequest" Current="bpsIn" Traceable="true" TileLinks="true" />
+                        <div class="stat-value" style="color: var(--speed-download-color);">@rin.Value@if (rin.Unit != null) {<span class="stat-unit">@rin.Unit</span>}</div>
+                        <div class="stat-label">@inLabel</div>
+                    </div>
+                    <div class="monitoring-stat-card monitoring-stat-rate clickable-stat-card signal-spark-host" data-tile-target="device-chart-fabric">
+                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputOut" Request="_sparkRequest" Current="bpsOut" Traceable="true" TileLinks="true" />
+                        <div class="stat-value" style="color: var(--speed-upload-color);">@rout.Value@if (rout.Unit != null) {<span class="stat-unit">@rout.Unit</span>}</div>
+                        <div class="stat-label">@outLabel</div>
+                    </div>
                 </div>
             }
-            @* No line: uptime only climbs, so its history says nothing a restart mark in Device Events does not. *@
-            <div class="monitoring-stat-card clickable-stat-card" data-tile-target="device-events">
-                @* Device Status's restart reason: the icon while the restart is under a day old, the hover for good. *@
-                <div class="stat-value">
-                    @if (_rebootReason != null && UptimeSeconds is > 0 and < DeviceInfo.RecentRebootSeconds)
-                    {
-                        <span class="reboot-reason-icon @(_rebootReason.IsUnexpected ? "reboot-unexpected" : "")" data-tooltip="@UptimeTooltip" data-tooltip-click>@if (_rebootReason.IsUnexpected) { <AppIcon Name="warning" /> } else { <text>↻</text> }</span>
-                    }
-                    <span class="uptime-value @(UptimeTooltip is null ? null : "has-reboot-reason")" data-tooltip="@UptimeTooltip" data-tooltip-click>@(UptimeSeconds is long up ? TimeFormatHelper.FormatDurationCompact(TimeSpan.FromSeconds(up)) : "-")</span>
-                </div>
-                <div class="stat-label">Uptime</div>
-            </div>
             @* Only with a reading: a target that never answered leaves nothing to show. *@
             @if (_fabricTargetId != null && (_stats?.LatestRttMs != null || _stats?.LatestLossPercent != null))
             {
@@ -203,7 +213,7 @@
                 @if (_device?.Type == DeviceType.AccessPoint)
                 {
                     @* The strip seeks the page's own Clients chart; the rest of the tile opens who they are. *@
-                    <a class="monitoring-stat-card clickable-stat-card signal-spark-host device-tile-link" href="@ClientStatsHref" data-tile-target="@WifiClientsChartId">
+                    <a class="monitoring-stat-card clickable-stat-card signal-spark-host device-tile-link" href="@ClientStatsHref" data-tile-target="device-chart-clients">
                         <StatTileSparkline Spark="LiveViewSpark.DeviceClients" Request="_sparkRequest" Current="clients" Traceable="true" TileLinks="true" />
                         <div class="stat-value">@clients</div>
                         <div class="stat-label">Clients</div>
@@ -211,33 +221,25 @@
                 }
                 else
                 {
-                    <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="port-statistics">
+                    <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-clients">
                         <StatTileSparkline Spark="LiveViewSpark.DeviceClients" Request="_sparkRequest" Current="clients" Traceable="true" TileLinks="true" />
                         <div class="stat-value">@clients</div>
                         <div class="stat-label">Clients</div>
                     </div>
                 }
             }
-            @if (HasFabric || IsAp)
-            {
-                @* An access point's live pair is stored from its clients' side: Out is what it sends them (TX), In what they send (RX). *@
-                var bpsIn = IsAp ? _stats?.RateOutBps : _stats?.FabricIngressBps;
-                var bpsOut = IsAp ? _stats?.RateInBps : _stats?.FabricEgressBps;
-                var rin = Rate(bpsIn);
-                var rout = Rate(bpsOut);
-                <div class="monitoring-stat-pair">
-                    <div class="monitoring-stat-card monitoring-stat-rate clickable-stat-card signal-spark-host" data-tile-target="device-chart-fabric">
-                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputIn" Request="_sparkRequest" Current="bpsIn" Traceable="true" TileLinks="true" />
-                        <div class="stat-value" style="color: var(--speed-download-color);">@rin.Value@if (rin.Unit != null) {<span class="stat-unit">@rin.Unit</span>}</div>
-                        <div class="stat-label">@(IsAp ? "TX" : "Ingress")</div>
-                    </div>
-                    <div class="monitoring-stat-card monitoring-stat-rate clickable-stat-card signal-spark-host" data-tile-target="device-chart-fabric">
-                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputOut" Request="_sparkRequest" Current="bpsOut" Traceable="true" TileLinks="true" />
-                        <div class="stat-value" style="color: var(--speed-upload-color);">@rout.Value@if (rout.Unit != null) {<span class="stat-unit">@rout.Unit</span>}</div>
-                        <div class="stat-label">@(IsAp ? "RX" : "Egress")</div>
-                    </div>
+            @* No line: uptime only climbs, so its history says nothing a restart mark in Device Events does not. *@
+            <div class="monitoring-stat-card clickable-stat-card" data-tile-target="device-events">
+                @* Device Status's restart reason: the icon while the restart is under a day old, the hover for good. *@
+                <div class="stat-value">
+                    @if (_rebootReason != null && UptimeSeconds is > 0 and < DeviceInfo.RecentRebootSeconds)
+                    {
+                        <span class="reboot-reason-icon @(_rebootReason.IsUnexpected ? "reboot-unexpected" : "")" data-tooltip="@UptimeTooltip" data-tooltip-click>@if (_rebootReason.IsUnexpected) { <AppIcon Name="warning" /> } else { <text>↻</text> }</span>
+                    }
+                    <span class="uptime-value @(UptimeTooltip is null ? null : "has-reboot-reason")" data-tooltip="@UptimeTooltip" data-tooltip-click>@(UptimeSeconds is long up ? TimeFormatHelper.FormatDurationCompact(TimeSpan.FromSeconds(up)) : "-")</span>
                 </div>
-            }
+                <div class="stat-label">Uptime</div>
+            </div>
             @if (_uplink != null)
             {
                 @* The LAN Health tile's look (LanHealthTile): grade accent and score bar, plus the line every tile here has. *@
@@ -538,7 +540,7 @@
                     <div class="chart-header"><h3 class="chart-title">TX Retries</h3><span class="chart-band-chips"></span></div>
                     <div class="health-wifi-retries-chart"></div>
                 </div>
-                <div class="chart-card health-wifi-card" data-wifi-metric="clients" id="@WifiClientsChartId" data-health-group="wifi" style="display:none">
+                <div class="chart-card health-wifi-card" data-wifi-metric="clients" data-health-group="wifi" style="display:none">
                     <div class="chart-header"><h3 class="chart-title">Clients</h3><span class="chart-band-chips"></span></div>
                     <div class="health-wifi-clients-chart"></div>
                 </div>
@@ -574,6 +576,10 @@
                 <div class="chart-card health-latency-card" id="device-chart-latency" data-health-group="network" style="display:none">
                     <div class="chart-header"><h3 class="chart-title">Latency</h3></div>
                     <div class="health-latency-chart"></div>
+                </div>
+                <div class="chart-card health-clients-card" id="device-chart-clients" data-health-group="network" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Clients</h3></div>
+                    <div class="health-clients-chart"></div>
                 </div>
                 <div class="health-custom-charts" data-health-group="custom"></div>
                 <div class="health-check-charts" data-health-group="custom"></div>
@@ -713,7 +719,6 @@
     private IReadOnlyList<LinkHealth> _meshLinks = [];
     // When LAN Health was last read, and null until the page's first load is through: the refresh never overlaps it.
     private DateTime? _linksReadAt;
-    private const string WifiClientsChartId = "device-chart-wifi-clients";
     private IReadOnlyList<SparkPoint>? _uplinkPoints;
     private LiveViewSparkRequest _sparkRequest = new(null, null, [], []);
     private System.Threading.Timer? _refreshTimer;

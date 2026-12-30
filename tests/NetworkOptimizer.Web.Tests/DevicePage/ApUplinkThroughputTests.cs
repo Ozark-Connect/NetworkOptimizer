@@ -75,6 +75,15 @@ public class ApUplinkThroughputTests
         turned.UploadBps.Should().Be(1);
     }
 
+    [Theory]
+    [InlineData("wire", "TX", "RX")]
+    [InlineData("wireless", "RX", "TX")]
+    public void AMeshChild_ReceivesItsDownloads_AWiredOneTransmitsThem(string uplinkType, string down, string up)
+    {
+        var mesh = ApUplinkThroughput.IsMesh(new DiscoveredDevice { Mac = Ap, UplinkType = uplinkType });
+        ApUplinkThroughput.RadioNames(mesh).Should().Be((down, up));
+    }
+
     [Fact]
     public void CacheKey_NamesThePorts()
     {

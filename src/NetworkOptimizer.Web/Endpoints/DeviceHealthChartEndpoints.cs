@@ -291,10 +291,11 @@ public static class DeviceHealthChartEndpoints
                     var rates = isAp
                         ? await (await ApUplinkThroughput.ResolveAsync(db, pinned, ct)).QueryAsync(influx, queryFrom, queryTo, ct: ct)
                         : await influx.QueryDeviceFabricThroughputAsync(t0.DeviceMac!, pinned.Type == DeviceType.Gateway, queryFrom, queryTo, ct: ct);
+                    // The lines are in the order of the maps' down and up arrows; for an access point the names are its radio's.
+                    var (down, up) = isAp ? ApUplinkThroughput.RadioNames(ApUplinkThroughput.IsMesh(pinned)) : ("Ingress", "Egress");
                     fabricThroughput = new
                     {
-                        // An access point's pair is TX and RX, in the order the maps' down and up arrows have.
-                        names = isAp ? new[] { "TX", "RX" } : new[] { "Ingress", "Egress" },
+                        names = new[] { down, up },
                         ingress = rates.Select(p => new { time = p.Time.ToString("o"), value = p.DownloadBps }),
                         egress = rates.Select(p => new { time = p.Time.ToString("o"), value = p.UploadBps }),
                     };

@@ -58,8 +58,8 @@ function hashColor(id) {
 }
 // The device page charts one device, so there the color names the reading: a stat tile's chart takes the tile's
 // color (StatTileSparkline.Tint), and the rest take colors no tile uses.
-const READING_COLORS = { temp: '#f59e0b', cpu: '#3b82f6', mem: '#a78bfa', fan: '#2ba89a', rtt: '#d946ef', loss: '#ef4444' };
-const CUSTOM_COLORS = ['#10b981', '#06b6d4', '#f472b6', '#84cc16', '#eab308'];
+const READING_COLORS = { temp: '#f59e0b', cpu: '#3b82f6', mem: '#a78bfa', fan: '#2ba89a', rtt: '#d946ef', loss: '#ef4444', clients: '#10b981' };
+const CUSTOM_COLORS = ['#06b6d4', '#f472b6', '#84cc16', '#eab308'];
 function customColor(field) {
     const at = [...(lastData?.customFields || []), ...(lastData?.healthChecks || [])].findIndex(def => def.fieldName === field);
     return CUSTOM_COLORS[Math.max(0, at) % CUSTOM_COLORS.length];
@@ -616,7 +616,7 @@ async function syncOptionalChart(key, cardSel, chartSel, seriesOf, optionsOf, gr
     applyAnnotations();
 }
 
-const optionalCharts = Object.fromEntries(['fabric', 'latency', ...WIFI_CHARTS.map(c => `wifi-${c.key}`)]
+const optionalCharts = Object.fromEntries(['fabric', 'latency', 'clients', ...WIFI_CHARTS.map(c => `wifi-${c.key}`)]
     .map(key => [key, { chart: null, rendering: null }]));
 
 function fabricSeries() {
@@ -675,6 +675,21 @@ function syncLatencyChart() {
             colors: [READING_COLORS.rtt, READING_COLORS.loss],
         };
     });
+}
+
+// The device's own count, whole: a wider window averages it. An AP's split by band is on the Wi-Fi tab.
+function clientSeries() {
+    const d = lastData?.devices?.[0];
+    if (!d?.data?.some(p => p.clients != null)) return null;
+    return [{ name: 'Clients', color: READING_COLORS.clients,
+        data: alignedPoints(d.data, p => p.clients == null ? null : Math.round(p.clients), 'time', GAP_BRIDGE_MS) }];
+}
+
+function syncClientsChart() {
+    return syncOptionalChart('clients', '.health-clients-card', '.health-clients-chart', clientSeries, () => ({
+        ...baseOpts(200, null, { yaxis: { min: 0, max: v => Math.max(v * 1.1, 5), labels: yAxisLabels(v => v != null ? v.toFixed(0) : '') } }),
+        colors: [READING_COLORS.clients],
+    }));
 }
 
 async function fetchData() {
@@ -755,7 +770,7 @@ function drawSeries() {
     if (fanChart && thermal) fanChart.updateSeries(padFirst(makeSeries('fan')), false);
     syncWanChart();
     syncRadioChart();
-    if (pinnedDevice) { syncFabricChart(); syncLatencyChart(); syncMeshCharts(); WIFI_CHARTS.forEach(syncWifiChart); }
+    if (pinnedDevice) { syncFabricChart(); syncLatencyChart(); syncClientsChart(); syncMeshCharts(); WIFI_CHARTS.forEach(syncWifiChart); }
     if (!custom) return;
     for (const [field, chart] of Object.entries(customCharts)) {
         if (!chart) continue;
@@ -779,7 +794,7 @@ function healthGroupCounts() {
     return {
         resources: 2,
         thermal: has('temp') + has('fan'),
-        network: (gatewaySolo() && lastData?.wanThroughput ? 1 : 0) + (fabricSeries() ? 1 : 0) + (latencySeries() ? 1 : 0),
+        network: (gatewaySolo() && lastData?.wanThroughput ? 1 : 0) + (fabricSeries() ? 1 : 0) + (latencySeries() ? 1 : 0) + (clientSeries() ? 1 : 0),
         custom: customFieldDefs.length + checkDefs.length,
     };
 }
