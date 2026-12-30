@@ -21962,6 +21962,12 @@ tr.stats-row-filtered {
     flex-wrap: wrap;
     margin-bottom: 1rem;
 }
+/* Behind the open Custom Range popover (z-index 50): a press anywhere else closes it. */
+.lan-health .lan-health-range-backdrop { position: fixed; inset: 0; z-index: 49; }
+@media (max-width: 768px) {
+    /* The range sits at the left here: opening leftward would run off the screen. */
+    .lan-health .custom-range-popover { right: auto; left: 0; }
+}
 .lan-health .lan-health-site-line { color: var(--text-secondary); font-size: 0.875rem; }
 .lan-health .lan-health-top {
     display: grid;

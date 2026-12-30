@@ -30,6 +30,8 @@ public sealed class SiteEvidence
     public IReadOnlyList<(string Ip, IReadOnlyList<string> Macs)> DuplicateIps { get; init; } = [];
     public FindingText Text { get; init; } = FindingText.Utc;
     public double WindowHours { get; init; } = 48;
+    /// <summary>A window that ended before now: the checks that read the site as it is now are left out.</summary>
+    public bool Past { get; init; }
 }
 
 /// <summary>
@@ -46,17 +48,20 @@ public static class LanSiteDetectors
         var f = new List<LinkFinding>();
         f.AddRange(Loop(s));
         f.AddRange(StpChurn(s));
-        f.AddRange(StpConfig(s));
-        f.AddRange(Lacp(s));
-        f.AddRange(NativeVlanMismatch(s));
-        f.AddRange(LinkConfig(s));
-        f.AddRange(MulticastHygiene(s));
-        f.AddRange(Bottleneck(s));
-        f.AddRange(HairpinLoad(s));
         f.AddRange(ManagementPlane(s));
-        f.AddRange(FabricDeviceHealth(s));
-        f.AddRange(MacMoves(s));
-        f.AddRange(DuplicateIps(s));
+        if (!s.Past)
+        {
+            f.AddRange(StpConfig(s));
+            f.AddRange(Lacp(s));
+            f.AddRange(NativeVlanMismatch(s));
+            f.AddRange(LinkConfig(s));
+            f.AddRange(MulticastHygiene(s));
+            f.AddRange(Bottleneck(s));
+            f.AddRange(HairpinLoad(s));
+            f.AddRange(FabricDeviceHealth(s));
+            f.AddRange(MacMoves(s));
+            f.AddRange(DuplicateIps(s));
+        }
         f.AddRange(CapacityTrend(s));
         f.AddRange(GatewayForwarding(s));
         f.AddRange(ProfileChurn(s));

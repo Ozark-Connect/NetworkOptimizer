@@ -973,9 +973,14 @@ public sealed class LanHealthEngine
         }
     }
 
-    public async Task<LanHealthReport> GetReportAsync(int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct, bool labelZone = false)
+    public async Task<LanHealthReport> GetReportAsync(int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct, bool labelZone = false,
+        DateTime? end = null)
     {
-        var key = $"{hours}|{zone.Id}|{format}|{labelZone}";
+        var window = new LanHealthWindow(hours, end);
+        // A past window leaves out everything read as it is now (optics, radio rate, settings, test suggestions):
+        // today's faults would show as that week's.
+        var past = window.IsPast;
+        var key = $"{hours}|{end?.Ticks}|{zone.Id}|{format}|{labelZone}";
         // A Change Control change, or a port speed, negotiation or link change made in the console, since
         // the topology was read drops both caches, so the next reload shows it instead of after the 2-minute cache.
         var changed = await ConfigChangedSinceTopologyAsync(ct) || await PortsChangedSinceTopologyAsync(ct);
@@ -991,8 +996,8 @@ public sealed class LanHealthEngine
 
         var topology = await GetTopologyAsync(ct, force: changed);
         var now = DateTime.UtcNow;
-        var from = FloorHour(now).AddHours(-hours + 1);
-        var to = FloorHour(now).AddHours(1);
+        var from = window.StartAt(now);
+        var to = window.EndAt(now);
         if (topology == null) return new LanHealthReport { From = from, To = to };
 
         await using var db = await _db(ct);
@@ -1000,7 +1005,9 @@ public sealed class LanHealthEngine
         // The last closed hour is computed live too until the tick stores it, up to RunEvery + Settle after it ends.
         var previous = FloorHour(now).AddHours(-1);
         var previousStored = await db.LanHealthSiteHours.AsNoTracking().AnyAsync(h => h.HourStart == previous && h.Version == Version, ct);
-        var live = await LiveHoursAsync(topology, LiveHoursFor(now, previousStored), ct);
+        // A window that ended an hour ago still needs the last closed hour until the tick stores it.
+        var unstored = LiveHoursFor(now, previousStored);
+        var live = unstored.Any(h => h < to) ? (await LiveHoursAsync(topology, unstored, ct)).Where(r => r.HourStart < to).ToList() : [];
         foreach (var r in live)
         {
             if (!rows.TryGetValue(r.LinkId, out var list)) rows[r.LinkId] = list = [];
@@ -1016,7 +1023,7 @@ public sealed class LanHealthEngine
         await MarkErrorsDuringTestsAsync(attributed, rows, topology, ct);
         var wanAttributed = LanHealthSpeedTests.SplitWan(attributed);
         var forwarding = LanHealthSpeedTests.GatewayForwarding(tests, from, to);
-        var radioRate = await RadioRateAsync(topology, ct);
+        var radioRate = past ? null : await RadioRateAsync(topology, ct);
         var informFailures = rows.Values.SelectMany(r => r).Where(r => r.InformFailures > 0)
             .GroupBy(r => (Mac: topology.Links.FirstOrDefault(l => l.Id == r.LinkId)?.Downstream.DeviceMac ?? "", r.HourStart))
             .Where(g => g.Key.Mac.Length > 0).Select(g => (g.Key.Mac, g.Key.HourStart, g.Sum(r => r.InformFailures))).ToList();
@@ -1024,19 +1031,22 @@ public sealed class LanHealthEngine
             .GroupBy(r => topology.Links.FirstOrDefault(l => l.Id == r.LinkId)?.Upstream.DeviceMac ?? "")
             .ToDictionary(g => g.Key, g => g.Sum(r => r.StpChanges ?? 0) / Math.Max(1, LanHealthReportBuilder.BaselineDays * 24));
         var report = LanHealthReportBuilder.Build(topology.Links, rows, baseline, topology.Exclusions, topology.ScoreFabricOnly,
-            (links, evidence) => SiteEvidenceFor(topology, links, evidence, text, hours, forwarding, informFailures, stpBaseline, MacMoves.Since(from)), text, from, to, attributed,
+            (links, evidence) => SiteEvidenceFor(topology, links, evidence, text, hours, forwarding, informFailures, stpBaseline, past ? null : MacMoves.Since(from), past), text, from, to, attributed,
             // Optics reads the modules now: the live report only, since a stored past hour has no reading of its own.
-            await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct),
-            await LinkChangesAsync(db, topology, from, to, ct), radioRate, wanAttributed, await LinkRepairsAsync(db, from, to, ct));
-        report.RadioFindings.AddRange(UnlinkedRadioFindings(radioRate, topology, text, now));
-        AddTestSuggestions(report, topology, tests);
-        var untestedInWindow = report.Links.Where(l => l.SpeedTests.Count == 0).Select(l => l.Link.Id).ToHashSet();
-        var newest = LanHealthSpeedTests.NewestSince(tests, topology.Links, untestedInWindow, now - LanHealthSpeedTests.TestedWithin);
-        foreach (var l in report.Links) l.NewestEarlierTest = newest.GetValueOrDefault(l.Link.Id);
-        await SuggestLinkTestsAsync(report, topology, db, ct);
+            past ? null : await SfpAsync(topology, ct), past ? null : await SpeedHistoryAsync(db, topology, ct), past ? null : await SfpEndsAsync(db, topology, ct),
+            await LinkChangesAsync(db, topology, from, to, ct), radioRate, wanAttributed, await LinkRepairsAsync(db, from, to, ct), past);
+        if (!past)
+        {
+            report.RadioFindings.AddRange(UnlinkedRadioFindings(radioRate, topology, text, now));
+            AddTestSuggestions(report, topology, tests);
+            var untestedInWindow = report.Links.Where(l => l.SpeedTests.Count == 0).Select(l => l.Link.Id).ToHashSet();
+            var newest = LanHealthSpeedTests.NewestSince(tests, topology.Links, untestedInWindow, now - LanHealthSpeedTests.TestedWithin);
+            foreach (var l in report.Links) l.NewestEarlierTest = newest.GetValueOrDefault(l.Link.Id);
+            await SuggestLinkTestsAsync(report, topology, db, ct);
+        }
         try
         {
-            var since = DateTime.UtcNow - LanHealthReportBuilder.UpgradeSuspectWindow - TimeSpan.FromDays(2);
+            var since = (past ? to : DateTime.UtcNow) - LanHealthReportBuilder.UpgradeSuspectWindow - TimeSpan.FromDays(2);
             var steps = await db.FirmwareRolloutSteps.AsNoTracking().Where(s => s.BackAt != null && s.BackAt >= since).ToListAsync(ct);
             if (steps.Count > 0)
                 foreach (var l in report.Links) l.UpgradeSuspect = LanHealthReportBuilder.UpgradeSuspectFor(l, steps);
@@ -1045,7 +1055,7 @@ public sealed class LanHealthEngine
         {
             _logger.LogDebug(ex, "LAN Health: rollout steps unavailable for {Site}", _slug);
         }
-        foreach (var note in LanHealthPortInsights.Notes(report.Links, PortAnomalies, topology.Devices))
+        foreach (var note in past ? [] : LanHealthPortInsights.Notes(report.Links, PortAnomalies, topology.Devices))
         {
             report.Links.First(l => l.Link.Id == note.LinkId).Findings.Add(note);
             report.Findings.Add(note);
@@ -1056,11 +1066,17 @@ public sealed class LanHealthEngine
         var history = await db.LanHealthSiteHours.AsNoTracking().Where(h => h.HourStart >= from && h.HourStart < to && h.Score != null)
             .OrderBy(h => h.HourStart).Select(h => new { h.HourStart, h.Score }).ToListAsync(ct);
         report.History.AddRange(history.Select(h => (DateTime.SpecifyKind(h.HourStart, DateTimeKind.Utc), h.Score!.Value)));
-        if (report.Score is double s) report.History.Add((FloorHour(now), s));
+        if (!past && report.Score is double s) report.History.Add((FloorHour(now), s));
         report.CutoverAt = await db.LanHealthSiteHours.AsNoTracking().OrderBy(h => h.HourStart).Select(h => (DateTime?)h.HourStart).FirstOrDefaultAsync(ct);
         report.NotScored.AddRange(NotScored(topology));
         report.Ready = history.Count > 0 || live.Count > 0;
-        if (topology.Links.Count > 0) lock (_reports) _reports[key] = (DateTime.UtcNow, report);
+        if (topology.Links.Count > 0)
+            lock (_reports)
+            {
+                // Each step of the window is its own key, so expired ones go as new ones land.
+                foreach (var old in _reports.Where(r => DateTime.UtcNow - r.Value.At >= LiveCache).Select(r => r.Key).ToList()) _reports.Remove(old);
+                _reports[key] = (DateTime.UtcNow, report);
+            }
         return report;
     }
 
@@ -1389,8 +1405,8 @@ public sealed class LanHealthEngine
                 .OrderByDescending(r => r.TestTime).Take(5000), db)
             .ToListAsync(ct);
         _tests = LanHealthSpeedTests.FromResults(rows);
-        // WAN tests only mark incidents in the report window, so the longest window is enough history.
-        var wanSince = DateTime.UtcNow.AddDays(-31);
+        // WAN tests only mark incidents in the report window, which can reach back as far as the stored hours.
+        var wanSince = DateTime.UtcNow - Retention;
         var wanRows = await NetworkOptimizer.Storage.Helpers.Iperf3ResultQueries.WithoutRawJson(db.Iperf3Results.AsNoTracking()
                 .Where(r => r.Success && r.TestTime >= wanSince && r.PathAnalysisJson != null && !lan.Contains(r.Direction))
                 .OrderByDescending(r => r.TestTime).Take(2000), db)
@@ -1452,8 +1468,9 @@ public sealed class LanHealthEngine
     private static SiteEvidence SiteEvidenceFor(Topology t, IReadOnlyList<LinkHealth> links, IReadOnlyDictionary<string, LinkEvidence> evidence,
         FindingText text, int hours, (int Tests, double RatioToNorm)? forwarding,
         IReadOnlyList<(string Mac, DateTime Hour, int Count)> informFailures, IReadOnlyDictionary<string, double> stpBaseline,
-        IReadOnlyList<(string Mac, string Name, int Moves, IReadOnlyList<string> Ports)>? macMoves = null) => new()
+        IReadOnlyList<(string Mac, string Name, int Moves, IReadOnlyList<string> Ports)>? macMoves = null, bool past = false) => new()
         {
+            Past = past,
             MacMoves = macMoves ?? [],
             GatewayForwarding = forwarding,
             InformFailureHours = informFailures,
@@ -1500,7 +1517,7 @@ public sealed class LanHealthEngine
         new(t => labelZone ? TimeFormatHelper.FormatLabeledDateTime(t, zone, format) : TimeFormatHelper.FormatLocalDateTime(t, zone, format),
             RangeLabel(hours));
 
-    internal static string RangeLabel(int hours) => hours <= 48 ? $"{hours}h" : $"{hours / 24}d";
+    internal static string RangeLabel(int hours) => hours <= 48 || (hours < 96 && hours % 24 != 0) ? $"{hours}h" : $"{Math.Round(hours / 24.0)}d";
 
     /// <summary>Drops cached reports and re-reads the topology, after an exclusion changes.</summary>
     public async Task InvalidateAsync(CancellationToken ct)
@@ -1538,11 +1555,11 @@ public sealed class LanHealthEngine
     /// A mesh link's link speed and signal over the last hours, for its charts. Cached across viewers for a minute, or
     /// ten on the long ranges, whose points move slowly and read far more samples. A failed read serves the last result.
     /// </summary>
-    public async Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct)
+    public async Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct, DateTime? end = null)
     {
         if ((await GetTopologyAsync(ct))?.Links.FirstOrDefault(l => l.Id == linkId) is not { IsMesh: true } link) return [];
-        var now = DateTime.UtcNow;
-        return await ReadMeshAsync(link, now.AddHours(-hours), now, MeshBackhaulSeries.Window(hours), ct);
+        var to = end ?? DateTime.UtcNow;
+        return await ReadMeshAsync(link, to.AddHours(-hours), to, MeshBackhaulSeries.Window(hours), ct);
     }
 
     /// <summary>A device's mesh links over [from, to), its uplink first, each averaged to suit the window's length.</summary>

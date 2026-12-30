@@ -21,6 +21,10 @@ public interface ILanHealthService
     [RequireRole(Roles.Viewer)]
     Task<LanHealthReport> GetReportAsync(int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct = default);
 
+    /// <summary>The report over a window that may have ended before now, findings on the viewer's clock.</summary>
+    [RequireRole(Roles.Viewer)]
+    Task<LanHealthReport> GetWindowReportAsync(LanHealthWindow window, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct = default);
+
     /// <summary>One link's evaluation over the window, or null when the link is not on the site.</summary>
     [RequireRole(Roles.Viewer)]
     Task<LinkHealth?> GetLinkAsync(string linkId, int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct = default);
@@ -43,7 +47,7 @@ public interface ILanHealthService
 
     /// <summary>A mesh link's link speed and signal over the window, per band and sending end; empty on any other link or with no data.</summary>
     [RequireRole(Roles.Viewer)]
-    Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct = default);
+    Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, LanHealthWindow window, CancellationToken ct = default);
 
     /// <summary>A device's mesh links over a window, its uplink first, for its Device Details charts; empty with no mesh link.</summary>
     [RequireRole(Roles.Viewer)]
@@ -97,7 +101,14 @@ public sealed class LanHealthService : ILanHealthService
 
     /// <inheritdoc />
     public Task<LanHealthReport> GetReportAsync(int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct = default) =>
-        Engine.GetReportAsync(Math.Clamp(hours, 1, 24 * 30), zone, format, ct);
+        Engine.GetReportAsync(Math.Clamp(hours, 1, LanHealthWindow.MaxHours), zone, format, ct);
+
+    /// <inheritdoc />
+    public Task<LanHealthReport> GetWindowReportAsync(LanHealthWindow window, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct = default)
+    {
+        var w = window.Bounded(DateTime.UtcNow);
+        return Engine.GetReportAsync(w.Hours, zone, format, ct, end: w.End);
+    }
 
     /// <inheritdoc />
     public Task<Dictionary<string, string>> GetPortLinksAsync(CancellationToken ct = default) => Engine.GetPortLinksAsync(ct);
@@ -115,8 +126,11 @@ public sealed class LanHealthService : ILanHealthService
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct = default) =>
-        Engine.GetMeshBackhaulAsync(linkId, Math.Clamp(hours, 1, 24 * 30), ct);
+    public Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, LanHealthWindow window, CancellationToken ct = default)
+    {
+        var w = window.Bounded(DateTime.UtcNow);
+        return Engine.GetMeshBackhaulAsync(linkId, w.Hours, ct, w.End);
+    }
 
     /// <inheritdoc />
     public Task<IReadOnlyList<DeviceMeshHistory>> GetDeviceMeshAsync(string mac, DateTime from, DateTime to, CancellationToken ct = default) =>

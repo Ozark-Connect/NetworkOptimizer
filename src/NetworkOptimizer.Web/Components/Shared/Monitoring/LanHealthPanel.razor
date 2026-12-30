@@ -211,7 +211,11 @@ else
 
     private LanHealthReport? _report;
     private LinkHealth? _link;
-    private int _hours = 48;
+    private LanHealthWindow _window = new(48);
+    // The range button last pressed, which clearing a custom or shifted window goes back to.
+    private int _presetHours = 48;
+    private bool _pickRange;
+    private DateTime? _pickFrom, _pickTo;
     private string _filter = "all";
     // Worst first: ten at a time, Show more adds the next ten.
     private const int LinksPage = 10;
@@ -225,11 +229,11 @@ else
 
     // The Timeline bucket a click on the chart or a table row picked: its start, in Unix ms.
     private long? _selectedBucket;
-    private (string? Link, int Hours) _selectedFor;
+    private (string? Link, LanHealthWindow Window) _selectedFor;
     private bool _scrollToSelected;
     private DotNetObjectReference<LanHealthPanel>? _self;
 
-    private TimeSpan TimelineBucket => TimeSpan.FromHours(_hours <= 24 ? 1 : _hours <= 48 ? 2 : _hours <= 168 ? 6 : 24);
+    private TimeSpan TimelineBucket => _window.Bucket;
 
     /// <summary>The start of the chart bucket an incident's column is in, in Unix ms, as RenderTimelineAsync buckets it.</summary>
     private long BucketOf(DateTime start)
@@ -251,7 +255,7 @@ else
     {
         var hasRows = _link?.Incidents.Any(i => i.Kind != IncidentKind.DiscardBurst && BucketOf(i.Start) == bucket) == true;
         _selectedBucket = _selectedBucket == bucket || !hasRows ? null : bucket;
-        _selectedFor = (LinkId, _hours);
+        _selectedFor = (LinkId, _window);
         _scrollToSelected = fromChart && _selectedBucket != null;
         _timelineDirty = true;
         StateHasChanged();
@@ -299,20 +303,20 @@ else
 
     // The mesh link's link speed and signal lines, and the link and range they were read for.
     private IReadOnlyList<MeshBackhaulLine> _mesh = [];
-    private (string? Link, int Hours) _meshFor;
+    private (string? Link, LanHealthWindow Window) _meshFor;
     private bool _meshDirty;
     private static readonly string[] MeshChartIds = ["lan-health-mesh-card", "lan-health-mesh-timeline"];
 
     /// <summary>Reads the mesh link's lines after the page is up: a slow history read never holds the page back.</summary>
-    private async Task LoadMeshAsync(string linkId, int hours)
+    private async Task LoadMeshAsync(string linkId, LanHealthWindow window)
     {
         try
         {
-            var lines = await LanHealth.GetMeshBackhaulAsync(linkId, hours);
+            var lines = await LanHealth.GetMeshBackhaulAsync(linkId, window);
             // The viewer moved to another link or range while it ran.
-            if (LinkId != linkId || _hours != hours) return;
+            if (LinkId != linkId || _window != window) return;
             _mesh = lines;
-            _meshFor = (linkId, hours);
+            _meshFor = (linkId, window);
             _meshDirty = true;
             // The Timeline lines its axis up with the mesh charts once they are there.
             _timelineDirty = true;
@@ -321,7 +325,7 @@ else
         catch (Exception ex) { Logger.LogDebug(ex, "LAN Health mesh backhaul history failed"); }
     }
 
-    private bool HasMeshCharts(LinkHealth l) => l.Link.IsMesh && _mesh.Count > 0 && _meshFor == (l.Link.Id, _hours);
+    private bool HasMeshCharts(LinkHealth l) => l.Link.IsMesh && _mesh.Count > 0 && _meshFor == (l.Link.Id, _window);
 
     /// <summary>The mesh charts over the Mesh Backhaul table and under a Timeline chart that has events to compare them with.</summary>
     private async Task RenderMeshAsync(LinkHealth l)
@@ -342,7 +346,7 @@ else
     private bool _restoreTab;
     private string? _loadedLink;
 
-    private string RangeLabel => LanHealthEngine.RangeLabel(_hours);
+    private string RangeLabel => LanHealthEngine.RangeLabel(_window.Hours);
 
     protected override async Task OnParametersSetAsync()
     {
@@ -363,7 +367,8 @@ else
         // Live while watched: the report is cached a minute across viewers, so this costs one read a minute.
         _timer = new System.Threading.Timer(async _ =>
         {
-            if (!CircuitLink.IsConnected) return;
+            // A past window does not move, so there is nothing to refresh.
+            if (!CircuitLink.IsConnected || _window.IsPast) return;
             try { await InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); }); }
             catch { /* the circuit is gone */ }
         }, null, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60));
@@ -391,15 +396,19 @@ else
     {
         try
         {
-            _report = await LanHealth.GetReportAsync(_hours, DisplayTime.Zone, DisplayTime.Format);
+            var window = _window;
+            var report = await LanHealth.GetWindowReportAsync(window, DisplayTime.Zone, DisplayTime.Format);
+            // The viewer picked another window while this one was read: that load shows its own.
+            if (_window != window) return;
+            _report = report;
             _loadedLink = LinkId;
             _link = string.IsNullOrEmpty(LinkId) ? null : _report.Links.FirstOrDefault(l => l.Link.Id == LinkId);
             if (_link != null) await LoadRestartBadgesAsync();
             _historyDirty = true;
             _timelineDirty = true;
             // Another link or range buckets differently: a selection belongs to the one it was made on.
-            if (_selectedFor != (LinkId, _hours)) _selectedBucket = null;
-            if (_link?.Link.IsMesh == true) _ = LoadMeshAsync(_link.Link.Id, _hours);
+            if (_selectedFor != (LinkId, _window)) _selectedBucket = null;
+            if (_link?.Link.IsMesh == true) _ = LoadMeshAsync(_link.Link.Id, _window);
         }
         catch (Exception ex)
         {
@@ -457,8 +466,56 @@ else
 
     private async Task SetRangeAsync(int hours)
     {
-        _hours = hours;
+        _presetHours = hours;
+        await SetWindowAsync(new LanHealthWindow(hours));
+    }
+
+    private async Task SetWindowAsync(LanHealthWindow window)
+    {
+        _pickRange = false;
+        _window = window;
         await LoadAsync();
+    }
+
+    /// <summary>The oldest hour a window can start at: the site's first stored hour, or as far back as they are kept.</summary>
+    private DateTime Earliest
+    {
+        get
+        {
+            var kept = DateTime.UtcNow - LanHealthEngine.Retention;
+            return _report?.CutoverAt is DateTime c && DateTime.SpecifyKind(c, DateTimeKind.Utc) > kept ? DateTime.SpecifyKind(c, DateTimeKind.Utc) : kept;
+        }
+    }
+
+    private Task ShiftAsync(bool back) => SetWindowAsync(_window.Shift(back, DateTime.UtcNow, Earliest));
+
+    private bool IsCustomWindow => _window.IsPast || !Ranges.Any(r => r.Hours == _window.Hours);
+
+    private string WindowTooltip
+    {
+        get
+        {
+            if (!IsCustomWindow) return "Custom date range";
+            string At(DateTime t) => t.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DayTime, DisplayFormat.Culture);
+            var now = DateTime.UtcNow;
+            return $"{At(_window.StartAt(now))} - {At(_window.IsPast ? _window.EndAt(now) : now)}";
+        }
+    }
+
+    private void TogglePicker()
+    {
+        _pickRange = !_pickRange;
+        if (!_pickRange) return;
+        var now = DateTime.UtcNow;
+        _pickFrom = _window.StartAt(now).ToLocalTime(DisplayTime);
+        _pickTo = (_window.IsPast ? _window.EndAt(now) : now).ToLocalTime(DisplayTime);
+    }
+
+    private async Task ApplyPickedAsync()
+    {
+        if (_pickFrom is not DateTime from || _pickTo is not DateTime to) return;
+        if (LanHealthWindow.Between(DisplayTime.ToUtc(from), DisplayTime.ToUtc(to), DateTime.UtcNow, Earliest) is { } window)
+            await SetWindowAsync(window);
     }
 
     private void OpenLink(string linkId) => NavigationManager.NavigateTo(LanHealthLinks.Link(linkId));
@@ -472,11 +529,40 @@ else
 
     private RenderFragment RangeSelector => __builder =>
     {
-        <div class="time-range-selector">
-            @foreach (var (label, hours) in Ranges)
-            {
-                <button class="time-btn @(_hours == hours ? "active" : "")" @onclick="() => SetRangeAsync(hours)">@label</button>
-            }
+        <div class="time-window-controls">
+            <button class="time-btn" data-shift="back" data-tooltip="Shift window back" @onclick="() => ShiftAsync(true)">&#x25C0;</button>
+            <div class="time-range-selector" style="position: relative;">
+                @foreach (var (label, hours) in Ranges)
+                {
+                    <button class="time-btn @(!_window.IsPast && _window.Hours == hours ? "active" : "")" @onclick="() => SetRangeAsync(hours)">@label</button>
+                }
+                <button class="time-btn custom-range-btn @(IsCustomWindow || _pickRange ? "active" : "")" @onclick="TogglePicker" data-tooltip="@WindowTooltip" data-tooltip-hover-only>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                    @if (IsCustomWindow)
+                    {
+                        <span class="custom-range-clear" @onclick="() => SetRangeAsync(_presetHours)" @onclick:stopPropagation="true">×</span>
+                    }
+                </button>
+                @if (_pickRange) {<div class="lan-health-range-backdrop" @onclick="() => _pickRange = false"></div>}
+                <div class="custom-range-popover @(_pickRange ? "open" : "")">
+                    <div class="custom-range-form">
+                        <div class="custom-range-title">Custom Range</div>
+                        <div class="custom-range-field">
+                            <label>From</label>
+                            <input type="datetime-local" class="custom-range-input" @bind="_pickFrom" />
+                        </div>
+                        <div class="custom-range-field">
+                            <label>To</label>
+                            <input type="datetime-local" class="custom-range-input" @bind="_pickTo" />
+                        </div>
+                        <div class="custom-range-actions">
+                            <button class="btn btn-sm btn-secondary" @onclick="() => _pickRange = false">Cancel</button>
+                            <button class="btn btn-sm btn-primary" @onclick="ApplyPickedAsync">Apply</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <button class="time-btn" data-shift="forward" data-tooltip="Shift window forward" @onclick="() => ShiftAsync(false)">&#x25B6;</button>
         </div>
     };
 
@@ -537,7 +623,8 @@ else
                         <span class="lan-health-chip">@chip</span>
                     }
                     <span class="lan-health-pts">@(cost >= 0.05 ? $"-{(cost < 1 ? cost.ToString("0.#") : Math.Round(cost).ToString("0"))} pts" : "0 pts")</span>
-                    @{ var canRepair = !string.IsNullOrEmpty(f.LinkId) && f.Class is "Link Errors" or "Link Flapping" or "Packet Loss" && f.ClearedAt == null && f.RepairedAt == null; }
+                    @* A repair is marked at now, which a past window never shows. *@
+                    @{ var canRepair = !_window.IsPast && !string.IsNullOrEmpty(f.LinkId) && f.Class is "Link Errors" or "Link Flapping" or "Packet Loss" && f.ClearedAt == null && f.RepairedAt == null; }
                     @if (toLink || LanHealthWifiFindings.IsShown(f) || canRepair)
                     {
                         <span class="lan-health-actions">

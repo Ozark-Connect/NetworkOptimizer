@@ -254,6 +254,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **LAN Health Score** for the site, weighted by the clients behind each link; **Score History** hourly
   - A link that stops dropping or erroring recovers within a day: its finding keeps full weight for 12 hours after the last incident, falls to a tenth at 24, and its alert recovers once nothing is left
 - Scores every fabric link (wired uplinks and mesh backhauls) and every wired access port
+- **24h** / **48h** / **7d** / **30d**, arrows that shift the window, or a **Custom Range** of up to 30 days anywhere in the last 90; the link page keeps the window, and one that ended before now leaves out what is read live (optics, radio rate, link speed now, configuration checks)
 - One incident per event, merged across every source that saw it, with **What Each Source Saw**
 - Sources: UniFi port tables, SNMP, fabric probes, the AP Agent's kernel link log ([AP Telemetry](#ap-telemetry)), the gateway's switch chip ([On-Site Agent](#on-site-agent))
 - **Findings**: Link Flapping, Link Speed Degraded, Link Errors (which end receives them), Broadcast Storm, Network Loop, Discards Under Load, Below Capability, Optics, PoE Power Cycling, Link Speed Keeps Dropping (Config Optimizer's WAN link check, on every wired fabric link)
