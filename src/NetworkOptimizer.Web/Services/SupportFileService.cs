@@ -28,7 +28,7 @@ public class SupportFileService : ISupportFileService
     private readonly ILogger<SupportFileService> _logger;
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(10);
 
     public SupportFileService(
         UniFiConnectionService connection,
