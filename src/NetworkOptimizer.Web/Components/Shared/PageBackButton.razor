@@ -1,4 +1,5 @@
 @inject IJSRuntime JS
+@implements IDisposable
 
 @if (CanGoBack)
 {
@@ -15,6 +16,14 @@
     /// </summary>
     [CascadingParameter(Name = "CanGoBack")]
     public bool CanGoBack { get; set; }
+
+    [CascadingParameter] public PageFrame? Frame { get; set; }
+
+    private IDisposable? _hold;
+
+    protected override void OnInitialized() => _hold = Frame?.HoldBackButton();
+
+    public void Dispose() => _hold?.Dispose();
 
     private async Task GoBack() => await JS.InvokeVoidAsync("__goBack");
 }

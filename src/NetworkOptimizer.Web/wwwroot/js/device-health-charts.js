@@ -5,8 +5,8 @@ import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
 import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus, FILTER_RESET_SVG } from './chart-filter.js?v=7';
-import { createMarkLayer, EVENT_GLYPH } from './chart-event-marks.js?v=16';
-import { createAxisDateCaption } from './chart-axis-date.js?v=6';
+import { createMarkLayer, EVENT_GLYPH } from './chart-event-marks.js?v=17';
+import { createAxisDateCaption } from './chart-axis-date.js?v=7';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
@@ -168,12 +168,21 @@ const drawKeys = (series, stroke) => ({ series: JSON.stringify(series), stroke: 
 function redraw(chart, el, series, stroke = null) {
     const was = pinnedDevice ? drawn.get(chart) : null;
     const now = pinnedDevice ? drawKeys(series, stroke) : null;
-    // Dashes go by series order, so they follow every filter.
-    if (stroke && (!was || was.stroke !== now.stroke)) chart.updateOptions({ stroke }, false, false, false);
     if (was && was.series === now.series && was.stroke === now.stroke
         && Math.abs(chart.w.globals.svgWidth - (el?.clientWidth ?? -9)) <= 1) return;
     if (now) drawn.set(chart, now);
-    chart.updateSeries(series, false);
+    // Everything a new window changes goes in one update. Never one each for the date caption, the data, and the marks:
+    // every update redraws the whole chart, so a range change drew each chart three times.
+    const title = axisDate.pending(chart);
+    const annotations = markLayer.pending(chart, el, lastEvents, effectiveVisibility(), groupExtents);
+    const options = {
+        // Dashes go by series order, so they follow every filter.
+        ...(stroke && (!was || was.stroke !== now.stroke) ? { stroke } : {}),
+        ...(title ? { xaxis: { title } } : {}),
+        ...(annotations ? { annotations } : {}),
+    };
+    if (Object.keys(options).length) chart.updateOptions({ ...options, series }, false, false, false);
+    else chart.updateSeries(series, false);
 }
 
 // Builds a chart with its event marks in the first draw. The device page only: Device Stats marks its charts after.
@@ -873,8 +882,6 @@ let viewDrawn = {};
 
 function drawView(container) {
     viewDrawn[wifiView] = windowParams();
-    // Those out of view when the window last changed still carry the caption from before it.
-    axisDate.apply();
     updateVisibility();
     renderStatsTable(container);
     scheduleEvenAxes();
@@ -937,7 +944,9 @@ function checkDashes(series) {
 const checkStroke = series => ({ curve: 'smooth', width: 2, dashArray: checkDashes(series) });
 
 function updateVisibility() {
+    // The redraw takes the caption and the marks with it; the two after it are for a chart whose data did not change.
     drawSeries();
+    axisDate.apply();
     applyAnnotations();
     // Narrowed to the gateway on a response that did not carry its WAN rates: fetch them now
     // rather than leave the card waiting for the next poll.
@@ -1112,13 +1121,12 @@ async function loadAndUpdateCore() {
     if (hasWifi || wifiView) await Promise.race([wifi.then(() => { late = false; }), new Promise(done => setTimeout(done, WIFI_WAIT_MS))]);
     // A newer load took over while this one waited, or the page is gone.
     if (seq !== loadSeq || !containerId) return;
-    if (late) wifi.then(() => { if (seq === loadSeq && containerId && lastData) { renderHealthGroups(document.getElementById(containerId)); redrawBands(); } });
     deviceMeta = data.devices.map(d => ({
         name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway, hasRadios: !!d.hasRadios,
     }));
     groupExtents = extentsOf((data.devices || []).map(d => d.data || []));
     if (viewDrawn[wifiView] !== windowParams()) { dropOutOfView(); viewDrawn = { [wifiView]: windowParams() }; }
-    // Set before updateVisibility below, which is what draws the marks.
+    // Set before the first redraw below, which takes the marks with it.
     lastEvents = data.events || [];
     const newDefs = data.customFields || [];
     const container = document.getElementById(containerId);
@@ -1138,8 +1146,6 @@ async function loadAndUpdateCore() {
 
     // Ahead of the redraw: it draws only the group on screen.
     renderHealthGroups(container);
-    // Ahead of the redraw below - see apply().
-    axisDate.apply();
     updateVisibility();
     if (container) {
         renderBadges(container);
@@ -1149,6 +1155,9 @@ async function loadAndUpdateCore() {
     }
     reportWindow(data);
     if (pinnedDevice) renderDeviceEvents();
+    // Last on purpose: any earlier and it runs inside an await above, between two charts, and its marks redraw the ones
+    // still on the old window.
+    if (late) wifi.then(() => { if (seq === loadSeq && containerId && lastData) { renderHealthGroups(document.getElementById(containerId)); redrawBands(); } });
 }
 
 // The device page frames its events and its All Device Stats link on the window the charts show.

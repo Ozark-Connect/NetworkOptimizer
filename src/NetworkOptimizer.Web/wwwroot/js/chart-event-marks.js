@@ -150,11 +150,14 @@ export function createMarkLayer({ charts, measure, onAction }) {
     // Asking every chart rather than a nominated one matters: a series that is null throughout
     // renders empty, so a set whose first chart has no data would otherwise lose folding on the
     // charts that do.
-    function msPerPx() {
+    // A caller about to redraw gives the window it brings; the width is the shared one either way, never the one chart's
+    // own, or that redraw and the next apply() could fold differently and redraw each other's marks on every poll.
+    function msPerPx(extents = null) {
         for (const [chart] of [...charts(), ...(measure?.() || [])]) {
             const g = chart?.w?.globals;
             if (!g || !(g.gridWidth > 0) || !(g.maxX > g.minX)) continue;
-            return (g.maxX - g.minX) / g.gridWidth;
+            const { minX, maxX } = extents?.maxX > extents?.minX ? extents : g;
+            return (maxX - minX) / g.gridWidth;
         }
         return null;
     }
@@ -162,8 +165,7 @@ export function createMarkLayer({ charts, measure, onAction }) {
     // Events arrive time-ordered from the server, so one pass does it. The gap is measured from
     // the cluster's FIRST member so the mark stays anchored where the run started rather than
     // drifting rightward as the cluster absorbs more.
-    function cluster(marks) {
-        const perPx = msPerPx();
+    function cluster(marks, perPx = msPerPx()) {
         // No geometry yet (first paint, or nothing drawn to scale against) means no folding,
         // which is the un-folded behaviour rather than a guess.
         if (perPx == null) return marks.map(m => ({ at: new Date(m.time).getTime(), marks: [m] }));
@@ -300,7 +302,24 @@ export function createMarkLayer({ charts, measure, onAction }) {
     // Placed on the chart's own x: a wall-clock chart draws the viewer's clock.
     const placedOn = (xaxis, w) => xaxis.map(a => ({ ...a, x: noTime.chartX(a.x, w) }));
 
+    // Never drawn from here and carrying none: nothing to clear, so no redraw for an empty list.
+    const was = chart => drawnFrom.get(chart) ?? (chart.w.config.annotations?.xaxis?.length ? null : '');
+
     return {
+        /**
+         * For a caller redrawing a chart anyway: the annotations to send along, or null when its marks are right already.
+         * Follow the redraw with apply(), which binds the tooltips. Not for a layer with onAction: its marks need apply()'s tokens.
+         * @param {{minX: number, maxX: number}} [extents] The x-window that redraw brings; the chart still holds the old one.
+         */
+        pending(chart, el, events, visibility, extents) {
+            const clusters = cluster(visibleOf(events, visibility), msPerPx(extents));
+            const signature = signatureOf(clusters);
+            if (was(chart) === signature) return null;
+            drawnFrom.set(chart, signature);
+            untag(el);
+            return { xaxis: placedOn(annotationsOf(clusters), chart.w) };
+        },
+
         /**
          * The marks as options for a chart about to be built, so its first draw has them. Call drawn(chart) once it
          * renders; the next apply() binds the tooltips, and redraws only if the marks came out different.
@@ -335,8 +354,6 @@ export function createMarkLayer({ charts, measure, onAction }) {
             for (const [, el] of charts()) watch(el);
 
             const signature = signatureOf(clusters);
-            // Never drawn from here and carrying none: nothing to clear, so no redraw for an empty list.
-            const was = chart => drawnFrom.get(chart) ?? (chart.w.config.annotations?.xaxis?.length ? null : '');
             const stale = charts().filter(([chart]) => chart && was(chart) !== signature);
             const xaxis = stale.length ? annotationsOf(clusters) : [];
             for (const [chart, el] of stale) {

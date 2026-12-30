@@ -90,7 +90,7 @@
         <AgentUpdateBanner />
 
         <main class="page-content">
-            <article class="content" data-page="@_page">
+            <article class="@ContentClass" data-page="@_page">
                 @if (_canGoBack)
                 {
                     @* The wide-desktop Back button, floating in the gutter; PageBackButton in each
@@ -105,8 +105,10 @@
                 }
                 <span id="no-display-tz" data-tz="@DisplayTime.ZoneId" data-format="@DisplayTime.Format.Code" hidden></span>
                 <GateRefusalBoundary>
-                    <CascadingValue Name="CanGoBack" Value="_canGoBack">
-                        @Body
+                    <CascadingValue Value="_frame" IsFixed="true">
+                        <CascadingValue Name="CanGoBack" Value="_canGoBack">
+                            @Body
+                        </CascadingValue>
                     </CascadingValue>
                 </GateRefusalBoundary>
             </article>
@@ -462,7 +464,12 @@
     private bool sidebarOpen = false;
     private bool _canGoBack;
     private string _page = "";
+    private readonly PageFrame _frame;
     private DotNetObjectReference<MainLayout>? _dotNetRef;
+
+    private string ContentClass => "content" + (_frame.IsWide ? " content-wide" : "") + (_frame.HasBackButton ? " has-page-back" : "");
+
+    public MainLayout() => _frame = new PageFrame(StateHasChanged);
 
     protected override void OnInitialized()
     {

@@ -9,7 +9,7 @@ import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?
 import { valueSortedTooltip, tooltipHeld } from './chart-tooltip.js?v=22';
 import { renderFilterReset, renderInactiveToggle, isFiltered } from './chart-filter.js?v=7';
 import { downloadColor, uploadColor } from './chart-colors.js?v=3';
-import { createAxisDateCaption } from './chart-axis-date.js?v=6';
+import { createAxisDateCaption } from './chart-axis-date.js?v=7';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';

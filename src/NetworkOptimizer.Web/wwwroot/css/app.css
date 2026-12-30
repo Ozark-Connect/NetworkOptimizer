@@ -526,6 +526,12 @@ body .leaflet-container:focus {
     margin: 0 auto;
 }
 
+/* What the page asked of the layout, set by MainLayout (PageFrame). Never .content:has(...) for these: .content holds
+   the whole page, so Chrome checked it again on every text measurement a chart makes while it draws. */
+.content.content-wide {
+    max-width: 1920px;
+}
+
 /* Page Header */
 .page-header {
     margin-bottom: 24px;
@@ -598,7 +604,7 @@ body .leaflet-container:focus {
         display: none;
     }
 
-    .content:has(.page-header .page-back-btn) > .page-back-float {
+    .content.has-page-back > .page-back-float {
         display: block;
         position: sticky;
         top: 0;
@@ -620,15 +626,15 @@ body .leaflet-container:focus {
 
 /* The pages that grow to 1920px have no gutter until the window is wider still: the button stays in the header. */
 @media (min-width: 1780px) and (max-width: 2299px) {
-    .content:has(.live-traffic, #latency-charts-container, .all-clients-header) > .page-back-float {
+    .content.content-wide > .page-back-float {
         display: none;
     }
 
-    .content:has(.live-traffic, #latency-charts-container, .all-clients-header) .page-header .page-back-btn {
+    .content.content-wide .page-header .page-back-btn {
         display: flex;
     }
 
-    .content:has(.live-traffic, #latency-charts-container, .all-clients-header) :is(.page-header, .page-header > div):has(> .page-back-btn) {
+    .content.content-wide :is(.page-header, .page-header > div):has(> .page-back-btn) {
         padding-left: 44px;
     }
 }
@@ -30753,12 +30759,6 @@ body:has(.top-bar-hidden) .btn-fit {
     text-align: center;
 }
 
-/* Live Traffic is a wide table plus Where It's Going and Live DNS side by side: it takes up to 1920px
-   on a desktop instead of the layout's standard 1400px. */
-.content:has(.live-traffic) {
-    max-width: 1920px;
-}
-
 /* A lookup sent to an outside resolver that the Gateway redirected to a site one: the attempt, not a bypass. */
 .lt-dns-redirect {
     color: var(--info-color);
@@ -34471,12 +34471,6 @@ tr:hover .hop-loc-edit,
    Route Map's frame, fullscreen fix, tiles, and dashed GeoLite2 legs carry over. Everything here is
    scoped to the card, the map, or the targets' state classes (.pm-*). */
 
-/* Network Performance takes up to 1920px on a desktop, as Live Traffic does: the width goes to the
-   map and its problems list. The other Monitoring tabs keep the standard 1400px. */
-.content:has(#latency-charts-container) {
-    max-width: 1920px;
-}
-
 .path-map-card {
     margin-bottom: 1rem;
     border: 1px solid var(--border-color);
@@ -35655,12 +35649,6 @@ tr:hover .hop-loc-edit,
 .all-clients-vpn-icon .vpn-shield-icon {
     width: 20px;
     height: 20px;
-}
-
-/* The All Clients page takes up to 1920px on a desktop, as Live Traffic does. Never Select Your Device, which has the
-   same card: that page would widen when the list loads. */
-.content:has(.all-clients-header) {
-    max-width: 1920px;
 }
 
 .all-clients-card .table-responsive {
