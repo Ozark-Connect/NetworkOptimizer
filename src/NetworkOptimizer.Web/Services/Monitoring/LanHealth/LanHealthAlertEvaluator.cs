@@ -77,7 +77,13 @@ public sealed class LanHealthAlertEvaluator
             var open = await _seed.OpenAsync();
             foreach (var a in open.All)
                 if (Pairs.ContainsKey(a.EventType) && OpenAlertSeed.Context(a, "link_id") is { } link)
+                {
                     Gate(a.EventType, link).MarkOpen();
+                    if (a.EventType == SpeedDegraded)
+                        _lastSpeedFaults[link] = new SpeedFault(
+                            int.TryParse(OpenAlertSeed.Context(a, "link_speed_mbps"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var mbps) ? mbps : null,
+                            OpenAlertSeed.Context(a, "detector") == Detectors.DuplexMismatch.ToString(CultureInfo.InvariantCulture));
+                }
             _seeded = true;
         }
 
@@ -115,9 +121,24 @@ public sealed class LanHealthAlertEvaluator
                 }
                 var raise = finding != null && !quiet;
                 var clear = finding == null;
+                var recovered = true;
+                if (type == SpeedDegraded)
+                {
+                    if (finding != null)
+                        _lastSpeedFaults[link.Link.Id] = new SpeedFault(link.Link.SpeedMbps,
+                            link.Findings.Any(f => f.Detector == Detectors.DuplexMismatch));
+                    // A link with no speed is down or unread, which says nothing about its speed.
+                    else if (link.Link.SpeedMbps is not int speed) clear = false;
+                    // Its usual speed aged out, or its port was set to this speed by hand: the link did not get better.
+                    else if (_lastSpeedFaults.GetValueOrDefault(link.Link.Id) is { Duplex: false } last)
+                        recovered = LinkSpeedImprovement.Improved(last.SpeedMbps, null, speed, null);
+                }
                 var t = gate.Observe(raise, clear, now, Sustain);
                 if (t == GateTransition.Opened && finding != null) await PublishAsync(type, link, finding, ct);
-                else if (t == GateTransition.Closed) await RecoverAsync(type, link, ct);
+                else if (t == GateTransition.Closed && recovered) await RecoverAsync(type, link, ct);
+                else if (t == GateTransition.Closed)
+                    _logger.LogInformation("Cleared {Type} for {Link} without a recovery: still {Speed} Mbps (site {Site})",
+                        type, link.Link.Name, link.Link.SpeedMbps, _slug);
                 // A flapping or erroring link explains loss to the device behind it: its target's loss alert stays quiet.
                 if (type is Flapping or Errors && t is GateTransition.Opened or GateTransition.Closed)
                     _faults?.Set(_slug, link.Link.Downstream.DeviceMac, t == GateTransition.Opened);
@@ -129,6 +150,10 @@ public sealed class LanHealthAlertEvaluator
         }
     }
 
+    /// <summary>A link's last reading with a speed or duplex finding: its speed, and whether duplex was part of it.</summary>
+    private sealed record SpeedFault(int? SpeedMbps, bool Duplex);
+
+    private readonly Dictionary<string, SpeedFault> _lastSpeedFaults = new();
     private readonly HashSet<(string Link, int Step)> _regressionsRaised = [];
     private readonly Dictionary<(string Type, string Link), DateTime> _repairsSeen = new();
 
@@ -171,6 +196,16 @@ public sealed class LanHealthAlertEvaluator
             Storm => AlertSeverity.Warning,
             _ => link.Link.IsFabric ? AlertSeverity.Warning : AlertSeverity.Info,
         };
+        var context = new Dictionary<string, string>
+        {
+            ["link_id"] = link.Link.Id,
+            ["kind"] = link.Link.Kind.ToString(),
+            ["score"] = link.Score.ToString("0.#", CultureInfo.InvariantCulture),
+            ["detector"] = f.Detector.ToString(CultureInfo.InvariantCulture),
+        };
+        // Read back after a restart, to tell a faster link from an aged-out usual speed.
+        if (type == SpeedDegraded && link.Link.SpeedMbps is int mbps)
+            context["link_speed_mbps"] = mbps.ToString(CultureInfo.InvariantCulture);
         await _bus!.PublishAsync(new AlertEvent
         {
             EventType = type,
@@ -183,13 +218,7 @@ public sealed class LanHealthAlertEvaluator
             CorrelationKey = link.Link.Id,
             MetricValue = link.Score,
             SourceUrl = LanHealthLinks.Link(link.Link.Id),
-            Context = new Dictionary<string, string>
-            {
-                ["link_id"] = link.Link.Id,
-                ["kind"] = link.Link.Kind.ToString(),
-                ["score"] = link.Score.ToString("0.#", CultureInfo.InvariantCulture),
-                ["detector"] = f.Detector.ToString(CultureInfo.InvariantCulture),
-            },
+            Context = context,
         }, ct);
         _logger.LogInformation("Published {Type} for {Link} (site {Site})", type, link.Link.Name, _slug);
     }

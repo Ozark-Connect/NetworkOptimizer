@@ -339,7 +339,12 @@ public class StarlinkAlertEvaluator
             state.ObstructionCritical = obstructed.Severity == AlertSeverity.Critical;
         }
         if (Open(AlignmentDriftEvent) != null) state.Alignment.MarkOpen();
-        if (Open(EthSpeedDegradedEvent) != null) state.EthSpeed.MarkOpen();
+        if (Open(EthSpeedDegradedEvent) is { } slow)
+        {
+            state.EthSpeed.MarkOpen();
+            state.LastDegradedEthMbps = int.TryParse(OpenAlertSeed.Context(slow, "eth_speed_mbps"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var speed) ? speed : null;
+        }
         if (Open(OutageBurstEvent) != null)
         {
             state.OutageBurstOpen = true;
@@ -733,10 +738,17 @@ public class StarlinkAlertEvaluator
             return;
         }
 
+        if (current < capable) state.LastDegradedEthMbps = current;
         var transition = state.EthSpeed.Observe(current < capable, current >= capable, now, EthSpeedSustain);
 
         if (transition == GateTransition.Closed)
         {
+            // The faster readings aged out and the link did not change: close the alert, report no recovery.
+            if (!LinkSpeedImprovement.Improved(state.LastDegradedEthMbps, null, current, null))
+            {
+                await CloseWithoutRecovery(subject, EthSpeedDegradedEvent, ct);
+                return;
+            }
             await PublishRecovered(subject, EthSpeedDegradedEvent, "Ethernet speed",
                 $"The dish is negotiating {capable} Mbps again.", ct);
             return;
@@ -921,6 +933,24 @@ public class StarlinkAlertEvaluator
         }, ct);
     }
 
+    /// <summary>Closes the open alert of one type on this dish, with nothing to report.</summary>
+    private ValueTask CloseWithoutRecovery(DishSubject subject, string closedType, CancellationToken ct)
+    {
+        _logger.LogInformation("Closed {Type} for Starlink dish {Name} without a recovery: the dish did not change",
+            closedType, subject.ShortName);
+
+        return _eventBus.PublishAsync(new AlertEvent
+        {
+            EventType = RecoveredEvent,
+            Source = "starlink",
+            Title = $"{subject.Label}{_siteSuffix}",
+            DeviceId = subject.DeviceId,
+            DeviceName = subject.Label,
+            Context = new Dictionary<string, string> { [RecoveredTypeKey] = closedType },
+            ResolveOnly = true,
+        }, ct);
+    }
+
     // --- Helpers ---------------------------------------------------------------------------
 
     /// <summary>
@@ -1039,6 +1069,7 @@ public class StarlinkAlertEvaluator
         public readonly Queue<(DateTime At, double Offset)> AlignmentSamples = new();
 
         public readonly SustainGate EthSpeed = new();
+        public int? LastDegradedEthMbps;
 
         public readonly Queue<(DateTime At, double Seconds)> OutageSamples = new();
         public bool OutageBurstOpen;

@@ -72,6 +72,7 @@ public class StarlinkAlertEvaluatorTests
     private List<AlertEvent> RecoveriesOf(string recoveredType) =>
         _bus.Published
             .Where(e => e.EventType == "starlink.recovered"
+                        && !e.ResolveOnly
                         && e.Context.TryGetValue("recovered_type", out var t) && t == recoveredType)
             .ToList();
 
@@ -910,4 +911,73 @@ public class StarlinkAlertEvaluatorTests
         public void Advance(TimeSpan by) => _utcNow = _utcNow.Add(by);
     }
 
+    // --- Ethernet speed: the capable speed ages out ---------------------------------------
+
+    private async Task FeedEth(int? speed, int? capable, int polls)
+    {
+        for (var i = 0; i < polls; i++)
+        {
+            var stats = Healthy();
+            stats.EthSpeedMbps = speed;
+            await Feed(stats, ethCapableMbps: capable);
+            _time.Advance(TimeSpan.FromMinutes(1));
+        }
+    }
+
+    [Fact]
+    public async Task EthernetCapableSpeedAgesOut_DishUnchanged_ClosesOnlyThatAlert_WithoutARecovery()
+    {
+        await FeedEth(100, 1000, 10);
+        await FeedEth(100, 100, 10);
+
+        RecoveriesOf("starlink.eth_speed_degraded").Should().BeEmpty();
+        var close = _bus.Published.Where(e => e.ResolveOnly).Should().ContainSingle().Subject;
+        close.EventType.Should().Be("starlink.recovered");
+        close.DeviceId.Should().Be($"starlink:{DishId}");
+        close.Context["recovered_type"].Should().Be("starlink.eth_speed_degraded");
+    }
+
+    [Fact]
+    public async Task EthernetPartialClimb_ThenCapableSpeedAgesOut_IsNotARecovery()
+    {
+        await FeedEth(10, 1000, 10);
+        await FeedEth(100, 1000, 10);
+        await FeedEth(100, 100, 10);
+
+        RecoveriesOf("starlink.eth_speed_degraded").Should().BeEmpty();
+        _bus.Published.Should().ContainSingle(e => e.ResolveOnly);
+    }
+
+    [Fact]
+    public async Task EthernetUnreadWhileOpen_ThenFaster_PublishesRecovery()
+    {
+        await FeedEth(100, 1000, 10);
+        await FeedEth(null, 1000, 10);
+        await FeedEth(100, null, 10);
+        RecoveriesOf("starlink.eth_speed_degraded").Should().BeEmpty();
+
+        await FeedEth(1000, 1000, 10);
+
+        RecoveriesOf("starlink.eth_speed_degraded").Should().ContainSingle();
+        _bus.Published.Should().NotContain(e => e.ResolveOnly);
+    }
+
+    [Fact]
+    public async Task EthernetDegradedBeforeRestart_Unchanged_ClosesWithoutARecovery()
+    {
+        await AfterRestartAsync(10, TimeSpan.FromMinutes(1), Healthy,
+            Stored("starlink.eth_speed_degraded", ("eth_speed_mbps", "1000")));
+
+        RecoveriesOf("starlink.eth_speed_degraded").Should().BeEmpty();
+        _bus.Published.Should().ContainSingle(e => e.ResolveOnly);
+    }
+
+    [Fact]
+    public async Task EthernetDegradedBeforeRestart_FasterNow_PublishesRecovery()
+    {
+        await AfterRestartAsync(10, TimeSpan.FromMinutes(1), Healthy,
+            Stored("starlink.eth_speed_degraded", ("eth_speed_mbps", "100")));
+
+        RecoveriesOf("starlink.eth_speed_degraded").Should().ContainSingle();
+    }
 }

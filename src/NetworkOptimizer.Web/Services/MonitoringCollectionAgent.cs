@@ -2717,7 +2717,9 @@ public class MonitoringCollectionAgent : BackgroundService
                 r.DeviceMac, r.DeviceName, r.IfName, r.PortName, wan?.Name,
                 r.SpeedMbps, r.FullDuplex, r.Autoneg,
                 Monitoring.WanLinkSpeedExpectations.Expected(seenExpected, planFloor),
-                ExpectedFromPlan: planFloor > (seenExpected ?? 0)), now, ct);
+                ExpectedFromPlan: planFloor > (seenExpected ?? 0),
+                // Every reading is stored, so no baseline means the read failed, not that the port has no history.
+                HistoryRead: baseline != null), now, ct);
         }
     }
 

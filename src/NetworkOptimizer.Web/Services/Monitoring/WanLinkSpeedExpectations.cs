@@ -11,7 +11,8 @@ public static class WanLinkSpeedExpectations
     /// <summary>
     /// How far back the usual speed is taken from. Long enough that a few days at a degraded speed
     /// still read against the old one, short enough that a deliberate permanent change (a slower
-    /// ISP device) stops alerting on its own once the old speed ages out.
+    /// ISP device) stops alerting on its own once the old speed ages out. The alert then closes with no
+    /// recovery, since the port did not change.
     /// </summary>
     public static readonly TimeSpan BaselineWindow = TimeSpan.FromDays(7);
 

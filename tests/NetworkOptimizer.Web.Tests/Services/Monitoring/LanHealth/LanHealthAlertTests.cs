@@ -326,4 +326,94 @@ public class LanHealthAlertTests
         await e.EvaluateAsync(Report(L()), None, T0.AddMinutes(26));
         bus.Published.Count(a => a.EventType == NetworkOptimizer.Web.Services.Firmware.RolloutAlerts.LinkRegression).Should().Be(1);
     }
+
+    // --- Link Speed Degraded: only a link that got better recovers --------------------------
+
+    private static LanHealthReport SpeedReport(int? speed, params int[] detectors)
+    {
+        var l = new LinkHealth
+        {
+            Link = new LinkRecord
+            {
+                Id = "l1", Kind = LinkKind.FabricWired, SpeedMbps = speed,
+                Upstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:02", DeviceName = "Switch A", DeviceType = DeviceType.Switch, PortIdx = 3 },
+                Downstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:03", DeviceName = "AP 1", DeviceType = DeviceType.AccessPoint },
+            },
+        };
+        foreach (var d in detectors)
+            l.Findings.Add(new LinkFinding { LinkId = "l1", Class = "Link Speed Degraded", Title = "Link Speed Degraded: x", Body = "b", Detector = d });
+        return Report(l);
+    }
+
+    /// <summary>Runs each report for ten minutes, and returns the recoveries published.</summary>
+    private static async Task<List<AlertEvent>> SpeedRecoveries(LanHealthAlertEvaluator e, CapturingBus bus, params LanHealthReport[] reports)
+    {
+        var at = T0;
+        foreach (var report in reports)
+            for (var i = 0; i < 3; i++, at = at.AddMinutes(5))
+                await e.EvaluateAsync(report, None, at);
+        return bus.Published.Where(a => a.EventType == LanHealthAlertEvaluator.SpeedRecovered).ToList();
+    }
+
+    [Fact]
+    public async Task SpeedDegraded_LinkFaster_Recovers()
+    {
+        var bus = new CapturingBus();
+        (await SpeedRecoveries(Evaluator(bus), bus, SpeedReport(100, Detectors.SpeedDownshift), SpeedReport(1000))).Should().ContainSingle();
+        bus.Published.Single(a => a.EventType == LanHealthAlertEvaluator.SpeedDegraded).Context["link_speed_mbps"].Should().Be("100");
+    }
+
+    [Fact]
+    public async Task SpeedDegraded_FindingGoneAtTheSameSpeed_IsNotARecovery()
+    {
+        var bus = new CapturingBus();
+        (await SpeedRecoveries(Evaluator(bus), bus, SpeedReport(1000, Detectors.SpeedDownshift), SpeedReport(1000))).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SpeedDegraded_PartialClimb_ThenFindingGone_IsNotARecovery()
+    {
+        var bus = new CapturingBus();
+        (await SpeedRecoveries(Evaluator(bus), bus, SpeedReport(100, Detectors.SpeedDownshift),
+            SpeedReport(1000, Detectors.SpeedDownshift), SpeedReport(1000))).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SpeedDegraded_LinkDown_IsNotARecovery_AndItsReturnAtSpeedIs()
+    {
+        var bus = new CapturingBus();
+        var e = Evaluator(bus);
+        (await SpeedRecoveries(e, bus, SpeedReport(100, Detectors.SpeedDownshift), SpeedReport(null))).Should().BeEmpty();
+        var at = T0.AddHours(1);
+        await e.EvaluateAsync(SpeedReport(1000), None, at);
+        await e.EvaluateAsync(SpeedReport(1000), None, at.AddMinutes(6));
+        bus.Published.Should().ContainSingle(a => a.EventType == LanHealthAlertEvaluator.SpeedRecovered);
+    }
+
+    /// <summary>A duplex fault or its late collisions end with the speed unchanged, and that is a recovery.</summary>
+    [Theory]
+    [InlineData(Detectors.DuplexMismatch)]
+    [InlineData(Detectors.SpeedDownshift, Detectors.DuplexMismatch)]
+    public async Task DuplexFaultGone_AtTheSameSpeed_Recovers(params int[] detectors)
+    {
+        var bus = new CapturingBus();
+        (await SpeedRecoveries(Evaluator(bus), bus, SpeedReport(1000, detectors), SpeedReport(1000))).Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("1000", Detectors.SpeedDownshift, false)]
+    [InlineData("100", Detectors.SpeedDownshift, true)]
+    [InlineData("1000", Detectors.DuplexMismatch, true)]
+    [InlineData(null, Detectors.SpeedDownshift, true)]
+    public async Task SpeedDegradedBeforeRestart_RecoversOnlyWhenTheLinkGotBetter(string? storedSpeed, int detector, bool recovers)
+    {
+        var bus = new CapturingBus();
+        var context = new List<(string, string)> { ("link_id", "l1"), ("detector", detector.ToString()) };
+        if (storedSpeed != null) context.Add(("link_speed_mbps", storedSpeed));
+        var stored = OpenAlertTestScope.Alert(LanHealthAlertEvaluator.SpeedDegraded, "aa:bb:cc:00:00:02", TimeSpan.FromHours(1), context: context.ToArray());
+        var e = new LanHealthAlertEvaluator(bus, NullLogger.Instance, "default", OpenAlertTestScope.With(stored));
+
+        (await SpeedRecoveries(e, bus, SpeedReport(1000))).Should().HaveCount(recovers ? 1 : 0);
+        bus.Published.Should().NotContain(a => a.EventType == LanHealthAlertEvaluator.SpeedDegraded);
+    }
 }
