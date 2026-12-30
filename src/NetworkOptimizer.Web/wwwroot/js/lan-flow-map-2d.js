@@ -716,6 +716,7 @@ class LanFlowMap2D {
                 </span>
                 <span data-role="right">Live</span>
             </div>`;
+        noTime.holdTimeWidth(scrubber.querySelector('[data-role="right"]'),'Live (Paused)');
         const windowSel=scrubber.querySelector('[data-role="window"]');
         for(const p of flowData.SCRUBBER_PRESETS){
             const opt=document.createElement('option');

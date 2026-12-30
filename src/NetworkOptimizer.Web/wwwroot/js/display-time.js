@@ -411,8 +411,23 @@
         return `${dayText(p)}${format().iso ? ' ' : ', '}${timeText(p, seconds)}`;
     }
 
+    /**
+     * Keeps `el` as wide as the widest tooltipLabel the viewer's format can give, or any of `others`, so a time that
+     * changes in it moves nothing beside it. Drawn by the .holds-time-width rule; the element's own text is untouched.
+     */
+    function holdTimeWidth(el, ...others) {
+        // Every month and both halves of the day: which is widest is the font's. Its digits are all one width there.
+        const labels = MONTHS.flatMap((_, i) => [0, 12].map(hour => {
+            const p = { month: i + 1, day: 28, hour, minute: 0, second: 0 };
+            return `${dayText(p)}${format().iso ? ' ' : ', '}${timeText(p, true)}`;
+        }));
+        el.dataset.widest = [...new Set([...labels, ...others])].join('\n');
+        el.classList.add('holds-time-width');
+    }
+
     window.noTime = {
         zone,
+        holdTimeWidth,
 
         /** The viewer's format: { h24, dayFirst, iso }. */
         format,

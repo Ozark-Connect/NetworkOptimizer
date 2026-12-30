@@ -57,6 +57,7 @@ export function createTimeline(host, { badge, onSeek, onPause, onResume, storage
             </div>
         </div>`;
     const find = s => host.querySelector(s);
+    noTime.holdTimeWidth(find('[data-role="right"]'), 'Live (Paused)');
     const range = find('.lan-flow-map-scrubber-range');
     const select = find('.lan-flow-map-scrubber-window');
     select.append(...SCRUBBER_PRESETS.map(p => new Option(p.label, p.key)));

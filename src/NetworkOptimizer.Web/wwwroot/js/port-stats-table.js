@@ -6,7 +6,7 @@ import { createBusy } from './chart-busy.js?v=1';
 import { renderStatsTable as renderTable, expandBusy } from './chart-stats.js?v=16';
 import { renderFilterReset } from './chart-filter.js?v=7';
 import { syncTopScroll } from './table-top-scroll.js?v=3';
-import { createTimeline } from './card-timeline.js?v=2';
+import { createTimeline } from './card-timeline.js?v=3';
 import { loadPick, savePick, renderTabs as renderFilterTabs, renderDeviceChips } from './card-filter.js?v=2';
 
 const _esc = document.createElement('span');

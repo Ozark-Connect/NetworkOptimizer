@@ -5405,10 +5405,8 @@ export class LanFlowMap {
         this._panels.status = status;
         this._panels.modeBadge = modeBadge;
 
-        // Timeline scrubber (bottom center). The right-side label swaps between
-        // "Live" and a long locale datetime as you scrub; without a min-width on
-        // that span the row reflows and the slider thumb jumps the moment you
-        // approach the right edge, making it almost impossible to land on Live.
+        // Timeline scrubber (bottom center). holdTimeWidth below keeps its right-side
+        // label one width, or the slider thumb jumps as you near the Live edge.
         const scrubber = document.createElement('div');
         scrubber.className = 'lan-flow-map-scrubber';
         scrubber.dataset.tour = 'live-view-timeline';
@@ -5524,6 +5522,7 @@ export class LanFlowMap {
         this._panels.scrubberRange = range;
         this._panels.scrubberLeft = scrubber.querySelector('[data-role="left"]');
         this._panels.scrubberRight = scrubber.querySelector('[data-role="right"]');
+        noTime.holdTimeWidth(this._panels.scrubberRight, 'Live (Paused)');
         this._panels.scrubberPlayPause = playPause;
         this._panels.scrubberWindow = windowSel;
         this._panels.scrubberTicks = scrubber.querySelector('[data-role="ticks"]');

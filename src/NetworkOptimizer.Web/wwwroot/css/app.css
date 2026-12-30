@@ -20981,9 +20981,9 @@ tr.stats-row-filtered {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
-/* A slider's own width would push the time past a phone's card edge. */
-.lan-flow-map-scrubber.is-inline .lan-flow-map-scrubber-track,
-.lan-flow-map-scrubber.is-inline .lan-flow-map-scrubber-range {
+/* A slider's own width would push the time past the edge on a phone. */
+.lan-flow-map-scrubber .lan-flow-map-scrubber-track,
+.lan-flow-map-scrubber .lan-flow-map-scrubber-range {
     min-width: 0;
 }
 .lan-flow-map-scrubber-row {
@@ -21041,15 +21041,25 @@ tr.stats-row-filtered {
 .lan-flow-map-scrubber-window option:disabled {
     color: var(--text-muted);
 }
-/* Right label swaps between "Live" and a long locale datetime as the user
-   scrubs; without a min-width the flex row reflows and the slider thumb
-   jumps right under the cursor as it approaches the live edge. */
+/* The right label swaps between "Live" and a full date and time; noTime.holdTimeWidth keeps it as wide as the
+   longest one, or the slider resizes and its thumb jumps under the cursor. */
 .lan-flow-map-scrubber-row [data-role="right"] {
-    display: inline-block;
-    min-width: min(7.5rem, 30vw);
     text-align: center;
+}
+.holds-time-width {
+    display: inline-block;
+    flex-shrink: 0;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+/* Unseen, and no height: only its width counts. */
+.holds-time-width::before {
+    content: attr(data-widest);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    white-space: pre;
 }
 .lan-flow-map-scrubber-row [data-role="left"] {
     white-space: nowrap;
@@ -24203,9 +24213,25 @@ body.kiosk-mode .status-indicators {
         align-items: center;
         margin: 0;
     }
-    .dashboard-controls::before,
-    .dashboard-controls::after {
+    .dashboard-controls::before {
         display: none;
+    }
+    /* A phone browser draws the page on below bottom: 0, under its own toolbar and the home indicator. This covers it. */
+    .dashboard-controls::after,
+    .device-page-tabs::after {
+        content: '';
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        width: auto;
+        height: 8rem;
+        background: linear-gradient(var(--bg-card), color-mix(in srgb, var(--bg-card) 70%, transparent) 4rem);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        mask: none;
+        -webkit-mask: none;
+        pointer-events: none;
     }
     .tab-bar {
         justify-content: stretch;
