@@ -26,8 +26,7 @@ public static class MeshBackhaulSeries
     /// </summary>
     public static TimeSpan Window(TimeSpan span) => span.TotalHours switch
     {
-        <= 3 => TimeSpan.FromMinutes(2),
-        <= 12 => TimeSpan.FromMinutes(5),
+        <= 25 => TimeSpan.FromMinutes(2),
         <= 48 => TimeSpan.FromMinutes(10),
         _ => Window((int)Math.Ceiling(span.TotalHours)),
     };

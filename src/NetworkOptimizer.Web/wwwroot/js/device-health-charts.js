@@ -73,6 +73,9 @@ const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s ?? ''; return _esc.innerHTML; }
 
 const POLL_INTERVALS = { 0: 5000, 1: 5000, 6: 10000, 24: 15000, 168: 30000, 720: 30000 };
+// Device Stats on 24h, slower on purpose: every device's day of 2-minute points comes with each poll, megabytes on a large site.
+const ALL_DEVICES_DAY_POLL = 60000;
+const pollInterval = () => (!pinnedDevice && currentRangeHours === 24 ? ALL_DEVICES_DAY_POLL : POLL_INTERVALS[currentRangeHours] || 30000);
 const RANGE_MS = { 0: 15*60000, 1: 3600000, 6: 6*3600000, 24: 86400000, 168: 7*86400000, 720: 30*86400000 };
 
 let tempChart = null;
@@ -1452,7 +1455,7 @@ function startPoll() {
     stopPoll();
     if (windowOffset !== 0 || isCustomRange) return;
     if (!isVisible()) return;
-    pollTimer = setInterval(() => { if (!tooltipHeld(document.getElementById(containerId))) loadAndUpdate(); }, POLL_INTERVALS[currentRangeHours] || 30000);
+    pollTimer = setInterval(() => { if (!tooltipHeld(document.getElementById(containerId))) loadAndUpdate(); }, pollInterval());
 }
 function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 

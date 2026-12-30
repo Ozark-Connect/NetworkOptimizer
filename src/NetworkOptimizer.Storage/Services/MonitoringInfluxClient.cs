@@ -6786,6 +6786,18 @@ union(tables: [
         return TimeSpan.FromSeconds(windowSeconds);
     }
 
+    /// <summary>
+    /// The window the device health charts aggregate on: never over 2 minutes up to a day, where the usual point budget
+    /// would add a point only every 10 minutes. Five minutes past 15 devices on purpose: every device draws at once, and
+    /// 30 of them at 2 minutes take a phone twice as long. Longer ranges keep the budget.
+    /// </summary>
+    public static TimeSpan DeviceChartWindow(TimeSpan range, int devices = 1)
+    {
+        var budget = PickAggregateWindow(range);
+        var most = TimeSpan.FromMinutes(devices > 15 ? 5 : 2);
+        return range <= TimeSpan.FromHours(25) && budget > most ? most : budget;
+    }
+
     /// <summary>The window <see cref="QuerySfpByModulesAsync"/> aggregates on for a range, for a caller
     /// that filters raw points and must re-aggregate onto the same buckets.</summary>
     public static TimeSpan SfpChartWindow(TimeSpan range) => PickAggregateWindow(range);

@@ -117,6 +117,7 @@ public static class DeviceHealthChartEndpoints
             if (targets.Count == 0)
                 return Results.Ok(new { devices = Array.Empty<object>(), customFields = Array.Empty<object>() });
 
+            var window = MonitoringInfluxClient.DeviceChartWindow(queryTo - queryFrom, targets.Count);
             var deviceMacs = targets
                 .Where(t => !string.IsNullOrEmpty(t.DeviceMac))
                 .Select(t => t.DeviceMac!)
@@ -191,7 +192,7 @@ public static class DeviceHealthChartEndpoints
                 var (gatewayMac, wanIfNames) = await wanCounters.AllAsync(ct);
                 if (gatewayMac != null && wanIfNames.Count > 0)
                 {
-                    var rates = await influx.QueryGatewayWanRatesAsync(gatewayMac, wanIfNames, queryFrom, queryTo,
+                    var rates = await influx.QueryGatewayWanRatesAsync(gatewayMac, wanIfNames, queryFrom, queryTo, window,
                         sumAcrossInterfaces: true, ct: ct);
                     wanRates = new
                     {
@@ -206,7 +207,7 @@ public static class DeviceHealthChartEndpoints
             foreach (var t in targets)
             {
                 if (string.IsNullOrEmpty(t.DeviceMac)) continue;
-                var points = await influx.QueryDeviceHealthAsync(t.DeviceMac, queryFrom, queryTo, ct: ct);
+                var points = await influx.QueryDeviceHealthAsync(t.DeviceMac, queryFrom, queryTo, window, ct: ct);
 
                 Dictionary<string, List<(DateTime Time, double Value)>>? customData = null;
                 var deviceCustomFields = customOidConfigs
@@ -216,7 +217,7 @@ public static class DeviceHealthChartEndpoints
                     .ToList();
                 if (deviceCustomFields.Count > 0)
                     customData = await influx.QueryCustomOidFieldsAsync(
-                        t.DeviceMac, deviceCustomFields, queryFrom, queryTo, ct: ct);
+                        t.DeviceMac, deviceCustomFields, queryFrom, queryTo, window, ct: ct);
 
                 Dictionary<string, List<(DateTime Time, double Value)>>? checkData = null;
                 var deviceCheckFields = healthChecks
@@ -226,7 +227,7 @@ public static class DeviceHealthChartEndpoints
                     .ToList();
                 if (deviceCheckFields.Count > 0)
                     checkData = await influx.QueryCustomOidFieldsAsync(
-                        t.DeviceMac, deviceCheckFields, queryFrom, queryTo, ct: ct);
+                        t.DeviceMac, deviceCheckFields, queryFrom, queryTo, window, ct: ct);
 
                 var hasRadios = radioKeys.Contains(NormalizeMac(t.DeviceMac));
                 discoveredByMac.TryGetValue(NormalizeMac(t.DeviceMac), out var known);
@@ -235,7 +236,7 @@ public static class DeviceHealthChartEndpoints
                 Dictionary<string, List<(DateTime Time, double Value)>>? radioData = null;
                 if (radioTemps == true && hasRadios)
                     radioData = await influx.QueryCustomOidFieldsAsync(
-                        t.DeviceMac, ApAgentThermalReader.RadioTempFields, queryFrom, queryTo, ct: ct);
+                        t.DeviceMac, ApAgentThermalReader.RadioTempFields, queryFrom, queryTo, window, ct: ct);
 
                 result.Add(new
                 {
@@ -289,8 +290,8 @@ public static class DeviceHealthChartEndpoints
                 {
                     var isAp = pinned.Type == DeviceType.AccessPoint;
                     var rates = isAp
-                        ? await (await ApUplinkThroughput.ResolveAsync(db, pinned, ct)).QueryAsync(influx, queryFrom, queryTo, ct: ct)
-                        : await influx.QueryDeviceFabricThroughputAsync(t0.DeviceMac!, pinned.Type == DeviceType.Gateway, queryFrom, queryTo, ct: ct);
+                        ? await (await ApUplinkThroughput.ResolveAsync(db, pinned, ct)).QueryAsync(influx, queryFrom, queryTo, window, ct: ct)
+                        : await influx.QueryDeviceFabricThroughputAsync(t0.DeviceMac!, pinned.Type == DeviceType.Gateway, queryFrom, queryTo, window, ct: ct);
                     fabricThroughput = new
                     {
                         // In the order of the maps' down and up arrows.
@@ -303,7 +304,7 @@ public static class DeviceHealthChartEndpoints
                 if (!string.IsNullOrEmpty(t0.TargetId)
                     && !(pinned?.Type == DeviceType.Gateway && await probeSink.GatewayProbedOnlyFromItselfAsync(siteContext.Slug, ct)))
                 {
-                    var lat = await influx.QueryLatencyAsync(t0.TargetId, queryFrom, queryTo, ct: ct);
+                    var lat = await influx.QueryLatencyAsync(t0.TargetId, queryFrom, queryTo, window, ct: ct);
                     fabricLatency = new
                     {
                         rtt = lat.Select(p => new { time = p.Time.ToString("o"), value = p.RttAvgMs }),
