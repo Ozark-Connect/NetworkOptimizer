@@ -1,0 +1,64 @@
+@page "/monitoring/device/gateway"
+@attribute [Authorize(Policy = Policies.RequireViewer)]
+@rendermode InteractiveServer
+@implements IDisposable
+@using NetworkOptimizer.Web.Services.Monitoring
+@inject UniFiConnectionService Connection
+@inject SiteSwitchService SiteSwitch
+@inject NavigationManager Nav
+@inject ILogger<MonitoringSiteGateway> Logger
+
+<PageTitle>@MonitoringLinks.DevicePageName - Network Optimizer</PageTitle>
+
+@* Where a site switch from a device's page lands: only the new site's console knows its gateway, and it may still be
+   connecting, so the gateway is found here and its page takes this one's place in the history. *@
+<div class="page-header">
+    <PageBackButton />
+    <h1>@MonitoringLinks.DevicePageName</h1>
+</div>
+<ConsoleConnectionBanner />
+@if (!Connection.IsInitialized || Connection.IsConnected)
+{
+    <div class="loading-container"><div class="spinner"></div></div>
+}
+
+@code {
+    private System.Threading.Timer? _retry;
+    private bool _busy;
+    private bool _done;
+
+    // After the first render, never in OnInitialized: a redirect needs the live page.
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender) return;
+        Connection.OnConnectionChanged += Look;
+        // A failed device list raises no event, so it is asked for again.
+        _retry = new System.Threading.Timer(_ => Look(), null, TimeSpan.Zero, TimeSpan.FromSeconds(3));
+    }
+
+    private void Look() => _ = InvokeAsync(async () =>
+    {
+        if (_busy || _done) return;
+        _busy = true;
+        try
+        {
+            StateHasChanged();
+            if (!Connection.IsConnected) return;
+            var url = SiteSwitchService.SiteGatewayUrl(Nav.Uri, await Connection.GetDiscoveredDevicesAsync());
+            if (url == null || _done) return;
+            url = await SiteSwitch.StampSiteAsync(url);
+            if (_done) return;
+            _done = true;
+            Nav.NavigateTo(url, forceLoad: false, replace: true);
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "The site's gateway could not be read; trying again"); }
+        finally { _busy = false; }
+    });
+
+    public void Dispose()
+    {
+        _done = true;
+        Connection.OnConnectionChanged -= Look;
+        _retry?.Dispose();
+    }
+}

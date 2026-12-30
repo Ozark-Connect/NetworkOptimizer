@@ -161,6 +161,9 @@ public static class MonitoringLinks
         + (at == LiveAtToken ? "" : $"?at={at}")
         + (string.IsNullOrEmpty(fragment) ? "" : $"#{fragment}");
 
+    /// <summary>Opens the site's own gateway, whichever it is: where a site switch from a device's page lands.</summary>
+    public const string SiteGatewayPath = "/monitoring/device/gateway";
+
     /// <summary>What the UI calls the device page, in every hint, tooltip, and link label that points at it.</summary>
     public const string DevicePageName = "Device Details";
 
