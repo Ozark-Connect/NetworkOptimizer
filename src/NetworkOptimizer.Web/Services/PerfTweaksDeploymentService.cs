@@ -22,7 +22,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     private Func<DateTime, string>? FormatTime =>
         _displayTime is { } dt ? at => TimeFormatHelper.FormatLocalDateTime(at, dt.Zone, dt.Format) : null;
 
-    private const string OnBootDir = "/data/on_boot.d";
+    internal const string OnBootDir = "/data/on_boot.d";
     private const string PerfTweaksDir = "/data/perf-tweaks";
     private const string SfpModuleDir = "/data/sfp-sgmiiplus";
     // Highest UniFi OS version the perf tweaks + SGMII+ module are verified against, one
@@ -44,6 +44,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // A UX7 fan takes about 2 minutes to respond after its daemon restarts, which the boot script does. The extra
     // minute is deliberate: a stopped fan inside this time is a warning, never a failure.
     private const int Ux7FanStartSeconds = 180;
+    internal const string FanStartingText = "Starting, up to 2 minutes";
 
     /// <summary>The verified firmware ceiling for a gateway: the UXG line gets UniFi OS releases on its own schedule.</summary>
     internal static Version MaxSupportedFirmwareFor(PerfTweaksGateway? gateway) => gateway switch
@@ -81,7 +82,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         return string.IsNullOrEmpty(code) ? null : code;
     }
 
-    private static readonly Dictionary<string, string> BootScriptFiles = new()
+    internal static readonly Dictionary<string, string> BootScriptFiles = new()
     {
         ["fan-control"] = "15-fan-control-tuning.sh",
         ["mongodb-ssd"] = "06-mongodb-ssd-offload.sh",
@@ -368,6 +369,33 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     private Task<(bool success, string output)> RunCommandAsync(string command, TimeSpan? timeout = null)
         => _gatewaySsh.RunCommandAsync(command, timeout);
 
+    /// <summary>Reads the firmware image, model, version, and boot script hashes. The Access Point check runs it too.</summary>
+    internal const string IdentityProbe =
+        // Gateway model and firmware. Identify the gateway from its own firmware, never from UniFi Network's
+        // device record: these tweaks patch kernel modules and registers, so a wrong model must read as
+        // unsupported. The firmware image code decides support; the model label is only shown.
+        "echo '---FIRMWARE_IMAGE---'; head -1 /usr/lib/version 2>/dev/null; echo; " +
+        "echo '---GATEWAY_MODEL---'; ubnt-device-info model_short 2>/dev/null || (grep -i '^shortname=' /proc/ubnthal/system.info 2>/dev/null | cut -d= -f2-) || echo 'unknown'; echo; " +
+        "echo '---FIRMWARE_VERSION---'; ubnt-device-info firmware 2>/dev/null || (grep -i '^version=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '\"') || echo 'unknown'; echo; " +
+        // Boot script hashes (for version checking)
+        $"echo '---SCRIPT_HASHES---'; for s in 15-fan-control-tuning.sh 06-mongodb-ssd-offload.sh 07-mongodb-ssd-backup.sh 08-postgresql-ssd-offload.sh 09-postgresql-ssd-backup.sh 10-journald-volatile.sh 19-sfp-sgmiiplus-eth5.sh 20-sfp-sgmiiplus.sh; do [ -f {OnBootDir}/$s ] && echo \"$s:$(md5sum {OnBootDir}/$s | cut -d' ' -f1)\"; done; ";
+
+    /// <summary>Reads the fan script and fan controller state. The Access Point check runs it too.</summary>
+    internal const string FanProbe =
+        // Fan control
+        $"echo '---FAN_BOOT_SCRIPT---'; test -f {OnBootDir}/15-fan-control-tuning.sh && echo 'exists' || echo 'missing'; " +
+        "echo '---FAN_PWM---'; cat /sys/class/hwmon/hwmon0/pwm1 2>/dev/null || echo 'N/A'; " +
+        "echo '---FAN_RPM---'; cat /sys/class/hwmon/hwmon0/fan1_input 2>/dev/null || echo 'N/A'; " +
+        "echo '---FAN_TEMPS---'; for f in /sys/class/hwmon/hwmon0/temp*_input; do [ -f \"$f\" ] && echo \"$(basename $f .input):$(($(cat $f)/1000))\"; done; " +
+        "echo '---CPU_DIE_TEMP---'; cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -1 | awk '{printf \"%d\", $1/1000}'; echo; " +
+        "echo '---FAN_LOG---'; tail -3 /var/log/fan-control-tuning.log 2>/dev/null || echo 'no log'; " +
+        // UniFi OS 6.0 moved the fan PID loop out of uhwd into a dedicated daemon,
+        // ufcd, which exists in no 5.1.x image. Report whichever one owns the loop.
+        "echo '---FAN_DAEMON---'; systemctl cat ufcd.service >/dev/null 2>&1 && echo 'ufcd' || echo 'uhwd'; " +
+        "echo '---FAN_DAEMON_STATUS---'; systemctl is-active \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null || echo 'inactive'; " +
+        // Seconds since that daemon started, both from the monotonic clock
+        "echo '---FAN_DAEMON_AGE---'; m=$(systemctl show -p ActiveEnterTimestampMonotonic \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null | cut -d= -f2); awk -v m=\"${m:-0}\" '{ if (m > 0) printf \"%d\", $1 - m / 1000000 }' /proc/uptime; echo; ";
+
     public async Task<PerfTweaksStatus> CheckAllStatusAsync()
     {
         var status = new PerfTweaksStatus();
@@ -380,27 +408,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 // (shared gateway boot infrastructure - NetworkOptimizer.Web.Services.Ssh.UdmBootService).
                 "echo '---UDM_BOOT_CHECK---'; test -f /etc/systemd/system/udm-boot.service && echo 'installed' || echo 'missing'; " +
                 "echo '---UDM_BOOT_ENABLED---'; systemctl is-enabled udm-boot 2>/dev/null || echo 'disabled'; " +
-                // Gateway model and firmware. Identify the gateway from its own firmware, never from UniFi Network's
-                // device record: these tweaks patch kernel modules and registers, so a wrong model must read as
-                // unsupported. The firmware image code decides support; the model label is only shown.
-                "echo '---FIRMWARE_IMAGE---'; head -1 /usr/lib/version 2>/dev/null; echo; " +
-                "echo '---GATEWAY_MODEL---'; ubnt-device-info model_short 2>/dev/null || (grep -i '^shortname=' /proc/ubnthal/system.info 2>/dev/null | cut -d= -f2-) || echo 'unknown'; echo; " +
-                "echo '---FIRMWARE_VERSION---'; ubnt-device-info firmware 2>/dev/null || (grep -i '^version=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '\"') || echo 'unknown'; echo; " +
-                // Boot script hashes (for version checking)
-                $"echo '---SCRIPT_HASHES---'; for s in 15-fan-control-tuning.sh 06-mongodb-ssd-offload.sh 07-mongodb-ssd-backup.sh 08-postgresql-ssd-offload.sh 09-postgresql-ssd-backup.sh 10-journald-volatile.sh 19-sfp-sgmiiplus-eth5.sh 20-sfp-sgmiiplus.sh; do [ -f {OnBootDir}/$s ] && echo \"$s:$(md5sum {OnBootDir}/$s | cut -d' ' -f1)\"; done; " +
-                // Fan control
-                $"echo '---FAN_BOOT_SCRIPT---'; test -f {OnBootDir}/15-fan-control-tuning.sh && echo 'exists' || echo 'missing'; " +
-                "echo '---FAN_PWM---'; cat /sys/class/hwmon/hwmon0/pwm1 2>/dev/null || echo 'N/A'; " +
-                "echo '---FAN_RPM---'; cat /sys/class/hwmon/hwmon0/fan1_input 2>/dev/null || echo 'N/A'; " +
-                "echo '---FAN_TEMPS---'; for f in /sys/class/hwmon/hwmon0/temp*_input; do [ -f \"$f\" ] && echo \"$(basename $f .input):$(($(cat $f)/1000))\"; done; " +
-                "echo '---CPU_DIE_TEMP---'; cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -1 | awk '{printf \"%d\", $1/1000}'; echo; " +
-                "echo '---FAN_LOG---'; tail -3 /var/log/fan-control-tuning.log 2>/dev/null || echo 'no log'; " +
-                // UniFi OS 6.0 moved the fan PID loop out of uhwd into a dedicated daemon,
-                // ufcd, which exists in no 5.1.x image. Report whichever one owns the loop.
-                "echo '---FAN_DAEMON---'; systemctl cat ufcd.service >/dev/null 2>&1 && echo 'ufcd' || echo 'uhwd'; " +
-                "echo '---FAN_DAEMON_STATUS---'; systemctl is-active \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null || echo 'inactive'; " +
-                // Seconds since that daemon started, both from the monotonic clock
-                "echo '---FAN_DAEMON_AGE---'; m=$(systemctl show -p ActiveEnterTimestampMonotonic \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null | cut -d= -f2); awk -v m=\"${m:-0}\" '{ if (m > 0) printf \"%d\", $1 - m / 1000000 }' /proc/uptime; echo; " +
+                IdentityProbe +
+                FanProbe +
                 // SSD availability (for MongoDB SSD tweak gating)
                 "echo '---SSD_VOLUME---'; (mountpoint -q /volume1 2>/dev/null && echo '/volume1') || (for d in /volume/*/; do [ -d \"$d\" ] && mountpoint -q \"${d%/}\" 2>/dev/null && echo \"${d%/}\" && break; done) || echo 'none'; " +
                 // MongoDB SSD
@@ -716,7 +725,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 : fanStarting ? HealthCheckStatus.Warning
                 : fanStopped ? HealthCheckStatus.Error : HealthCheckStatus.Ok;
             fanStatus.HealthChecks.Add(new("Fan Speed",
-                fanStarting && fanDaemonActive ? "Starting, up to 2 minutes" : rpm != "N/A" ? $"{rpm} RPM (PWM {pwm})" : "N/A", fanSpeedStatus));
+                fanStarting && fanDaemonActive ? FanStartingText : rpm != "N/A" ? $"{rpm} RPM (PWM {pwm})" : "N/A", fanSpeedStatus));
 
             var cpuDieTemp = GetSection(sections, "CPU_DIE_TEMP").Trim();
             if (int.TryParse(cpuDieTemp, out var cpuDie))
@@ -1637,7 +1646,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         return await _sqmDeployment.InstallUdmBootAsync();
     }
 
-    private static string? ReadEmbeddedResource(string fileName)
+    internal static string? ReadEmbeddedResource(string fileName)
     {
         var assembly = Assembly.GetExecutingAssembly();
         var resourceName = assembly.GetManifestResourceNames()
@@ -1668,7 +1677,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         return ms.ToArray();
     }
 
-    private static Dictionary<string, string> ParseDelimitedOutput(string output)
+    internal static Dictionary<string, string> ParseDelimitedOutput(string output)
     {
         var sections = new Dictionary<string, string>();
         var lines = output.Split('\n');
@@ -1697,7 +1706,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         return sections;
     }
 
-    private static string GetSection(Dictionary<string, string> sections, string key)
+    internal static string GetSection(Dictionary<string, string> sections, string key)
         => sections.TryGetValue(key, out var value) ? value : "";
 
     private static string FormatHexRegister(string raw)

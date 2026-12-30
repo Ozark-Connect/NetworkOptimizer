@@ -473,7 +473,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, UXG-Max, and UX7 (Gateway SSH).
 
-- **Fan Control Tuning** - lower fan-temperature setpoints; on the UX7 (UniFi OS 5.2.17 to 6.2.7), also keeps the fan on, which stock turns off below 85 C CPU. The only tweak for the UX7
+- **Fan Control Tuning** - lower fan-temperature setpoints; on the UX7 (UniFi OS 5.2.17 to 6.2.7), also keeps the fan on, which stock turns off below 85 C CPU. The only tweak for the UX7, and it works on a UX7 used as an Access Point too (Device SSH)
 - **MongoDB on SSD** and **PostgreSQL on SSD** - move the database to NVMe (UCG-Fiber, UCG-Max); PostgreSQL on SSD copies the data back to eMMC at each clean shutdown, so a firmware upgrade starts from current data
 - **Logging Offload** - journald to RAM, fewer eMMC writes (UCG and UXG models)
 - **SFP+ 2.5 Gig SGMII+ Patch** for port 6, port 7, or both (Fiber models) - 2.5 Gig links for GPON ONT sticks and MoCA adapters; live Update to the v5 module; module version, hold mode, and PPPoE WAN in the health checks

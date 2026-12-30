@@ -4,6 +4,7 @@
 @inject UniFiConnectionService ConnectionService
 @inject IGatewaySshService GatewaySshService
 @inject IPerfTweaksDeploymentService DeployService
+@inject IPerfTweaksAccessPointService ApService
 @inject ModuleUpdateNotificationService ModuleUpdates
 @inject NetworkOptimizer.Web.Services.Licensing.LicenseStateService LicenseState
 @inject SiteContextService SiteContext
@@ -19,7 +20,7 @@
 <div class="page-header">
     <PageBackButton />
     <h1>Performance Tweaks</h1>
-    <p class="page-description">Deploy and manage performance optimizations for your UCG-Fiber, UXG-Fiber, UCG-Max, UXG-Max, or UX7 gateway. These tweaks address eMMC write pressure, thermal management, and SFP+ link speed - all persistent across reboots via udm-boot. We have more tweaks in testing that we'll be bringing over soon, and we're always looking for ideas.</p>
+    <p class="page-description">Deploy and manage performance optimizations for your UCG-Fiber, UXG-Fiber, UCG-Max, UXG-Max, or UX7 gateway. These tweaks address eMMC write pressure, thermal management, and SFP+ link speed - all persistent across reboots via udm-boot. We have more tweaks in testing that we'll be bringing over soon, and we're always looking for ideas. Fan Control Tuning also works on a UX7 used as an Access Point.</p>
 </div>
 
 <RestrictedSiteNotice />
@@ -45,7 +46,7 @@
             <h2 class="card-title">Deployment Status</h2>
             @if (!_isLoading)
             {
-                <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus">Refresh</button>
+                <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus" disabled="@_apBusy">Refresh</button>
             }
         </div>
         <div class="card-body">
@@ -559,9 +560,30 @@
                     {
                         <div style="margin-top: 0.75rem;">@ResultMessages</div>
                     }
+
+                    @if (def.Id == "fan-control" && _accessPoints.Count > 0)
+                    {
+                        <PerfTweaksAccessPoints AccessPoints="_accessPoints" OnBusyChanged="b => _apBusy = b"
+                            Description="@(_status?.Gateway == PerfTweaksGateway.Ux7 ? null : def.Ux7Description)" />
+                    }
                 </div>
             </div>
         }
+    }
+
+    <!-- No gateway card to sit in: the UX7 Access Points get the tweak's card to themselves -->
+    @if (!_isLoading && _accessPoints.Count > 0 && !(_gatewayConnected && _compatibleTweaks.Any(d => d.Id == "fan-control")))
+    {
+        var fanDef = _tweakDefs.First(d => d.Id == "fan-control");
+        <div class="card pt-tweak-card" id="pt-card-fan-control">
+            <div class="card-header">
+                <h2 class="card-title">@fanDef.Title</h2>
+            </div>
+            <div class="card-body">
+                <p class="pt-tweak-description">@fanDef.Ux7Description</p>
+                <PerfTweaksAccessPoints AccessPoints="_accessPoints" OnBusyChanged="b => _apBusy = b" />
+            </div>
+        </div>
     }
 </div>
 
@@ -855,6 +877,62 @@ ls -la /var/config/run-syslog.sh</code></pre>
         font-variant-numeric: tabular-nums;
         word-spacing: var(--display-word-spacing);
         font-size: 0.8rem;
+    }
+
+    /* UX7 Access Points, inside the Fan Control Tuning card */
+    .pt-ap-section {
+        margin-top: 1.25rem;
+    }
+
+    .pt-ap-title {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        margin-bottom: 0.5rem;
+    }
+
+    .pt-ap-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        background: var(--bg-primary);
+        border-radius: var(--border-radius-lg);
+        padding: 0.75rem 1rem;
+        margin-bottom: 0.5rem;
+    }
+
+    .pt-ap-main {
+        flex: 1 1 220px;
+        min-width: 0;
+    }
+
+    .pt-ap-name {
+        color: var(--text-primary);
+        font-size: 0.9rem;
+        font-weight: 500;
+        margin-right: 0.6rem;
+        overflow-wrap: anywhere;
+    }
+
+    .pt-ap-facts {
+        color: var(--text-secondary);
+        font-size: 0.8rem;
+        margin-top: 0.3rem;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+    }
+
+    .pt-ap-actions {
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+    }
+
+    .pt-ap-message {
+        flex: 1 1 100%;
+        margin: 0;
     }
 
     /* Action buttons */
@@ -1163,7 +1241,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
 
     protected override async Task OnInitializedAsync()
     {
-        PtrState.RefreshCallback = () => LoadStatusAsync();
+        PtrState.RefreshCallback = () => _apBusy ? Task.CompletedTask : LoadStatusAsync();
         PtrState.NotifyStateChanged = StateHasChanged;
         // An On-Site Agent coming online reconnects the site's Console, so this covers both.
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
@@ -1190,11 +1268,21 @@ ls -la /var/config/run-syslog.sh</code></pre>
         {
             await InvokeAsync(async () =>
             {
-                if (_deployingTweakId == null && _removingTweakId == null)
+                if (!_apBusy && _deployingTweakId == null && _removingTweakId == null)
                     await LoadStatusAsync();
             });
         }
         catch { /* component may be disposed */ }
+    }
+
+    // The site's UX7s in Access Point mode. A deploy on one holds off page reloads, which would drop its card.
+    private IReadOnlyList<PerfTweaksAccessPoint> _accessPoints = [];
+    private bool _apBusy;
+
+    private async Task LoadAccessPointsAsync()
+    {
+        try { _accessPoints = await ApService.GetAccessPointsAsync(); }
+        catch (Exception ex) { Logger.LogWarning(ex, "Failed to list the UX7 Access Points"); }
     }
 
     private bool _loadInFlight;
@@ -1215,6 +1303,9 @@ ls -la /var/config/run-syslog.sh</code></pre>
 
         try
         {
+            // A gateway card's own refresh leaves the Access Points as they are.
+            if (!_keepCards) await LoadAccessPointsAsync();
+
             var settings = await GatewaySshService.GetSettingsAsync();
             _gatewayConfigured = settings?.Enabled == true && !string.IsNullOrEmpty(settings.Host);
 
@@ -1298,7 +1389,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
             {
                 await InvokeAsync(async () =>
                 {
-                    if (_deployingTweakId == null && _removingTweakId == null)
+                    if (!_apBusy && _deployingTweakId == null && _removingTweakId == null)
                         await LoadStatusAsync();
                 });
             }
