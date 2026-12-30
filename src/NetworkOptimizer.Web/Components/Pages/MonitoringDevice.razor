@@ -249,15 +249,6 @@
             }
         </div>
 
-        <div class="device-page-tabs" role="group" aria-label="Device Details">
-            <div class="tab-bar">
-                @foreach (var (key, label) in Tabs)
-                {
-                    <button type="button" @key="key" class="tab-btn @(key == _openTab ? "active" : "")" data-tab-key="@key">@label</button>
-                }
-            </div>
-        </div>
-
         <div class="device-tab-pane" data-tabs="wifi">
             <DeviceMeshCards Mac="@NormalizedMac" Links="_meshLinks" DeviceHref="WindowUrl" />
         </div>
@@ -630,6 +621,17 @@
                 <div class="device-events-table events-stats-table"></div>
             </div>
         </div>
+        </div>
+
+        <div class="page-tabs-rail">
+            <div class="device-page-tabs" role="group" aria-label="Device Details">
+                <div class="tab-bar">
+                    @foreach (var (key, label) in Tabs)
+                    {
+                        <button type="button" @key="key" class="tab-btn @(key == _openTab ? "active" : "")" data-tab-key="@key">@label</button>
+                    }
+                </div>
+            </div>
         </div>
     }
 

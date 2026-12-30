@@ -24128,37 +24128,74 @@ body.kiosk-mode .status-indicators {
     max-width: calc(100vw - 4rem);
 }
 
-/* Tab bar (Client Performance, Device Details): in the page on a desktop, fixed to the bottom on a phone. */
-.dashboard-controls {
+/* Tab bar (Client Performance, Device Details), at the bottom of the view: fixed there on a phone; above that it sticks to
+   the scroll area's bottom edge, so it never covers the footer or the scrollbar. The page's last element. */
+.page-content:has(.page-tabs-rail) {
+    display: flex;
+    flex-direction: column;
+}
+/* A short page still reaches the bottom edge. */
+.page-content:has(.page-tabs-rail) > .content {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    width: 100%;
+}
+:is(.client-dashboard-page, .device-page):has(> .page-tabs-rail) {
+    position: relative;
+    flex: 1 0 auto;
+}
+.page-tabs-rail {
+    display: contents;
+}
+@media (min-width: 769px) {
+    /* Over the page's own height plus the view's bottom padding, so the bar has the whole page to stick through. */
+    .page-tabs-rail {
+        display: flex;
+        align-items: flex-end;
+        position: absolute;
+        inset: 0 0 -24px;
+        z-index: 10;
+        pointer-events: none;
+    }
+    .dashboard-controls,
+    .device-page-tabs {
+        position: sticky;
+        bottom: -24px;
+        flex: 1;
+        padding: 6px 12px;
+        border: 1px solid var(--border-color);
+        border-bottom: 0;
+        border-radius: var(--border-radius-lg) var(--border-radius-lg) 0 0;
+        box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.3);
+        pointer-events: auto;
+    }
+    :is(.client-dashboard-page, .device-page):has(> .page-tabs-rail) {
+        padding-bottom: 56px;
+    }
+    /* Clear of the tab bar and the footer under it. */
+    body:has(.page-tabs-rail) .wifi-toast {
+        bottom: 9rem;
+    }
+}
+/* The page scrolls in .main-content here, which has no padding to stick through. */
+@media (min-width: 769px) and (max-width: 1024px) {
+    .page-content:has(.page-tabs-rail) {
+        flex: 1 0 auto;
+    }
+    .dashboard-controls,
+    .device-page-tabs {
+        bottom: 0;
+    }
+}
+.dashboard-controls,
+.device-page-tabs {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 8px 0;
-    margin: 0 -16px -12px;
-    background: var(--bg-primary);
-    border-radius: 0;
-    position: relative;
     flex-wrap: wrap;
-}
-.dashboard-controls::before,
-.dashboard-controls::after {
-    content: '';
-    position: absolute;
-    top: -6px;
-    width: 6px;
-    height: 6px;
-    background: var(--bg-primary);
-}
-.dashboard-controls::before {
-    left: 0;
-    mask: radial-gradient(circle at 100% 0, transparent 6px, black 6px);
-    -webkit-mask: radial-gradient(circle at 100% 0, transparent 6px, black 6px);
-}
-.dashboard-controls::after {
-    right: 0;
-    mask: radial-gradient(circle at 0 0, transparent 6px, black 6px);
-    -webkit-mask: radial-gradient(circle at 0 0, transparent 6px, black 6px);
+    gap: 12px;
+    background: var(--bg-card);
 }
 .tab-bar {
     display: flex;
@@ -24196,16 +24233,8 @@ body.kiosk-mode .status-indicators {
         left: 0;
         right: 0;
         z-index: 10;
-        background: var(--bg-card);
         padding: 8px 12px 17px;
         box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.3);
-        flex-direction: row;
-        align-items: center;
-        margin: 0;
-    }
-    .dashboard-controls::before,
-    .dashboard-controls::after {
-        display: none;
     }
     .tab-bar {
         justify-content: stretch;
@@ -24536,10 +24565,6 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
 /* Device Details' tabs. A tab off screen keeps its layout width, so its charts and tables are drawn when it opens. */
 .device-page {
     position: relative;
-}
-.device-page-tabs {
-    display: flex;
-    margin-bottom: 1rem;
 }
 .device-page[data-tab="health"] .device-tab-pane:not([data-tabs~="health"]),
 .device-page[data-tab="wifi"] .device-tab-pane:not([data-tabs~="wifi"]),
