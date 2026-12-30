@@ -1355,7 +1355,8 @@ public class MonitoringCollectionAgent : BackgroundService
 
     /// <summary>
     /// Each UniFi device's directly connected clients on <c>device_health</c>, for the device page's Clients tile:
-    /// an AP's wireless clients, a switch's wired ones, and the gateway's whole site. Every known device gets a value, zero included,
+    /// an AP's wireless clients (and how many on each band, for its Clients chart), a switch's wired ones,
+    /// and the gateway's whole site. Every known device gets a value, zero included,
     /// so a device that loses its last client draws a drop rather than a gap.
     /// </summary>
     private async Task WriteDeviceClientCountsAsync(UniFiClientResponse[] clients, DateTime now, CancellationToken ct)
@@ -1364,13 +1365,15 @@ public class MonitoringCollectionAgent : BackgroundService
         try { devices = await _connectionService.GetDiscoveredDevicesAsync(ct); }
         catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogDebug(ex, "Client counts: device list unavailable"); return; }
         var counts = DeviceClientCounts.Count(clients.Select(c => (c.IsWired, c.ApMac, c.SwMac, (string?)c.Mac)));
+        var byBand = DeviceClientCounts.CountByBand(clients.Where(c => !c.IsWired).Select(c => (c.ApMac, MapBand(c.Radio), (string?)c.Mac)));
         var siteCount = DeviceClientCounts.Site(clients.Select(c => (string?)c.Mac));
         foreach (var d in devices)
         {
             if (string.IsNullOrEmpty(d.Mac)) continue;
             var n = d.Type == NetworkOptimizer.Core.Enums.DeviceType.Gateway ? siteCount : counts.GetValueOrDefault(NormalizeMac(d.Mac));
             await _influx.WriteDeviceFieldsAsync(d.Mac, DescribeDeviceType(d.Type),
-                [new KeyValuePair<string, object>(MonitoringInfluxClient.ClientCountField, (long)n)], now);
+                [new KeyValuePair<string, object>(MonitoringInfluxClient.ClientCountField, (long)n),
+                    .. DeviceClientCounts.FieldsByBand(d.Mac, (d.RadioTable ?? []).Select(r => MapBand(r.Radio)), byBand)], now);
             _liveStats.RecordClientCount(d.Mac, n, now);
         }
     }

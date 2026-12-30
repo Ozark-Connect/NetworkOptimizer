@@ -11,13 +11,13 @@ public class DeviceWifiMetricsTests
     private static readonly DateTime From = new(2026, 1, 5, 12, 0, 0, DateTimeKind.Utc);
     private static readonly TimeSpan Step = TimeSpan.FromMinutes(5);
 
-    private static SiteWiFiMetrics Row(int minute, double? airtime24, double? airtime5 = null, int? clients5 = null) => new()
+    private static SiteWiFiMetrics Row(int minute, double? airtime24, double? airtime5 = null) => new()
     {
         Timestamp = new DateTimeOffset(From.AddMinutes(minute)),
         ByBand = new()
         {
             [RadioBand.Band2_4GHz] = new BandMetrics { ChannelUtilization = airtime24 },
-            [RadioBand.Band5GHz] = new BandMetrics { ChannelUtilization = airtime5, ClientCount = clients5 },
+            [RadioBand.Band5GHz] = new BandMetrics { ChannelUtilization = airtime5 },
             [RadioBand.Band6GHz] = new BandMetrics(),
         },
     };
@@ -33,10 +33,9 @@ public class DeviceWifiMetricsTests
     [Fact]
     public void Build_LeavesOutBandsAndMetricsWithNoReading()
     {
-        var lines = DeviceWifiMetrics.Build([Row(0, 20, 10, 3), Row(5, 20, 11, 4)], From, From.AddHours(1), Step);
+        var lines = DeviceWifiMetrics.Build([Row(0, 20, 10), Row(5, 20, 11)], From, From.AddHours(1), Step);
 
         lines["airtime"].Keys.Should().Equal("2g", "5g");
-        lines["clients"].Keys.Should().Equal("5g");
         lines.Should().NotContainKey("interference");
     }
 
@@ -64,7 +63,21 @@ public class DeviceWifiMetricsTests
     [Fact]
     public void Build_ZeroIsAReading()
     {
-        DeviceWifiMetrics.Build([Row(0, 0, null, 0)], From, From.AddHours(1), Step)["clients"]["5g"].Single().Value.Should().Be(0);
+        DeviceWifiMetrics.Build([Row(0, 0)], From, From.AddHours(1), Step)["airtime"]["2g"].Single().Value.Should().Be(0);
+    }
+
+    [Fact]
+    public void Clients_AreWholeNumbersPerBand_AndBreakOverMissingReadings()
+    {
+        var minute = TimeSpan.FromMinutes(1);
+        var lines = DeviceWifiMetrics.Clients(new Dictionary<string, List<(DateTime Time, double Value)>>
+        {
+            ["client_count_5g"] = [(From.AddMinutes(1), 4.5), (From, 3.2), (From.AddMinutes(9), 0)],
+            ["client_count_6g"] = [],
+        }, minute);
+
+        lines.Keys.Should().Equal("5g");
+        lines["5g"].Select(p => p.Value).Should().Equal(3, 4, null, 0);
     }
 
     [Theory]

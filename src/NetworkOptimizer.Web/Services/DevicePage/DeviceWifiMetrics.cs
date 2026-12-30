@@ -1,3 +1,4 @@
+using NetworkOptimizer.Web.Services.Monitoring;
 using NetworkOptimizer.WiFi;
 using NetworkOptimizer.WiFi.Models;
 
@@ -7,8 +8,8 @@ namespace NetworkOptimizer.Web.Services.DevicePage;
 public sealed record WifiMetricPoint(DateTime Time, double? Value);
 
 /// <summary>
-/// The console's per-radio report for one device, shaped for the Wi-Fi charts on Device Details: a metric (airtime,
-/// interference, retries, clients) to a band ("2g", "5g", "6g") to its line.
+/// One device's per-radio history, shaped for the Wi-Fi charts on Device Details: a metric (airtime, interference, retries,
+/// clients) to a band ("2g", "5g", "6g") to its line. Clients come from monitoring data: the console's report has no count per band.
 /// </summary>
 public static class DeviceWifiMetrics
 {
@@ -18,8 +19,7 @@ public static class DeviceWifiMetrics
         ("interference", b => b.Interference),
         // A radio that sent nothing has no retry rate: 0%, as Wi-Fi Optimizer's Metrics tab draws it. Never for a band with
         // no reading at all: that is a radio the device does not have, and it would get a line.
-        ("retries", b => b.TxRetryPct ?? (b.ChannelUtilization != null || b.ClientCount != null ? 0 : null)),
-        ("clients", b => b.ClientCount),
+        ("retries", b => b.TxRetryPct ?? (b.ChannelUtilization != null ? 0 : null)),
     ];
 
     private static readonly (string Key, RadioBand Band)[] Bands =
@@ -68,16 +68,32 @@ public static class DeviceWifiMetrics
             var byBand = new Dictionary<string, List<WifiMetricPoint>>();
             foreach (var (bandKey, band) in Bands)
             {
-                var line = new List<WifiMetricPoint>();
-                foreach (var (at, bands) in ordered)
-                {
-                    if (line.Count > 0 && at - line[^1].Time > step * 2.5) line.Add(new WifiMetricPoint(line[^1].Time + step, null));
-                    line.Add(new WifiMetricPoint(at, bands.TryGetValue(band, out var b) ? read(b) : null));
-                }
+                var line = Line(ordered.Select(r => (r.At, r.ByBand.TryGetValue(band, out var b) ? read(b) : null)), step);
                 if (line.Any(p => p.Value != null)) byBand[bandKey] = line;
             }
             if (byBand.Count > 0) result[key] = byBand;
         }
         return result;
+    }
+
+    /// <summary>How wide each client count point is: about 150 across the window, and never finer than two readings.</summary>
+    public static TimeSpan ClientStep(TimeSpan window) => TimeSpan.FromSeconds(Math.Max(60, (int)(window.TotalSeconds / 150)));
+
+    /// <summary>The Clients lines, from the stored count per band (<see cref="DeviceClientCounts.BandFields"/>), as whole clients.</summary>
+    public static Dictionary<string, List<WifiMetricPoint>> Clients(
+        IReadOnlyDictionary<string, List<(DateTime Time, double Value)>> fields, TimeSpan step) =>
+        Bands.Select(b => (b.Key, Points: fields.GetValueOrDefault(DeviceClientCounts.BandFieldPrefix + b.Key)))
+            .Where(b => b.Points is { Count: > 0 })
+            .ToDictionary(b => b.Key, b => Line(b.Points!.OrderBy(p => p.Time).Select(p => (p.Time, (double?)Math.Round(p.Value))), step));
+
+    private static List<WifiMetricPoint> Line(IEnumerable<(DateTime At, double? Value)> points, TimeSpan step)
+    {
+        var line = new List<WifiMetricPoint>();
+        foreach (var (at, value) in points)
+        {
+            if (line.Count > 0 && at - line[^1].Time > step * 2.5) line.Add(new WifiMetricPoint(line[^1].Time + step, null));
+            line.Add(new WifiMetricPoint(at, value));
+        }
+        return line;
     }
 }
