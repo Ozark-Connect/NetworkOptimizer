@@ -26830,6 +26830,20 @@ a.shp-issue {
     line-height: 1.5;
 }
 
+/* A hint about a missing setting: the amber warning icon beside the text. */
+.form-hint-warning {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.form-hint-warning .warning-icon {
+    flex-shrink: 0;
+    color: var(--warning-color);
+    font-size: 1rem;
+    line-height: 1.2;
+}
+
 .site-wizard {
     padding: 1rem 1.25rem 1.25rem;
     background: var(--bg-tertiary);
