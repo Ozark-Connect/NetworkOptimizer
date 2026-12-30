@@ -16,7 +16,7 @@ import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-windo
 import { formatBps, formatBpsAxis, formatMs, yAxisLabels } from './chart-format.js?v=4';
 import { createEvenAxes } from './chart-even-axes.js?v=1';
 import { createReveal } from './chart-reveal.js?v=1';
-import { zoomResetButton } from './chart-zoom-reset.js?v=3';
+import { createZoomReset } from './chart-zoom-reset.js?v=4';
 
 // Storage scope for this tab's remembered time window.
 const WINDOW_TAB = 'latency';
@@ -820,7 +820,7 @@ function stopPoll() {
 }
 
 function selectPresetRange(container, hours) {
-    clearZoomReturn();
+    zoomReset.clear();
     currentRangeHours = hours;
     windowOffset = 0;
     isCustomRange = false;
@@ -918,45 +918,27 @@ function updateCustomLabel(container) {
     }
 }
 
-let zoomReturn = null;
-let zoomReset = null;
-
-function clearZoomReturn() {
-    zoomReturn = null;
-    zoomReset?.show(false);
-}
-
-/** Keeps the window a zoom replaces, for Reset zoom. A zoom inside a zoom keeps the first one. */
-function keepZoomReturn() {
-    if (!zoomReturn) zoomReturn = { hours: currentRangeHours, offset: windowOffset, custom: isCustomRange, from: customFrom, to: customTo };
-    zoomReset?.show(true);
-}
-
-/** Reset zoom: back to the window the first zoom (a drag, or a moment framed from a tile) replaced (a preset and its shift, or a custom range). */
-function resetZoom() {
-    const back = zoomReturn;
-    const container = document.getElementById(containerId);
-    if (!back || !container) return;
-    clearZoomReturn();
-    currentRangeHours = back.hours;
-    windowOffset = back.offset;
-    isCustomRange = back.custom;
-    customFrom = back.from;
-    customTo = back.to;
-    container.querySelectorAll('[data-range]').forEach(b => b.classList.toggle('active', !back.custom && b.dataset.range === String(back.hours)));
-    syncPopoverInputs(container);
-    updateCustomLabel(container);
-    notifyTimelineMoved();
-    loadAndUpdate();
-    startPoll();
-}
+const zoomReset = createZoomReset(
+    () => ({ hours: currentRangeHours, offset: windowOffset, custom: isCustomRange, from: customFrom, to: customTo }),
+    (back, container) => {
+        currentRangeHours = back.hours;
+        windowOffset = back.offset;
+        isCustomRange = back.custom;
+        customFrom = back.from;
+        customTo = back.to;
+        syncPopoverInputs(container);
+        updateCustomLabel(container);
+        notifyTimelineMoved();
+        loadAndUpdate();
+        startPoll();
+    });
 
 // Grafana-style drag-select on a chart becomes a custom time window,
 // synced to the range selector (custom-range button + popover inputs).
 function applyDragZoom(xaxis) {
     const container = document.getElementById(containerId);
     if (container && xaxis && Number.isFinite(xaxis.min) && Number.isFinite(xaxis.max) && xaxis.min < xaxis.max) {
-        keepZoomReturn();
+        zoomReset.keep();
         notifyTimelineMoved();
         // The selection is in chart x (noTime.toChart); the window is real instants.
         customFrom = new Date(noTime.fromChart(xaxis.min));
@@ -1015,7 +997,7 @@ export async function mount(elId, initialWanScope, initialCategory) {
     // A second mount while this one waited owns the tab now.
     if (containerId !== elId) return;
     reveal.attach(container);
-    zoomReset = zoomResetButton(container, resetZoom);
+    zoomReset.mount(container);
 
     // The range buttons are page markup and outlive an unmount: a link's custom window left the custom
     // range button lit, with its clear, on the next mount. Both are set from this mount's state.
@@ -1141,7 +1123,7 @@ export async function mount(elId, initialWanScope, initialCategory) {
         const to = toInput?.value ? noTime.fromInputValue(toInput.value) : null;
         if (!from || !to || isNaN(from) || isNaN(to) || from >= to) return;
         notifyTimelineMoved();
-        clearZoomReturn();
+        zoomReset.clear();
         customFrom = from;
         customTo = to;
         isCustomRange = true;
@@ -1179,7 +1161,7 @@ function stashView() {
 // asZoom: a framed moment is a zoom, so Reset zoom returns to the window before it. Not an Investigate jump, which
 // has its own way back.
 function frameCustomWindow(ts, category, halfWindowMs, asZoom = false) {
-    if (asZoom) keepZoomReturn(); else clearZoomReturn();
+    if (asZoom) zoomReset.keep(); else zoomReset.clear();
     customFrom = new Date(ts - halfWindowMs);
     customTo = new Date(ts + halfWindowMs);
     isCustomRange = true;
@@ -1365,9 +1347,7 @@ export function soloTarget(targetId) {
 }
 
 export function unmount() {
-    zoomReset?.remove();
-    zoomReset = null;
-    zoomReturn = null;
+    zoomReset.unmount();
     reveal.detach();
     stopPoll();
     if (outsideClickHandler) { document.removeEventListener('click', outsideClickHandler); outsideClickHandler = null; }

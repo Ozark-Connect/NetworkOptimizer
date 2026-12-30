@@ -966,4 +966,13 @@ public class DisplayFormattersTests
     [InlineData(true, false, true, "missing OpenDNS over IPv6", "Public DoH providers partially blocked (missing OpenDNS over IPv6)")]
     public void GetDohBypassDisplay_SaysWhatAPartialBlockLeavesOpen(bool blocked, bool full, bool doh3, string? gap, string expected) =>
         DisplayFormatters.GetDohBypassDisplay(blocked, full, doh3, gap).Should().Be(expected);
+
+    [Theory]
+    [InlineData(null, "-", null)]
+    [InlineData(0.5, "-", null)]
+    [InlineData(850d, "850", "bps")]
+    [InlineData(2_500_000d, "2.5", "Mbps")]
+    [InlineData(1_000_000_000d, "1", "Gbps")]
+    public void FormatRateParts_SplitsTheValueFromItsUnit(double? bps, string value, string? unit) =>
+        DisplayFormatters.FormatRateParts(bps).Should().Be((value, unit));
 }

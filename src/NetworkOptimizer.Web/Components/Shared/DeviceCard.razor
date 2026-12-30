@@ -8,7 +8,7 @@
         <div class="device-header">
             <div class="device-icon">
                 @{
-                    var imagePath = GetDeviceImagePath(Device.Model) ?? FallbackImageUrl;
+                    var imagePath = IconRegistry.BundledImage(Device.Model) ?? FallbackImageUrl;
                 }
                 @if (!string.IsNullOrEmpty(imagePath))
                 {
@@ -236,7 +236,7 @@
 @using NetworkOptimizer.Web.Services.DeviceRestart
 @using NetworkOptimizer.Storage.Models
 @using NetworkOptimizer.Core.Enums
-@inject IWebHostEnvironment Environment
+@inject NetworkOptimizer.Web.Services.ClientIcons.ClientIconRegistry IconRegistry
 
 @code {
     [Parameter]
@@ -300,21 +300,6 @@
         if (v >= 1_000_000) return $"{v / 1_000_000:0.##} Mbps";
         if (v >= 1_000) return $"{v / 1_000:0.##} Kbps";
         return $"{v:0} bps";
-    }
-
-    private string? GetDeviceImagePath(string? model)
-    {
-        if (string.IsNullOrEmpty(model))
-            return null;
-
-        // Convention: model name lowercase + .png (e.g., "UCG-Fiber" → "ucg-fiber.png")
-        var imageFile = $"{model.ToLowerInvariant()}.png";
-        var imagePath = Path.Combine(Environment.WebRootPath, "images", "devices", imageFile);
-
-        if (File.Exists(imagePath))
-            return $"/images/devices/{imageFile}";
-
-        return null;
     }
 
 }

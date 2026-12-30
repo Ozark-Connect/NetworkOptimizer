@@ -92,5 +92,5 @@
     /// <summary>A device's page, on the window this one shows.</summary>
     [Parameter, EditorRequired] public Func<string, string> DeviceHref { get; set; } = mac => MonitoringLinks.Device(mac);
 
-    private bool IsUplink(LinkRecord link) => MonitoringLinks.NormalizeMac(link.Downstream.DeviceMac) == MonitoringLinks.NormalizeMac(Mac);
+    private bool IsUplink(LinkRecord link) => NetworkOptimizer.Core.Helpers.MacAddressUtilities.Normalize(link.Downstream.DeviceMac) == NetworkOptimizer.Core.Helpers.MacAddressUtilities.Normalize(Mac);
 }

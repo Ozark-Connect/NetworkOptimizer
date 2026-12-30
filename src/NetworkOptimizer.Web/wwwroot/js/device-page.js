@@ -20,7 +20,7 @@ let releaseLoadHistory = null;
 
 /**
  * Binds the page. A tile's strip seeks the charts to its moment (spark-trace.js raises spark-seek); a click on a
- * tile above the strip lands on the card it names (data-tile-target). Hiding the tab pauses Processes.
+ * tile above the strip lands on the card it names (data-tile-target). Hiding the tab pauses Live Processes.
  */
 export function bind(root, dotNetRef) {
     unbind();

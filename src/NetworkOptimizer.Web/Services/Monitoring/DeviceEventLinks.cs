@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NetworkOptimizer.Core.Helpers;
 
 namespace NetworkOptimizer.Web.Services.Monitoring;
 
@@ -36,8 +37,8 @@ public static class DeviceEventLinks
     /// <summary>A reboot: the firmware rollout that caused it, else the charts at the boot.</summary>
     public static DeviceEventLink ForReboot(string deviceMac, DateTime bootedAt, IEnumerable<RolloutStep> steps)
     {
-        var mac = Plain(deviceMac);
-        var step = steps.Where(s => Plain(s.DeviceMac) == mac && bootedAt >= s.CommandedAt - StepSlack
+        var mac = MacAddressUtilities.Bare(deviceMac);
+        var step = steps.Where(s => MacAddressUtilities.Bare(s.DeviceMac) == mac && bootedAt >= s.CommandedAt - StepSlack
                 && bootedAt <= (s.BackAt ?? s.CommandedAt + OpenStep) + StepSlack)
             .MaxBy(s => s.CommandedAt);
         if (step == null) return OnPage(deviceMac, bootedAt, CpuCard);
@@ -103,6 +104,4 @@ public static class DeviceEventLinks
     }
 
     private static long Ms(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
-
-    private static string Plain(string mac) => mac.Replace(":", "").Replace("-", "").ToLowerInvariant();
 }

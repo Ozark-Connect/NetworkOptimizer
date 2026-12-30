@@ -1,4 +1,5 @@
 using NetworkOptimizer.Core.Enums;
+using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Interfaces;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.UniFi;
@@ -7,7 +8,7 @@ using NetworkOptimizer.Web.Services.Ssh;
 
 namespace NetworkOptimizer.Web.Services.DevicePage;
 
-/// <summary>Whether the Processes toggle can run for a device, and if not, which Settings card sets it up.</summary>
+/// <summary>Whether Live Processes can run for a device, and if not, which Settings card sets it up.</summary>
 /// <param name="SetupCard">The Settings - Connection card that holds its SSH: "Gateway SSH" or "Device SSH".</param>
 /// <param name="SetupAnchor">That card's anchor id on Settings - Connection.</param>
 public sealed record DeviceProcessAvailability(bool Available, string SetupCard, string SetupAnchor);
@@ -158,10 +159,8 @@ public sealed class DeviceProcessMonitor : IDeviceProcessMonitor
 
     private async Task<NetworkOptimizer.UniFi.DiscoveredDevice?> FindAsync(string deviceMac, CancellationToken ct)
     {
-        var key = Normalize(deviceMac);
+        var key = MacAddressUtilities.Bare(deviceMac);
         var devices = await _connection.GetDiscoveredDevicesAsync(ct);
-        return devices.FirstOrDefault(d => Normalize(d.Mac) == key);
+        return devices.FirstOrDefault(d => MacAddressUtilities.Bare(d.Mac) == key);
     }
-
-    private static string Normalize(string mac) => mac.Replace(":", "").Replace("-", "").ToLowerInvariant();
 }

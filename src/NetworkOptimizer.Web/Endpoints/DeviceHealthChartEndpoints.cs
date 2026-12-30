@@ -256,8 +256,7 @@ public static class DeviceHealthChartEndpoints
                         mem = p.MemoryUsedPercent,
                         temp = p.TemperatureC,
                         fan = p.FanSpeedRpm,
-                        clients = p.ClientCount,
-                        uptime = p.UptimeSeconds
+                        clients = p.ClientCount
                     }),
                     custom = customData?.ToDictionary(
                         kvp => kvp.Key,

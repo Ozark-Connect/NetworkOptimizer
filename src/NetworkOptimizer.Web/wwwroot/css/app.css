@@ -24911,9 +24911,6 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
     gap: 0.2rem 0.5rem;
     margin-top: 0.45rem;
     white-space: nowrap;
-}
-.device-proc-parts,
-.device-proc-hot-core {
     font-size: 0.75rem;
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
@@ -24932,6 +24929,9 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
 }
 .device-proc-hot-core {
     margin-top: 0.35rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
 }
 /* The WANs' shapers, across the card under the summary's columns. */
 .device-proc-shapers {

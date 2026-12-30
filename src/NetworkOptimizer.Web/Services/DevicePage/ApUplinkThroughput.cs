@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
@@ -20,12 +21,12 @@ public sealed record ApUplinkThroughput(string Mac, bool Mesh, string? ParentMac
     /// <summary>Finds the uplink of <paramref name="ap"/> as the console reports it now.</summary>
     public static async Task<ApUplinkThroughput> ResolveAsync(NetworkOptimizerDbContext db, DiscoveredDevice ap, CancellationToken ct = default)
     {
-        var mac = Normalize(ap.Mac);
+        var mac = MacAddressUtilities.Normalize(ap.Mac);
         if (string.Equals(ap.UplinkType, "wireless", StringComparison.OrdinalIgnoreCase))
             return new(mac, true, null, [], null);
 
         List<string> ports = [];
-        var parent = string.IsNullOrEmpty(ap.UplinkMac) ? null : Normalize(ap.UplinkMac);
+        var parent = string.IsNullOrEmpty(ap.UplinkMac) ? null : MacAddressUtilities.Normalize(ap.UplinkMac);
         if (parent != null && ap.UplinkPort is > 0 and int port)
             // Every row on purpose, not the freshest: a renamed port keeps its older history under its older name.
             ports = await db.InterfaceNameMaps.AsNoTracking()
@@ -58,6 +59,4 @@ public sealed record ApUplinkThroughput(string Mac, bool Mesh, string? ParentMac
 
     /// <summary>Part of the sparkline cache key, where a list prints only its type.</summary>
     public override string ToString() => $"{Mac}/{Mesh}/{ParentMac}/{string.Join(",", ParentPorts)}/{OwnPort}";
-
-    private static string Normalize(string mac) => mac.Trim().ToLowerInvariant().Replace('-', ':');
 }

@@ -27,7 +27,7 @@
 @inject ILogger<MonitoringDevice> Logger
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
 @inject NetworkOptimizer.Web.Services.ClientIcons.IClientIcons ClientIcons
-@inject IWebHostEnvironment Environment
+@inject NetworkOptimizer.Web.Services.ClientIcons.ClientIconRegistry IconRegistry
 @using Microsoft.EntityFrameworkCore
 @inject NetworkOptimizer.Web.Services.Monitoring.RebootReason.DeviceRebootTracker Reboots
 @inject NetworkOptimizer.Web.Services.DeviceRestart.IDeviceRestartService DeviceRestarts
@@ -178,8 +178,8 @@
                 var bpsIn = IsAp ? _stats?.RateOutBps : _stats?.FabricIngressBps;
                 var bpsOut = IsAp ? _stats?.RateInBps : _stats?.FabricEgressBps;
                 var (inLabel, outLabel) = IsAp ? ("Download", "Upload") : ("Ingress", "Egress");
-                var rin = Rate(bpsIn);
-                var rout = Rate(bpsOut);
+                var rin = DisplayFormatters.FormatRateParts(bpsIn);
+                var rout = DisplayFormatters.FormatRateParts(bpsOut);
                 <div class="monitoring-stat-pair">
                     <div class="monitoring-stat-card monitoring-stat-rate clickable-stat-card signal-spark-host" data-tile-target="device-chart-fabric">
                         <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputIn" Request="_sparkRequest" Current="bpsIn" Traceable="true" TileLinks="true" />
@@ -687,19 +687,8 @@
     private string? _storedName;
     private NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap _icons = NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap.Empty;
 
-    private string? HeaderImage
-    {
-        get
-        {
-            var model = _device?.FriendlyModelName;
-            if (!string.IsNullOrEmpty(model))
-            {
-                var file = $"{model.ToLowerInvariant()}.png";
-                if (File.Exists(Path.Combine(Environment.WebRootPath, "images", "devices", file))) return $"/images/devices/{file}";
-            }
-            return _icons.DeviceCatalogUrlFor(_device?.Mac);
-        }
-    }
+    private string? HeaderImage => IconRegistry.BundledImage(_device?.FriendlyModelName) ?? _icons.DeviceCatalogUrlFor(_device?.Mac);
+
     private string? _fabricTargetId;
     private NetworkOptimizer.Web.Services.Monitoring.RebootReason.DeviceRebootReason? _rebootReason;
     private NetworkOptimizer.Web.Services.DeviceRestart.DeviceRestartBadge? _restartBadge;
@@ -753,7 +742,7 @@
     private bool _procHover;
     private List<int>? _heldOrder;
 
-    private string NormalizedMac => (Mac ?? string.Empty).Trim().ToLowerInvariant().Replace('-', ':');
+    private string NormalizedMac => MacAddressUtilities.Normalize(Mac ?? string.Empty);
     // Before the console answers, the name monitoring stored for it; a bare MAC only for a device nobody knows.
     private string DisplayName => _device?.Name is { Length: > 0 } n ? n : _storedName
         ?? (_device != null || _missing ? NormalizedMac : MonitoringLinks.DevicePageName);
@@ -798,7 +787,7 @@
             var fabric = await db.MonitoringTargets.AsNoTracking()
                 .Where(t => t.TargetType == NetworkOptimizer.Storage.Models.MonitoringTargetType.Fabric && t.Enabled && t.DeviceMac != null)
                 .Select(t => new { t.TargetId, t.DeviceMac, t.Name }).ToListAsync();
-            var target = fabric.FirstOrDefault(t => Norm(t.DeviceMac) == Norm(NormalizedMac));
+            var target = fabric.FirstOrDefault(t => MacAddressUtilities.Bare(t.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac));
             _fabricTargetId = target?.TargetId;
             _storedName = string.IsNullOrWhiteSpace(target?.Name) ? null : target.Name;
         }
@@ -814,8 +803,8 @@
     // SSH session, and charts once. So it loads again in place, as SwitchDevice does, on the same history entry.
     protected override async Task OnParametersSetAsync()
     {
-        _openedOn ??= Norm(Mac);
-        if (_leaving || _openedOn == Norm(Mac)) return;
+        _openedOn ??= MacAddressUtilities.Bare(Mac);
+        if (_leaving || _openedOn == MacAddressUtilities.Bare(Mac)) return;
         _leaving = true;
         try { await JS.InvokeVoidAsync("__fullLoad", Nav.Uri, true); }
         catch (JSDisconnectedException) { }
@@ -849,7 +838,7 @@
             if (devices.Count == 0) return;
             _pickerItems = devices.Where(d => !string.IsNullOrEmpty(d.Mac))
                 // Keyed as NormalizedMac is (lowercase, colons), so the current device reads as selected.
-                .Select(d => (Device: d, Mac: d.Mac!.Trim().ToLowerInvariant().Replace('-', ':')))
+                .Select(d => (Device: d, Mac: MacAddressUtilities.Normalize(d.Mac!)))
                 .Select(x => (x.Device, x.Mac, Name: x.Device.Name is { Length: > 0 } n ? n : x.Mac))
                 // The model and IP beside each name, as Device Status shows a device; the MAC searches but is not shown.
                 .Select(x => new ClientSelector.Item(x.Mac, x.Name, x.Mac,
@@ -858,7 +847,7 @@
                     DeviceModel: x.Device.FriendlyModelName, Group: PickerGroup(x.Device.Type),
                     SortKey: NetworkUtilities.IpSortKey(x.Device.DisplayIpAddress)))
                 .ToList();
-            _device = devices.FirstOrDefault(d => Norm(d.Mac) == Norm(NormalizedMac));
+            _device = devices.FirstOrDefault(d => MacAddressUtilities.Bare(d.Mac) == MacAddressUtilities.Bare(NormalizedMac));
             _missing = _device == null;
             if (_device == null) return;
             NetworkOptimizer.Web.Services.DevicePage.ApUplinkThroughput? apUplink = null;
@@ -911,7 +900,7 @@
         {
             // Status, firmware, and uptime from the list the whole site shares, which refetches only once it is stale.
             if (Connection.IsConnected
-                && (await Connection.GetDiscoveredDevicesAsync()).FirstOrDefault(d => Norm(d.Mac) == Norm(NormalizedMac)) is { } device)
+                && (await Connection.GetDiscoveredDevicesAsync()).FirstOrDefault(d => MacAddressUtilities.Bare(d.Mac) == MacAddressUtilities.Bare(NormalizedMac)) is { } device)
             {
                 _device = device;
                 _rebootReason = Reboots.GetReasonForReportedUptime(NormalizedMac, UptimeSeconds, DateTime.UtcNow);
@@ -1016,15 +1005,15 @@
         try
         {
             var report = await LanHealth.GetReportAsync(DeviceMeshCards.Hours, DisplayTime.Zone, DisplayTime.Format);
-            _uplink = report.Links.FirstOrDefault(l => l.Link.IsFabric && Norm(l.Link.Downstream.DeviceMac) == Norm(NormalizedMac));
+            _uplink = report.Links.FirstOrDefault(l => l.Link.IsFabric && MacAddressUtilities.Bare(l.Link.Downstream.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac));
             if (_uplink != null)
             {
                 var hours = await LanHealth.GetLinkScoreHistoryAsync(_uplink.Link.Id, 24, _uplink.Score);
                 _uplinkPoints = hours.Select(h => new SparkPoint(h.Hour, h.Score)).ToList();
             }
             _meshLinks = report.Links
-                         .Where(l => l.Link.IsMesh && (Norm(l.Link.Downstream.DeviceMac) == Norm(NormalizedMac) || Norm(l.Link.Upstream.DeviceMac) == Norm(NormalizedMac)))
-                         .OrderByDescending(l => Norm(l.Link.Downstream.DeviceMac) == Norm(NormalizedMac))
+                         .Where(l => l.Link.IsMesh && (MacAddressUtilities.Bare(l.Link.Downstream.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac) || MacAddressUtilities.Bare(l.Link.Upstream.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac)))
+                         .OrderByDescending(l => MacAddressUtilities.Bare(l.Link.Downstream.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac))
                          .ThenBy(l => l.Link.Downstream.DeviceName, StringComparer.OrdinalIgnoreCase)
                          .ToList();
         }
@@ -1113,7 +1102,7 @@
     // Never NavigateTo(forceLoad) first: it restarts the history numbering, and the new page has no Back button.
     private async Task SwitchDevice(string mac)
     {
-        if (Norm(mac) == Norm(NormalizedMac)) return;
+        if (MacAddressUtilities.Bare(mac) == MacAddressUtilities.Bare(NormalizedMac)) return;
         var url = await SiteSwitch.StampSiteAsync(WindowUrl(mac));
         try { await JS.InvokeVoidAsync("__fullLoad", url, false); }
         catch (JSDisconnectedException) { Nav.NavigateTo(url, forceLoad: true); }
@@ -1423,12 +1412,6 @@
 
     private static string Kb(long kb) => DisplayFormatters.FormatBytes(kb * 1024);
     private static string Bytes(long b) => DisplayFormatters.FormatBytes(b);
-    private static (string Value, string? Unit) Rate(double? bps)
-    {
-        var text = DisplayFormatters.FormatRate(bps);
-        var space = text.IndexOf(' ');
-        return space < 0 ? (text, null) : (text[..space], text[(space + 1)..]);
-    }
 
     // /proc/[pid]/stat state letters, in the words top and ps use.
     private static string StateLabel(char s) => s switch
@@ -1443,7 +1426,6 @@
     };
 
     private string Versioned(string path) => FileVersionProvider.AddFileVersionToPath("", path);
-    private static string Norm(string? mac) => (mac ?? string.Empty).Replace(":", "").Replace("-", "").ToLowerInvariant();
 
     public async ValueTask DisposeAsync()
     {

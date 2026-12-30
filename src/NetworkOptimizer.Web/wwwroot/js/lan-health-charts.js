@@ -4,6 +4,7 @@ import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
 import { bandColor } from './chart-colors.js?v=3';
 import { formatBps } from './chart-format.js?v=4';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
+import { pressChip } from './chart-chip-press.js?v=1';
 
 const charts = new Map();
 
@@ -152,13 +153,7 @@ function redrawMesh() {
 /** A chip press as on every Monitoring chart: isolate one line, press it again for all, Ctrl or Cmd for just that one. */
 function onMeshChip(key, single, mesh) {
     const keys = mesh.lines.map(meshKey);
-    let hidden = { ...meshHidden(mesh) };
-    const shown = k => hidden[k] !== false;
-    if (single) hidden[key] = !shown(key);
-    else if (shown(key) && keys.every(k => k === key || !shown(k))) hidden = {};
-    else if (keys.every(shown)) keys.forEach(k => { hidden[k] = k === key; });
-    else hidden[key] = !shown(key);
-    meshFilters.set(meshLink(mesh), hidden);
+    meshFilters.set(meshLink(mesh), pressChip(meshHidden(mesh), key, single, keys));
     redrawMesh();
 }
 

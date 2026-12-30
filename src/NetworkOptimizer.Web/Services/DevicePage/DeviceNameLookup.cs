@@ -13,13 +13,11 @@ public static class DeviceNameLookup
     /// </summary>
     public static DiscoveredDevice? Find(IReadOnlyList<DiscoveredDevice> devices, string? mac, string? name)
     {
-        if (Normalize(mac) is { Length: > 0 } m && devices.FirstOrDefault(d => Normalize(d.Mac) == m) is { } byMac) return byMac;
+        if (MacAddressUtilities.Bare(mac) is { Length: > 0 } m && devices.FirstOrDefault(d => MacAddressUtilities.Bare(d.Mac) == m) is { } byMac) return byMac;
         var plain = DisplayFormatters.StripDevicePrefix(name).Trim();
         if (plain.Length == 0) return null;
         // Two devices with one name: no link, never a guess.
         var named = devices.Where(d => string.Equals(DisplayFormatters.StripDevicePrefix(d.Name).Trim(), plain, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
         return named.Count == 1 ? named[0] : null;
     }
-
-    private static string Normalize(string? mac) => (mac ?? "").Replace(":", "").Replace("-", "").Trim().ToLowerInvariant();
 }

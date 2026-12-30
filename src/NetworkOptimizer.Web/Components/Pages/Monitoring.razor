@@ -6137,15 +6137,7 @@
 
     private static string FormatRate(double? bps) => DisplayFormatters.FormatRate(bps);
 
-    /// <summary>
-    /// Splits a formatted rate into its numeric value and unit so the unit can be styled separately.
-    /// </summary>
-    private static (string Value, string? Unit) FormatRateParts(double? bps)
-    {
-        var text = FormatRate(bps);
-        var space = text.IndexOf(' ');
-        return space < 0 ? (text, null) : (text[..space], text[(space + 1)..]);
-    }
+    private static (string Value, string? Unit) FormatRateParts(double? bps) => DisplayFormatters.FormatRateParts(bps);
 
     private static string FormatRtt(double? ms) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Rtt(ms);
 
@@ -6891,7 +6883,7 @@
                 else if (_deviceAtTrailing)
                 {
                     _deviceAtTrailing = false;
-                    // A device page's View in Device Stats carries its range; any other live jump opens on an hour.
+                    // A device page's All Device Stats carries its range; any other live jump opens on an hour.
                     if (_deviceRangeHours is int hours) await m.InvokeVoidAsync("framePreset", hours);
                     else await m.InvokeVoidAsync("frameTrailing");
                 }

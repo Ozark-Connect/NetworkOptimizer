@@ -15,7 +15,8 @@ import { formatBps, formatBpsAxis, yAxisLabels } from './chart-format.js?v=4';
 import { createEvenAxes } from './chart-even-axes.js?v=1';
 import { createReveal } from './chart-reveal.js?v=1';
 import { createBusy } from './chart-busy.js?v=1';
-import { zoomResetButton } from './chart-zoom-reset.js?v=3';
+import { pressChip } from './chart-chip-press.js?v=1';
+import { createZoomReset } from './chart-zoom-reset.js?v=4';
 import { syncTopScroll } from './table-top-scroll.js?v=3';
 import { loadPick, savePick, renderTabs as renderFilterTabs, renderDeviceChips } from './card-filter.js?v=2';
 
@@ -410,12 +411,8 @@ const chartedBands = () => {
 };
 
 function onBandChip(band, single, bands) {
-    const shown = b => bandsShown[b] !== false;
-    if (single) bandsShown[band] = !shown(band);
-    else if (isFiltered(bandsShown) && shown(band) && bands.every(b => b === band || !shown(b))) bandsShown = {};
     // Every band any chart has, never only this chart's: a mesh chart has no 2.4 GHz chip, and it would stay on in the rest.
-    else if (bands.every(shown)) chartedBands().forEach(b => { bandsShown[b] = b === band; });
-    else bandsShown[band] = !shown(band);
+    bandsShown = pressChip(bandsShown, band, single, bands, chartedBands());
     redrawBands();
 }
 
@@ -1149,11 +1146,7 @@ function renderDeviceEvents() {
 }
 
 function onEventKindChip(kind, single, kinds) {
-    const shown = k => eventKinds[k] !== false;
-    if (single) eventKinds[kind] = !shown(kind);
-    else if (shown(kind) && kinds.every(k => k === kind || !shown(k))) eventKinds = {};
-    else if (kinds.every(shown)) kinds.forEach(k => { eventKinds[k] = k === kind; });
-    else eventKinds[kind] = !shown(kind);
+    eventKinds = pressChip(eventKinds, kind, single, kinds);
     renderDeviceEvents();
 }
 
@@ -1161,7 +1154,6 @@ function drawDeviceEvents(card) {
     const chipsEl = card.querySelector('.device-events-filters');
     const tableEl = card.querySelector('.device-events-table');
     const topEl = card.querySelector('.table-scroll-top');
-    const countEl = card.querySelector('.device-events-count');
     const all = [...lastEvents].sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
     const counts = Object.fromEntries(EVENT_KINDS.map(([k]) => [k, all.filter(e => e.kind === k).length]));
     const kinds = EVENT_KINDS.map(([k]) => k).filter(k => counts[k] > 0);
@@ -1192,7 +1184,6 @@ function drawDeviceEvents(card) {
         renderFilterReset(chipsEl, isFiltered(eventKinds), () => { eventKinds = {}; renderDeviceEvents(); }, 'Clear filter');
     }
     const shown = all.filter(e => eventKinds[e.kind] !== false);
-    if (countEl) countEl.textContent = all.length ? `${all.length}` : '';
     if (!tableEl) return;
     if (!all.length) {
         tableEl._rowsHtml = null;
@@ -1454,44 +1445,26 @@ function updateCustomLabel(container) {
     }
 }
 
-let zoomReturn = null;
-let zoomReset = null;
-
-function clearZoomReturn() {
-    zoomReturn = null;
-    zoomReset?.show(false);
-}
-
-/** Keeps the window a zoom replaces, for Reset zoom. A zoom inside a zoom keeps the first one. */
-function keepZoomReturn() {
-    if (!zoomReturn) zoomReturn = { hours: currentRangeHours, offset: windowOffset, custom: isCustomRange, from: customFrom, to: customTo };
-    zoomReset?.show(true);
-}
-
-/** Reset zoom: back to the window the first zoom (a drag, or a moment framed from a tile) replaced (a preset and its shift, or a custom range). */
-function resetZoom() {
-    const back = zoomReturn;
-    const container = document.getElementById(containerId);
-    if (!back || !container) return;
-    clearZoomReturn();
-    currentRangeHours = back.hours;
-    windowOffset = back.offset;
-    isCustomRange = back.custom;
-    customFrom = back.from;
-    customTo = back.to;
-    container.querySelectorAll('[data-range]').forEach(b => b.classList.toggle('active', !back.custom && b.dataset.range === String(back.hours)));
-    updateCustomLabel(container);
-    readerChoseWindow();
-    loadAndUpdate(true);
-    startPoll();
-}
+const zoomReset = createZoomReset(
+    () => ({ hours: currentRangeHours, offset: windowOffset, custom: isCustomRange, from: customFrom, to: customTo }),
+    (back, container) => {
+        currentRangeHours = back.hours;
+        windowOffset = back.offset;
+        isCustomRange = back.custom;
+        customFrom = back.from;
+        customTo = back.to;
+        updateCustomLabel(container);
+        readerChoseWindow();
+        loadAndUpdate(true);
+        startPoll();
+    });
 
 // Grafana-style drag-select on a chart becomes a custom time window,
 // synced to the range selector (custom-range button + popover inputs).
 function applyDragZoom(xaxis) {
     const container = document.getElementById(containerId);
     if (container && xaxis && Number.isFinite(xaxis.min) && Number.isFinite(xaxis.max) && xaxis.min < xaxis.max) {
-        keepZoomReturn();
+        zoomReset.keep();
         // The selection is in chart x (noTime.toChart); the window is real instants.
         customFrom = new Date(noTime.fromChart(xaxis.min));
         customTo = new Date(noTime.fromChart(xaxis.max));
@@ -1511,7 +1484,7 @@ function applyDragZoom(xaxis) {
 }
 
 function selectPresetRange(container, hours) {
-    clearZoomReturn();
+    zoomReset.clear();
     currentRangeHours = hours;
     windowOffset = 0;
     isCustomRange = false;
@@ -1566,7 +1539,7 @@ function readerChoseWindow() {
 
 /**
  * Mounts the charts. opts.device pins them to one device (the device page): no device chips or filters, its own
- * Fabric Throughput and Latency charts when it has them, and the chart group tabs (opts.user keys their memory).
+ * Total Throughput and Latency charts when it has them, and the chart group tabs (opts.user keys their memory).
  */
 export async function mount(elId, dotNetRef, opts) {
     containerId = elId;
@@ -1591,7 +1564,7 @@ export async function mount(elId, dotNetRef, opts) {
     reveal.attach(container);
     // Read here, not from the options: the reader can change tabs while this one mounts.
     wifiView = !!pinnedDevice && container.closest('.device-page')?.dataset.tab === 'wifi';
-    zoomReset = zoomResetButton(container, resetZoom);
+    zoomReset.mount(container);
 
     if (restoredHours !== null) markActiveRange(container, restoredHours);
 
@@ -1674,7 +1647,7 @@ export async function mount(elId, dotNetRef, opts) {
         const from = fromInput?.value ? noTime.fromInputValue(fromInput.value) : null;
         const to = toInput?.value ? noTime.fromInputValue(toInput.value) : null;
         if (!from || !to || isNaN(from) || isNaN(to) || from >= to) return;
-        clearZoomReturn();
+        zoomReset.clear();
         customFrom = from;
         customTo = to;
         isCustomRange = true;
@@ -1710,7 +1683,7 @@ export async function mount(elId, dotNetRef, opts) {
 
 // A framed moment is a zoom: Reset zoom returns to the window before it.
 function frameCustomWindow(ts, halfWindowMs) {
-    keepZoomReturn();
+    zoomReset.keep();
     customFrom = new Date(ts - halfWindowMs);
     customTo = new Date(ts + halfWindowMs);
     isCustomRange = true;
@@ -1777,9 +1750,7 @@ export function soloDevice(mac) {
 
 export function unmount() {
     mountGen++;
-    zoomReset?.remove();
-    zoomReset = null;
-    zoomReturn = null;
+    zoomReset.unmount();
     reveal.detach();
     busy.clear();
     pageRef = null;

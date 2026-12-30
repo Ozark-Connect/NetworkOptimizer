@@ -71,9 +71,9 @@ let activeTab = 'infra';   // 'infra' = gateways + switches, 'aps' = access poin
 // The device page's one device: the table shows only its ports, with no tabs, chips, or name column, and leaves the
 // Live View table's saved tab and filter alone.
 let pinnedMac = null;
-// The device page's LAN Health tile opens the uplink row once the rows are in.
 // Its own timeline, live until moved: it never follows the page's time range.
 let timeline = null;
+// The device page's LAN Health tile opens the uplink row once the rows are in.
 let openUplinkPending = false;
 // The device page's header filters: a search, and the category tab picked (kept per user and device type). The search
 // is for this visit: a saved one would open the next device on a table with rows missing.

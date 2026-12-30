@@ -1549,8 +1549,8 @@ public sealed class LanHealthEngine
     public async Task<IReadOnlyList<DeviceMeshHistory>> GetDeviceMeshAsync(string mac, DateTime from, DateTime to, CancellationToken ct)
     {
         if (to <= from || await GetTopologyAsync(ct) is not { } topology) return [];
-        var device = MonitoringLinks.NormalizeMac(mac);
-        bool Is(string end) => MonitoringLinks.NormalizeMac(end) == device;
+        var device = NetworkOptimizer.Core.Helpers.MacAddressUtilities.Normalize(mac);
+        bool Is(string end) => NetworkOptimizer.Core.Helpers.MacAddressUtilities.Normalize(end) == device;
         var every = MeshBackhaulSeries.Window(to - from);
         var result = new List<DeviceMeshHistory>();
         // In turn on purpose: the gate below lets one read run at a time, so a parent of several APs never sends them all at once.

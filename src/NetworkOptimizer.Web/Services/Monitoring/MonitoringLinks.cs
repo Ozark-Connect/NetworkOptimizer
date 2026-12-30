@@ -1,4 +1,5 @@
 using System.Globalization;
+using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 namespace NetworkOptimizer.Web.Services.Monitoring;
 
@@ -157,7 +158,7 @@ public static class MonitoringLinks
     /// Port Statistics with each port's link, and its events. Every link about a single device lands here.
     /// </summary>
     public static string Device(string deviceMac, string at = LiveAtToken, string? fragment = null) =>
-        $"/monitoring/device/{Uri.EscapeDataString(NormalizeMac(deviceMac))}"
+        $"/monitoring/device/{Uri.EscapeDataString(MacAddressUtilities.Normalize(deviceMac))}"
         + (at == LiveAtToken ? "" : $"?at={at}")
         + (string.IsNullOrEmpty(fragment) ? "" : $"#{fragment}");
 
@@ -172,8 +173,6 @@ public static class MonitoringLinks
 
     /// <summary>The device page's Port Statistics: a switch's or gateway's ports, each with its link.</summary>
     public static string PortStatistics(string deviceMac) => Device(deviceMac, LiveAtToken, PortStatisticsAnchor);
-
-    internal static string NormalizeMac(string mac) => mac.Trim().ToLowerInvariant().Replace('-', ':');
 
     /// <summary>
     /// The ISP Health report for one WAN. The primary is named like any other: the destination
