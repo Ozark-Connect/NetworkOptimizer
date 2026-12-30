@@ -177,7 +177,7 @@
                 @* An access point's live pair is stored from its clients' side: Out goes toward them, In comes from them. *@
                 var bpsIn = IsAp ? _stats?.RateOutBps : _stats?.FabricIngressBps;
                 var bpsOut = IsAp ? _stats?.RateInBps : _stats?.FabricEgressBps;
-                var (inLabel, outLabel) = IsAp ? ApUplinkThroughput.RadioNames(ApUplinkThroughput.IsMesh(_device!)) : ("Ingress", "Egress");
+                var (inLabel, outLabel) = IsAp ? ("Download", "Upload") : ("Ingress", "Egress");
                 var rin = Rate(bpsIn);
                 var rout = Rate(bpsOut);
                 <div class="monitoring-stat-pair">
@@ -864,7 +864,7 @@
             NetworkOptimizer.Web.Services.DevicePage.ApUplinkThroughput? apUplink = null;
             if (IsAp)
             {
-                // Its own catch: a failed read costs the TX and RX lines, never every tile's.
+                // Its own catch: a failed read costs the Download and Upload lines, never every tile's.
                 try
                 {
                     await using var db = SiteDb.CreateForSite(SiteCtx.Slug, SiteCtx.IsDefault);

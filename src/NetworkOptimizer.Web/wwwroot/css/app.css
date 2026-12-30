@@ -24801,6 +24801,36 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
 .device-page .device-stat-cards {
     margin-bottom: 1rem;
 }
+/* Eight tiles or more wrap as rows of five, or fit one row on a wide screen: never one tile alone on a row.
+   The throughput pair is one child and two tiles. */
+@media (min-width: 769px) and (max-width: 1499px) {
+    .device-page .device-stat-cards:has(> :nth-child(7)) > .monitoring-stat-card {
+        flex-basis: 17%;
+    }
+    .device-page .device-stat-cards:has(> :nth-child(7)) > .monitoring-stat-pair {
+        flex-basis: calc(34% + 0.75rem);
+    }
+}
+@media (min-width: 1500px) {
+    .device-page .device-stat-cards > .monitoring-stat-card {
+        flex-basis: 100px;
+    }
+    .device-page .device-stat-cards > .monitoring-stat-pair {
+        flex-basis: 212px;
+    }
+}
+@media (max-width: 768px) {
+    .device-page .device-stat-cards:has(> :nth-child(7)) > .monitoring-stat-card {
+        flex-basis: 21%;
+    }
+    .device-page .device-stat-cards:has(> :nth-child(7)) > .monitoring-stat-pair {
+        flex-basis: calc(42% + 0.5rem);
+    }
+    /* Eight or nine tiles: the pair leaves room for one tile only, which pushes the rest to a full last row. */
+    .device-page .device-stat-cards:has(> :nth-child(7)):not(:has(> :nth-child(9))) > .monitoring-stat-pair {
+        flex-basis: 60%;
+    }
+}
 .device-page a.device-tile-link {
     color: inherit;
     text-decoration: none;

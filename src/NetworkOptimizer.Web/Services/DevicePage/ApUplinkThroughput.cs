@@ -21,7 +21,7 @@ public sealed record ApUplinkThroughput(string Mac, bool Mesh, string? ParentMac
     public static async Task<ApUplinkThroughput> ResolveAsync(NetworkOptimizerDbContext db, DiscoveredDevice ap, CancellationToken ct = default)
     {
         var mac = Normalize(ap.Mac);
-        if (IsMesh(ap))
+        if (string.Equals(ap.UplinkType, "wireless", StringComparison.OrdinalIgnoreCase))
             return new(mac, true, null, [], null);
 
         List<string> ports = [];
@@ -34,18 +34,9 @@ public sealed record ApUplinkThroughput(string Mac, bool Mesh, string? ParentMac
         return new(mac, false, parent, ports.Where(n => !n.Contains('.')).ToList(), ap.UplinkInterface);
     }
 
-    /// <summary>True for an access point whose uplink is a wireless backhaul.</summary>
-    public static bool IsMesh(DiscoveredDevice ap) => string.Equals(ap.UplinkType, "wireless", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// What the access point's radio does with the download and upload lines. Opposite on a mesh child on purpose: a wired
-    /// one transmits downloads to its clients, a mesh child receives them from its parent.
-    /// </summary>
-    public static (string Down, string Up) RadioNames(bool mesh) => mesh ? ("RX", "TX") : ("TX", "RX");
-
     /// <summary>
     /// The history, from the clients' side as the maps' arrows are: DownloadBps goes toward the clients, UploadBps comes
-    /// from them. <see cref="RadioNames"/> says which of them the radio transmits.
+    /// from them. Never shown as TX and RX: a mesh relay receives and transmits the same traffic, so neither name fits.
     /// </summary>
     public async Task<IReadOnlyList<WanRatePoint>> QueryAsync(MonitoringInfluxClient influx, DateTime from, DateTime to,
         TimeSpan? window = null, CancellationToken ct = default)

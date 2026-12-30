@@ -67,21 +67,12 @@ public class ApUplinkThroughputTests
     }
 
     [Fact]
-    public void WhatTheUpstreamPortSends_IsTheAccessPointsTx()
+    public void WhatTheUpstreamPortSends_IsTheAccessPointsDownload()
     {
         var point = new MonitoringInfluxClient.WanRatePoint { Time = DateTime.UnixEpoch, DownloadBps = 1, UploadBps = 9 };
         var turned = ApUplinkThroughput.FromUpstreamPort([point]).Single();
         turned.DownloadBps.Should().Be(9);
         turned.UploadBps.Should().Be(1);
-    }
-
-    [Theory]
-    [InlineData("wire", "TX", "RX")]
-    [InlineData("wireless", "RX", "TX")]
-    public void AMeshChild_ReceivesItsDownloads_AWiredOneTransmitsThem(string uplinkType, string down, string up)
-    {
-        var mesh = ApUplinkThroughput.IsMesh(new DiscoveredDevice { Mac = Ap, UplinkType = uplinkType });
-        ApUplinkThroughput.RadioNames(mesh).Should().Be((down, up));
     }
 
     [Fact]
