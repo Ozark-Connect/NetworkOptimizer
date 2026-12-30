@@ -11,7 +11,7 @@
     <div class="card" id="speed-tests" style="margin-top: 1rem;">
         <div class="card-header">
             <h2 class="card-title">Speed Tests</h2>
-            @if (_results.Count > 0) {<a class="card-action" href="@SpeedTestLinks.LanHistory(Host!)" data-tooltip="View in LAN Speed Test" data-tooltip-hover-only>View All →</a>}
+            @if (_results.Count > 0) {<a class="page-title-link" href="@SpeedTestLinks.LanHistory(Host!)" data-tooltip="View in LAN Speed Test" data-tooltip-hover-only>View All →</a>}
         </div>
         <div class="card-body">
             @if (_results.Count == 0)
