@@ -1,9 +1,13 @@
 // Reset zoom for a card of charts whose drag zoom becomes a time window, as ISP Health's chart has.
 // The card keeps the window the zoom replaced and restores it; this only owns the button.
 
+// The maps' Fit all icon. A copy: map-core.js has it, and importing that loads the map code.
+const FIT_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 4 20 10 20"></polyline><polyline points="20 10 20 4 14 4"></polyline><line x1="14" y1="10" x2="20" y2="4"></line><line x1="4" y1="20" x2="10" y2="14"></line></svg>';
+
 /**
  * One Reset zoom button for every chart in the container. While zoomed it sits at the upper right of the chart the
- * pointer is on, in that chart's title row: over the plot it would cover the newest event marks.
+ * pointer is on, in that chart's title row: over the plot it would cover the newest event marks. Left of the series chips
+ * where the chart has them; on a phone it is the icon alone.
  * Returns { show(bool), remove() }. A remount replaces the button, never stacks a second one.
  */
 export function zoomResetButton(container, onReset) {
@@ -12,7 +16,8 @@ export function zoomResetButton(container, onReset) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-sm btn-secondary chart-zoom-reset';
-    btn.textContent = 'Reset zoom';
+    btn.innerHTML = `${FIT_ICON}<span>Reset zoom</span>`;
+    btn.setAttribute('aria-label', 'Reset zoom');
     btn.addEventListener('click', onReset);
     let zoomed = false;
     // The stats table is a .chart-card too, with no chart to reset.

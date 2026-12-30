@@ -15,7 +15,7 @@ import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
 import { formatBps, formatBpsAxis, formatMs } from './chart-format.js?v=3';
 import { createReveal } from './chart-reveal.js?v=1';
-import { zoomResetButton } from './chart-zoom-reset.js?v=2';
+import { zoomResetButton } from './chart-zoom-reset.js?v=3';
 
 // Storage scope for this tab's remembered time window.
 const WINDOW_TAB = 'latency';

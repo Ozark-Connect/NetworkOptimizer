@@ -23669,6 +23669,39 @@ a.isp-outage-ack:hover {
     transform: translateY(-50%);
     z-index: 5;
 }
+.chart-zoom-reset > svg {
+    display: none;
+}
+@media (max-width: 768px) {
+    .chart-zoom-reset {
+        min-width: 0;
+        padding: 0 0.4rem;
+    }
+    .chart-zoom-reset > svg {
+        display: block;
+    }
+    .chart-zoom-reset > span {
+        display: none;
+    }
+}
+/* Beside series chips it takes its place in the row, left of them: over them, they could not be clicked. */
+.chart-header:has(> .chart-band-chips) > .chart-zoom-reset {
+    position: static;
+    transform: none;
+    flex-shrink: 0;
+    margin: -0.5rem 0;
+}
+.chart-header:has(> .chart-band-chips) > :is(.chart-band-chips, .mesh-chart-key) {
+    order: 1;
+    flex-shrink: 0;
+}
+.chart-header:has(> .chart-band-chips) > .chart-title {
+    margin-right: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 
 .isp-hop-list {
     display: flex;
@@ -24522,13 +24555,23 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
 }
 @media (max-width: 768px) {
     /* The kind and score share the first line; the peer and its bands follow. */
-    .mesh-link-row .card-action {
+    .mesh-link-row .mesh-link-score {
         margin-left: auto;
     }
     .mesh-link-row :is(.mesh-link-peer, .mesh-link-bands) {
         order: 1;
         flex-basis: 100%;
     }
+}
+/* The words stay neutral: only the score is colored. */
+.mesh-link-score {
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    text-decoration: none;
+    white-space: nowrap;
+}
+.mesh-link-score:hover {
+    color: var(--text-primary);
 }
 .mesh-link-peer {
     display: flex;
