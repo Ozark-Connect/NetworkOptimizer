@@ -449,6 +449,7 @@ public class UpstreamTracerService
                     Role = Enum.TryParse<UpstreamRole>(t.AutoLabel, out var role) ? role : UpstreamRole.AccessHop,
                     HopNumber = 0,
                     RespondedTo = t.DiscoveredProbeMode ?? t.ProbeMode,
+                    Port = t.Port,
                     Method = t.DiscoveryMethod ?? DiscoveryMethod.DirectRouter,
                     Enabled = t.Enabled,
                 }).ToList(),
@@ -2142,8 +2143,8 @@ public class UpstreamTracerService
     /// a context run: a hop reachable on the primary WAN but not out this one must read as
     /// unreachable here, which is the whole point of verifying per WAN.
     /// </summary>
-    private Task<PingProbeResult> ProbeReachabilityAsync(string address, ProbeMode mode, CancellationToken ct, int count = ReachabilityPingCount) =>
-        _traceExecutor.PingAsync(new ProbeTarget(address, mode, Port: null, SourceInterface: _binding?.Source),
+    private Task<PingProbeResult> ProbeReachabilityAsync(string address, ProbeMode mode, CancellationToken ct, int count = ReachabilityPingCount, int? port = null) =>
+        _traceExecutor.PingAsync(new ProbeTarget(address, mode, port, SourceInterface: _binding?.Source),
             count: count, perPingTimeout: TimeSpan.FromSeconds(2), ct: ct);
 
     /// <summary>
@@ -2328,6 +2329,9 @@ public class UpstreamTracerService
         // witness or fallback the user paused came back checked and the commit turned it back on.
         await ReconcileInjectedAsync(State.TransitAsns.Skip(transitBefore).ToList(),
             State.AccessHops.Skip(accessBefore).ToList(), ct);
+
+        // After the reconcile, which would copy the saved row's checkbox back onto an unreachable one.
+        if (_accessAsn is int accessAsn) await AddSilentAccessFallbacksAsync(accessAsn, minSuccesses, ct);
 
         State.CurrentActivity = (unreachable, offPath) switch
         {
@@ -2578,19 +2582,35 @@ public class UpstreamTracerService
     // leaving the access cloud with no probed target. When the detected access ASN is in this map and
     // none of the discovered access hops clear the reachability gate, we resolve + ping these published
     // hosts and adopt the lowest-RTT reachable one as the access target (InjectAccessIspFallbackAsync).
-    // Hosts must answer ICMP (the same gate post-traceroute hops face); non-pingable PoPs are omitted.
+    // Hosts must answer ICMP (the same gate post-traceroute hops face), or TCP where the ASN has a port
+    // in AccessIspFallbackTcpPorts; a PoP that answers neither is omitted.
     // The label follows the standard convention (stripped ASN name + stripped hostname via
-    // FormatTransitHopLabel), e.g. "Deutsche Telekom ffm.wsqm".
+    // FormatTransitHopLabel), e.g. "Deutsche Telekom ber-tc.wsqm".
     internal static readonly IReadOnlyDictionary<int, IReadOnlyList<string>> AccessIspFallbackHosts =
         new Dictionary<int, IReadOnlyList<string>>
         {
-            // AS3320 Deutsche Telekom AG - WSQM endpoints (Düsseldorf omitted: not ICMP-pingable).
+            // AS3320 Deutsche Telekom AG - Ookla speedtest hosts. They block ICMP and answer TCP 8080.
             [3320] = new[]
             {
-                "ffm.wsqm.telekom-dienste.de",   // Frankfurt am Main
-                "ham.wsqm.telekom-dienste.de",   // Hamburg
-                "mue.wsqm.telekom-dienste.de",   // Munich
-                "ber.wsqm.telekom-dienste.de",   // Berlin
+                "dtmd-tc.wsqm.telekom-dienste.de",   // Dortmund
+                "dssd-tc.wsqm.telekom-dienste.de",   // Düsseldorf
+                "hmb-tc.wsqm.telekom-dienste.de",    // Hamburg
+                "stgt-tc.wsqm.telekom-dienste.de",   // Stuttgart
+                "ber-tc.wsqm.telekom-dienste.de",    // Berlin
+                "lzg-tc.wsqm.telekom-dienste.de",    // Leipzig
+                "mchn-tc.wsqm.telekom-dienste.de",   // Munich
+            },
+            // AS3215 Orange S.A. (France) - Ookla speedtest hosts. They block ICMP and answer TCP 8080.
+            [3215] = new[]
+            {
+                "montsouris3.d2m.c2d.liveservices.fr",   // Paris
+                "puteaux3.d2m.c2d.liveservices.fr",      // Puteaux
+                "lyon3.d2m.c2d.liveservices.fr",         // Lyon
+                "lille3.d2m.c2d.liveservices.fr",        // Lille
+                "marseille3.d2m.c2d.liveservices.fr",    // Marseille
+                "strasbourg3.d2m.c2d.liveservices.fr",   // Strasbourg
+                "poitiers3.d2m.c2d.liveservices.fr",     // Poitiers
+                "reunion3.d2m.c2d.liveservices.fr",      // Réunion
             },
             // AS12912 T-Mobile Polska - public speedtest PoPs inside T-Mobile PL's own network.
             [12912] = new[]
@@ -2697,20 +2717,29 @@ public class UpstreamTracerService
             [701] = VerizonSpeedtestHosts,     // UUNET - Verizon Business (Fios and business fiber)
             [6167] = VerizonSpeedtestHosts,    // CELLCO-PART - Verizon Wireless
             [22394] = VerizonSpeedtestHosts,   // CELLCO - Verizon Wireless
-
-            // Orange S.A. (AS3215, France) - NOT YET ENABLED. These hosts BLOCK ICMP (0/3) but
-            // answer TCP:8080, so enabling them needs per-endpoint TCP probe support added to this
-            // map + InjectAccessIspFallbackAsync. The probe layer (TcpPingAsync) and the live agent
-            // (MonitoringCollectionAgent) already honor ProbeMode.Tcp + Port; only the fallback
-            // map/injection are ICMP-only today. When TCP support lands, key AS3215 -> TCP:8080:
-            //   montsouris3.d2m.c2d.liveservices.fr   // Paris
-            //   lyon3.d2m.c2d.liveservices.fr         // Lyon
-            //   lille3.d2m.c2d.liveservices.fr        // Lille
-            //   marseille3.d2m.c2d.liveservices.fr    // Marseille
-            //   strasbourg3.d2m.c2d.liveservices.fr   // Strasbourg
-            //   puteaux3.d2m.c2d.liveservices.fr      // Puteaux
-            //   poitiers3.d2m.c2d.liveservices.fr     // Poitiers
         };
+
+    /// <summary>
+    /// TCP port the curated hosts of an access ASN are probed on, for carriers whose hosts block ICMP.
+    /// An ASN with no entry is probed by ICMP.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<int, int> AccessIspFallbackTcpPorts = new Dictionary<int, int>
+    {
+        [3320] = 8080,
+        [3215] = 8080,
+    };
+
+    /// <summary>TargetId of the row a curated access host is saved as.</summary>
+    internal static string AccessFallbackTargetId(int asn, string host) =>
+        $"access-fallback-as{asn}-{NormalizeMacForId(host)}";
+
+    /// <summary>
+    /// Whether a saved curated row's host is still in <see cref="AccessIspFallbackHosts"/>. False for one
+    /// an earlier version saved and this version dropped.
+    /// </summary>
+    internal static bool IsCurrentAccessFallback(string targetId, int asn) =>
+        AccessIspFallbackHosts.TryGetValue(asn, out var hosts)
+        && hosts.Any(h => string.Equals(AccessFallbackTargetId(asn, h), targetId.Split('@')[0], StringComparison.OrdinalIgnoreCase));
 
     private async Task InjectTransitWitnessesAsync(int minSuccesses, CancellationToken ct)
     {
@@ -2771,39 +2800,46 @@ public class UpstreamTracerService
     /// <summary>
     /// When the detected access ASN is one we have curated endpoints for and NO discovered hop in
     /// that ASN answered ICMP (the whole access-ISP hop set - the L2 neighbor plus any aggregation
-    /// and border routers - came back unreachable), resolve + ICMP-ping the curated hosts and adopt
-    /// the single lowest-RTT reachable one as the access target. The carrier's own routers commonly
+    /// and border routers - came back unreachable), resolve + probe the curated hosts (ICMP, or TCP per
+    /// <see cref="AccessIspFallbackTcpPorts"/>) and adopt the single lowest-RTT reachable one as the access target. The carrier's own routers commonly
     /// ICMP-deprioritize, so without this the access cloud would have nothing to probe. Same
     /// reachability gate as the post-traceroute hops; same label convention (stripped ASN name +
     /// stripped hostname) as every other discovered target.
     /// </summary>
-    private async Task InjectAccessIspFallbackAsync(int minSuccesses, CancellationToken ct)
+    private Task InjectAccessIspFallbackAsync(int minSuccesses, CancellationToken ct) =>
+        _accessAsn is int asn
+            ? InjectAccessIspFallbackAsync(asn, _accessAsnName ?? $"AS{asn}", minSuccesses, ResolveIPv4Async, ct)
+            : Task.CompletedTask;
+
+    /// <inheritdoc cref="InjectAccessIspFallbackAsync(int, CancellationToken)"/>
+    internal async Task InjectAccessIspFallbackAsync(int asn, string orgName, int minSuccesses,
+        Func<string, CancellationToken, Task<string?>> resolve, CancellationToken ct)
     {
-        if (_accessAsn is not int asn) return;
         if (!AccessIspFallbackHosts.TryGetValue(asn, out var hosts)) return;
 
         // Only when discovery produced no reachable access target. A real first-mile router that
         // cleared the gate is always the better monitor than a city-PoP speedtest endpoint.
         if (State.AccessHops.Any(h => h.Enabled && !h.Unreachable)) return;
 
-        var orgName = _accessAsnName ?? $"AS{asn}";
+        int? port = AccessIspFallbackTcpPorts.TryGetValue(asn, out var tcpPort) ? tcpPort : null;
+        var mode = port == null ? ProbeMode.Icmp : ProbeMode.Tcp;
 
-        // Resolve + ping each curated host; keep the reachable ones with their measured RTT.
-        var probed = new List<AccessFallbackProbe>();
-        foreach (var host in hosts)
+        // Resolve + probe each curated host; keep the reachable ones with their measured RTT.
+        var results = await Task.WhenAll(hosts.Select(async host =>
         {
-            var ip = await ResolveIPv4Async(host, ct);
-            if (ip == null)
-            {
+            var ip = await resolve(host, ct);
+            return (Host: host, Ip: ip, Result: ip == null ? null : await ProbeReachabilityAsync(ip, mode, ct, port: port));
+        }));
+        var probed = new List<AccessFallbackProbe>();
+        foreach (var (host, ip, result) in results)
+        {
+            if (ip == null || result == null)
                 _logger.LogDebug("Access fallback {Host} (AS{Asn}) did not resolve to an IPv4 address", host, asn);
-                continue;
-            }
-            var result = await ProbeReachabilityAsync(ip, ProbeMode.Icmp, ct);
-            if (result.Received >= minSuccesses && result.RttAvgMs is double rtt)
+            else if (result.Received >= minSuccesses && result.RttAvgMs is double rtt)
                 probed.Add(new AccessFallbackProbe(host, ip, rtt));
             else
-                _logger.LogDebug("Access fallback {Host} ({Ip}) only {Recv}/{Sent} - skipping",
-                    host, ip, result.Received, result.Sent);
+                _logger.LogDebug("Access fallback {Host} ({Ip}) only {Recv}/{Sent} by {Mode} - skipping",
+                    host, ip, result.Received, result.Sent, mode);
         }
 
         var winner = SelectLowestRtt(probed);
@@ -2816,7 +2852,7 @@ public class UpstreamTracerService
         var ptrLabel = FormatTransitHopLabel(winner.Host, winner.Ip);
         State.AccessHops.Add(new AccessHopCandidate
         {
-            TargetId = $"access-fallback-as{asn}-{NormalizeMacForId(winner.Host)}",
+            TargetId = AccessFallbackTargetId(asn, winner.Host),
             Label = ptrLabel != null ? $"{orgName} {ptrLabel}" : $"{orgName} {winner.Host}",
             Address = winner.Ip,
             PtrHostname = winner.Host,
@@ -2824,13 +2860,63 @@ public class UpstreamTracerService
             AsnName = orgName,
             Role = UpstreamRole.Speedtest,
             HopNumber = 0,
-            RespondedTo = ProbeMode.Icmp,
+            RespondedTo = mode,
+            Port = port,
             Method = DiscoveryMethod.ConfiguredFallback,
             VerifiedRttMs = winner.Rtt,
             Enabled = true
         });
         _logger.LogInformation("Injected access fallback {Host} ({Ip}) for AS{Asn} {Org} - {Rtt:F1} ms, no reachable first-mile router",
             winner.Host, winner.Ip, asn, orgName, winner.Rtt);
+    }
+
+    /// <summary>
+    /// Adds this WAN's saved curated access hosts that no longer answer as unreachable candidates. No
+    /// trace crosses a curated host, so without this the run never judges one: it would stay enabled and
+    /// report loss for good after the carrier retires it.
+    /// </summary>
+    internal async Task AddSilentAccessFallbacksAsync(int asn, int minSuccesses, CancellationToken ct)
+    {
+        var wan = _binding?.WanInterface ?? State.WanInterface ?? "wan";
+        await using var db = await CreateDbAsync(ct);
+        // This ASN's rows only: another provider's row would hide an ISP change from its check.
+        var saved = (await db.MonitoringTargets.AsNoTracking()
+                .Where(t => t.Enabled && t.TargetType == MonitoringTargetType.AccessIsp
+                    && t.DiscoveryMethod == DiscoveryMethod.ConfiguredFallback && t.AsnNumber == asn)
+                .ToListAsync(ct))
+            .Where(t => OwnsTargetRow(t.WanInterface, wan, _binding == null)
+                && !State.AccessHops.Any(h => string.Equals(h.Address, t.Address, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        var results = await Task.WhenAll(saved.Select(async t =>
+            (Row: t, Result: await ProbeReachabilityAsync(t.Address, t.ProbeMode, ct, port: t.Port))));
+        foreach (var (row, result) in results.Where(r => r.Result.Received < minSuccesses))
+        {
+            _logger.LogDebug("Saved access fallback {Name} ({Address}) only {Recv}/{Sent} by {Mode}, marked unreachable",
+                row.Name, row.Address, result.Received, result.Sent, row.ProbeMode);
+            // The run found this same host at a new address, and Save moves the row there. Never a second
+            // candidate for the row: Save would then pause what it had just moved.
+            if (State.AccessHops.FirstOrDefault(h => row.TargetId == h.TargetId || row.TargetId == WanQualifiedTargetId(h.TargetId, wan)) is { } moved)
+            {
+                moved.MovedFromSilentAddress = true;
+                continue;
+            }
+            State.AccessHops.Add(new AccessHopCandidate
+            {
+                TargetId = row.TargetId,
+                Label = row.Name,
+                Address = row.Address,
+                PtrHostname = row.PtrHostname,
+                AsnNumber = row.AsnNumber,
+                AsnName = row.AsnName,
+                Role = UpstreamRole.Speedtest,
+                HopNumber = 0,
+                RespondedTo = row.ProbeMode,
+                Port = row.Port,
+                Method = DiscoveryMethod.ConfiguredFallback,
+                Enabled = false,
+                Unreachable = true,
+            });
+        }
     }
 
     /// <summary>A curated access-ISP host that resolved and cleared the reachability gate.</summary>
@@ -3375,7 +3461,7 @@ public class UpstreamTracerService
         // probe: a hand-made TCP target at the address is a different target.
         var existing = (await db.MonitoringTargets.Where(t => t.Address == hop.Address).ToListAsync(ct))
             .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)
-                && SameHopProbe(t.ProbeMode, hop.RespondedTo));
+                && SameHopProbe(t, hop));
         if (existing == null)
         {
             // A new hop the operator unchecked is saved paused, as path-end hosts are, so the next
@@ -3445,7 +3531,7 @@ public class UpstreamTracerService
             var twinId = WanQualifiedTargetId(hop.TargetId, wanInterface);
             var row = owned.FirstOrDefault(t => t.TargetId == hop.TargetId)
                 ?? owned.FirstOrDefault(t => t.TargetId == twinId)
-                ?? owned.FirstOrDefault(t => t.Address == hop.Address && SameHopProbe(t.ProbeMode, hop.RespondedTo));
+                ?? owned.FirstOrDefault(t => t.Address == hop.Address && SameHopProbe(t, hop));
             hop.SavedEnabled = row?.Enabled;
         }
         foreach (var transit in state.TransitAsns)
@@ -3760,6 +3846,10 @@ public class UpstreamTracerService
     /// <summary>Whether two probe modes ping a host the same way (ICMP and UDP do).</summary>
     internal static bool SameHopProbe(ProbeMode a, ProbeMode b) => HopPingMode(a) == HopPingMode(b);
 
+    /// <summary>Whether a saved row checks a hop the same way: the same ping, and for TCP the same port.</summary>
+    internal static bool SameHopProbe(MonitoringTarget row, AccessHopCandidate hop) =>
+        SameHopProbe(row.ProbeMode, hop.RespondedTo) && (row.ProbeMode != ProbeMode.Tcp || row.Port == hop.Port);
+
     /// <summary>
     /// The saved row the review shows a proposed access hop as, so its checkbox carries that row's
     /// state: the one the commit (<see cref="UpsertTargetAsync"/>) writes to, by target id first,
@@ -3768,7 +3858,7 @@ public class UpstreamTracerService
     /// </summary>
     internal static MonitoringTarget? ReviewRowForAccessHop(IReadOnlyList<MonitoringTarget> rowsForAddress, AccessHopCandidate hop) =>
         rowsForAddress.FirstOrDefault(t => string.Equals(t.TargetId, hop.TargetId, StringComparison.OrdinalIgnoreCase))
-        ?? rowsForAddress.FirstOrDefault(t => SameHopProbe(t.ProbeMode, hop.RespondedTo));
+        ?? rowsForAddress.FirstOrDefault(t => SameHopProbe(t, hop));
 
     /// <summary>
     /// Creates or re-validates the monitoring target for a discovered access hop, stamped with
@@ -3810,7 +3900,7 @@ public class UpstreamTracerService
             // Matched on address alone, so the probe has to agree too: a TCP row checks this host a
             // different way, and merging the two rewrites one probe's history as the other's. ICMP
             // and UDP are one probe (see AccessPingMode).
-            ?? rows.FirstOrDefault(t => SameHopProbe(t.ProbeMode, hop.RespondedTo)
+            ?? rows.FirstOrDefault(t => SameHopProbe(t, hop)
                 && OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
         var claimedByOtherWan = existing == null && rows.Count > 0;
         if (existing == null)
@@ -3821,6 +3911,7 @@ public class UpstreamTracerService
                 Name = hop.Label,
                 Address = hop.Address,
                 ProbeMode = HopPingMode(hop.RespondedTo),
+                Port = hop.RespondedTo == ProbeMode.Tcp ? hop.Port : null,
                 DiscoveredProbeMode = hop.RespondedTo,
                 TargetType = MonitoringTargetType.AccessIsp,
                 AsnNumber = hop.AsnNumber,
@@ -3853,7 +3944,11 @@ public class UpstreamTracerService
             existing.Address = hop.Address;
             // Never the trace mode that found the hop this run: that flipped rows between ICMP and
             // UDP and broke the review's match. A TCP row was set that way on purpose and keeps it.
-            if (existing.ProbeMode != ProbeMode.Tcp) existing.ProbeMode = HopPingMode(hop.RespondedTo);
+            if (existing.ProbeMode != ProbeMode.Tcp)
+            {
+                existing.ProbeMode = HopPingMode(hop.RespondedTo);
+                if (existing.ProbeMode == ProbeMode.Tcp) existing.Port = hop.Port;
+            }
             existing.WanInterface = wanInterface;
             // Written, never cleared: a target the user assigned to a context by hand keeps
             // that assignment when the primary run re-verifies it.

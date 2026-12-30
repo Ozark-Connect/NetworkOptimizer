@@ -1554,6 +1554,10 @@ public class UpstreamRediscoveryService : BackgroundService
             .ToList();
 
         state.DiscoveryAddedAsns = eval.Added.Where(k => !unsavable.Contains(k)).ToList();
+        // The dead host's row still marks the access ASN as monitored, so its replacement is not "added" above.
+        if (await FindFallbackReplacementAsync(db, wanInterface, state, ct) is { } replacement
+            && !state.DiscoveryAddedAsns.Contains(replacement, StringComparer.OrdinalIgnoreCase))
+            state.DiscoveryAddedAsns.Add(replacement);
         state.RemovedTransitAsns = removedToPause;
         state.PendingRemovalTransitAsns = pending;
     }
@@ -1818,6 +1822,38 @@ public class UpstreamRediscoveryService : BackgroundService
             row.Value = value;
             row.UpdatedAt = DateTime.UtcNow;
         }
+    }
+
+    /// <summary>
+    /// The access key to flag for review when this run found a curated host to replace one that is gone,
+    /// or null. Gone is silent this run and dropped from the curated list, or paused by the unanswered
+    /// counter. A listed host that misses one run is not gone: flagging that would ask for a review on
+    /// every blip. Null too while another access target is enabled and not silent.
+    /// </summary>
+    internal static async Task<string?> FindFallbackReplacementAsync(
+        NetworkOptimizerDbContext db, string wanInterface, UpstreamTracerState state, CancellationToken ct)
+    {
+        var found = state.AccessHops.FirstOrDefault(h =>
+            h.Method == DiscoveryMethod.ConfiguredFallback && h.Enabled && !h.Unreachable && h.AsnNumber.HasValue);
+        if (found == null) return null;
+        if (found.MovedFromSilentAddress) return IdentityKey(MonitoringTargetType.AccessIsp, found.AsnNumber, found.Address);
+
+        var rows = await db.MonitoringTargets.AsNoTracking()
+            .Where(t => t.TargetType == MonitoringTargetType.AccessIsp && t.WanInterface == wanInterface)
+            .ToListAsync(ct);
+        if (UpstreamTracerService.ReviewRowForAccessHop(
+                rows.Where(t => string.Equals(t.Address, found.Address, StringComparison.OrdinalIgnoreCase)).ToList(), found) != null)
+            return null;
+
+        var silent = state.AccessHops.Where(h => h.Unreachable).Select(h => h.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (rows.Any(t => t.Enabled && !silent.Contains(t.Address))) return null;
+
+        var asn = found.AsnNumber!.Value;
+        var gone = rows.Any(t => t.DiscoveryMethod == DiscoveryMethod.ConfiguredFallback && t.AsnNumber == asn
+            && (t.Enabled
+                ? !UpstreamTracerService.IsCurrentAccessFallback(t.TargetId, asn)
+                : t.PauseOrigin == TargetPauseOrigin.Unanswered));
+        return gone ? IdentityKey(MonitoringTargetType.AccessIsp, asn, found.Address) : null;
     }
 
     /// <summary>
