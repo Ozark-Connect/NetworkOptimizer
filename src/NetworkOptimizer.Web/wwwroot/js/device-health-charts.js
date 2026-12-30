@@ -308,10 +308,11 @@ const RADIO_DASH = { '2g': 2, '5g': 0, '6g': 6 };
 
 // ── Wi-Fi charts (the device page) ──────────────────────────────────────────
 // The console's own history per radio, read on its own: a slow console never holds back the charts beside it.
+// Percentages are fixed at 0-100 on purpose, as Wi-Fi Optimizer - Metrics: a height means the same on every AP and range.
 const WIFI_CHARTS = [
-    { key: 'airtime', axis: 'Airtime %', unit: '%', floor: 30 },
-    { key: 'interference', axis: 'Interference %', unit: '%', floor: 30 },
-    { key: 'retries', axis: 'TX Retries %', unit: '%', floor: 50 },
+    { key: 'airtime', axis: 'Airtime %', unit: '%', top: 100 },
+    { key: 'interference', axis: 'Interference %', unit: '%', top: 100 },
+    { key: 'retries', axis: 'TX Retries %', unit: '%', top: 100 },
     { key: 'clients', axis: 'Clients', unit: '', floor: 5 },
 ];
 // The console adds a point every 5 minutes at its finest, so asking on every poll would only load it.
@@ -446,12 +447,12 @@ function wifiSeries(key) {
         .map(([band, label]) => ({ name: label, color: bandColor(band), data: pointsOf(wifiMetrics[key][band]) }));
 }
 
-function syncWifiChart({ key, axis, unit, floor }) {
+function syncWifiChart({ key, axis, unit, floor, top }) {
     const digits = unit ? 1 : 0;
     return syncOptionalChart(`wifi-${key}`, `[data-wifi-metric="${key}"]`, `.health-wifi-${key}-chart`, () => wifiSeries(key), () => ({
         ...baseOpts(200, axis, null, {
             yaxis: {
-                min: 0, max: v => Math.max(v * 1.1, floor), title: { text: axis, style: { color: '#9ca3af' } },
+                min: 0, max: top ?? (v => Math.max(v * 1.1, floor)), title: { text: axis, style: { color: '#9ca3af' } },
                 labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + unit : '' },
             },
             tooltip: {
