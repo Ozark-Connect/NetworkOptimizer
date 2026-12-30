@@ -37,7 +37,19 @@ public class DeviceWifiMetricsTests
 
         lines["airtime"].Keys.Should().Equal("2g", "5g");
         lines["clients"].Keys.Should().Equal("5g");
-        lines.Should().NotContainKeys("interference", "retries");
+        lines.Should().NotContainKey("interference");
+    }
+
+    [Fact]
+    public void Build_ARadioThatSentNothingHasZeroRetries_AndAMissingRadioHasNoLine()
+    {
+        var busy = Row(5, 20);
+        busy.ByBand[RadioBand.Band2_4GHz].TxRetryPct = 12;
+
+        var retries = DeviceWifiMetrics.Build([Row(0, 20), busy, Row(10, 20)], From, From.AddHours(1), Step)["retries"];
+
+        retries.Keys.Should().Equal("2g");
+        retries["2g"].Select(p => p.Value).Should().Equal(0, 12, 0);
     }
 
     [Fact]

@@ -16,7 +16,9 @@ public static class DeviceWifiMetrics
     [
         ("airtime", b => b.ChannelUtilization),
         ("interference", b => b.Interference),
-        ("retries", b => b.TxRetryPct),
+        // A radio that sent nothing has no retry rate: 0%, as Wi-Fi Optimizer's Metrics tab draws it. Never for a band with
+        // no reading at all: that is a radio the device does not have, and it would get a line.
+        ("retries", b => b.TxRetryPct ?? (b.ChannelUtilization != null || b.ClientCount != null ? 0 : null)),
         ("clients", b => b.ClientCount),
     ];
 
