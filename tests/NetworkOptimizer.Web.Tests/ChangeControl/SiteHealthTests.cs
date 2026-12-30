@@ -484,9 +484,9 @@ public class SiteHealthTests
 
         var series = SiteHealthSeriesBuilder.Build([bad, quiet], T, T.AddHours(6));
 
-        series.TopHref.Should().Be(device).And.Contain("device=aa%3A00%3A00%3A00%3A00%3A03")
-            .And.Contain($"at={new DateTimeOffset(DateTime.SpecifyKind(T, DateTimeKind.Utc)).AddMinutes(30).ToUnixTimeMilliseconds()}&");
-        series.TopHrefLabel.Should().Be("Monitoring - Device Stats");
+        series.TopHref.Should().Be(device).And.StartWith("/monitoring/device/aa%3A00%3A00%3A00%3A00%3A03?")
+            .And.EndWith($"at={new DateTimeOffset(DateTime.SpecifyKind(T, DateTimeKind.Utc)).AddMinutes(30).ToUnixTimeMilliseconds()}");
+        series.TopHrefLabel.Should().Be("Device Details");
     }
 
     [Fact]

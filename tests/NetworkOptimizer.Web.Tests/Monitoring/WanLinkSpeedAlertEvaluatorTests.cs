@@ -72,7 +72,7 @@ public class WanLinkSpeedAlertEvaluatorTests
         await Hold(Port(100), 10);
 
         Degraded.Should().ContainSingle().Which.SourceUrl.Should()
-            .Be($"/monitoring?tab=live&device={Uri.EscapeDataString(Mac)}");
+            .Be($"/monitoring/device/{Uri.EscapeDataString(Mac)}#port-statistics");
     }
 
     private WanLinkSpeedAlertEvaluator AfterRestart(params (string Key, string Value)[] context) =>

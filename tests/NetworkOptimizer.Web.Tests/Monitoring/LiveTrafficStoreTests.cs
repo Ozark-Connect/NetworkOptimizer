@@ -158,7 +158,7 @@ public class LiveTrafficStoreTests
     }
 
     [Fact]
-    public void NetworkDevicesLinkToDeviceStatsAndClientsToClientPerformance()
+    public void NetworkDevicesLinkToDeviceDetailsAndClientsToClientPerformance()
     {
         const string ap = "aa:bb:cc:dd:ee:30";
         const string gatewayMac = "aa:bb:cc:dd:ee:99";
@@ -179,9 +179,9 @@ public class LiveTrafficStoreTests
         rows["laptop"].ClientDeviceMac.Should().BeNull();
         LiveTrafficLinks.Client(rows["laptop"]).Should().Be("/client-dashboard?ip=192.0.2.20&tab=data");
         rows["ap"].ClientDeviceMac.Should().Be(ap);
-        LiveTrafficLinks.Client(rows["ap"]).Should().Be($"/monitoring?tab=devices&at=live&device={Uri.EscapeDataString(ap)}");
+        LiveTrafficLinks.Client(rows["ap"]).Should().Be($"/monitoring/device/{Uri.EscapeDataString(ap)}");
         rows["gw"].ClientDeviceMac.Should().Be(gatewayMac);
-        LiveTrafficLinks.Client(rows["gw"]).Should().StartWith("/monitoring?tab=devices");
+        LiveTrafficLinks.Client(rows["gw"]).Should().Be($"/monitoring/device/{Uri.EscapeDataString(gatewayMac)}");
     }
 
     [Fact]
@@ -228,8 +228,8 @@ public class LiveTrafficStoreTests
         var rows = store.BuildView(Query(), LiveTrafficState.Live).Flows.ToDictionary(f => f.Key);
 
         LiveTrafficLinks.LanPeer(rows["nas"]).Should().Be("/client-dashboard?ip=192.0.2.10&tab=data");
-        LiveTrafficLinks.LanPeer(rows["ap"]).Should().Contain("tab=devices").And.Contain(Uri.EscapeDataString(ap));
-        LiveTrafficLinks.LanPeer(rows["gw"]).Should().Contain("tab=devices");
+        LiveTrafficLinks.LanPeer(rows["ap"]).Should().Be($"/monitoring/device/{Uri.EscapeDataString(ap)}");
+        LiveTrafficLinks.LanPeer(rows["gw"]).Should().Be($"/monitoring/device/{Uri.EscapeDataString("aa:bb:cc:dd:ee:99")}");
         LiveTrafficLinks.LanPeer(rows["lan"]).Should().BeNull("an unknown LAN host keeps the destination card");
         LiveTrafficLinks.LanPeer(rows["wan"]).Should().BeNull();
 
