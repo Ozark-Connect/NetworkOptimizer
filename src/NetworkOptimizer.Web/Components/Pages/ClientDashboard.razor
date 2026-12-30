@@ -525,6 +525,31 @@
                     </button>
                 }
             </div>
+            <div class="dashboard-controls">
+                @if (!_client.IsVpn)
+                {
+                    <div class="tab-bar">
+                        <button class="tab-btn @(_activeTab == "speed" ? "active" : "")"
+                                @onclick='() => SetActiveTab("speed")'>Speed</button>
+                        <button class="tab-btn @(_activeTab == "signal" ? "active" : "")"
+                                @onclick='() => SetActiveTab("signal")'>Signal</button>
+                        <button class="tab-btn @(_activeTab == "connection" ? "active" : "")"
+                                @onclick='() => SetActiveTab("connection")'>Connection</button>
+                        <button class="tab-btn @(_activeTab == "data" ? "active" : "")"
+                                @onclick='() => SetActiveTab("data")'>Data / Apps</button>
+                    </div>
+                }
+                @* On a desktop the Speed tab carries this filter on its Speed Tests heading instead: up
+                   here it read as driving the Throughput card, which has its own range. On a phone it
+                   stays in the bottom bar on every tab. *@
+                <div class="time-range-selector @(_activeTab == "speed" ? "speed-tab-filter" : "")">
+                    @foreach (var tf in _timeFilters)
+                    {
+                        <button class="time-btn @(_selectedTimeFilter == tf.hours ? "active" : "")"
+                                @onclick="() => SetTimeFilter(tf.hours)">@tf.label</button>
+                    }
+                </div>
+            </div>
         </div>
 
         @* Tab Content *@
@@ -1387,34 +1412,6 @@
                     }
                 </div>
             }
-        </div>
-
-        <div class="page-tabs-rail">
-            <div class="dashboard-controls">
-                @if (_client is { IsVpn: false })
-                {
-                    <div class="tab-bar">
-                        <button class="tab-btn @(_activeTab == "speed" ? "active" : "")"
-                                @onclick='() => SetActiveTab("speed")'>Speed</button>
-                        <button class="tab-btn @(_activeTab == "signal" ? "active" : "")"
-                                @onclick='() => SetActiveTab("signal")'>Signal</button>
-                        <button class="tab-btn @(_activeTab == "connection" ? "active" : "")"
-                                @onclick='() => SetActiveTab("connection")'>Connection</button>
-                        <button class="tab-btn @(_activeTab == "data" ? "active" : "")"
-                                @onclick='() => SetActiveTab("data")'>Data / Apps</button>
-                    </div>
-                }
-                @* On a desktop the Speed tab carries this filter on its Speed Tests heading instead: up
-                   here it read as driving the Throughput card, which has its own range. On a phone it
-                   stays in the bottom bar on every tab. *@
-                <div class="time-range-selector @(_activeTab == "speed" ? "speed-tab-filter" : "")">
-                    @foreach (var tf in _timeFilters)
-                    {
-                        <button class="time-btn @(_selectedTimeFilter == tf.hours ? "active" : "")"
-                                @onclick="() => SetTimeFilter(tf.hours)">@tf.label</button>
-                    }
-                </div>
-            </div>
         </div>
     }
 </div>
@@ -5015,10 +5012,10 @@
         position: sticky;
         top: -24px;
         z-index: 10;
-        border-radius: var(--border-radius-lg);
+        border-radius: var(--border-radius-lg) var(--border-radius-lg) 0 0;
         box-shadow: none;
         overflow: visible;
-        margin-bottom: 1rem;
+        margin-bottom: 0;
         transition: top 0.3s ease, padding 0.3s ease, box-shadow 0.3s ease;
     }
     .identity-bar.identity-collapsed {
@@ -5235,7 +5232,7 @@
         gap: 8px 12px;
         font-size: 0.8125rem;
         color: var(--text-secondary);
-        margin-bottom: 0;
+        margin-bottom: 1rem;
         position: relative;
     }
     /* Rules between the header's three groups (identity and signal, link details, figures). They

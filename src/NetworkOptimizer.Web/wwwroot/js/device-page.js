@@ -12,6 +12,7 @@ let onHoldLeave = null;
 let holdCell = null;
 let holdTimer = null;
 let tickObserver = null;
+let tabsObserver = null;
 let tickTimer = null;
 let lastTickAt = 0;
 let lastResumeAt = 0;
@@ -82,6 +83,13 @@ export function bind(root, dotNetRef) {
     document.addEventListener('visibilitychange', onVisibility);
     root.querySelectorAll('[data-mirror-of]').forEach(mirrorTimeControls);
     releaseLoadHistory = bindLoadHistory(root);
+    const tabs = root.querySelector('.device-page-tabs'), bottom = root.querySelector('.device-page-tabs-bottom');
+    if (tabs && bottom) {
+        // Scrolled past only: tabs still below the fold are on their way into view.
+        tabsObserver = new IntersectionObserver(([e]) =>
+            bottom.classList.toggle('is-shown', !e.isIntersecting && e.boundingClientRect.top < innerHeight / 2));
+        tabsObserver.observe(tabs);
+    }
 }
 
 function reportVisibility() {
@@ -266,6 +274,8 @@ export function unbind() {
     holdTimer = holdCell = null;
     clearInterval(tickTimer);
     tickObserver?.disconnect();
+    tabsObserver?.disconnect();
+    tabsObserver = null;
     tickTimer = tickObserver = null;
     onSeek = onVisibility = onTileClick = onCardFilter = onHoldOver = onHoldLeave = null;
     page = null;

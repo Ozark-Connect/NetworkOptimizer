@@ -37,10 +37,10 @@
     // has not re-rendered on the frame the click lands, so the class arrives a frame or two later -
     // treating its absence as "done" made the loop quit before it ever started, which is why
     // dropping the fixed delay appeared to disable this entirely.
-    // A page with its tabs at the bottom of the view (.page-tabs-rail) ends where that bar starts.
+    // Device Details' tabs take the bottom of the view once the ones in the page scroll past: the view ends there.
     function aboveTabBar(bottom) {
-        var bar = document.querySelector('.page-tabs-rail > *');
-        return bar ? Math.min(bottom, bar.getBoundingClientRect().top) : bottom;
+        var bar = document.querySelector('.device-page-tabs-bottom');
+        return bar && bar.offsetHeight ? Math.min(bottom, bar.getBoundingClientRect().top) : bottom;
     }
 
     function step(header) {
