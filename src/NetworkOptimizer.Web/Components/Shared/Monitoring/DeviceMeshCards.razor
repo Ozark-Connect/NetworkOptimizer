@@ -1,5 +1,5 @@
 @* A device's mesh links on its page: its uplink first, then each AP or bridge meshed to it. Each band's signal, speeds, and
-   channel now, on one line. Their history is charted below, on the page's time range; the score opens the link in LAN Health. *@
+   channel now: a column per band, or stacked under the device on a phone. Their history is charted below, on the page's time range; the score opens the link in LAN Health. *@
 @using NetworkOptimizer.Web.Components.Shared.WiFi
 @using NetworkOptimizer.Web.Services.Monitoring
 @using NetworkOptimizer.Web.Services.Monitoring.LanHealth
@@ -7,51 +7,82 @@
 
 @if (Links.Count > 0)
 {
+    var rows = Links.Select(h => (Health: h, Bands: MeshBackhaulTable.MeshBands(h.Link))).ToList();
+    var columns = rows.SelectMany(r => r.Bands).Select(b => b.Band).Distinct().OrderDescending().ToList();
+    var anyMlo = rows.Any(r => r.Bands.Count > 1);
     <div class="lan-health card mesh-links" id="mesh-links">
-        @foreach (var health in Links)
-        {
-            var link = health.Link;
-            var uplink = IsUplink(link);
-            var peer = uplink ? link.Upstream : link.Downstream;
-            var bands = MeshBackhaulTable.MeshBands(link);
-            var (parent, child) = (link.Upstream.DeviceName, link.Downstream.DeviceName);
-            <div class="mesh-link-row" @key="link.Id">
-                <h2 class="mesh-link-title">@(uplink ? "Mesh Uplink" : "Mesh Link")</h2>
-                <div class="mesh-link-peer">
-                        <a class="mesh-link-peer-name" href="@DeviceHref(peer.DeviceMac)" data-tooltip="@($"View {MonitoringLinks.DevicePageName}")" data-tooltip-hover-only><DeviceIcon Model="@peer.Model" Size="md" /><span>@peer.DeviceName</span></a>
-                        <span class="status-badge @LanHealthPanel.StatusClass(health.Status)">@LanHealthPanel.StatusLabel(health.Status)</span>
-                </div>
-                <a class="mesh-link-score" href="@LanHealthLinks.Link(link.Id)" data-tooltip="View in LAN Health" data-tooltip-hover-only>LAN Health: <strong class="@LanHealthPanel.ScoreClass(health.Score)">@Math.Round(health.Score)</strong></a>
-                <div class="mesh-link-bands">
-                    @if (bands.Count > 1)
+        <div class="table-responsive">
+            <table class="data-table mesh-links-table">
+                <thead>
+                    <tr>
+                        <th>Mesh</th>
+                        <th>LAN Health</th>
+                        @if (anyMlo) { <th>@MeshBackhaulTable.CombinedLabel</th> }
+                        @foreach (var band in columns) { <th><BandBadge Band="band" /></th> }
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var (health, bands) in rows)
                     {
-                        var (down, up) = MeshBackhaulTable.CombinedKbps(bands);
-                        <div class="mesh-link-band">
-                            <span class="lan-health-sub">@MeshBackhaulTable.CombinedLabel</span>
-                            <span class="speed-down" data-tooltip="@($"{parent} to {child}")">↓ @MeshBackhaulTable.Kbps(down)</span>
-                            <span class="speed-up" data-tooltip="@($"{child} to {parent}")">↑ @MeshBackhaulTable.Kbps(up)</span>
-                        </div>
-                    }
-                    @foreach (var b in bands)
-                    {
-                        <div class="mesh-link-band">
-                            <BandBadge Band="b.Band" />
-                            @if (b.SignalDbm is int dbm)
+                        var link = health.Link;
+                        var uplink = IsUplink(link);
+                        var peer = uplink ? link.Upstream : link.Downstream;
+                        var child = link.Downstream.DeviceName;
+                        <tr class="mesh-link-row" @key="link.Id">
+                            <td>
+                                <div class="mesh-link-peer">
+                                    <DeviceIcon Model="@peer.Model" Size="md" />
+                                    <a class="mesh-link-peer-name" href="@DeviceHref(peer.DeviceMac)" data-tooltip="@($"View {MonitoringLinks.DevicePageName}")" data-tooltip-hover-only>@peer.DeviceName</a>
+                                    <span class="mesh-link-kind">@(uplink ? "Mesh Uplink" : "Mesh Link")</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="mesh-link-health">
+                                    <span class="status-badge @LanHealthPanel.StatusClass(health.Status)">@LanHealthPanel.StatusLabel(health.Status)</span>
+                                    <a class="mesh-link-score" href="@LanHealthLinks.Link(link.Id)" data-tooltip="View in LAN Health" data-tooltip-hover-only><span class="mesh-link-stacked">LAN Health: </span><strong class="@LanHealthPanel.ScoreClass(health.Score)">@Math.Round(health.Score)</strong></a>
+                                </div>
+                            </td>
+                            @if (anyMlo)
                             {
-                                <span class="lan-health-signal" data-tooltip="@($"As {child} reads it now")"><span class="lan-health-dbm @SignalClassification.GetSignalClass(dbm, b.Band)" style="color: @SignalClassification.GetSignalColor(dbm, b.Band)">@dbm dBm</span><SignalBarsInline Dbm="dbm" Band="b.Band" /></span>
+                                var (down, up) = MeshBackhaulTable.CombinedKbps(bands);
+                                <td class="@(bands.Count > 1 ? null : "is-empty")">
+                                    @if (bands.Count > 1)
+                                    {
+                                        <div class="mesh-link-stacked lan-health-sub">@MeshBackhaulTable.CombinedLabel</div>
+                                        @Speeds(link, down, up, null)
+                                    }
+                                    else { <text>-</text> }
+                                </td>
                             }
-                            <span class="speed-down" data-tooltip="@($"{parent} to {child}")">↓ @MeshBackhaulTable.Kbps(b.DownKbps)</span>
-                            <span class="speed-up" data-tooltip="@($"{child} to {parent}")">↑ @MeshBackhaulTable.Kbps(b.UpKbps)</span>
-                            @if (b.Channel != null) {<span class="lan-health-sub hide-mobile">Ch @MeshBackhaulTable.ChannelText(b)</span>}
-                        </div>
+                            @foreach (var column in columns)
+                            {
+                                var here = bands.Where(b => b.Band == column).ToList();
+                                <td class="@(here.Count > 0 ? null : "is-empty")">
+                                    @foreach (var b in here)
+                                    {
+                                        <div class="mesh-link-band">
+                                            @Speeds(link, b.DownKbps, b.UpKbps, b.SignalDbm is int dbm
+                                                ? @<span class="lan-health-signal" data-tooltip="@($"As {child} reads it now")"><span class="lan-health-dbm @SignalClassification.GetSignalClass(dbm, b.Band)" style="color: @SignalClassification.GetSignalColor(dbm, b.Band)">@dbm dBm</span><SignalBarsInline Dbm="dbm" Band="b.Band" /></span>
+                                                : null)
+                                            <div class="mesh-link-channel"><span class="mesh-link-stacked"><BandBadge Band="b.Band" /></span>@if (b.Channel != null) {<span class="lan-health-sub">Ch @MeshBackhaulTable.ChannelText(b)</span>}</div>
+                                        </div>
+                                    }
+                                    @if (here.Count == 0) { <text>-</text> }
+                                </td>
+                            }
+                        </tr>
                     }
-                </div>
-            </div>
-        }
+                </tbody>
+            </table>
+        </div>
     </div>
 }
 
 @code {
+    /// <summary>A reading's line: its signal, then the speeds, down from parent to child.</summary>
+    private static RenderFragment Speeds(LinkRecord link, long? down, long? up, RenderFragment? signal) =>
+        @<div class="mesh-link-values">@signal<span class="speed-down" data-tooltip="@($"{link.Upstream.DeviceName} to {link.Downstream.DeviceName}")">↓ @MeshBackhaulTable.Kbps(down)</span><span class="speed-up" data-tooltip="@($"{link.Downstream.DeviceName} to {link.Upstream.DeviceName}")">↑ @MeshBackhaulTable.Kbps(up)</span></div>;
+
     /// <summary>The window the links' scores cover, in hours.</summary>
     public const int Hours = 24;
 
