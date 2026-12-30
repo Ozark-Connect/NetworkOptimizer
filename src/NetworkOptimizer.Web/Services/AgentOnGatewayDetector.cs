@@ -160,6 +160,13 @@ public class AgentOnGatewayDetector : ISiteScopedRegistry
     }
 
     /// <summary>
+    /// Whether a Gateway Speed Test here would run from the gateway to itself, which measures nothing: the site's
+    /// agent is on the gateway and no connected agent sits off it. LAN Speed Test and Device Details hide the test then.
+    /// </summary>
+    public async Task<bool> GatewayTestIsSelfTestAsync(string siteSlug, CancellationToken ct = default) =>
+        await IsAgentOnGatewayAsync(siteSlug, ct) && await LanTestAgentAsync(siteSlug, ct) == null;
+
+    /// <summary>
     /// Whether the site's online agent appears to run on the site's UniFi
     /// gateway. Answers instantly from cache once a site has ever been resolved
     /// (a stale answer is served while a background refresh runs); the first

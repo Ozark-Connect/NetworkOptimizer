@@ -16,6 +16,8 @@
 @inject IDeviceProcessMonitor ProcessMonitor
 @inject IGatewaySpeedTestService GatewaySpeedTest
 @inject UniFiSshService DeviceSsh
+@inject SiteTunnelRouting TunnelRouting
+@inject AgentOnGatewayDetector OnGatewayDetector
 @inject SiteContextService SiteCtx
 @inject SiteSwitchService SiteSwitch
 @inject AddressBarState AddressBar
@@ -58,7 +60,7 @@
                 {
                     @* Device Status's restart control beside the name it acts on: the button and sheet for a Site Admin, the badge otherwise. *@
                     <DeviceRestartButton Mac="@NormalizedMac" Name="@DisplayName" Restart="@_restartBadge" OnChanged="LoadRestartBadgeAsync" />
-                    <DeviceSpeedTestButton Device="_device" Mac="@NormalizedMac" SshReady="_speedTestSsh" OnFinished="ReloadSpeedTestsAsync" />
+                    <DeviceSpeedTestButton Device="_device" Mac="@NormalizedMac" SshReady="@(_speedTestSsh && !_speedTestBlocked)" OnFinished="ReloadSpeedTestsAsync" />
                 }
             </div>
             @if (_device != null)
@@ -907,6 +909,7 @@
             }
         }
         catch (Exception ex) { Logger.LogDebug(ex, "Device page: the console's device list could not be refreshed"); }
+        await RefreshSpeedTestBlockedAsync();
         if (!_disposed) StateHasChanged();
         // The report is cached a minute across viewers, so reading it more often shows nothing newer.
         if (_linksReadAt is { } read && DateTime.UtcNow - read > TimeSpan.FromSeconds(60) && Connection.IsConnected && !_disposed)
@@ -928,7 +931,7 @@
             yield return ("health", "Health");
             if (HasWifiTab) yield return ("wifi", "Wi-Fi");
             if (HasPorts) yield return ("ports", "Ports");
-            if (_device != null && NetworkOptimizer.UniFi.UniFiProductDatabase.CanRunIperf3(_device.Model, _device.Shortname) || _speedTests?.Newest != null) yield return ("speed", "Speed");
+            if (_device != null && !_speedTestBlocked && NetworkOptimizer.UniFi.UniFiProductDatabase.CanRunIperf3(_device.Model, _device.Shortname) || _speedTests?.Newest != null) yield return ("speed", "Speed");
         }
     }
 
@@ -969,6 +972,7 @@
     private DeviceSpeedTestsCard? _speedTests;
     private string? _speedTestHost;
     private bool _speedTestSsh;
+    private bool _speedTestBlocked;
 
     private async Task ReloadSpeedTestsAsync()
     {
@@ -980,9 +984,24 @@
         StateHasChanged();
     }
 
+    // LAN Speed Test's own lockouts: a managed site with no agent online has nothing to test from, and a gateway whose only
+    // agent runs on it would test itself. Read on every refresh, since agents come and go. Past results still show.
+    private async Task RefreshSpeedTestBlockedAsync()
+    {
+        try
+        {
+            var agentOnline = TunnelRouting.IsAgentOnline(SiteCtx.Slug);
+            _speedTestBlocked = agentOnline
+                ? _device?.Type == DeviceType.Gateway && await OnGatewayDetector.GatewayTestIsSelfTestAsync(SiteCtx.Slug)
+                : !SiteCtx.IsDefault;
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: where this site's speed tests run from could not be read"); }
+    }
+
     // A gateway is tested on the address in Gateway SSH, and its results are stored under it.
     private async Task LoadSpeedTestSetupAsync()
     {
+        await RefreshSpeedTestBlockedAsync();
         try
         {
             if (_device!.Type == DeviceType.Gateway)
