@@ -563,7 +563,7 @@
 
                     @if (def.Id == "fan-control" && _accessPoints.Count > 0)
                     {
-                        <PerfTweaksAccessPoints AccessPoints="_accessPoints" OnBusyChanged="b => _apBusy = b"
+                        <PerfTweaksAccessPoints AccessPoints="_accessPoints" OnBusyChanged="OnAccessPointBusyChangedAsync"
                             Description="@(_status?.Gateway == PerfTweaksGateway.Ux7 ? null : def.Ux7Description)" />
                     }
                 </div>
@@ -581,7 +581,7 @@
             </div>
             <div class="card-body">
                 <p class="pt-tweak-description">@fanDef.Ux7Description</p>
-                <PerfTweaksAccessPoints AccessPoints="_accessPoints" OnBusyChanged="b => _apBusy = b" />
+                <PerfTweaksAccessPoints AccessPoints="_accessPoints" OnBusyChanged="OnAccessPointBusyChangedAsync" />
             </div>
         </div>
     }
@@ -1241,7 +1241,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
 
     protected override async Task OnInitializedAsync()
     {
-        PtrState.RefreshCallback = () => _apBusy ? Task.CompletedTask : LoadStatusAsync();
+        PtrState.RefreshCallback = () => LoadStatusAsync();
         PtrState.NotifyStateChanged = StateHasChanged;
         // An On-Site Agent coming online reconnects the site's Console, so this covers both.
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
@@ -1268,7 +1268,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
         {
             await InvokeAsync(async () =>
             {
-                if (!_apBusy && _deployingTweakId == null && _removingTweakId == null)
+                if (_deployingTweakId == null && _removingTweakId == null)
                     await LoadStatusAsync();
             });
         }
@@ -1279,10 +1279,29 @@ ls -la /var/config/run-syslog.sh</code></pre>
     private IReadOnlyList<PerfTweaksAccessPoint> _accessPoints = [];
     private bool _apBusy;
 
+    private bool _reloadAfterApBusy;
+
     private async Task LoadAccessPointsAsync()
     {
-        try { _accessPoints = await ApService.GetAccessPointsAsync(); }
+        try
+        {
+            var accessPoints = await ApService.GetAccessPointsAsync();
+            // A list that arrives during a deploy could be empty and drop its card.
+            if (_disposed || _apBusy) return;
+            _accessPoints = accessPoints;
+            StateHasChanged();
+        }
         catch (Exception ex) { Logger.LogWarning(ex, "Failed to list the UX7 Access Points"); }
+    }
+
+    private async Task OnAccessPointBusyChangedAsync(bool busy)
+    {
+        _apBusy = busy;
+        if (busy || !_reloadAfterApBusy || _disposed) return;
+        _reloadAfterApBusy = false;
+        // A gateway deploy or remove still running reloads when it ends.
+        if (_deployingTweakId == null && _removingTweakId == null)
+            await LoadStatusAsync();
     }
 
     private bool _loadInFlight;
@@ -1290,6 +1309,13 @@ ls -la /var/config/run-syslog.sh</code></pre>
 
     private async Task LoadStatusAsync()
     {
+        // Delayed, never skipped: the database backend recheck schedules its next run from here.
+        if (_apBusy && !_keepCards)
+        {
+            _reloadAfterApBusy = true;
+            return;
+        }
+
         // A load already running may have started before the connection came up: run once more after it.
         if (_loadInFlight)
         {
@@ -1303,8 +1329,9 @@ ls -la /var/config/run-syslog.sh</code></pre>
 
         try
         {
-            // A gateway card's own refresh leaves the Access Points as they are.
-            if (!_keepCards) await LoadAccessPointsAsync();
+            // A gateway card's own refresh leaves the Access Points as they are. Not awaited on purpose: the
+            // list comes from the Console, and a slow Console must not hold up the gateway's own check.
+            if (!_keepCards) _ = LoadAccessPointsAsync();
 
             var settings = await GatewaySshService.GetSettingsAsync();
             _gatewayConfigured = settings?.Enabled == true && !string.IsNullOrEmpty(settings.Host);
@@ -1389,7 +1416,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
             {
                 await InvokeAsync(async () =>
                 {
-                    if (!_apBusy && _deployingTweakId == null && _removingTweakId == null)
+                    if (_deployingTweakId == null && _removingTweakId == null)
                         await LoadStatusAsync();
                 });
             }

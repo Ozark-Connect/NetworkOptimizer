@@ -142,6 +142,24 @@ public class PerfTweaksDeploymentServiceTests
         status.Tweaks["fan-control"].ScriptOutdated.Should().Be(outdated);
     }
 
+    // Every fan script a release shipped, on every other gateway: only the one before the UX7 needs no update.
+    [Theory]
+    [CombinatorialFanScripts]
+    public void ParseStatusOutput_OtherGatewaysAreStillOfferedRealFanScriptUpdates(string image, string deployedHash, bool outdated) =>
+        ParseStatusOutput_TheUx7FanScriptIsAnUpdateOnlyWhereItChangesSomething(image, deployedHash, outdated);
+
+    private sealed class CombinatorialFanScriptsAttribute : Xunit.Sdk.DataAttribute
+    {
+        public override IEnumerable<object[]> GetData(System.Reflection.MethodInfo testMethod) =>
+            from image in new[] { "UCGF.ipq9574.v6.1.12.0", "UCGMAX.ipq5322.v6.1.12.0", "UXGA6AA.ipq9574.v6.1.13.0", "UXGB.ipq5322.v6.1.13.0" }
+            from script in new[]
+            {
+                ("1b13dcfa5b85c3042613faf6298a50d0", true), ("d0f2afb37d673446b856b9ad5a0066bf", true),
+                ("4c0476b4f9e3e854e96dfd395765af83", false), ("eca4f6762523fc05a2108cc153890696", false)
+            }
+            select new object[] { image, script.Item1, script.Item2 };
+    }
+
     // Other gateways keep their fan row as it was: only the UX7's floor in PID mode is known to never stop the fan.
     [Fact]
     public void ParseStatusOutput_AnIdleFanOnAnotherGatewayStaysActive()
