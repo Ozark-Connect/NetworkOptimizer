@@ -11,6 +11,7 @@ import { ponSeriesFor, ponDetailsHtml, ponErrorTotalsHtml, updatePonCard, ponPay
 import { syncIdentity } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
+import { yAxisLabels } from './chart-format.js?v=4';
 import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
@@ -63,7 +64,7 @@ const axisDate = createAxisDateCaption({ charts: chartEntries, window: effective
 // Every chart this tab stacks shares one group - see chart-sync.js.
 const SYNC_GROUP = 'ont';
 
-function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
+function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     const base = {
         chart: {
             type: 'area', height,
@@ -89,10 +90,9 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             title: axisDate.option(),
         },
         yaxis: {
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: yAxisLabels(yFormatter),
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0 } },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip },
         noData: { text: 'No data in this time range', style: { color: '#64748b' } },
@@ -294,30 +294,30 @@ async function ensureErrorsChartMounted() {
     const container = document.getElementById(containerId);
     const errorsEl = container?.querySelector('.ont-errors-chart');
     if (!errorsEl) return;
-    errorsChart = new ApexCharts(errorsEl, { ...baseOpts(160, 'errors', fmtCount), series: [], colors: PALETTE });
+    errorsChart = new ApexCharts(errorsEl, { ...baseOpts(160, fmtCount), series: [], colors: PALETTE });
     chartEls.errors = errorsEl;
     const hostEl = container.querySelector('.ont-pon-host-chart');
     const gemEl = container.querySelector('.ont-pon-gem-chart');
-    if (hostEl) { ponHostChart = new ApexCharts(hostEl, { ...baseOpts(160, 'errors', fmtCount), series: [], colors: PALETTE }); chartEls.ponHost = hostEl; }
-    if (gemEl) ponGemChart = new ApexCharts(gemEl, { ...baseOpts(160, 'frames', fmtCount), series: [], colors: PALETTE });
+    if (hostEl) { ponHostChart = new ApexCharts(hostEl, { ...baseOpts(160, fmtCount), series: [], colors: PALETTE }); chartEls.ponHost = hostEl; }
+    if (gemEl) ponGemChart = new ApexCharts(gemEl, { ...baseOpts(160, fmtCount), series: [], colors: PALETTE });
     const utilEl = container.querySelector('.ont-pon-util-chart');
     if (utilEl) {
         // Rate on the axis; the tooltip adds the share of the PON's downstream payload.
-        const utilOpts = baseOpts(180, 'Mbps', v => v == null ? '' : v >= 10 ? v.toFixed(0) : v.toFixed(1), { yaxis: { min: 0 } });
+        const utilOpts = baseOpts(180, v => v == null ? '' : (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + ' Mbps', { yaxis: { min: 0 } });
         utilOpts.tooltip = { ...utilOpts.tooltip, custom: ctx => valueSortedTooltip(ctx, { format: v => fmtPonLoad(v, ponPayload) }) };
         ponUtilChart = new ApexCharts(utilEl, { ...utilOpts, series: [], colors: PALETTE });
     }
     const availEl = container.querySelector('.ont-pon-avail-chart');
-    if (availEl) ponAvailChart = new ApexCharts(availEl, { ...baseOpts(160, 'seconds', v => v == null ? '' : v >= 10 ? v.toFixed(0) : v.toFixed(1), { yaxis: { min: 0 } }), series: [], colors: PALETTE });
+    if (availEl) ponAvailChart = new ApexCharts(availEl, { ...baseOpts(160, v => v == null ? '' : (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + ' s', { yaxis: { min: 0 } }), series: [], colors: PALETTE });
     const grantEl = container.querySelector('.ont-pon-grant-chart');
-    if (grantEl) ponGrantChart = new ApexCharts(grantEl, { ...baseOpts(160, 'per second', fmtCount, { yaxis: { min: 0 } }), series: [], colors: PALETTE });
+    if (grantEl) ponGrantChart = new ApexCharts(grantEl, { ...baseOpts(160, v => v == null ? '' : fmtCount(v) + '/s', { yaxis: { min: 0 } }), series: [], colors: PALETTE });
     const biasEl = container.querySelector('.ont-pon-bias-chart');
-    if (biasEl) ponBiasChart = new ApexCharts(biasEl, { ...baseOpts(160, 'mA', v => v == null ? '' : v.toFixed(1) + ' mA', {
+    if (biasEl) ponBiasChart = new ApexCharts(biasEl, { ...baseOpts(160, v => v == null ? '' : v.toFixed(1) + ' mA', {
         yaxis: { min: v => Math.floor(v - 1), max: v => Math.ceil(v + 1) } }), series: [], colors: PALETTE });
     const cpuEl = container.querySelector('.ont-pon-cpu-chart');
-    if (cpuEl) ponCpuChart = new ApexCharts(cpuEl, { ...baseOpts(160, '%', v => v == null ? '' : v.toFixed(1) + '%', { yaxis: { min: 0, max: 100 } }), series: [], colors: PALETTE });
+    if (cpuEl) ponCpuChart = new ApexCharts(cpuEl, { ...baseOpts(160, v => v == null ? '' : v.toFixed(1) + '%', { yaxis: { min: 0, max: 100 } }), series: [], colors: PALETTE });
     const lossEl = container.querySelector('.ont-pon-loss-chart');
-    if (lossEl) ponLossChart = new ApexCharts(lossEl, { ...baseOpts(160, 'dB', v => v == null ? '' : v.toFixed(1) + ' dB', {
+    if (lossEl) ponLossChart = new ApexCharts(lossEl, { ...baseOpts(160, v => v == null ? '' : v.toFixed(1) + ' dB', {
         yaxis: { min: v => Math.floor(v - 1), max: v => Math.ceil(v + 1) } }), series: [], colors: PALETTE });
     await Promise.all([errorsChart.render(), ponHostChart?.render(), ponGemChart?.render(), ponUtilChart?.render(), ponLossChart?.render(), ponAvailChart?.render(), ponGrantChart?.render(), ponBiasChart?.render(), ponCpuChart?.render()].filter(Boolean));
     // It arrives after the first draw, so it starts with no marks on it.
@@ -632,12 +632,12 @@ export async function mount(elId) {
     ponLoadMap.destroy();
 
     powerChart = new ApexCharts(powerEl, {
-        ...baseOpts(220, 'dBm', v => v != null ? v.toFixed(1) + ' dBm' : '', {
+        ...baseOpts(220, v => v != null ? v.toFixed(1) + ' dBm' : '', {
             yaxis: { min: v => Math.floor(v - 2), max: v => Math.ceil(v + 2) } }),
         series: [], colors: PALETTE,
     });
     tempChart = new ApexCharts(tempEl, {
-        ...baseOpts(160, '°C', v => v != null ? v.toFixed(1) + ' °C' : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + ' °C' : ''),
         series: [], colors: PALETTE,
     });
 

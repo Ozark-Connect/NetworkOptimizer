@@ -16,7 +16,7 @@ import { valueSortedTooltip } from './chart-tooltip.js?v=22';
 import { downloadColor, uploadColor } from './chart-colors.js?v=3';
 import { createMarkLayer } from './chart-event-marks.js?v=15';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
-import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
+import { formatBps, formatBpsAxis } from './chart-format.js?v=4';
 import { createTimeSlide, LEAD_MS } from './chart-slide.js?v=6';
 import { createCatchUp, hasHole } from './chart-catch-up.js?v=2';
 

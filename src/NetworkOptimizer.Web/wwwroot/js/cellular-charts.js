@@ -10,6 +10,7 @@ import { syncIdentity } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
 import { detailsTableHtml } from './detail-table.js?v=1';
+import { yAxisLabels } from './chart-format.js?v=4';
 import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
@@ -45,7 +46,7 @@ const axisDate = createAxisDateCaption({ charts: () => [rsrpChart, rsrqChart, sn
 // Every chart this tab stacks shares one group - see chart-sync.js.
 const SYNC_GROUP = 'cellular';
 
-function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
+function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     return {
         chart: {
             type: 'area', height,
@@ -71,10 +72,9 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             title: axisDate.option(),
         },
         yaxis: {
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: yAxisLabels(yFormatter),
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0 } },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip },
         noData: { text: 'No data in this time range', style: { color: '#64748b' } },
@@ -476,21 +476,20 @@ export async function mount(elId) {
     if (qualityChart) { qualityChart.destroy(); qualityChart = null; }
 
     rsrpChart = new ApexCharts(rsrpEl, {
-        ...baseOpts(200, 'dBm', v => v != null ? v.toFixed(0) + ' dBm' : ''),
+        ...baseOpts(200, v => v != null ? v.toFixed(0) + ' dBm' : ''),
         series: [], colors: PALETTE,
     });
     rsrqChart = new ApexCharts(rsrqEl, {
-        ...baseOpts(160, 'dB', v => v != null ? v.toFixed(1) + ' dB' : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + ' dB' : ''),
         series: [], colors: PALETTE,
     });
     snrChart = new ApexCharts(snrEl, {
-        ...baseOpts(160, 'dB', v => v != null ? v.toFixed(1) + ' dB' : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + ' dB' : ''),
         series: [], colors: PALETTE,
     });
     qualityChart = new ApexCharts(qualityEl, {
-        ...baseOpts(160, '%', v => v != null ? v.toFixed(0) + '%' : '', { yaxis: {
-            title: { text: '%', style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' },
+        ...baseOpts(160, v => v != null ? v.toFixed(0) + '%' : '', { yaxis: {
+            labels: yAxisLabels(v => v != null ? v.toFixed(0) + '%' : ''),
             min: 0, max: 100,
         }}),
         series: [], colors: PALETTE,

@@ -1178,6 +1178,16 @@ h1:focus {
         flex: 1 1 100%;
         justify-content: flex-start;
     }
+
+    /* On its own line under the title, the time filter is centered. */
+    .monitoring-chart-header .chart-header-controls {
+        justify-content: center;
+    }
+
+    /* The stacked charts run into the card's 1rem side padding. Before they draw: ApexCharts takes its width from here. */
+    [id$="-charts-container"] .chart-card > :is([class$="-chart"], [data-custom-field], [data-check-field]) {
+        margin-inline: -1rem;
+    }
 }
 
 .time-window-controls {
@@ -1227,6 +1237,10 @@ h1:focus {
         margin: 0;
     }
 
+    /* The gear's room is the title's: on their own line, the controls take it back, so they center on the card. */
+    .monitoring-chart-header:has(.time-range-selector):has(.settings-link) .chart-header-controls {
+        margin-right: -2.75rem;
+    }
 }
 
 .card-header-collapsible {

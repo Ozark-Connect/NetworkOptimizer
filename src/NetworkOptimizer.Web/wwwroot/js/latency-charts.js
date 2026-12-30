@@ -13,7 +13,7 @@ import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
-import { formatBps, formatBpsAxis, formatMs } from './chart-format.js?v=3';
+import { formatBps, formatBpsAxis, formatMs, yAxisLabels } from './chart-format.js?v=4';
 import { createReveal } from './chart-reveal.js?v=1';
 import { zoomResetButton } from './chart-zoom-reset.js?v=3';
 
@@ -202,7 +202,7 @@ const axisDate = createAxisDateCaption({ charts: () => [rttChart, lossChart, wan
 // resolves by the hovered instant rather than by index, which is what keeps its rows honest.
 const SYNC_GROUP = 'latency';
 
-function baseChartOpts(type, yTitle, yFormatter, extraOpts, group = SYNC_GROUP) {
+function baseChartOpts(type, yFormatter, extraOpts, group = SYNC_GROUP) {
     return {
         chart: {
             type: type,
@@ -226,14 +226,9 @@ function baseChartOpts(type, yTitle, yFormatter, extraOpts, group = SYNC_GROUP) 
         },
         yaxis: {
             min: 0,
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: {
-                minWidth: 20,
-                style: { colors: '#9ca3af' },
-                formatter: yFormatter,
-            },
+            labels: yAxisLabels(yFormatter),
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0 } },
         legend: { show: false },
         tooltip: {
             theme: 'dark',
@@ -248,9 +243,9 @@ function baseChartOpts(type, yTitle, yFormatter, extraOpts, group = SYNC_GROUP) 
 
 
 function buildRttOpts() {
-    // The axis keeps one decimal; the tooltip names the unit and keeps two below 1 ms.
-    return baseChartOpts('line', 'ms',
-        v => v != null ? v.toFixed(1) : '',
+    // The axis keeps one decimal; the tooltip keeps two below 1 ms.
+    return baseChartOpts('line',
+        v => v != null ? v.toFixed(1) + ' ms' : '',
         {
             tooltip: {
                 theme: 'dark',
@@ -262,17 +257,12 @@ function buildRttOpts() {
 }
 
 function buildLossOpts() {
-    return baseChartOpts('area', '% loss',
+    return baseChartOpts('area',
         v => v != null ? v.toFixed(1) + '%' : '',
         {
             yaxis: {
                 min: 0, max: v => Math.max(v * 1.1, 5),
-                title: { text: '% loss', style: { color: '#9ca3af' } },
-                labels: {
-                    minWidth: 20,
-                    style: { colors: '#9ca3af' },
-                    formatter: v => v != null ? v.toFixed(1) + '%' : '',
-                },
+                labels: yAxisLabels(v => v != null ? v.toFixed(1) + '%' : ''),
             },
             fill: {
                 type: 'gradient',
@@ -282,7 +272,7 @@ function buildLossOpts() {
 }
 
 function buildWanRateOpts() {
-    return baseChartOpts('area', 'Throughput',
+    return baseChartOpts('area',
         v => v != null ? formatBpsAxis(v) : '',
         {
             colors: [downloadColor(), uploadColor()],

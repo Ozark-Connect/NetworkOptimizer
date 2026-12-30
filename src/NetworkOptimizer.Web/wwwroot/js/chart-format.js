@@ -29,3 +29,11 @@ export function formatBpsAxis(v) {
     const text = n >= 100 ? n.toFixed(0) : String(+n.toFixed(1));
     return narrow ? text + unit : `${text} ${unit}bps`;
 }
+
+/**
+ * A y-axis' labels for a chart whose own heading says what it plots: no axis title, so the formatter must name the unit.
+ * offsetX is the gap ApexCharts leaves out when there is no title, where the numbers would touch the plot.
+ */
+export function yAxisLabels(formatter) {
+    return { minWidth: 20, offsetX: -8, style: { colors: '#9ca3af' }, formatter };
+}

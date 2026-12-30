@@ -12,6 +12,7 @@ import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } 
 import { detailsTableHtml, fmtUptime } from './detail-table.js?v=1';
 import { createMarkLayer } from './chart-event-marks.js?v=15';
 import { renderSpectrum, disposeSpectrum } from './cm-spectrum.js?v=7';
+import { yAxisLabels } from './chart-format.js?v=4';
 import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
@@ -73,7 +74,7 @@ function onMarkResize() {
     markResizeTimer = setTimeout(applyAnnotations, 200);
 }
 
-function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
+function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     const base = {
         chart: {
             type: 'area', height,
@@ -99,10 +100,9 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             title: axisDate.option(),
         },
         yaxis: {
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: yAxisLabels(yFormatter),
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0 } },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip,
             y: { formatter: yFormatter } },
@@ -515,22 +515,22 @@ export async function mount(elId) {
     if (errorsChart) { errorsChart.destroy(); errorsChart = null; }
 
     dsPowerChart = new ApexCharts(dsPowerEl, {
-        ...baseOpts(200, 'dBmV', v => v != null ? v.toFixed(1) + ' dBmV' : '', {
+        ...baseOpts(200, v => v != null ? v.toFixed(1) + ' dBmV' : '', {
             yaxis: { min: v => Math.floor(v - 2), max: v => Math.ceil(v + 2) } }),
         series: [], colors: PALETTE,
     });
     dsSnrChart = new ApexCharts(dsSnrEl, {
-        ...baseOpts(160, 'dB', v => v != null ? v.toFixed(1) + ' dB' : '', {
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + ' dB' : '', {
             yaxis: { min: v => Math.floor(v - 2), max: v => Math.ceil(v + 2) } }),
         series: [], colors: PALETTE,
     });
     usPowerChart = new ApexCharts(usPowerEl, {
-        ...baseOpts(160, 'dBmV', v => v != null ? v.toFixed(1) + ' dBmV' : '', {
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + ' dBmV' : '', {
             yaxis: { min: v => Math.floor(v - 2), max: v => Math.ceil(v + 2) } }),
         series: [], colors: PALETTE,
     });
     errorsChart = new ApexCharts(errorsEl, {
-        ...baseOpts(160, 'Errors', v => v != null ? Math.round(v).toString() : ''),
+        ...baseOpts(160, v => v != null ? Math.round(v).toString() : ''),
         series: [], colors: PALETTE,
     });
 

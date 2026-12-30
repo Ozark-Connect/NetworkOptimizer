@@ -11,7 +11,7 @@ import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
 import { downloadColor, uploadColor, bandColor, eventColor } from './chart-colors.js?v=3';
-import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
+import { formatBps, formatBpsAxis, yAxisLabels } from './chart-format.js?v=4';
 import { createReveal } from './chart-reveal.js?v=1';
 import { createBusy } from './chart-busy.js?v=1';
 import { zoomResetButton } from './chart-zoom-reset.js?v=3';
@@ -209,16 +209,7 @@ function evenAxes() {
     });
 }
 
-// Device Details draws none: the card's title names the reading and the axis numbers carry the unit, so it only takes width.
-const axisTitle = text => ({ text: pinnedDevice ? undefined : text, style: { color: '#9ca3af' } });
-
-// A long unit stays off a phone's axis, where it would take the width the title gave back; the tooltip has it.
-const wideUnit = unit => matchMedia('(max-width: 768px)').matches ? '' : unit;
-
-// Without the title, ApexCharts sets the numbers against the axis line.
-const axisGap = () => (pinnedDevice ? { offsetX: -8 } : {});
-
-function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
+function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     return {
         chart: {
             // Pinned, the padding given back below goes from the height too, so the plot keeps its size and only the gaps close.
@@ -248,11 +239,10 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
         },
         yaxis: {
             min: 0,
-            title: axisTitle(yTitle),
-            labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: yAxisLabels(yFormatter),
         },
         // Pinned, the grid gives back Apex's top and bottom padding too: these charts stack, and that padding only spaces them.
-        grid: { borderColor: '#374151', strokeDashArray: 3, ...(pinnedDevice ? { padding: { top: -12, right: 10, bottom: -6, left: 0 } } : {}) },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0, ...(pinnedDevice ? { top: -12, right: 10, bottom: -6 } : {}) } },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip },
         noData: { text: 'No data in this time range', style: { color: '#64748b' } },
@@ -302,10 +292,10 @@ const RADIO_DASH = { '2g': 2, '5g': 0, '6g': 6 };
 // The console's own history per radio, read on its own: a slow console never holds back the charts beside it.
 // Percentages are fixed at 0-100 on purpose, as Wi-Fi Optimizer - Metrics: a height means the same on every AP and range.
 const WIFI_CHARTS = [
-    { key: 'airtime', axis: 'Airtime %', unit: '%', top: 100 },
-    { key: 'interference', axis: 'Interference %', unit: '%', top: 100 },
-    { key: 'retries', axis: 'TX Retries %', unit: '%', top: 100 },
-    { key: 'clients', axis: 'Clients', unit: '', floor: 5 },
+    { key: 'airtime', unit: '%', top: 100 },
+    { key: 'interference', unit: '%', top: 100 },
+    { key: 'retries', unit: '%', top: 100 },
+    { key: 'clients', unit: '', floor: 5 },
 ];
 // The console adds a point every 5 minutes at its finest, so asking on every poll would only load it.
 const WIFI_REFRESH_MS = 60000;
@@ -322,8 +312,8 @@ let loadSeq = 0;
 // Two per link, link speed and signal: the band's color, solid for what the parent sends (↓) and dashed for what the
 // child sends (↑), as the link's row above reads them. A signal is the other end's reading of it.
 const MESH_CHARTS = [
-    { kind: 'speed', title: 'Speed', axis: 'Link Speed' },
-    { kind: 'signal', title: 'Signal', axis: 'dBm' },
+    { kind: 'speed', title: 'Speed' },
+    { kind: 'signal', title: 'Signal' },
 ];
 let meshLinks = null;
 let meshFor = '';
@@ -391,12 +381,11 @@ function syncMeshCharts() {
         }
         const speed = kind === 'speed', sel = `[data-mesh-chart="${CSS.escape(key)}"]`;
         syncOptionalChart(key, sel, `${sel} .health-mesh-chart`, () => meshSeries(id, kind), () => ({
-            ...baseOpts(200, MESH_CHARTS.find(c => c.kind === kind).axis, null, {
+            ...baseOpts(200, null, {
                 yaxis: {
                     // A signal has no zero to start from: its own range, to the 5 dB around it.
                     ...(speed ? { min: 0 } : { min: v => Math.floor((v - 2) / 5) * 5, max: v => Math.ceil((v + 2) / 5) * 5 }),
-                    title: axisTitle(speed ? 'Link Speed' : 'dBm'),
-                    labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v == null ? '' : speed ? formatBpsAxis(v) : v.toFixed(0) + wideUnit(' dBm') },
+                    labels: yAxisLabels(v => v == null ? '' : speed ? formatBpsAxis(v) : v.toFixed(0) + ' dBm'),
                 },
                 tooltip: {
                     theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
@@ -439,13 +428,13 @@ function wifiSeries(key) {
         .map(([band, label]) => ({ name: label, color: bandColor(band), data: pointsOf(wifiMetrics[key][band]) }));
 }
 
-function syncWifiChart({ key, axis, unit, floor, top }) {
+function syncWifiChart({ key, unit, floor, top }) {
     const digits = unit ? 1 : 0;
     return syncOptionalChart(`wifi-${key}`, `[data-wifi-metric="${key}"]`, `.health-wifi-${key}-chart`, () => wifiSeries(key), () => ({
-        ...baseOpts(200, axis, null, {
+        ...baseOpts(200, null, {
             yaxis: {
-                min: 0, max: top ?? (v => Math.max(v * 1.1, floor)), title: axisTitle(axis),
-                labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + unit : '' },
+                min: 0, max: top ?? (v => Math.max(v * 1.1, floor)),
+                labels: yAxisLabels(v => v != null ? v.toFixed(0) + unit : ''),
             },
             tooltip: {
                 theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
@@ -567,7 +556,7 @@ async function syncRadioChart() {
     const gen = mountGen;
     radioChartRendering = (async () => {
         const chart = new ApexCharts(el, {
-            ...baseOpts(200, '°C', v => v != null ? v.toFixed(0) + ' °C' : ''),
+            ...baseOpts(200, v => v != null ? v.toFixed(0) + ' °C' : ''),
             stroke: radioStroke(series),
             series: padFirst(series), colors: PALETTE,
         });
@@ -620,7 +609,7 @@ async function syncWanChart() {
 
     wanChartRendering = (async () => {
         const chart = new ApexCharts(el, {
-            ...baseOpts(200, 'Throughput', v => v != null ? formatBpsAxis(v) : '', {
+            ...baseOpts(200, v => v != null ? formatBpsAxis(v) : '', {
                 tooltip: {
                     theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
                     custom: ctx => valueSortedTooltip(ctx, { format: formatBps }),
@@ -706,7 +695,7 @@ function latencySeries() {
 
 function syncFabricChart() {
     return syncOptionalChart('fabric', '.health-fabric-card', '.health-fabric-chart', fabricSeries, () => ({
-        ...baseOpts(200, 'Throughput', v => v != null ? formatBpsAxis(v) : '', {
+        ...baseOpts(200, v => v != null ? formatBpsAxis(v) : '', {
             tooltip: {
                 theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() },
                 custom: ctx => valueSortedTooltip(ctx, { format: formatBps }),
@@ -719,18 +708,18 @@ function syncFabricChart() {
 function syncLatencyChart() {
     return syncOptionalChart('latency', '.health-latency-card', '.health-latency-chart', latencySeries, () => {
         const HIDDEN_AXIS = 11;
-        const opts = baseOpts(200, 'ms', v => v != null ? v.toFixed(1) + ' ms' : '');
-        const axis = (title, fmt, extra) => ({ min: 0, title: axisTitle(title),
-            labels: { minWidth: 20, offsetX: pinnedDevice ? axisGap().offsetX - HIDDEN_AXIS : 0, style: { colors: '#9ca3af' }, formatter: fmt }, ...extra });
+        const opts = baseOpts(200, v => v != null ? v.toFixed(1) + ' ms' : '');
+        const labels = fmt => ({ ...yAxisLabels(fmt), offsetX: yAxisLabels().offsetX - HIDDEN_AXIS });
+        const axis = (fmt, extra) => ({ min: 0, labels: labels(fmt), ...extra });
         return {
             ...opts,
             // ApexCharts keeps 11 px on the left for a hidden second axis; given back, this plot and its numbers start where the others do.
-            ...(pinnedDevice ? { grid: { ...opts.grid, padding: { ...opts.grid.padding, left: opts.grid.padding.left - HIDDEN_AXIS } } } : {}),
+            grid: { ...opts.grid, padding: { ...opts.grid.padding, left: opts.grid.padding.left - HIDDEN_AXIS } },
             yaxis: [
-                axis('ms', v => v != null ? +v.toFixed(v < 1 ? 2 : v < 10 ? 1 : 0) + ' ms' : '', { seriesName: 'Latency' }),
+                axis(v => v != null ? +v.toFixed(v < 1 ? 2 : v < 10 ? 1 : 0) + ' ms' : '', { seriesName: 'Latency' }),
                 // Loss keeps its own scale with no axis drawn, as Live View's comparison does: a right axis would inset this
                 // plot from every chart stacked with it. The tooltip reads the loss value.
-                axis('Loss %', v => v != null ? v.toFixed(1) + '%' : '', { seriesName: 'Loss', opposite: true, show: false, max: v => Math.max(v * 1.1, 5) }),
+                axis(v => v != null ? v.toFixed(1) + '%' : '', { seriesName: 'Loss', opposite: true, show: false, max: v => Math.max(v * 1.1, 5) }),
             ],
             tooltip: {
                 ...opts.tooltip,
@@ -1322,7 +1311,7 @@ async function syncCustomCharts(container, devices, defs) {
                 chartDiv = card.querySelector(`[data-custom-field]`);
             }
             const chart = new ApexCharts(chartDiv, {
-                ...baseOpts(200, def.description, fmtCustom),
+                ...baseOpts(200, fmtCustom),
                 series: padded, colors: PALETTE,
             });
             await chart.render();
@@ -1366,7 +1355,7 @@ async function syncCheckCharts(container, devices, defs) {
             chartDiv = card.querySelector('[data-check-field]');
         }
         const chart = new ApexCharts(chartDiv, {
-            ...baseOpts(200, def.unit || '', fmt),
+            ...baseOpts(200, fmt),
             stroke: { curve: 'smooth', width: 2, dashArray: checkDashes(series) },
             series, colors: PALETTE,
         });
@@ -1659,23 +1648,23 @@ export async function mount(elId, dotNetRef, opts) {
 
     chartEls = { temp: tempEl, cpu: cpuEl, mem: memEl };
 
-    tempChart = new ApexCharts(tempEl, { ...baseOpts(200, '°C', v => v != null ? v.toFixed(0) + ' °C' : ''), series: [], colors: PALETTE });
+    tempChart = new ApexCharts(tempEl, { ...baseOpts(200, v => v != null ? v.toFixed(0) + ' °C' : ''), series: [], colors: PALETTE });
     cpuChart = new ApexCharts(cpuEl, {
-        ...baseOpts(200, 'CPU %', v => v != null ? v.toFixed(0) + '%' : ''),
-        yaxis: { min: 0, max: v => Math.max(v * 1.1, 30), title: axisTitle('CPU %'), labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
+        ...baseOpts(200, v => v != null ? v.toFixed(0) + '%' : ''),
+        yaxis: { min: 0, max: v => Math.max(v * 1.1, 30), labels: yAxisLabels(v => v != null ? v.toFixed(0) + '%' : '') },
         series: [], colors: PALETTE,
     });
     memChart = new ApexCharts(memEl, {
-        ...baseOpts(200, 'Memory %', v => v != null ? v.toFixed(0) + '%' : ''),
-        yaxis: { min: 0, max: v => Math.max(v * 1.1, 50), title: axisTitle('Memory %'), labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v != null ? v.toFixed(0) + '%' : '' } },
+        ...baseOpts(200, v => v != null ? v.toFixed(0) + '%' : ''),
+        yaxis: { min: 0, max: v => Math.max(v * 1.1, 50), labels: yAxisLabels(v => v != null ? v.toFixed(0) + '%' : '') },
         series: [], colors: PALETTE,
     });
 
     if (fanEl) {
         chartEls.fan = fanEl;
         fanChart = new ApexCharts(fanEl, {
-            ...baseOpts(200, 'RPM', v => v != null ? Math.round(v).toLocaleString() + ' RPM' : ''),
-            yaxis: { min: 0, title: axisTitle('RPM'), labels: { minWidth: 20, ...axisGap(), style: { colors: '#9ca3af' }, formatter: v => v != null ? Math.round(v).toLocaleString() + (pinnedDevice ? wideUnit(' RPM') : '') : '' } },
+            ...baseOpts(200, v => v != null ? Math.round(v).toLocaleString() + ' RPM' : ''),
+            yaxis: { min: 0, labels: yAxisLabels(v => v != null ? Math.round(v).toLocaleString() + ' RPM' : '') },
             series: [], colors: PALETTE,
         });
         await fanChart.render();

@@ -2,7 +2,7 @@
 // Times on the viewer's clock and format, as every other time chart (display-time.js, window.noTime).
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
 import { bandColor } from './chart-colors.js?v=3';
-import { formatBps } from './chart-format.js?v=3';
+import { formatBps } from './chart-format.js?v=4';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 
 const charts = new Map();

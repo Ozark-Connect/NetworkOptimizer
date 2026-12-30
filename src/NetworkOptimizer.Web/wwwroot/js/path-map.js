@@ -225,7 +225,7 @@ function renderChips(state) {
     chips.textContent = '';
     if (state.noRoute) {
         chips.appendChild(el('span', 'status-badge status-neutral', state.view?.category === 'Fabric' && !state.view?.wanScope?.lan
-            ? 'Fabric targets have no route' : 'LAN targets have no route'));
+            ? 'No paths to map for Fabric targets' : 'No paths to map for LAN targets'));
         return;
     }
     const data = state.data;
