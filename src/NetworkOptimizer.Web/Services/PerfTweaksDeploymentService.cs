@@ -707,7 +707,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             var fanSpeedStatus = !fanDaemonActive ? HealthCheckStatus.Error
                 : fanStarting ? HealthCheckStatus.Warning
                 : fanStopped ? HealthCheckStatus.Error : HealthCheckStatus.Ok;
-            fanStatus.HealthChecks.Add(new("Fan Speed", rpm != "N/A" ? $"{rpm} RPM (PWM {pwm})" : "N/A", fanSpeedStatus));
+            fanStatus.HealthChecks.Add(new("Fan Speed",
+                fanStarting && fanDaemonActive ? "Starting, up to 2 minutes" : rpm != "N/A" ? $"{rpm} RPM (PWM {pwm})" : "N/A", fanSpeedStatus));
 
             var cpuDieTemp = GetSection(sections, "CPU_DIE_TEMP").Trim();
             if (int.TryParse(cpuDieTemp, out var cpuDie))

@@ -120,7 +120,9 @@ public class PerfTweaksDeploymentServiceTests
         var fan = FanStatus(Ux7Image, "0", "0", age);
 
         fan.IsActive.Should().Be(active);
-        fan.HealthChecks.Single(h => h.Label == "Fan Speed").Status.Should().Be(expected);
+        var speed = fan.HealthChecks.Single(h => h.Label == "Fan Speed");
+        speed.Status.Should().Be(expected);
+        speed.Value.Should().Be(expected == HealthCheckStatus.Warning ? "Starting, up to 2 minutes" : "0 RPM (PWM 0)");
     }
 
     // Other gateways keep their fan row as it was: only the UX7's floor in PID mode is known to never stop the fan.
