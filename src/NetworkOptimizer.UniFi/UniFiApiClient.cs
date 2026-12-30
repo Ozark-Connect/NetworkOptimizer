@@ -5068,15 +5068,25 @@ public partial class UniFiApiClient : IDisposable
 
     /// <summary>
     /// Checks whether a support file is ready for download. Returns true when the file is
-    /// available, false when generation is still in progress (HTTP 423 Locked).
+    /// available, false when generation is still in progress (HTTP 423 Locked) or the check timed out.
     /// </summary>
     public async Task<bool> IsSupportFileReadyAsync(CancellationToken ct = default)
     {
         if (!await EnsureAuthenticatedAsync(ct)) return false;
         var request = new HttpRequestMessage(HttpMethod.Head,
             $"{_controllerUrl}/api/support/file/download");
-        var response = await _httpClient!.SendAsync(request, ct);
-        return response.IsSuccessStatusCode;
+        try
+        {
+            var response = await _httpClient!.SendAsync(request, ct);
+            return response.IsSuccessStatusCode;
+        }
+        catch (TaskCanceledException ex) when (IsRequestTimeout(ex))
+        {
+            // Not ready, on purpose: a console busy building the file can miss the request timeout,
+            // and throwing here would end a wait that has minutes left.
+            _logger.LogDebug("Support file check timed out, treating it as not ready");
+            return false;
+        }
     }
 
     /// <summary>
