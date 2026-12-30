@@ -35,10 +35,15 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // 6.1.13 verified on the UXG-Fiber and UXG-Max images (static); 6.1.11 was live-verified on a
     // production UXG-Fiber (unifi-perf-tweaks docs/compat-6.1.13.md, compat-6.1.11.md).
     private static readonly Version MaxSupportedFirmwareUxg = new(6, 1, 13);
-    // The UX7 has its own range, with a floor (unifi-perf-tweaks docs/fan-control-tuning.md). Never fold it into
-    // the UCG ceiling: a UCG check says nothing about the UX7's fan code.
+    // The UX7 has its own range, with a floor. Bench tested on UniFi OS 5.2.17, 5.2.18, and 6.2.7: each UX7 image's
+    // own fan code, run against simulated sensors (unifi-perf-tweaks docs/fan-control-tuning.md). Never fold it
+    // into the UCG ceiling: a UCG check says nothing about the UX7's fan code.
     private static readonly Version MinSupportedFirmwareUx7 = new(5, 2, 17);
     private static readonly Version MaxSupportedFirmwareUx7 = new(6, 2, 7);
+
+    // A UX7 fan takes about 2 minutes to respond after its daemon restarts, which the boot script does. The extra
+    // minute is deliberate: a stopped fan inside this time is a warning, never a failure.
+    private const int Ux7FanStartSeconds = 180;
 
     /// <summary>The verified firmware ceiling for a gateway: the UXG line gets UniFi OS releases on its own schedule.</summary>
     internal static Version MaxSupportedFirmwareFor(PerfTweaksGateway? gateway) => gateway switch
@@ -386,6 +391,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 // ufcd, which exists in no 5.1.x image. Report whichever one owns the loop.
                 "echo '---FAN_DAEMON---'; systemctl cat ufcd.service >/dev/null 2>&1 && echo 'ufcd' || echo 'uhwd'; " +
                 "echo '---FAN_DAEMON_STATUS---'; systemctl is-active \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null || echo 'inactive'; " +
+                // Seconds since that daemon started, both from the monotonic clock
+                "echo '---FAN_DAEMON_AGE---'; m=$(systemctl show -p ActiveEnterTimestampMonotonic \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null | cut -d= -f2); awk -v m=\"${m:-0}\" '{ if (m > 0) printf \"%d\", $1 - m / 1000000 }' /proc/uptime; echo; " +
                 // SSD availability (for MongoDB SSD tweak gating)
                 "echo '---SSD_VOLUME---'; (mountpoint -q /volume1 2>/dev/null && echo '/volume1') || (for d in /volume/*/; do [ -d \"$d\" ] && mountpoint -q \"${d%/}\" 2>/dev/null && echo \"${d%/}\" && break; done) || echo 'none'; " +
                 // MongoDB SSD
@@ -694,8 +701,13 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             var fanDaemonActive = GetSection(sections, "FAN_DAEMON_STATUS").Trim() == "active";
             // The stock UX7 keeps its fan off while the fan daemon runs, so the daemon alone proves nothing there.
             var fanStopped = status.Gateway == PerfTweaksGateway.Ux7 && !IsFanTurning(rpm, pwm);
-            fanStatus.IsActive = fanStatus.BootScriptDeployed && !fanStopped;
-            fanStatus.HealthChecks.Add(new("Fan Speed", rpm != "N/A" ? $"{rpm} RPM (PWM {pwm})" : "N/A", fanDaemonActive && !fanStopped ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
+            var fanStarting = fanStopped && int.TryParse(GetSection(sections, "FAN_DAEMON_AGE").Trim(), out var daemonAge)
+                && daemonAge < Ux7FanStartSeconds;
+            fanStatus.IsActive = fanStatus.BootScriptDeployed && (!fanStopped || fanStarting);
+            var fanSpeedStatus = !fanDaemonActive ? HealthCheckStatus.Error
+                : fanStarting ? HealthCheckStatus.Warning
+                : fanStopped ? HealthCheckStatus.Error : HealthCheckStatus.Ok;
+            fanStatus.HealthChecks.Add(new("Fan Speed", rpm != "N/A" ? $"{rpm} RPM (PWM {pwm})" : "N/A", fanSpeedStatus));
 
             var cpuDieTemp = GetSection(sections, "CPU_DIE_TEMP").Trim();
             if (int.TryParse(cpuDieTemp, out var cpuDie))

@@ -81,12 +81,13 @@ public class PerfTweaksDeploymentServiceTests
         status.MaxSupportedFirmware.Should().Be("6.2.7");
     }
 
-    private static TweakDeploymentStatus FanStatus(string image, string rpm, string pwm)
+    private static TweakDeploymentStatus FanStatus(string image, string rpm, string pwm, string age = "3600")
     {
         var status = new PerfTweaksStatus();
         PerfTweaksDeploymentService.ParseStatusOutput(
             $"---FIRMWARE_IMAGE---\n{image}\n---FAN_BOOT_SCRIPT---\nexists\n---FAN_PWM---\n{pwm}\n---FAN_RPM---\n{rpm}\n" +
-            "---FAN_LOG---\n2026-12-30 09:00:00 - Done\n---FAN_DAEMON---\nufcd\n---FAN_DAEMON_STATUS---\nactive\n",
+            "---FAN_LOG---\n2026-12-30 09:00:00 - Done\n---FAN_DAEMON---\nufcd\n---FAN_DAEMON_STATUS---\nactive\n" +
+            $"---FAN_DAEMON_AGE---\n{age}\n",
             status, DateTime.UtcNow);
         return status.Tweaks["fan-control"];
     }
@@ -105,6 +106,21 @@ public class PerfTweaksDeploymentServiceTests
         fan.IsActive.Should().Be(healthy);
         fan.HealthChecks.Single(h => h.Label == "Fan Speed").Status
             .Should().Be(healthy ? HealthCheckStatus.Ok : HealthCheckStatus.Error);
+    }
+
+    // The fan takes about 2 minutes to respond after its daemon restarts. An unreadable age gives no grace.
+    [Theory]
+    [InlineData("5", true, HealthCheckStatus.Warning)]
+    [InlineData("120", true, HealthCheckStatus.Warning)]
+    [InlineData("179", true, HealthCheckStatus.Warning)]
+    [InlineData("180", false, HealthCheckStatus.Error)]
+    [InlineData("", false, HealthCheckStatus.Error)]
+    public void ParseStatusOutput_AStoppedUx7FanIsNoFailureWhileItsDaemonStarts(string age, bool active, HealthCheckStatus expected)
+    {
+        var fan = FanStatus(Ux7Image, "0", "0", age);
+
+        fan.IsActive.Should().Be(active);
+        fan.HealthChecks.Single(h => h.Label == "Fan Speed").Status.Should().Be(expected);
     }
 
     // Other gateways keep their fan row as it was: only the UX7's floor in PID mode is known to never stop the fan.
