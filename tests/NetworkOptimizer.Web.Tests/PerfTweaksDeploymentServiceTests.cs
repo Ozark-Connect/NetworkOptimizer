@@ -125,6 +125,23 @@ public class PerfTweaksDeploymentServiceTests
         speed.Value.Should().Be(expected == HealthCheckStatus.Warning ? "Starting, up to 2 minutes" : "0 RPM (PWM 0)");
     }
 
+    // The script version that added the UX7 changes nothing elsewhere. Anything older still has an update.
+    [Theory]
+    [InlineData("UCGMAX.ipq5322.v6.0.17.7bcad58.261103.1126", "4c0476b4f9e3e854e96dfd395765af83", false)]
+    [InlineData("UCGMAX.ipq5322.v6.0.17.7bcad58.261103.1126", "d0f2afb37d673446b856b9ad5a0066bf", true)]
+    [InlineData(Ux7Image, "4c0476b4f9e3e854e96dfd395765af83", true)]
+    [InlineData(Ux7Image, "eca4f6762523fc05a2108cc153890696", false)]
+    public void ParseStatusOutput_TheUx7FanScriptIsAnUpdateOnlyWhereItChangesSomething(string image, string deployedHash, bool outdated)
+    {
+        var status = new PerfTweaksStatus();
+        PerfTweaksDeploymentService.ParseStatusOutput(
+            $"---FIRMWARE_IMAGE---\n{image}\n---FAN_BOOT_SCRIPT---\nexists\n" +
+            $"---SCRIPT_HASHES---\n15-fan-control-tuning.sh:{deployedHash}\n",
+            status, DateTime.UtcNow);
+
+        status.Tweaks["fan-control"].ScriptOutdated.Should().Be(outdated);
+    }
+
     // Other gateways keep their fan row as it was: only the UX7's floor in PID mode is known to never stop the fan.
     [Fact]
     public void ParseStatusOutput_AnIdleFanOnAnotherGatewayStaysActive()
