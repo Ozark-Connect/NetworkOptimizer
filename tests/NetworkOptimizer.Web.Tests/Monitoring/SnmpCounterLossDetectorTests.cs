@@ -69,6 +69,43 @@ public class SnmpCounterLossDetectorTests
     }
 
     [Fact]
+    public void OneBadPoll_OnADeviceWithIdleInterfaces_IsNotTheFault()
+    {
+        var detector = new SnmpCounterLossDetector();
+        IReadOnlyList<string> idle = ["br0.30", "br0.40", "br0.50"];
+        IReadOnlyList<string> all = [.. idle, "eth1", "eth2", "eth3", "eth4"];
+
+        detector.Observe(idle, T0);
+        detector.Observe(all, T0.AddHours(1)).Should().Equal(idle);
+        detector.Observe(all, T0.AddHours(1).AddMinutes(4)).Should().Equal(idle);
+
+        // The counters come back, then drop again: the wait starts over.
+        detector.Observe(idle, T0.AddHours(1).AddMinutes(4.5));
+        detector.Observe(all, T0.AddHours(1).AddMinutes(5)).Should().Equal(idle);
+        detector.Observe(all, T0.AddHours(1).AddMinutes(10)).Should().Equal(all);
+    }
+
+    [Fact]
+    public void InterfacesAtZeroAtDifferentTimes_AreNotTheFault()
+    {
+        var detector = new SnmpCounterLossDetector();
+
+        detector.Observe(["eth1", "eth2", "eth3"], T0);
+        detector.Observe(["eth2", "eth3", "eth4"], T0.AddMinutes(3));
+        detector.Observe(["eth2", "eth3", "eth4"], T0.AddMinutes(6)).Should().BeEmpty();
+        detector.Observe(["eth2", "eth3", "eth4"], T0.AddMinutes(8)).Should().Equal("eth2", "eth3", "eth4");
+    }
+
+    [Fact]
+    public void TrafficHistory_StartsAtTheBoot_WhenThatIsWithinTheLastDay()
+    {
+        SnmpCounterRecovery.HistoryStart(T0, 1_500).Should().Be(T0.AddSeconds(-1_500));
+        SnmpCounterRecovery.HistoryStart(T0, 86_400).Should().Be(T0.AddDays(-1));
+        SnmpCounterRecovery.HistoryStart(T0, 900_000).Should().Be(T0.AddDays(-1));
+        SnmpCounterRecovery.HistoryStart(T0, 0).Should().Be(T0.AddDays(-1));
+    }
+
+    [Fact]
     public void ARestartWorked_WhenTheLostInterfacesRead_EvenWithIdleOnesStillAtZero()
     {
         IReadOnlyList<string> lost = ["eth1", "wifi0ap0", "vwireap2", "vwireap4"];
