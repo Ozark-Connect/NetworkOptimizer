@@ -980,6 +980,7 @@ builder.Services.AddMutatingService<IWanSteerDeploymentService, WanSteerDeployme
 builder.Services.AddMutatingService<IWanSteerRuleService, WanSteerRuleService>();
 builder.Services.AddMutatingService<ISiteConfigurationService, SiteConfigurationService>();
 builder.Services.AddMutatingService<IPerfTweaksDeploymentService, PerfTweaksDeploymentService>();
+builder.Services.AddMutatingService<IPerfTweaksAccessPointService, PerfTweaksAccessPointService>();
 // The site's stored SSH key. Scoped, so its DbContext is the site in context's.
 builder.Services.AddMutatingService<ISshKeyService, SshKeyService>();
 // The SSH settings as the edit forms see them. Separate from IGatewaySshService/IUniFiSshService on

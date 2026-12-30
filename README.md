@@ -222,7 +222,7 @@ Network Optimizer handles this automatically. It supports dual-WAN with independ
 
 ### Performance Tweaks
 
-Gateway tweaks Ubiquiti doesn't ship, for the UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max, plus fan control on the UX7. The big one: SGMII+ 2.5 Gig SFP support on the Fiber models, so a GPON ONT stick (or a MoCA adapter) finally links at 2.5 Gig instead of getting stuck at 1 Gig. Also fan setpoints that keep the gateway running cooler, MongoDB and PostgreSQL moved onto an NVMe SSD (UCG-Fiber and UCG-Max), and logging moved to RAM to spare the eMMC. Each one deploys in a click, survives reboots, and gets its own health check.
+Gateway tweaks Ubiquiti doesn't ship, for the UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max, plus fan control on the UX7, as a gateway or an Access Point. The big one: SGMII+ 2.5 Gig SFP support on the Fiber models, so a GPON ONT stick (or a MoCA adapter) finally links at 2.5 Gig instead of getting stuck at 1 Gig. Also fan setpoints that keep the gateway running cooler, MongoDB and PostgreSQL moved onto an NVMe SSD (UCG-Fiber and UCG-Max), and logging moved to RAM to spare the eMMC. Each one deploys in a click, survives reboots, and gets its own health check.
 
 ### WAN Speed Testing
 
