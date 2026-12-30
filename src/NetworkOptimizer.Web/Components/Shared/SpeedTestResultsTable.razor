@@ -9,8 +9,27 @@
         <thead>
             <tr>
                 <th>Time</th>
-                <th class="hide-mobile"><span class="lt-recent"><RecentArrow /> Download</span></th>
-                <th class="hide-mobile"><span class="lt-recent"><RecentArrow Up="true" /> Upload</span></th>
+                @* The tested device's side on purpose: the speed test pages read a LAN result from the server's. *@
+                <th class="hide-mobile">
+                    <span class="tooltip-wrapper tooltip-bottom">
+                        <span class="lt-recent"><RecentArrow /> Download</span>
+                        <span class="tooltip-icon">?</span>
+                        <span class="tooltip-content">
+                            <strong>To Device</strong><br />
+                            Data transferred to the tested device.
+                        </span>
+                    </span>
+                </th>
+                <th class="hide-mobile">
+                    <span class="tooltip-wrapper tooltip-bottom">
+                        <span class="lt-recent"><RecentArrow Up="true" /> Upload</span>
+                        <span class="tooltip-icon">?</span>
+                        <span class="tooltip-content">
+                            <strong>From Device</strong><br />
+                            Data transferred from the tested device.
+                        </span>
+                    </span>
+                </th>
                 <th class="show-mobile">Result</th>
                 @if (!HideApRates)
                 {
