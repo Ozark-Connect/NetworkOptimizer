@@ -79,6 +79,46 @@ public class SnmpCounterLossDetectorTests
         SnmpCounterLossDetector.LostAreBack(["eth1", "wifi0ap0", "vwireap2", "br0.30"], lost).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(22, 32, true)]   // a gateway whose agent stopped serving most of its counter table
+    [InlineData(3, 6, true)]     // half counts
+    [InlineData(3, 7, false)]
+    [InlineData(3, 20, false)]   // an access point after a reboot, with idle Wi-Fi interfaces
+    [InlineData(3, 19, false)]
+    [InlineData(2, 2, false)]    // too few to tell from ordinary idle interfaces
+    [InlineData(0, 0, false)]
+    public void OnlyALossOfAtLeastHalfTheInterfacesWithTraffic_IsTheFault(int lost, int withTraffic, bool expected)
+    {
+        SnmpCounterLossDetector.IsCounterLoss(lost, withTraffic).Should().Be(expected);
+    }
+
+    [Fact]
+    public void ChecksWithoutARestart_NeverAddToTheBackoff()
+    {
+        var schedule = new SnmpRestartSchedule();
+
+        for (var hour = 0; hour < 12; hour++)
+        {
+            schedule.TryBeginCheck(T0.AddHours(hour)).Should().BeTrue();
+            schedule.TryBeginCheck(T0.AddHours(hour).AddMinutes(59)).Should().BeFalse();
+        }
+    }
+
+    [Fact]
+    public void Restarts_StillBackOff_AfterChecksThatFoundNothing()
+    {
+        var schedule = new SnmpRestartSchedule();
+        schedule.TryBeginCheck(T0).Should().BeTrue();
+        schedule.TryBeginCheck(T0.AddHours(1)).Should().BeTrue();
+        schedule.RestartStarted(T0.AddHours(1));
+
+        schedule.TryBeginCheck(T0.AddHours(2)).Should().BeTrue();
+        schedule.RestartStarted(T0.AddHours(2));
+
+        schedule.TryBeginCheck(T0.AddHours(3)).Should().BeFalse();
+        schedule.TryBeginCheck(T0.AddHours(4)).Should().BeTrue();
+    }
+
     [Fact]
     public void RepeatRestarts_WaitLongerEachTime_UpToADay()
     {

@@ -106,7 +106,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Restart and alert markers on chart time axes
 - Saved history stays viewable while the UniFi Console is unreachable
 - Devices without SNMP get health from the UniFi API
-- Restarts a device's SNMP (SNMP Location off, then back on) when it still answers but stops serving interface counters; alerts when a restart works, fails, or is refused for permission
+- Restarts a device's SNMP (SNMP Location off, then back on) when it still answers but stops serving most of its interface counters; alerts when a restart works, fails, or is refused for permission
 - Wired clients the console drops stay online while their switch port carries traffic (SNMP)
 
 ### Live View

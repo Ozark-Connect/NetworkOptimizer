@@ -66,6 +66,44 @@ public sealed class SnmpCounterLossDetector
     /// </summary>
     public static bool LostAreBack(IReadOnlyList<string> zeroed, IReadOnlyList<string> lost) =>
         zeroed.Count(z => lost.Contains(z, StringComparer.OrdinalIgnoreCase)) < MinLostInterfaces;
+
+    /// <summary>
+    /// Whether the zeroed interfaces are the fault, given how many of the device's interfaces carried traffic in the
+    /// last day. The fault empties most of the counter table. Never drop the share: an access point's idle Wi-Fi
+    /// interfaces read zero after a reboot until a client joins, and their traffic from before it still counts here.
+    /// </summary>
+    public static bool IsCounterLoss(int lost, int withTraffic) =>
+        lost >= MinLostInterfaces && lost * 2 >= withTraffic;
+}
+
+/// <summary>When a device's zeroed counters may be looked into, and when its SNMP may be restarted again. Thread-safe.</summary>
+public sealed class SnmpRestartSchedule
+{
+    private readonly object _lock = new();
+    private readonly List<DateTime> _restarts = [];
+    private DateTime _nextCheck = DateTime.MinValue;
+
+    /// <summary>
+    /// Claims a check when one is due. A check that ends without a restart costs a flat
+    /// <see cref="SnmpCounterRecovery.MinInterval"/> and never adds to the backoff, on purpose: a device with idle
+    /// interfaces would otherwise wait up to a day before a real fault is looked at.
+    /// </summary>
+    public bool TryBeginCheck(DateTime now)
+    {
+        lock (_lock)
+        {
+            _restarts.RemoveAll(t => now - t >= SnmpCounterRecovery.MaxInterval);
+            if (now < _nextCheck || !SnmpCounterRecovery.MayAttempt(_restarts, now)) return false;
+            _nextCheck = now + SnmpCounterRecovery.MinInterval;
+            return true;
+        }
+    }
+
+    /// <summary>Records a restart, right before SNMP is turned off, so one that fails halfway counts too.</summary>
+    public void RestartStarted(DateTime now)
+    {
+        lock (_lock) _restarts.Add(now);
+    }
 }
 
 /// <summary>
@@ -93,8 +131,8 @@ public sealed class SnmpCounterRecovery
     {
         public readonly SnmpCounterLossDetector Detector = new();
         public int Busy;
-        /// <summary>Restart attempts and restarts that worked, within <see cref="MaxInterval"/>. Guarded by the state's lock.</summary>
-        public readonly List<DateTime> Attempts = [];
+        public readonly SnmpRestartSchedule Schedule = new();
+        /// <summary>Restarts that worked, within <see cref="MaxInterval"/>. Guarded by the state's lock.</summary>
         public readonly List<DateTime> Restarts = [];
         public DateTime? VerifyUntil;
         public IReadOnlyList<string> Lost = Array.Empty<string>();
@@ -202,14 +240,9 @@ public sealed class SnmpCounterRecovery
         // Only a device the console lists can be restarted the UniFi Network way.
         if (sustained.Count == 0 || state.GaveUp || device == null) return;
         if (device is { Uptime: > 0 } && TimeSpan.FromSeconds(device.Uptime) < MinUptime) return;
-        lock (state)
-        {
-            Prune(state.Attempts, now);
-            if (!MayAttempt(state.Attempts, now)) return;
-        }
+        if (!state.Schedule.TryBeginCheck(now)) return;
         if (Interlocked.CompareExchange(ref state.Busy, 1, 0) != 0) return;
 
-        lock (state) state.Attempts.Add(now);
         _ = Task.Run(async () =>
         {
             try { await RecoverAsync(siteSlug, mac, state, sustained); }
@@ -219,13 +252,13 @@ public sealed class SnmpCounterRecovery
     }
 
     /// <summary>
-    /// The wait after the nth attempt in the last day: one hour, doubling each time, at most a day. Deliberate: a fault
+    /// The wait after the nth restart in the last day: one hour, doubling each time, at most a day. Deliberate: a fault
     /// that comes back after every restart that worked would otherwise provision the device every hour for good.
     /// </summary>
     public static TimeSpan Backoff(int attempts) =>
         attempts <= 1 ? MinInterval : TimeSpan.FromTicks(Math.Min(MaxInterval.Ticks, MinInterval.Ticks << Math.Min(attempts - 1, 10)));
 
-    /// <summary>Whether a restart may start now, given the attempts in the last day (oldest first).</summary>
+    /// <summary>Whether a restart may start now, given the restarts in the last day (oldest first).</summary>
     public static bool MayAttempt(IReadOnlyList<DateTime> attempts, DateTime now) =>
         attempts.Count == 0 || now - attempts[^1] >= Backoff(attempts.Count);
 
@@ -242,9 +275,10 @@ public sealed class SnmpCounterRecovery
         var hadTraffic = await _influx.GetFor(slug).QueryInterfacesWithTrafficAsync(mac, now - HistoryWindow, now, ct);
         if (hadTraffic == null) return;
         var lost = zeroed.Where(hadTraffic.Contains).ToList();
-        if (lost.Count < SnmpCounterLossDetector.MinLostInterfaces)
+        if (!SnmpCounterLossDetector.IsCounterLoss(lost.Count, hadTraffic.Count))
         {
-            _logger.LogDebug("SNMP zero counters on {Mac} (site {Slug}) match no recent traffic; no restart", mac, slug);
+            _logger.LogDebug("SNMP zero counters on {Mac} (site {Slug}) cover {Lost} of {Total} interfaces with recent traffic; no restart",
+                mac, slug, lost.Count, hadTraffic.Count);
             return;
         }
         state.Lost = lost;
@@ -267,6 +301,7 @@ public sealed class SnmpCounterRecovery
 
         _logger.LogInformation("SNMP counters missing on {Device} ({Mac}, site {Slug}) for {Count} interfaces; restarting SNMP",
             state.Name, mac, slug, lost.Count);
+        state.Schedule.RestartStarted(DateTime.UtcNow);
         try
         {
             if (!await client.UpdateDeviceSnmpAsync(device.Id, "", "", ct))
