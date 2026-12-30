@@ -53,7 +53,7 @@ public class DeviceProcessSampleParserTests
     }
 
     [Fact]
-    public void SecondTick_CpuIsShareOfOneCore_TotalIsShareOfAllCores()
+    public void SecondTick_AProcessAndTheTotal_AreSharesOfAllCores()
     {
         var parser = new DeviceProcessSampleParser();
         parser.Feed("@@P 4096 2\n" + Tick(100, 900, [50, 50], [450, 450], Stat(7, "busy", 'R', 0, 0, 3, 100)), T0);
@@ -62,8 +62,8 @@ public class DeviceProcessSampleParserTests
 
         s.TotalCpuPercent.Should().BeApproximately(50, 0.01);
         s.CoreCpuPercent.Should().Equal(50.0, 50.0);
-        // 100 of 200 jiffies across 2 cores is one whole core: 100% as top counts it.
-        s.Processes.Single().CpuPercent.Should().BeApproximately(100, 0.01);
+        // One whole core of two: half the CPU, the same as the total it alone makes up.
+        s.Processes.Single().CpuPercent.Should().BeApproximately(50, 0.01);
     }
 
     [Theory]

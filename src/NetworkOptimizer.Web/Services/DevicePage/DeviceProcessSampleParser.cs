@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace NetworkOptimizer.Web.Services.DevicePage;
 
 /// <summary>One process as the Processes card shows it.</summary>
-/// <param name="CpuPercent">Share of one core, as top shows it (a four-core box can total 400). Null on the first tick.</param>
+/// <param name="CpuPercent">Share of all cores, the scale of the total above the table. Never of one core, as top shows it: the rows would pass the total. Null on the first tick.</param>
 public sealed record DeviceProcess(
     int Pid,
     string Name,
@@ -284,7 +284,7 @@ public sealed partial class DeviceProcessSampleParser
             {
                 // A PID new since the last tick started inside it: its whole count is this tick's.
                 var prev = _prevProcJiffies.TryGetValue(p.Pid, out var pj) && pj <= p.Jiffies ? pj : 0;
-                procCpu = Clamp(100.0 * cores * (p.Jiffies - prev) / dTotal, 100.0 * cores);
+                procCpu = Clamp(100.0 * (p.Jiffies - prev) / dTotal, 100);
             }
             var rss = p.Rss * _pageSize;
             list.Add(new DeviceProcess(p.Pid, p.Name, p.State, procCpu, rss,
