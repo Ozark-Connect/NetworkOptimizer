@@ -12,6 +12,8 @@ public class SnmpCounterLossDetectorTests
 {
     private static readonly DateTime T0 = new(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
 
+    private static readonly string[] Idle = ["br0.30", "br0.40", "br0.50"];
+
     private static SnmpInterfaceRead Zero(string name, bool up = true) => new(name, up, 0, 0);
     private static SnmpInterfaceRead Live(string name) => new(name, true, 123_456, 654_321);
 
@@ -136,24 +138,65 @@ public class SnmpCounterLossDetectorTests
 
         for (var hour = 0; hour < 12; hour++)
         {
-            schedule.TryBeginCheck(T0.AddHours(hour)).Should().BeTrue();
-            schedule.TryBeginCheck(T0.AddHours(hour).AddMinutes(59)).Should().BeFalse();
+            schedule.TryBeginCheck(Idle, T0.AddHours(hour)).Should().BeTrue();
+            schedule.TryBeginCheck(Idle, T0.AddHours(hour).AddMinutes(59)).Should().BeFalse();
         }
+    }
+
+    [Fact]
+    public void ARealFault_RightAfterAnIdleCheck_IsCheckedAtOnce()
+    {
+        var schedule = new SnmpRestartSchedule();
+        string[] fault = [.. Idle, "eth1", "eth2", "eth3", "eth4"];
+
+        schedule.TryBeginCheck(Idle, T0).Should().BeTrue();
+        schedule.TryBeginCheck([.. Idle, "eth1", "eth2"], T0.AddMinutes(1)).Should().BeFalse();
+        schedule.TryBeginCheck(fault, T0.AddMinutes(1)).Should().BeTrue();
+        schedule.TryBeginCheck(fault, T0.AddMinutes(2)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void AFaultStartingRightAfterAnIdleCheck_IsCheckedFiveMinutesIn()
+    {
+        var detector = new SnmpCounterLossDetector();
+        var schedule = new SnmpRestartSchedule();
+        string[] fault = [.. Idle, .. Enumerable.Range(1, 22).Select(i => $"eth{i}")];
+        var faultAt = T0.AddMinutes(6);
+        var checks = new List<(DateTime At, int Count)>();
+
+        for (var now = T0; now < T0.AddMinutes(40); now = now.AddSeconds(5))
+        {
+            var sustained = detector.Observe(now < faultAt ? Idle : fault, now);
+            if (sustained.Count > 0 && schedule.TryBeginCheck(sustained, now)) checks.Add((now, sustained.Count));
+        }
+
+        checks.Should().Equal((T0.AddMinutes(5), 3), (faultAt.AddMinutes(5), 25));
+    }
+
+    [Fact]
+    public void NewlyLostInterfaces_NeverSkipTheBackoffAfterARestart()
+    {
+        var schedule = new SnmpRestartSchedule();
+        schedule.TryBeginCheck(Idle, T0).Should().BeTrue();
+        schedule.RestartStarted(T0);
+
+        schedule.TryBeginCheck([.. Idle, "eth1", "eth2", "eth3"], T0.AddMinutes(30)).Should().BeFalse();
+        schedule.TryBeginCheck([.. Idle, "eth1", "eth2", "eth3"], T0.AddHours(1)).Should().BeTrue();
     }
 
     [Fact]
     public void Restarts_StillBackOff_AfterChecksThatFoundNothing()
     {
         var schedule = new SnmpRestartSchedule();
-        schedule.TryBeginCheck(T0).Should().BeTrue();
-        schedule.TryBeginCheck(T0.AddHours(1)).Should().BeTrue();
+        schedule.TryBeginCheck(Idle, T0).Should().BeTrue();
+        schedule.TryBeginCheck(Idle, T0.AddHours(1)).Should().BeTrue();
         schedule.RestartStarted(T0.AddHours(1));
 
-        schedule.TryBeginCheck(T0.AddHours(2)).Should().BeTrue();
+        schedule.TryBeginCheck(Idle, T0.AddHours(2)).Should().BeTrue();
         schedule.RestartStarted(T0.AddHours(2));
 
-        schedule.TryBeginCheck(T0.AddHours(3)).Should().BeFalse();
-        schedule.TryBeginCheck(T0.AddHours(4)).Should().BeTrue();
+        schedule.TryBeginCheck(Idle, T0.AddHours(3)).Should().BeFalse();
+        schedule.TryBeginCheck(Idle, T0.AddHours(4)).Should().BeTrue();
     }
 
     [Fact]

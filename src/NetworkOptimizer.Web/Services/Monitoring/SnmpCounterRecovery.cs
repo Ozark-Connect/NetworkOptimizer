@@ -90,19 +90,23 @@ public sealed class SnmpRestartSchedule
     private readonly object _lock = new();
     private readonly List<DateTime> _restarts = [];
     private DateTime _nextCheck = DateTime.MinValue;
+    private HashSet<string> _checked = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Claims a check when one is due. A check that ends without a restart costs a flat
-    /// <see cref="SnmpCounterRecovery.MinInterval"/> and never adds to the backoff, on purpose: a device with idle
-    /// interfaces would otherwise wait up to a day before a real fault is looked at.
+    /// Claims a check of these zeroed interfaces: hourly, or at once when enough of them were not in the last check.
+    /// Idle interfaces keep the hourly check going, and a real fault must not wait for the next one. A check without a
+    /// restart never adds to the backoff, on purpose: idle interfaces would otherwise delay a real fault by up to a day.
     /// </summary>
-    public bool TryBeginCheck(DateTime now)
+    public bool TryBeginCheck(IReadOnlyList<string> zeroed, DateTime now)
     {
         lock (_lock)
         {
             _restarts.RemoveAll(t => now - t >= SnmpCounterRecovery.MaxInterval);
-            if (now < _nextCheck || !SnmpCounterRecovery.MayAttempt(_restarts, now)) return false;
+            var due = now >= _nextCheck
+                || zeroed.Count(name => !_checked.Contains(name)) >= SnmpCounterLossDetector.MinLostInterfaces;
+            if (!due || !SnmpCounterRecovery.MayAttempt(_restarts, now)) return false;
             _nextCheck = now + SnmpCounterRecovery.MinInterval;
+            _checked = new HashSet<string>(zeroed, StringComparer.OrdinalIgnoreCase);
             return true;
         }
     }
@@ -248,8 +252,13 @@ public sealed class SnmpCounterRecovery
         // Only a device the console lists can be restarted the UniFi Network way.
         if (sustained.Count == 0 || state.GaveUp || device == null) return;
         if (device is { Uptime: > 0 } && TimeSpan.FromSeconds(device.Uptime) < MinUptime) return;
-        if (!state.Schedule.TryBeginCheck(now)) return;
+        // Busy first: a check claimed while another still runs would mark its interfaces checked and never look at them.
         if (Interlocked.CompareExchange(ref state.Busy, 1, 0) != 0) return;
+        if (!state.Schedule.TryBeginCheck(sustained, now))
+        {
+            Interlocked.Exchange(ref state.Busy, 0);
+            return;
+        }
 
         _ = Task.Run(async () =>
         {
