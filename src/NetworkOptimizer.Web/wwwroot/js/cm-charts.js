@@ -13,6 +13,7 @@ import { detailsTableHtml, fmtUptime } from './detail-table.js?v=1';
 import { createMarkLayer } from './chart-event-marks.js?v=15';
 import { renderSpectrum, disposeSpectrum } from './cm-spectrum.js?v=7';
 import { yAxisLabels } from './chart-format.js?v=4';
+import { createEvenAxes } from './chart-even-axes.js?v=1';
 import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
@@ -74,6 +75,9 @@ function onMarkResize() {
     markResizeTimer = setTimeout(applyAnnotations, 200);
 }
 
+// The stacked plots share one left edge on a desktop: see chart-even-axes.js.
+const scheduleEvenAxes = createEvenAxes(() => document.getElementById(containerId));
+
 function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     const base = {
         chart: {
@@ -82,7 +86,7 @@ function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
             background: 'transparent',
             toolbar: { show: false },
             zoom: { enabled: !matchMedia('(pointer:coarse)').matches, type: 'x', allowMouseWheelZoom: false },
-            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis) },
+            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis), mounted: scheduleEvenAxes, updated: scheduleEvenAxes },
             animations: { enabled: false },
         },
         stroke: { curve: 'smooth', width: 2 },

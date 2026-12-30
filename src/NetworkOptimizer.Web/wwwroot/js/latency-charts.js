@@ -14,6 +14,7 @@ import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
 import { formatBps, formatBpsAxis, formatMs, yAxisLabels } from './chart-format.js?v=4';
+import { createEvenAxes } from './chart-even-axes.js?v=1';
 import { createReveal } from './chart-reveal.js?v=1';
 import { zoomResetButton } from './chart-zoom-reset.js?v=3';
 
@@ -202,6 +203,9 @@ const axisDate = createAxisDateCaption({ charts: () => [rttChart, lossChart, wan
 // resolves by the hovered instant rather than by index, which is what keeps its rows honest.
 const SYNC_GROUP = 'latency';
 
+// The stacked plots share one left edge on a desktop: see chart-even-axes.js.
+const scheduleEvenAxes = createEvenAxes(() => document.getElementById(containerId));
+
 function baseChartOpts(type, yFormatter, extraOpts, group = SYNC_GROUP) {
     return {
         chart: {
@@ -211,7 +215,7 @@ function baseChartOpts(type, yFormatter, extraOpts, group = SYNC_GROUP) {
             background: 'transparent',
             toolbar: { show: false },
             zoom: { enabled: !matchMedia('(pointer:coarse)').matches, type: 'x', allowMouseWheelZoom: false },
-            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis) },
+            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis), mounted: scheduleEvenAxes, updated: scheduleEvenAxes },
             animations: { enabled: false },
         },
         stroke: { curve: 'smooth', width: 2 },

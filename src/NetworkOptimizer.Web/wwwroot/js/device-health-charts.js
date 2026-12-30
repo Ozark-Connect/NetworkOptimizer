@@ -12,6 +12,7 @@ import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
 import { downloadColor, uploadColor, bandColor, eventColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis, yAxisLabels } from './chart-format.js?v=4';
+import { createEvenAxes } from './chart-even-axes.js?v=1';
 import { createReveal } from './chart-reveal.js?v=1';
 import { createBusy } from './chart-busy.js?v=1';
 import { zoomResetButton } from './chart-zoom-reset.js?v=3';
@@ -152,62 +153,8 @@ function padFirst(series) {
     return spanTo(series, groupExtents);
 }
 
-
-// Pinned on a desktop, the stacked plots share one left edge: every axis takes the widest one's real label width
-// (ApexCharts keeps each title beside its own numbers). A phone keeps each axis its own width: there the plot's
-// width matters more than lining up.
-// Wider than any axis these charts draw: a plot that does not follow its padding stops here.
-const MAX_EVEN_MOVE = 80;
-let evenAxesFrame = 0;
-function scheduleEvenAxes() {
-    if (evenAxesFrame) return;
-    evenAxesFrame = requestAnimationFrame(() => { evenAxesFrame = 0; evenAxes(); });
-}
-function evenAxes() {
-    const container = document.getElementById(containerId);
-    if (!pinnedDevice || !container) return;
-    const charts = [...container.querySelectorAll('.apexcharts-canvas')]
-        .map(c => ApexCharts.getChartByID(c.id.replace(/^apexcharts/, '')))
-        .filter(c => c?.w?.config?.yaxis?.length && c.el.offsetParent);
-    const textWidth = c => {
-        const g = c.el.querySelector('.apexcharts-yaxis:not(.apexcharts-yaxis-inversed) .apexcharts-yaxis-texts-g');
-        return g ? Math.ceil(g.getBBox().width) : 0;
-    };
-    const even = !matchMedia('(max-width: 768px)').matches;
-    let changed = false;
-    const widths = charts.map(textWidth);
-    const shared = Math.max(20, ...widths);
-    charts.forEach((c, i) => {
-        const y0 = c.w.config.yaxis[0];
-        const minWidth = even ? shared : Math.max(20, widths[i]), had = y0.labels?.minWidth;
-        // A pixel of slack: a measured width can differ by its rounding from one draw to the next.
-        if (had === minWidth || (had > minWidth && had - minWidth < 2)) return;
-        const yaxis = c.w.config.yaxis.map((y, k) => k !== 0 ? y
-            : { ...y, labels: { ...y.labels, minWidth } });
-        c.updateOptions({ yaxis }, false, false, false);
-        changed = true;
-    });
-    if (changed) return;
-    // Then any plot still off the shared edge (Latency's hidden loss axis keeps its own room) moves by what it measures.
-    const plotLeft = c => c.el.querySelector('.apexcharts-grid')?.getBoundingClientRect().left;
-    // The edge comes from where each plot sits without its move, and the move is never rounded: added to the last one in
-    // whole pixels, two plots half a pixel apart passed each other on every draw and pushed the charts off the page.
-    const moved = c => (c.w.config.grid.padding?.left || 0) - c._evenBase;
-    const own = charts.map(c => {
-        c._evenBase ??= c.w.config.grid.padding?.left || 0;
-        const left = plotLeft(c);
-        return left == null ? null : left - moved(c);
-    });
-    const edge = Math.max(...own.filter(x => x != null));
-    charts.forEach((c, i) => {
-        if (own[i] == null) return;
-        const move = even ? Math.min(edge - own[i], MAX_EVEN_MOVE) : 0;
-        if (Math.abs(move - moved(c)) < 0.5) return;
-        const padding = { ...c.w.config.grid.padding, left: c._evenBase + move };
-        c.updateOptions({ grid: { padding } }, false, false, false);
-        changed = true;
-    });
-}
+// The stacked plots share one left edge on a desktop: see chart-even-axes.js.
+const scheduleEvenAxes = createEvenAxes(() => document.getElementById(containerId));
 
 function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     return {
@@ -223,7 +170,7 @@ function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
             zoom: { enabled: !matchMedia('(pointer:coarse)').matches, type: 'x', allowMouseWheelZoom: false },
             events: {
                 beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis),
-                ...(pinnedDevice ? { mounted: scheduleEvenAxes, updated: scheduleEvenAxes } : {}),
+                mounted: scheduleEvenAxes, updated: scheduleEvenAxes,
             },
             animations: { enabled: false },
         },
