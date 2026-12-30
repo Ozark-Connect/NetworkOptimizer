@@ -650,7 +650,7 @@
         @* Stays until opened or dismissed: a test takes long enough to look away from. *@
         <div class="wifi-toast alert alert-success speed-result-toast" role="status">
             <button type="button" class="speed-result-toast-open" @onclick="OpenFinishedTestAsync">
-                Speed test completed: <span class="speed-down">↓ @Rate(done.UploadMbps)</span> <span class="speed-up">↑ @Rate(done.DownloadMbps)</span>
+                Speed test completed: <span class="speed-result-toast-rates"><span class="speed-down">↓ @Rate(done.UploadMbps)</span> <span class="speed-up">↑ @Rate(done.DownloadMbps)</span></span>
                 <span class="speed-result-toast-link">View Result</span>
             </button>
             <button type="button" class="ap-repair-result-close" aria-label="Dismiss" @onclick="() => _finishedTest = null"><AppIcon Name="close" /></button>

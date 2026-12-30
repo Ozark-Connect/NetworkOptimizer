@@ -24750,8 +24750,11 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
         bottom: calc(80px + 0.5rem);
     }
 }
+/* One line where it fits; on a phone it can break only before the two speeds. */
 .speed-result-toast {
     display: flex;
+    width: max-content;
+    max-width: min(32rem, calc(100vw - 2rem));
     align-items: flex-start;
     gap: 0.75rem;
 }
@@ -24767,7 +24770,7 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
 .speed-result-toast-open:is(:hover, :focus-visible) .speed-result-toast-link {
     text-decoration: underline;
 }
-.speed-result-toast :is(.speed-down, .speed-up) {
+.speed-result-toast-rates {
     white-space: nowrap;
 }
 .speed-result-toast-link {
