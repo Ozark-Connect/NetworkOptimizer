@@ -93,6 +93,14 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         ["sfp-sgmiiplus"] = "20-sfp-sgmiiplus.sh"
     };
 
+    // Deliberate: this fan script update changes only the UX7, so other gateways keep the deployed one with no prompt.
+    // Both hashes are matched, never the old one alone: the next script version has to prompt every gateway again.
+    private const string FanScriptBeforeUx7 = "4c0476b4f9e3e854e96dfd395765af83";
+    private const string FanScriptWithUx7 = "eca4f6762523fc05a2108cc153890696";
+
+    private static bool IsFanUpdateOnlyForUx7(string deployedHash, string expectedHash, PerfTweaksGateway? gateway) =>
+        gateway != PerfTweaksGateway.Ux7 && deployedHash == FanScriptBeforeUx7 && expectedHash == FanScriptWithUx7;
+
     /// <summary>One SFP+ cage the SGMII+ patch can switch. <paramref name="Prefix"/> keys its status sections.</summary>
     internal sealed record SfpPort(string TweakId, string Iface, string ModuleName, string Uniphy, string LogName, string Prefix)
     {
@@ -953,7 +961,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             {
                 if (remoteHashes.TryGetValue(scriptName, out var remoteHash) &&
                     ExpectedHashes.Value.TryGetValue(scriptName, out var expectedHash) &&
-                    remoteHash != expectedHash)
+                    remoteHash != expectedHash && !IsFanUpdateOnlyForUx7(remoteHash, expectedHash, status.Gateway))
                 {
                     tweak.ScriptOutdated = true;
                     tweak.HealthChecks.Add(new("Boot Script", "Update available", HealthCheckStatus.Warning));
