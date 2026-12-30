@@ -9,7 +9,7 @@ body:
 
         Bug reports are for problems you hit on your own install. Reports from code analysis or automated tools, with no reproduction on a running install, are closed without review. No root-cause analysis or patch needed: what you saw and the logs are what count.
 
-        Security issues go privately to tj@ozarkconnect.net, never in a public issue.
+        Security issues are reported privately, never in a public issue: [through GitHub](https://github.com/Ozark-Connect/NetworkOptimizer/security/advisories/new) or by email to tj@ozarkconnect.net.
 
   - type: checkboxes
     id: checks

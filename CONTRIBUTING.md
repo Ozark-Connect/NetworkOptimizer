@@ -18,7 +18,7 @@ A good issue is the most useful thing you can send: logs, traces, and a clear re
 
 A bug report is for a problem you hit on your own install. It needs the evidence only a running install produces: your version, logs, or a screenshot of what went wrong. Reports that come from reading the code or running an analysis tool against the repo, with no reproduction on a real install, are closed without review. A bug report also doesn't need a root-cause analysis or a suggested patch: tell me what you saw, and I'll find the cause.
 
-Report security issues privately by email to tj@ozarkconnect.net, never in a public issue. Patch releases ship often, so a valid security concern is typically fixed in a release within a few days.
+Report security issues privately, never in a public issue: [through GitHub](https://github.com/Ozark-Connect/NetworkOptimizer/security/advisories/new) or by email to tj@ozarkconnect.net. The reproduction rule above doesn't apply to them; see [SECURITY.md](SECURITY.md). Patch releases ship often, so a valid security concern is typically fixed in a release within a few days.
 
 ## Pull requests start with an issue
 

@@ -365,6 +365,9 @@ update** (a release requires it) or **Update available** (optional). Either one
 has an **Upgrade** button that shows the upgrade command for each deployment
 shape, and **Run It for Me** for a gateway agent.
 
+**Run It for Me** shows only when the server has `REVERSE_PROXIED_HOST_NAME` set
+and the site's Gateway SSH is configured and working.
+
 The upgrade re-runs the installer you installed with. Each one keeps the enrolled key, the site,
 and the speed test setting, downloads the current release, and restarts the agent;
 no token is needed. A saved install command that still carries its original token
