@@ -3661,6 +3661,7 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
                 DiscardsIn = AsLongOrNull(record.GetValueByKey("discards_in")),
                 DiscardsOut = AsLongOrNull(record.GetValueByKey("discards_out")),
                 LinkSpeedMbps = AsIntOrNull(record.GetValueByKey(InfluxFieldNames.LinkSpeedMbps)),
+                ConsoleLinkUp = record.GetValueByKey(InfluxFieldNames.LinkUp) as bool?,
                 Time = ToUtc(record.GetTimeInDateTime() ?? DateTime.UtcNow),
             });
         }
@@ -3668,14 +3669,17 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         return CoalescePortStats(raw, at);
     }
 
-    /// <summary>One row per (device, interface) from the samples around <paramref name="at"/>, or the latest when null.</summary>
+    /// <summary>
+    /// One row per (device, interface) from the samples around <paramref name="at"/>, or the latest when null. A historic
+    /// read adds a <see cref="PortStatsPoint.ConsoleOnly"/> row for each port the console had as down.
+    /// </summary>
     internal static IReadOnlyList<PortStatsPoint> CoalescePortStats(List<PortStatsPoint> raw, DateTime? at)
     {
         // The console's port snapshots land on their own timestamps and carry none of these counters, at most a link
-        // speed. Keep them out of the coalescing below so they never decide a row's time or create a row on their own:
-        // a down port SNMP no longer lists has only these, and its row had no status, so it read as up. The best link
-        // speed goes on the row afterwards.
-        var linkSpeeds = raw.Where(p => IsConsoleSnapshot(p) && p.LinkSpeedMbps.HasValue).ToList();
+        // speed. Keep them out of the coalescing below so they never decide a row's time, or make a row with no status,
+        // which reads as up. The best link speed goes on the row afterwards.
+        var snapshots = raw.Where(IsConsoleSnapshot).ToList();
+        var linkSpeeds = snapshots.Where(p => p.LinkSpeedMbps.HasValue).ToList();
         raw = raw.Where(p => !IsConsoleSnapshot(p)).ToList();
 
         // Different fields can land on different timestamps - rate_in/out are only
@@ -3687,6 +3691,14 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         // the table in lockstep with the map, which picks nearest), most recent
         // otherwise.
         var atUtc = at?.ToUniversalTime();
+        // SNMP counters at zero since the device started are never stored, so a port unused since then has no SNMP
+        // history: the console's word that it was down is all there is.
+        var consoleDown = atUtc is not { } instant ? [] : snapshots
+            .Where(p => p.ConsoleLinkUp.HasValue)
+            .GroupBy(p => (p.DeviceMac, p.IfName), TupleMacIfComparer)
+            .Select(g => g.MinBy(p => Math.Abs((p.Time - instant).Ticks))!)
+            .Where(p => p.ConsoleLinkUp == false)
+            .Select(p => p with { OperStatus = 2, LinkSpeedMbps = null, ConsoleOnly = true });
         return raw
             .GroupBy(p => (p.DeviceMac, p.IfName), TupleMacIfComparer)
             .Select(g =>
@@ -3723,6 +3735,7 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
                     Time = ordered[0].Time,
                 };
             })
+            .Concat(consoleDown)
             .ToList();
 
         IEnumerable<int?> BestLinkSpeed(string mac, string ifName)
@@ -7531,6 +7544,10 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
         public long? SpeedBps { get; init; }
         /// <summary>Console-reported negotiated speed (gateways only); null where none was recorded.</summary>
         public int? LinkSpeedMbps { get; init; }
+        /// <summary>The console's own link state for the port; null on an SNMP sample.</summary>
+        public bool? ConsoleLinkUp { get; init; }
+        /// <summary>A down port known from the console alone, under the console's name for it (its SNMP row may exist too).</summary>
+        public bool ConsoleOnly { get; init; }
         public double? RateInBps { get; init; }
         public double? RateOutBps { get; init; }
         public long? BytesIn { get; init; }

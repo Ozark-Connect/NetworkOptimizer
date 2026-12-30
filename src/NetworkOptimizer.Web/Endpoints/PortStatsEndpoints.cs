@@ -119,6 +119,8 @@ public static class PortStatsEndpoints
                     friendlyByMacIf[k] = m.FriendlyName!;
             }
 
+            points = ResolveConsoleOnlyPorts(points, mapByKey);
+
             var poeByPort = at.HasValue
                 ? await HistoricPoeAsync(influx, at.Value, mapByKey, ct)
                 : await LivePoeAsync(connectionService, ct);
@@ -142,7 +144,8 @@ public static class PortStatsEndpoints
             // before then, as the live table shows the port's last client. A port shared at the instant stays empty.
             if (histClients != null && at.HasValue)
             {
-                var empty = points
+                // Never for a console-only port: unused since its device started, so its last client is from before that.
+                var empty = points.Where(p => !p.ConsoleOnly)
                     .Select(p => (Mac: Norm(p.DeviceMac), Port: mapByKey.GetValueOrDefault((Norm(p.DeviceMac), p.IfName))?.PortNumber))
                     .Where(p => p.Port is int n && !histClients.ContainsKey((p.Mac, n)) && !histShared.ContainsKey((p.Mac, n))
                         && !IsFabricPort(lanByPort, p.Mac, n))
@@ -329,6 +332,33 @@ public static class PortStatsEndpoints
     }
 
     /// <summary>
+    /// The points with each console-only down port under the name SNMP gives it, as the live table lists it. Dropped when
+    /// SNMP has a row for that port number, and on a device SNMP has no rows for, which the live table does not list.
+    /// </summary>
+    internal static IReadOnlyList<MonitoringInfluxClient.PortStatsPoint> ResolveConsoleOnlyPorts(
+        IReadOnlyList<MonitoringInfluxClient.PortStatsPoint> points, IReadOnlyDictionary<(string mac, string ifName), InterfaceNameMap> mapByKey)
+    {
+        if (!points.Any(p => p.ConsoleOnly)) return points;
+        var snmp = points.Where(p => !p.ConsoleOnly).ToList();
+        var devices = snmp.Select(p => Norm(p.DeviceMac)).ToHashSet();
+        var covered = snmp.Select(p => (Norm(p.DeviceMac), mapByKey.GetValueOrDefault((Norm(p.DeviceMac), p.IfName))?.PortNumber)).ToHashSet();
+        // A port keeps a map row per name it has had; the current one carries its friendly name.
+        var nameByPort = mapByKey.Values.Where(m => m.PortNumber is > 0)
+            .GroupBy(m => (Norm(m.DeviceMac), m.PortNumber!.Value))
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(m => m.IfName == m.FriendlyName).First().IfName);
+        foreach (var p in points.Where(p => p.ConsoleOnly))
+        {
+            var mac = Norm(p.DeviceMac);
+            int? port = p.PortId.StartsWith("pt:", StringComparison.Ordinal) && int.TryParse(p.PortId.AsSpan(3), out var n) ? n
+                : mapByKey.GetValueOrDefault((mac, p.IfName))?.PortNumber;
+            if (port is int number && devices.Contains(mac) && !covered.Contains((mac, number))
+                && nameByPort.TryGetValue((mac, number), out var ifName))
+                snmp.Add(p with { IfName = ifName });
+        }
+        return snmp;
+    }
+
+    /// <summary>
     /// A port's status as SNMP reports it, except on a mesh uplink. An MLO backhaul authenticates on one link, and the
     /// kernel leaves the others dormant for good, which SNMP reports as down while they carry traffic. Live, the console
     /// listing the station as the uplink is what makes it up; on a historic scrub, its traffic then.
@@ -482,7 +512,7 @@ public static class PortStatsEndpoints
         };
     }
 
-    private static string Norm(string mac) =>
+    internal static string Norm(string mac) =>
         string.IsNullOrEmpty(mac) ? string.Empty : mac.ToLowerInvariant().Replace('-', ':');
 
     // True when a switch interface is logical noise that should not appear in the port stats
