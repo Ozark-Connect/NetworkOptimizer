@@ -195,6 +195,8 @@ public sealed class DeviceRestartSiteReader
     /// <summary>True when the site has SSH credentials on the route this device takes.</summary>
     public async Task<bool> HasSshAsync(DiscoveredDevice device, CancellationToken ct = default)
     {
+        // A site's Device SSH covers every device by address, these models included, but they run no SSH daemon.
+        if (!UniFi.UniFiProductDatabase.HasSsh(device.Model, device.Shortname)) return false;
         try
         {
             return await _ssh.GetConnectionAsync(Target(device), ct) != null;

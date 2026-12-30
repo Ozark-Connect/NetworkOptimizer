@@ -63,6 +63,20 @@ public class AgentResultSenderTests
     }
 
     [Fact]
+    public async Task GatewayTest_IsASelfTest_OnlyWhileEveryConnectedAgentIsOnTheGateway()
+    {
+        var registry = new AgentTunnelRegistry(new AgentTunnelOptions(Enabled: true, Port: 0));
+        var gateway = registry.Register(1, "site-a", "Gateway");
+        gateway.OnGateway = true;
+        var detector = new AgentOnGatewayDetector(null!, null!, null!, null!, registry, NullLogger<AgentOnGatewayDetector>.Instance);
+
+        (await detector.GatewayTestIsSelfTestAsync("site-a")).Should().BeTrue();
+
+        registry.Register(2, "site-a", "Server").OnGateway = false;
+        (await detector.GatewayTestIsSelfTestAsync("site-a")).Should().BeFalse("the other agent runs the test");
+    }
+
+    [Fact]
     public async Task Uwn_ResultFromTheAskedAgent_CompletesTheRun()
     {
         var (registry, asked, _) = TwoSites();

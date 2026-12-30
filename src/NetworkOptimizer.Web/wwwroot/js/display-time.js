@@ -231,18 +231,21 @@
     // LABEL_PX, evenly spaced, always including the day or month change.
     const AXIS_CLASS = 'no-time-axis';
     const LABEL_PX = 85;
-    const MINUTE = 60000, HOUR = 3600000, DAY = 86400000;
+    const SECOND = 1000, MINUTE = 60000, HOUR = 3600000, DAY = 86400000;
     const STEPS = [
+        ['s', 1], ['s', 2], ['s', 5], ['s', 10], ['s', 15], ['s', 30],
         ['m', 1], ['m', 5], ['m', 10], ['m', 15], ['m', 20], ['m', 30],
         ['h', 1], ['h', 2], ['h', 3], ['h', 4], ['h', 6], ['h', 8], ['h', 12],
         ['d', 1], ['d', 2], ['d', 3], ['d', 5], ['d', 7], ['d', 10], ['d', 14],
         ['M', 1], ['M', 3], ['M', 6], ['y', 1],
     ];
-    const STEP_MS = { m: MINUTE, h: HOUR, d: DAY, M: 30 * DAY, y: 365 * DAY };
+    const STEP_MS = { s: SECOND, m: MINUTE, h: HOUR, d: DAY, M: 30 * DAY, y: 365 * DAY };
 
     function pickStep(wallMin, wallMax, maxLabels) {
         const spanMs = wallMax - wallMin;
         for (const [unit, n] of STEPS) {
+            // Seconds only in a window too short to hold a few whole minutes.
+            if (unit === 's' && spanMs >= 3 * MINUTE) continue;
             // A window of several days reads by the day; one of several hours by the hour or half hour.
             if (unit === 'm' && spanMs > (n === 30 ? 12 : 3) * HOUR) continue;
             // Midday marks (12h) reach a week: they place a spike in the morning or the afternoon.
@@ -259,8 +262,8 @@
     // month, or year change, which is set in bold.
     function axisTicks(wallMin, wallMax, unit, n) {
         const ticks = [];
-        if (unit === 'm' || unit === 'h') {
-            // Every minute and hour step divides a day, so midnight is always one of the ticks.
+        if (unit === 's' || unit === 'm' || unit === 'h') {
+            // Every step under a day divides a day, so midnight is always one of the ticks.
             const step = STEP_MS[unit] * n;
             for (let w = Math.ceil(wallMin / step) * step; w <= wallMax; w += step) {
                 ticks.push({ wall: w, major: w % DAY === 0 });
@@ -306,11 +309,12 @@
             return f.dayFirst ? `${day} ${month}` : `${month} ${day}`;
         }
         const h = d.getUTCHours(), m = d.getUTCMinutes();
-        if (format().h24) return `${pad(h)}:${pad(m)}`;
+        const sec = unit === 's' ? `:${pad(d.getUTCSeconds())}` : '';
+        if (format().h24) return `${pad(h)}:${pad(m)}${sec}`;
         const h12 = h % 12 === 0 ? 12 : h % 12;
         const ampm = h < 12 ? 'AM' : 'PM';
         // "2 PM" on an hour axis; a minute axis keeps ":00" so its labels read alike.
-        return unit === 'h' ? `${h12} ${ampm}` : `${h12}:${pad(m)} ${ampm}`;
+        return unit === 'h' ? `${h12} ${ampm}` : `${h12}:${pad(m)}${sec} ${ampm}`;
     }
 
     const SVG = 'http://www.w3.org/2000/svg';
@@ -407,8 +411,23 @@
         return `${dayText(p)}${format().iso ? ' ' : ', '}${timeText(p, seconds)}`;
     }
 
+    /**
+     * Keeps `el` as wide as the widest tooltipLabel the viewer's format can give, or any of `others`, so a time that
+     * changes in it moves nothing beside it. Drawn by the .holds-time-width rule; the element's own text is untouched.
+     */
+    function holdTimeWidth(el, ...others) {
+        // Every month and both halves of the day: which is widest is the font's. Its digits are all one width there.
+        const labels = MONTHS.flatMap((_, i) => [0, 12].map(hour => {
+            const p = { month: i + 1, day: 28, hour, minute: 0, second: 0 };
+            return `${dayText(p)}${format().iso ? ' ' : ', '}${timeText(p, true)}`;
+        }));
+        el.dataset.widest = [...new Set([...labels, ...others])].join('\n');
+        el.classList.add('holds-time-width');
+    }
+
     window.noTime = {
         zone,
+        holdTimeWidth,
 
         /** The viewer's format: { h24, dayFirst, iso }. */
         format,

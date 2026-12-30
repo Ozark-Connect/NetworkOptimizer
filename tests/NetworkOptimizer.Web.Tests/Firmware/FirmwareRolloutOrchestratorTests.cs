@@ -633,7 +633,7 @@ public class FirmwareRolloutOrchestratorTests
         harness.Bus.Published.Should().Contain(e =>
             e.EventType == RolloutAlerts.SkuAborted && e.Severity == AlertSeverity.Warning);
         harness.Bus.Published.Where(e => e.Source == RolloutAlerts.Source)
-            .Should().OnlyContain(e => e.SourceUrl == "/firmware-rollout");
+            .Should().OnlyContain(e => e.SourceUrl == $"/firmware-rollout?report={plan.Id}");
     }
 
     [Fact]
@@ -1360,7 +1360,7 @@ public class FirmwareRolloutOrchestratorTests
         JsonSerializer.Deserialize<RolloutPlanDocument>(paused.PlanJson)!.WaitingApprovalWave.Should().Be(1);
         harness.Commands.UpgradeCommands.Should().BeEmpty();
         harness.Bus.Published.Should().Contain(e =>
-            e.EventType == RolloutAlerts.WaveAwaitingApproval && e.SourceUrl == "/firmware-rollout");
+            e.EventType == RolloutAlerts.WaveAwaitingApproval && e.SourceUrl == $"/firmware-rollout?report={plan.Id}");
 
         await harness.Orchestrator.ResumeAsync();
         var resumed = await harness.PlanAsync(plan.Id);
@@ -2191,6 +2191,7 @@ public class FirmwareRolloutOrchestratorTests
         alert.Message.Should().Contain("U6PRO")
             .And.Contain(FirmwareVersionFormat.Short(FromVersion))
             .And.Contain(FirmwareVersionFormat.Short(ToVersion));
+        alert.SourceUrl.Should().Be(RolloutAlerts.PlanUrl(plan.Id));
     }
 
     [Fact]

@@ -73,6 +73,10 @@ public static class InterfaceLabelResolver
         {
             var n = networks.FirstOrDefault(x =>
                 !x.IsWan && (x.VlanId ?? 0) == vlan && !string.IsNullOrWhiteSpace(x.Name));
+            // The default network is VLAN 1, which the console leaves off its config.
+            if (n == null && vlan == 1)
+                n = networks.FirstOrDefault(x => x.Purpose.Equals("corporate", StringComparison.OrdinalIgnoreCase)
+                    && x.VlanId is null or 0 && !string.IsNullOrWhiteSpace(x.Name));
             return n?.Name?.Trim();
         }
 

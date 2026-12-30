@@ -37,6 +37,12 @@
     // has not re-rendered on the frame the click lands, so the class arrives a frame or two later -
     // treating its absence as "done" made the loop quit before it ever started, which is why
     // dropping the fixed delay appeared to disable this entirely.
+    // Device Details' tabs take the bottom of the view once the ones in the page scroll past: the view ends there.
+    function aboveTabBar(bottom) {
+        var bar = document.querySelector('.device-page-tabs-bottom');
+        return bar && bar.offsetHeight ? Math.min(bottom, bar.getBoundingClientRect().top) : bottom;
+    }
+
     function step(header) {
         var wrapper = header.nextElementSibling;
         if (!wrapper || !wrapper.classList.contains('expand-wrapper')) return false;
@@ -48,7 +54,7 @@
         var sc = scrollerOf(card);
         var isDoc = sc === document.scrollingElement || sc === document.documentElement;
         var paneTop = isDoc ? 0 : sc.getBoundingClientRect().top;
-        var paneBottom = isDoc ? window.innerHeight : sc.getBoundingClientRect().bottom;
+        var paneBottom = aboveTabBar(isDoc ? window.innerHeight : sc.getBoundingClientRect().bottom);
 
         var r = card.getBoundingClientRect();
         var below = r.bottom - paneBottom;
@@ -94,7 +100,7 @@
         var sc = scrollerOf(trigger);
         var isDoc = sc === document.scrollingElement || sc === document.documentElement;
         var paneTop = isDoc ? 0 : sc.getBoundingClientRect().top;
-        var paneBottom = isDoc ? window.innerHeight : sc.getBoundingClientRect().bottom;
+        var paneBottom = aboveTabBar(isDoc ? window.innerHeight : sc.getBoundingClientRect().bottom);
         var below = popup.getBoundingClientRect().bottom + 8 - paneBottom;
         if (below <= 1) return;
         var by = Math.min(below, Math.max(0, trigger.getBoundingClientRect().top - paneTop));

@@ -79,7 +79,7 @@
     /// <summary>The reading the hero is showing now; the line ends on it.</summary>
     [Parameter] public double? Current { get; set; }
 
-    /// <summary>The span the chart covers, ending now. A longer gap than 1/32 of it breaks the line.</summary>
+    /// <summary>The span the chart covers, ending now.</summary>
     [Parameter] public TimeSpan Window { get; set; } = SignalSparklineService.Window;
 
     /// <summary>The bottom of the hero gauge's scale.</summary>
@@ -143,7 +143,7 @@
 
     protected override void OnParametersSet() =>
         _path = SparklinePath.Build(Points, Current, End ?? DateTime.UtcNow, Window,
-            DomainLow, DomainHigh, maxGap: Window / 32,
+            DomainLow, DomainHigh,
             landing: Landing);
 
     private ElementReference _chart;

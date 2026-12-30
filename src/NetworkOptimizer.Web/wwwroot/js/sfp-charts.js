@@ -2,15 +2,17 @@
 // Same control pattern as latency-charts.js and device-health-charts.js.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
-import { createMarkLayer } from './chart-event-marks.js?v=14';
-import { createAxisDateCaption } from './chart-axis-date.js?v=5';
+import { createMarkLayer } from './chart-event-marks.js?v=16';
+import { createAxisDateCaption } from './chart-axis-date.js?v=6';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { ponSeriesFor, ponDetailsHtml, ponErrorTotalsHtml, updatePonCard, ponPayloadMbps, fmtPonLoad, ponLaunchSeries, createPonLoadMap, renderPonExtras, initPonViewTabs } from './pon-section.js?v=24';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
+import { yAxisLabels } from './chart-format.js?v=4';
+import { createEvenAxes } from './chart-even-axes.js?v=2';
 import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
@@ -89,7 +91,10 @@ function setPonSyncGroup(group) {
 }
 
 
-function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
+// The stacked plots share one left edge on a desktop: see chart-even-axes.js.
+const scheduleEvenAxes = createEvenAxes(() => document.getElementById(containerId));
+
+function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     const base = {
         chart: {
             type: 'area', height,
@@ -97,7 +102,7 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             background: 'transparent',
             toolbar: { show: false },
             zoom: { enabled: !matchMedia('(pointer:coarse)').matches, type: 'x', allowMouseWheelZoom: false },
-            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis) },
+            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis), mounted: scheduleEvenAxes, updated: scheduleEvenAxes },
             animations: { enabled: false },
         },
         stroke: { curve: 'smooth', width: 2 },
@@ -115,10 +120,9 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             title: axisDate.option(),
         },
         yaxis: {
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: yAxisLabels(yFormatter),
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0 } },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip },
         noData: { text: 'No data in this time range', style: { color: '#64748b' } },
@@ -411,28 +415,28 @@ async function ensurePonChartsMounted() {
     const ponGemEl = container?.querySelector('.sfp-pon-gem-chart');
     const ponHostEl = container?.querySelector('.sfp-pon-host-chart');
     if (!ponErrEl || !ponGemEl || !ponHostEl) return;
-    ponErrChart = new ApexCharts(ponErrEl, { ...baseOpts(160, 'errors', fmtCount), series: [], colors: PALETTE });
-    ponGemChart = new ApexCharts(ponGemEl, { ...baseOpts(160, 'frames', fmtCount), series: [], colors: PALETTE });
+    ponErrChart = new ApexCharts(ponErrEl, { ...baseOpts(160, fmtCount), series: [], colors: PALETTE });
+    ponGemChart = new ApexCharts(ponGemEl, { ...baseOpts(160, fmtCount), series: [], colors: PALETTE });
     const utilEl = container.querySelector('.sfp-pon-util-chart');
     if (utilEl) {
         // Rate on the axis; the tooltip adds the share of the PON's downstream payload.
-        const utilOpts = baseOpts(180, 'Mbps', v => v == null ? '' : v >= 10 ? v.toFixed(0) : v.toFixed(1), { yaxis: { min: 0 } });
+        const utilOpts = baseOpts(180, v => v == null ? '' : (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + ' Mbps', { yaxis: { min: 0 } });
         utilOpts.tooltip = { ...utilOpts.tooltip, custom: ctx => valueSortedTooltip(ctx, { format: v => fmtPonLoad(v, ponPayload) }) };
         ponUtilChart = new ApexCharts(utilEl, { ...utilOpts, series: [], colors: PALETTE });
     }
     const availEl = container.querySelector('.sfp-pon-avail-chart');
-    if (availEl) ponAvailChart = new ApexCharts(availEl, { ...baseOpts(160, 'seconds', v => v == null ? '' : v >= 10 ? v.toFixed(0) : v.toFixed(1), { yaxis: { min: 0 } }), series: [], colors: PALETTE });
+    if (availEl) ponAvailChart = new ApexCharts(availEl, { ...baseOpts(160, v => v == null ? '' : (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + ' s', { yaxis: { min: 0 } }), series: [], colors: PALETTE });
     const grantEl = container.querySelector('.sfp-pon-grant-chart');
-    if (grantEl) ponGrantChart = new ApexCharts(grantEl, { ...baseOpts(160, 'per second', fmtCount, { yaxis: { min: 0 } }), series: [], colors: PALETTE });
+    if (grantEl) ponGrantChart = new ApexCharts(grantEl, { ...baseOpts(160, v => v == null ? '' : fmtCount(v) + '/s', { yaxis: { min: 0 } }), series: [], colors: PALETTE });
     const biasEl = container.querySelector('.sfp-pon-bias-chart');
-    if (biasEl) ponBiasChart = new ApexCharts(biasEl, { ...baseOpts(160, 'mA', v => v == null ? '' : v.toFixed(1) + ' mA', {
+    if (biasEl) ponBiasChart = new ApexCharts(biasEl, { ...baseOpts(160, v => v == null ? '' : v.toFixed(1) + ' mA', {
         yaxis: { min: v => Math.floor(v - 1), max: v => Math.ceil(v + 1) } }), series: [], colors: PALETTE });
     const cpuEl = container.querySelector('.sfp-pon-cpu-chart');
-    if (cpuEl) ponCpuChart = new ApexCharts(cpuEl, { ...baseOpts(160, '%', v => v == null ? '' : v.toFixed(1) + '%', { yaxis: { min: 0, max: 100 } }), series: [], colors: PALETTE });
+    if (cpuEl) ponCpuChart = new ApexCharts(cpuEl, { ...baseOpts(160, v => v == null ? '' : v.toFixed(1) + '%', { yaxis: { min: 0, max: 100 } }), series: [], colors: PALETTE });
     const lossEl = container.querySelector('.sfp-pon-loss-chart');
-    if (lossEl) ponLossChart = new ApexCharts(lossEl, { ...baseOpts(160, 'dB', v => v == null ? '' : v.toFixed(1) + ' dB', {
+    if (lossEl) ponLossChart = new ApexCharts(lossEl, { ...baseOpts(160, v => v == null ? '' : v.toFixed(1) + ' dB', {
         yaxis: { min: v => Math.floor(v - 1), max: v => Math.ceil(v + 1) } }), series: [], colors: PALETTE });
-    ponHostChart = new ApexCharts(ponHostEl, { ...baseOpts(160, 'errors', fmtCount), series: [], colors: PALETTE });
+    ponHostChart = new ApexCharts(ponHostEl, { ...baseOpts(160, fmtCount), series: [], colors: PALETTE });
     // No ponGem: GEM Frames takes no marks, so the layer never needs to reach it.
     chartEls.ponErr = ponErrEl;
     chartEls.ponHost = ponHostEl;
@@ -698,12 +702,12 @@ export async function mount(elId) {
     if (ponHostChart) { ponHostChart.destroy(); ponHostChart = null; }
 
     powerChart = new ApexCharts(powerEl, {
-        ...baseOpts(200, 'dBm', v => v != null ? v.toFixed(1) + ' dBm' : '', {
+        ...baseOpts(200, v => v != null ? v.toFixed(1) + ' dBm' : '', {
             yaxis: { min: v => Math.floor(v - 2), max: v => Math.ceil(v + 2) } }),
         series: [], colors: PALETTE,
     });
     tempChart = new ApexCharts(tempEl, {
-        ...baseOpts(160, '°C', v => v != null ? v.toFixed(0) + ' °C' : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(0) + ' °C' : ''),
         series: [], colors: PALETTE,
     });
 
@@ -852,5 +856,4 @@ export function unmount() {
     customFrom = null;
     customTo = null;
     isInViewport = true;
-    axisDate.reset();
 }

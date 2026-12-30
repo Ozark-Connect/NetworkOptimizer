@@ -1,505 +1,1477 @@
 @page "/monitoring/device/{Mac}"
 @attribute [Authorize(Policy = Policies.RequireViewer)]
 @rendermode InteractiveServer
-@implements IDisposable
-@using ApexCharts
-@using Microsoft.EntityFrameworkCore
-@using NetworkOptimizer.Storage.Models
-@using NetworkOptimizer.Web.Services
+@implements IAsyncDisposable
+@using NetworkOptimizer.Web.Components.Shared.WiFi
+@using NetworkOptimizer.Core.Enums
+@using NetworkOptimizer.Core.Helpers
+@using NetworkOptimizer.UniFi.Models
+@using NetworkOptimizer.Web.Services.DevicePage
+@using NetworkOptimizer.Web.Services.Monitoring
+@using NetworkOptimizer.Web.Services.Monitoring.LanHealth
+@using NetworkOptimizer.Web.Components.Shared.Monitoring
 @inject MonitoringLiveStats LiveStats
-@inject MonitoringInfluxClient Influx
-@inject NetworkOptimizer.Storage.Services.SiteDbContextFactory SiteDb
+@inject UniFiConnectionService Connection
+@inject ILanHealthService LanHealth
+@inject IDeviceProcessMonitor ProcessMonitor
+@inject IGatewaySpeedTestService GatewaySpeedTest
+@inject UniFiSshService DeviceSsh
+@inject SiteTunnelRouting TunnelRouting
+@inject AgentOnGatewayDetector OnGatewayDetector
+@inject AgentProbeResultSink ProbeSink
 @inject SiteContextService SiteCtx
+@inject SiteSwitchService SiteSwitch
+@inject AddressBarState AddressBar
 @inject IDisplayTimeZone DisplayTime
 @inject CircuitLink CircuitLink
+@inject IJSRuntime JS
+@inject NetworkOptimizer.Web.Services.Identity.ICallerContext Caller
+@inject NavigationManager Nav
+@inject ILogger<MonitoringDevice> Logger
+@inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
+@inject NetworkOptimizer.Web.Services.ClientIcons.IClientIcons ClientIcons
+@inject NetworkOptimizer.Web.Services.ClientIcons.ClientIconRegistry IconRegistry
+@using Microsoft.EntityFrameworkCore
+@inject NetworkOptimizer.Web.Services.Monitoring.RebootReason.DeviceRebootTracker Reboots
+@inject NetworkOptimizer.Web.Services.DeviceRestart.IDeviceRestartService DeviceRestarts
+@inject NetworkOptimizer.Storage.Services.SiteDbContextFactory SiteDb
 
-<PageTitle>Device @Mac - Network Optimizer</PageTitle>
+<PageTitle>@(DisplayName) - @MonitoringLinks.DevicePageName - Network Optimizer</PageTitle>
 
-<div class="page-header">
-    <PageBackButton />
-    <h1>@(_displayName ?? Mac)</h1>
-    <p class="page-description">
-        Per-device diagnostic view. Aggregate throughput, latency to the device's fabric
-        target, and live per-port snapshots - all on a shared time axis. Brushing,
-        per-port drill-down, event annotations, and A/B comparison land in iterations.
-    </p>
-</div>
-
-<div class="card">
-    <div class="card-header">
-        <h2 class="card-title">Live snapshot</h2>
-        @if (_stats?.HasFreshData(TimeSpan.FromMinutes(2)) == true)
-        {
-            <span class="status-badge status-active">Live</span>
-        }
-        else
-        {
-            <span class="status-badge status-disconnected">No data yet</span>
-        }
-    </div>
-    <div class="card-body">
-        @if (_stats == null || !_stats.HasFreshData(TimeSpan.FromMinutes(2)))
-        {
-            <div class="empty-state">
-                <p>No fresh monitoring data for this device yet. The agent may not have
-                completed its first cycle, or this device isn't being polled.</p>
-                <p style="margin-top: 0.5rem;">
-                    <a href="/monitoring">Open Monitoring</a> to verify the agent is enabled.
+@* data-tab is device-page.js's to change, so it renders the tab the page opened on and never a later one. *@
+<div class="device-page" data-tab="@_openTab" data-no-card-index @ref="_root">
+    <div class="page-header">
+        <PageBackButton />
+        <div class="device-page-title">
+            <div class="page-title-row">
+                @if (_device != null)
+                {
+                    @* Device Status's lookup: the bundled image by friendly model name, else UniFi Network's for the device, else the type glyph. *@
+                    @if (HeaderImage is string img)
+                    {
+                        <img src="@img" alt="@_device.FriendlyModelName" class="device-icon device-icon-xl" />
+                    }
+                    else
+                    {
+                        <span class="device-icon-fallback device-icon-xl"><AppIcon Name="@AppIcon.ForDeviceType(_device.Type)" /></span>
+                    }
+                }
+                <h1>@DisplayName</h1>
+                @if (_device != null)
+                {
+                    @* Device Status's restart control beside the name it acts on: the button and sheet for a Site Admin, the badge otherwise. *@
+                    <DeviceRestartButton Mac="@NormalizedMac" Name="@DisplayName" Restart="@_restartBadge" OnChanged="LoadRestartBadgeAsync" />
+                    <DeviceSpeedTestButton Device="_device" Mac="@NormalizedMac" SshReady="@(_speedTestSsh && !_speedTestBlocked)" OnFinished="ReloadSpeedTestsAsync" />
+                }
+            </div>
+            @if (_device != null)
+            {
+                var status = UniFiDeviceStateMap.ToStatus(_device.State);
+                <p class="page-description device-page-meta">
+                    <span class="device-status"><span class="status-dot @status.CssClass"></span>@status.Label</span>
+                    <span>@_device.Type.ToDisplayName()</span>
+                    @if (!string.IsNullOrEmpty(_device.FriendlyModelName))
+                    {
+                        <span>@_device.FriendlyModelName</span>
+                    }
+                    @if (!string.IsNullOrEmpty(_device.DisplayIpAddress))
+                    {
+                        <span class="detail-id">@_device.DisplayIpAddress</span>
+                    }
+                    @if (!string.IsNullOrEmpty(_device.Firmware))
+                    {
+                        <span class="detail-id" data-tooltip="Firmware" data-tooltip-hover-only>@_device.Firmware</span>
+                    }
+                    <DeviceSpeedTestStatus Mac="@NormalizedMac" />
                 </p>
-            </div>
-        }
-        else
-        {
-            <div class="form-group">
-                <label class="form-label">Throughput</label>
-                <div class="form-value">
-                    <span style="color: var(--speed-download-color);">↓ @FormatBps(_stats.RateInBps)</span>
-                    &nbsp;&nbsp;
-                    <span style="color: var(--speed-upload-color);">↑ @FormatBps(_stats.RateOutBps)</span>
-                </div>
-            </div>
-            @if (_stats.LatestRttMs.HasValue)
-            {
-                <div class="form-group">
-                    <label class="form-label">Latest fabric ping</label>
-                    <div class="form-value">
-                        @($"{_stats.LatestRttMs:0.##} ms")
-                        @if (_stats.LatestLossPercent > 0)
-                        {
-                            <span style="color: var(--danger-color); margin-left: 0.5rem;">
-                                @($"{_stats.LatestLossPercent:0.#}% loss")
-                            </span>
-                        }
-                    </div>
-                </div>
-            }
-        }
-    </div>
-</div>
-
-<div class="card" style="margin-top: 1.5rem;">
-    <div class="card-header">
-        <h2 class="card-title">Time-series</h2>
-        <div class="time-range-selector">
-            @foreach (var range in TimeRanges)
-            {
-                <button class="time-btn @(range.Window == _selectedRange ? "active" : "")"
-                        @onclick="() => SelectRangeAsync(range.Window)">
-                    @range.Label
-                </button>
             }
         </div>
+        <div class="page-header-actions">
+            @* Client Performance's switcher, for devices: another device opens on this same window. *@
+            @if (_pickerItems.Count > 1)
+            {
+                <div class="device-picker">
+                    <ClientSelector Items="_pickerItems" SelectedKey="@NormalizedMac" SelectedKeyChanged="SwitchDevice"
+                                    Placeholder="Select or search for a device..." EmptyText="No devices found" />
+                </div>
+            }
+            <div class="device-page-links">
+            <div class="device-page-link-group">
+            <a class="page-title-link" href="@DeviceStatsHref" data-tooltip="Every device's charts, on this time range" data-tooltip-hover-only><img src="/icons/port-scan.png" alt="" width="16" height="16" />All Device Stats</a>
+            @if (_device != null && NetworkOptimizer.UniFi.UniFiDiscovery.BroadcastsWifi(_device))
+            {
+                <a class="page-title-link" href="@ClientStatsHref" data-tooltip="Wi-Fi Optimizer - Client Stats, filtered to this AP" data-tooltip-hover-only><img src="/icons/wifi-optimizer.png" alt="" width="16" height="16" />View AP Clients</a>
+            }
+            </div>
+            <SiteAdminOnly>
+                @if (_procAvailability is not null)
+                {
+                    @* The card's second entry: opens it in place and lands on it; the card's own header closes it too. *@
+                    <button type="button" class="btn btn-sm @(_procOn ? "btn-primary" : "btn-secondary") device-proc-toggle"
+                            data-tour="device-processes" aria-pressed="@(_procOn ? "true" : "false")" @onclick="OpenProcessesFromHeaderAsync">
+                        Live Processes
+                    </button>
+                }
+            </SiteAdminOnly>
+            </div>
+        </div>
     </div>
-    <div class="card-body">
-        @if (!Influx.IsConfigured)
+
+    @* The console's state, coming and going: the page keeps its last readings under it, and loads its device once the console answers. *@
+    <ConsoleConnectionBanner />
+
+    @if (_device == null && !_missing)
+    {
+        @if (!Connection.IsInitialized || Connection.IsConnected)
         {
-            <div class="alert alert-info">
-                InfluxDB isn't configured yet - <a href="/monitoring">finish setup</a> to see
-                history charts.
+            <div class="loading-container"><div class="spinner"></div></div>
+        }
+    }
+    else if (_device == null)
+    {
+        <div class="card">
+            <div class="card-body">
+                <div class="empty-state">
+                    <p>This device is not on this site's UniFi Console.</p>
+                    <p><a href="/monitoring?tab=devices">View Device Stats</a></p>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        @* The Live View tiles, for this device: the line is its last hour (LAN Health, its last day of hourly scores).
+           A click on the strip frames the charts on that moment; a click above it lands on the tile's card. *@
+        @if (_device?.SuricataUpgradeAvailable == true)
+        {
+            @* Device Status's CyberSecure notice, as a page notice banner. *@
+            <div class="connection-banner pwa-banner">
+                <div class="banner-content">
+                    <div class="banner-icon" style="background: var(--info-color); color: white;">i</div>
+                    <div class="banner-text">
+                        <strong>CyberSecure upgrade available</strong>
+                        <span>A newer Suricata IDS/IPS engine is available. UniFi Network -&gt; Settings -&gt; CyberSecure to upgrade.</span>
+                    </div>
+                </div>
             </div>
         }
-        else
-        {
-            <div class="chart-card">
-                <div class="chart-header">
-                    <h3 class="chart-title">Aggregate throughput</h3>
+        <div class="monitoring-stat-cards device-stat-cards">
+            @* In the order of the charts below; Uptime and LAN Health have none, so they come last. *@
+            @if (_stats?.TemperatureC != null)
+            {
+                <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-temp">
+                    <StatTileSparkline Spark="LiveViewSpark.GatewayTemperature" Request="_sparkRequest" Current="_stats.TemperatureC" Traceable="true" TileLinks="true" />
+                    <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Temp(_stats.TemperatureC)</div>
+                    <div class="stat-label">Temp</div>
                 </div>
-                <ApexChart @ref="_rateChart"
-                           TItem="RatePoint"
-                           Options="_rateChartOptions"
-                           Height="@("260px")">
-                    <ApexPointSeries TItem="RatePoint"
-                                     Items="_rateSeries"
-                                     Name="↓ Downstream"
-                                     SeriesType="SeriesType.Area"
-                                     XValue="e => DisplayTime.ToChart(e.Time)"
-                                     YValue="e => (decimal?)(e.RateInBps)"
-                                     OrderBy="e => e.X" />
-                    <ApexPointSeries TItem="RatePoint"
-                                     Items="_rateSeries"
-                                     Name="↑ Upstream"
-                                     SeriesType="SeriesType.Area"
-                                     XValue="e => DisplayTime.ToChart(e.Time)"
-                                     YValue="e => (decimal?)(e.RateOutBps)"
-                                     OrderBy="e => e.X" />
-                </ApexChart>
+            }
+            <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-cpu">
+                <StatTileSparkline Spark="LiveViewSpark.GatewayCpu" Request="_sparkRequest" Current="_stats?.CpuPercent" Traceable="true" TileLinks="true" />
+                <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(_stats?.CpuPercent)</div>
+                <div class="stat-label">CPU</div>
             </div>
-
-            <div class="chart-card">
-                <div class="chart-header">
-                    <h3 class="chart-title">Latency (fabric target)</h3>
-                </div>
-                @if (_latencySeries.Count == 0)
-                {
-                    <div class="empty-state">
-                        <p>No fabric latency target exists yet for this device. It'll appear
-                        once the agent's next reconciliation cycle adds one.</p>
+            <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-mem">
+                <StatTileSparkline Spark="LiveViewSpark.GatewayMemory" Request="_sparkRequest" Current="_stats?.MemoryUsedPercent" Traceable="true" TileLinks="true" />
+                <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(_stats?.MemoryUsedPercent)</div>
+                <div class="stat-label">Memory</div>
+            </div>
+            @if (HasFabric || IsAp)
+            {
+                @* An access point's live pair is stored from its clients' side: Out goes toward them, In comes from them. *@
+                var bpsIn = IsAp ? _stats?.RateOutBps : _stats?.FabricIngressBps;
+                var bpsOut = IsAp ? _stats?.RateInBps : _stats?.FabricEgressBps;
+                var (inLabel, outLabel) = IsAp ? ("Download", "Upload") : ("Ingress", "Egress");
+                var rin = DisplayFormatters.FormatRateParts(bpsIn);
+                var rout = DisplayFormatters.FormatRateParts(bpsOut);
+                <div class="monitoring-stat-pair">
+                    <div class="monitoring-stat-card monitoring-stat-rate clickable-stat-card signal-spark-host" data-tile-target="device-chart-fabric">
+                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputIn" Request="_sparkRequest" Current="bpsIn" Traceable="true" TileLinks="true" />
+                        <div class="stat-value" style="color: var(--speed-download-color);">@rin.Value@if (rin.Unit != null) {<span class="stat-unit">@rin.Unit</span>}</div>
+                        <div class="stat-label">@inLabel</div>
                     </div>
+                    <div class="monitoring-stat-card monitoring-stat-rate clickable-stat-card signal-spark-host" data-tile-target="device-chart-fabric">
+                        <StatTileSparkline Spark="LiveViewSpark.DeviceThroughputOut" Request="_sparkRequest" Current="bpsOut" Traceable="true" TileLinks="true" />
+                        <div class="stat-value" style="color: var(--speed-upload-color);">@rout.Value@if (rout.Unit != null) {<span class="stat-unit">@rout.Unit</span>}</div>
+                        <div class="stat-label">@outLabel</div>
+                    </div>
+                </div>
+            }
+            @* Only with a reading: a target that never answered leaves nothing to show. *@
+            @* As on Live View: with the gateway's own agent as the only probe, its RTT and loss say nothing. *@
+            @if (_fabricTargetId != null && !_gatewayAgentOnly && (_stats?.LatestRttMs != null || _stats?.LatestLossPercent != null))
+            {
+                @* Device Status's Ping, as Live View's gateway tiles show it, for this device's fabric target. *@
+                <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-latency">
+                    <StatTileSparkline Spark="LiveViewSpark.GatewayRtt" Request="_sparkRequest" Current="_stats?.LatestRttMs" Traceable="true" TileLinks="true" />
+                    <div class="stat-value">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Rtt(_stats?.LatestRttMs)</div>
+                    <div class="stat-label">RTT</div>
+                </div>
+                <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-latency">
+                    <StatTileSparkline Spark="LiveViewSpark.GatewayLoss" Request="_sparkRequest" Current="_stats?.LatestLossPercent" Traceable="true" TileLinks="true" />
+                    <div class="stat-value @(_stats?.LatestLossPercent > 0 ? "stat-danger" : "")">@NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(_stats?.LatestLossPercent)</div>
+                    <div class="stat-label">Loss</div>
+                </div>
+            }
+            @if (_stats?.ClientCount is int clients)
+            {
+                @if (_device?.Type == DeviceType.AccessPoint)
+                {
+                    @* The strip seeks the page's own Clients chart; the rest of the tile opens who they are. *@
+                    <a class="monitoring-stat-card clickable-stat-card signal-spark-host device-tile-link" href="@ClientStatsHref" data-tile-target="device-chart-clients">
+                        <StatTileSparkline Spark="LiveViewSpark.DeviceClients" Request="_sparkRequest" Current="clients" Traceable="true" TileLinks="true" />
+                        <div class="stat-value">@clients</div>
+                        <div class="stat-label">Clients</div>
+                    </a>
                 }
                 else
                 {
-                    <ApexChart @ref="_latencyChart"
-                               TItem="LatencyPlotPoint"
-                               Options="_latencyChartOptions"
-                               Height="@("220px")">
-                        <ApexPointSeries TItem="LatencyPlotPoint"
-                                         Items="_latencySeries"
-                                         Name="RTT (ms)"
-                                         SeriesType="SeriesType.Line"
-                                         XValue="e => DisplayTime.ToChart(e.Time)"
-                                         YValue="e => (decimal?)e.RttMs"
-                                         OrderBy="e => e.X" />
-                        <ApexPointSeries TItem="LatencyPlotPoint"
-                                         Items="_latencySeries"
-                                         Name="Loss %"
-                                         SeriesType="SeriesType.Line"
-                                         XValue="e => DisplayTime.ToChart(e.Time)"
-                                         YValue="e => (decimal?)e.LossPercent"
-                                         OrderBy="e => e.X" />
-                    </ApexChart>
-                }
-            </div>
-
-            @if (_healthSeries.Count > 0)
-            {
-                <div class="chart-card">
-                    <div class="chart-header">
-                        <h3 class="chart-title">Device health</h3>
+                    <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-clients">
+                        <StatTileSparkline Spark="LiveViewSpark.DeviceClients" Request="_sparkRequest" Current="clients" Traceable="true" TileLinks="true" />
+                        <div class="stat-value">@clients</div>
+                        <div class="stat-label">Clients</div>
                     </div>
-                    <ApexChart @ref="_healthChart"
-                               TItem="HealthPlotPoint"
-                               Options="_healthChartOptions"
-                               Height="@("220px")">
-                        <ApexPointSeries TItem="HealthPlotPoint"
-                                         Items="_healthSeries"
-                                         Name="CPU %"
-                                         SeriesType="SeriesType.Line"
-                                         XValue="e => DisplayTime.ToChart(e.Time)"
-                                         YValue="e => (decimal?)e.CpuPercent"
-                                         OrderBy="e => e.X" />
-                        <ApexPointSeries TItem="HealthPlotPoint"
-                                         Items="_healthSeries"
-                                         Name="Memory %"
-                                         SeriesType="SeriesType.Line"
-                                         XValue="e => DisplayTime.ToChart(e.Time)"
-                                         YValue="e => (decimal?)e.MemoryUsedPercent"
-                                         OrderBy="e => e.X" />
-                        <ApexPointSeries TItem="HealthPlotPoint"
-                                         Items="_healthSeries"
-                                         Name="Temp °C"
-                                         SeriesType="SeriesType.Line"
-                                         XValue="e => DisplayTime.ToChart(e.Time)"
-                                         YValue="e => (decimal?)e.TemperatureC"
-                                         OrderBy="e => e.X" />
-                    </ApexChart>
+                }
+            }
+            @* No line: uptime only climbs, so its history says nothing a restart mark in Device Events does not. *@
+            <div class="monitoring-stat-card clickable-stat-card" data-tile-target="device-events">
+                @* Device Status's restart reason: the icon while the restart is under a day old, the hover for good. *@
+                <div class="stat-value">
+                    @if (_rebootReason != null && UptimeSeconds is > 0 and < DeviceInfo.RecentRebootSeconds)
+                    {
+                        <span class="reboot-reason-icon @(_rebootReason.IsUnexpected ? "reboot-unexpected" : "")" data-tooltip="@UptimeTooltip" data-tooltip-click>@if (_rebootReason.IsUnexpected) { <AppIcon Name="warning" /> } else { <text>↻</text> }</span>
+                    }
+                    <span class="uptime-value @(UptimeTooltip is null ? null : "has-reboot-reason")" data-tooltip="@UptimeTooltip" data-tooltip-click>@(UptimeSeconds is long up ? TimeFormatHelper.FormatDurationCompact(TimeSpan.FromSeconds(up)) : "-")</span>
+                </div>
+                <div class="stat-label">Uptime</div>
+            </div>
+            @if (_uplink != null)
+            {
+                @* The LAN Health tile's look (LanHealthTile): grade accent and score bar, plus the line every tile here has. *@
+                <div class="monitoring-stat-card clickable-stat-card signal-spark-host health-tile @LanHealthPanel.ScoreClass(_uplink.Score)" data-tile-target="port-statistics" data-tile-action="uplink"
+                     data-tooltip="@($"{LanHealthPanel.StatusLabel(_uplink.Status)}: uplink to {_uplink.Link.Upstream.DeviceName}")" data-tooltip-hover-only>
+                    <StatTileSparkline Spark="LiveViewSpark.DeviceLanHealth" Request="_sparkRequest" Current="_uplink.Score"
+                                       Points="_uplinkPoints" Window="@TimeSpan.FromHours(24)" Traceable="true" TileLinks="true" />
+                    <div class="stat-value health-tile-score">@Math.Round(_uplink.Score)</div>
+                    <div class="stat-label">LAN Health</div>
+                    <div class="health-tile-bar"><div class="health-tile-bar-fill" style="width: @Math.Round(_uplink.Score)%"></div></div>
                 </div>
             }
+        </div>
+
+        <div class="device-page-tabs" role="group" aria-label="Device Details">
+            <div class="tab-bar">
+                @foreach (var (key, label) in Tabs)
+                {
+                    <button type="button" @key="key" class="tab-btn @(key == _openTab ? "active" : "")" data-tab-key="@key">@label</button>
+                }
+            </div>
+        </div>
+
+        <div class="device-tab-pane" data-tabs="wifi">
+            <DeviceMeshCards Mac="@NormalizedMac" Links="_meshLinks" DeviceHref="WindowUrl" />
+        </div>
+
+        <div class="device-tab-pane" data-tabs="health">
+        <SiteAdminOnly>
+        @if (_procAvailability is { } procAvail)
+        {
+            @* Collapsed until opened: open, it streams over SSH; closed, the session stops. *@
+            <div class="card device-proc-card" id="device-processes">
+                <div class="card-header card-header-collapsible" @onclick="ToggleProcessesAsync">
+                    <h2 class="card-title">Live Processes</h2>
+                    <div class="device-proc-status" data-proc-tick="@ProcTick" @onclick:stopPropagation="true">
+                        @* Shown by device-page.js: with the connection gone, nothing the server renders can say so. *@
+                        <span class="device-proc-status-text device-proc-reconnecting"><span class="spinner spinner-sm"></span>Reconnecting</span>
+                        @switch (ProcStatusKind)
+                        {
+                            case "paused":
+                                <span class="lan-flow-map-mode is-historic">Paused</span>
+                                <span class="device-proc-status-text hide-mobile">Paused while this tab was in the background</span>
+                                break;
+                            case "measuring":
+                                <span class="device-proc-status-text"><span class="spinner spinner-sm"></span>Measuring CPU</span>
+                                break;
+                            case "running":
+                                <span class="lan-flow-map-mode">Live</span>
+                                <span class="device-proc-status-text">@($"Every {DeviceProcessSamplerHub.IntervalSeconds} s")</span>
+                                break;
+                        }
+                    </div>
+                    <span class="issue-type-chevron">@(_procOn ? "▲" : "▼")</span>
+                </div>
+                <div class="expand-wrapper @(_procOn ? "expanded" : "")">
+                <div class="expand-content">
+                <div class="card-body">
+                    @if (!procAvail.Available)
+                    {
+                        <div class="empty-state device-proc-ended">
+                            <p>@($"Set up {procAvail.SetupCard} in Settings - Connection to see what this device is running.")</p>
+                            <a class="btn btn-primary btn-sm" href="@($"/settings#{procAvail.SetupAnchor}")">@($"Set up {procAvail.SetupCard}")</a>
+                        </div>
+                    }
+                    else if (!_procOn)
+                    {
+                    }
+                    else if (_procState is DeviceProcessState.Ended or DeviceProcessState.Busy)
+                    {
+                        <div class="empty-state device-proc-ended">
+                            <p>
+                                @if (_procState == DeviceProcessState.Busy)
+                                {
+                                    @($"Live Processes is already open for {DeviceProcessSamplerHub.SiteCap} devices on this site. Close one, then Retry.")
+                                }
+                                else
+                                {
+                                    @($"The SSH session to {DisplayName} ended: {_procError ?? "no reason given"}")
+                                }
+                            </p>
+                            <button type="button" class="btn btn-primary btn-sm" @onclick="RetryProcessesAsync">Retry</button>
+                        </div>
+                    }
+                    else if (_snap == null)
+                    {
+                        <div class="loading-container"><div class="spinner"></div></div>
+                    }
+                    else
+                    {
+                        var snap = _snap;
+                        <div class="device-proc-summary">
+                            @* The session's CPU, newest at the right: the whole device above, then each core. *@
+                            <div class="device-proc-block device-proc-cpu" data-load-times="@SampleTimes()">
+                                <div class="device-proc-head"><span>CPU</span><strong style="color: @LoadColor(snap.TotalCpuPercent)">@Percent(snap.TotalCpuPercent)</strong></div>
+                                <LoadHistoryGraph Values="_cpuHistory" Capacity="HistorySlots" Class="load-history-total" Hover="true" />
+                                <div class="device-proc-cores">
+                                    @for (var i = 0; i < snap.CoreCpuPercent.Count; i++)
+                                    {
+                                        var core = snap.CoreCpuPercent[i];
+                                        <div class="device-proc-core">
+                                            <span class="device-proc-core-label">@($"C{i}")</span>
+                                            <LoadHistoryGraph Values="CoreHistory(i)" Capacity="CoreSlots" Class="load-history-core" Hover="true" />
+                                            <span class="device-proc-core-value" style="color: @LoadColor(core)">@Percent(core)</span>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                            <div class="device-proc-block">
+                                <div class="device-proc-head"><span>Memory</span><strong><span class="device-proc-size">@Kb(snap.MemUsedKb) / @Kb(snap.MemTotalKb)</span>@Percent(Share(snap.MemUsedKb, snap.MemTotalKb))</strong></div>
+                                <div class="lt-meter" data-tooltip="@($"Used {Kb(snap.MemUsedKb)} · Buffers and cache {Kb(snap.BuffersCacheKb)} · Free {Kb(snap.MemFreeKb)}")">
+                                    <span style="width: @Width(Share(snap.MemUsedKb, snap.MemTotalKb)); background: var(--info-color);"></span>
+                                    <span style="width: @Width(Share(Math.Min(snap.BuffersCacheKb, snap.MemTotalKb - snap.MemUsedKb), snap.MemTotalKb)); background: var(--text-muted);"></span>
+                                </div>
+                                @if (snap.SwapTotalKb > 0)
+                                {
+                                    <div class="device-proc-head device-proc-head-sub"><span>Swap</span><strong><span class="device-proc-size">@Kb(snap.SwapTotalKb - snap.SwapFreeKb) / @Kb(snap.SwapTotalKb)</span>@Percent(Share(snap.SwapTotalKb - snap.SwapFreeKb, snap.SwapTotalKb))</strong></div>
+                                    <div class="lt-meter"><span style="width: @Width(Share(snap.SwapTotalKb - snap.SwapFreeKb, snap.SwapTotalKb)); background: var(--info-color);"></span></div>
+                                }
+                                @* What the process table cannot show: packet work and interrupts run outside any process. *@
+                                <div class="device-proc-head device-proc-head-sub"><span>CPU Breakdown</span><strong>@Percent(snap.TotalCpuPercent)</strong></div>
+                                <div class="lt-meter">
+                                    @foreach (var part in CpuParts(snap)) { <span style="width: @Width(part.Percent); background: @part.Color;"></span> }
+                                </div>
+                                <div class="device-proc-parts">
+                                    @foreach (var part in CpuParts(snap))
+                                    {
+                                        <span data-tooltip="@part.Tooltip"><i style="background: @part.Color;"></i>@part.Label <b>@Percent(part.Percent)</b></span>
+                                    }
+                                </div>
+                                @if (snap.Cores > 1)
+                                {
+                                    <div class="device-proc-hot-core">Most network load: @(snap.BusiestNetworkCore is (var hotCore, var hotPct) ? $"C{hotCore}, {hotPct:0}%" : "-")</div>
+                                }
+                            </div>
+                            <div class="device-proc-block device-proc-facts">
+                                <div class="device-detail"><span class="detail-label">Load:</span><span class="detail-value">@($"{snap.Load1:0.00} {snap.Load5:0.00} {snap.Load15:0.00}")</span></div>
+                                <div class="device-detail"><span class="detail-label">Tasks:</span><span class="detail-value">@($"{snap.Tasks} ({snap.Running} running)")</span></div>
+                                <div class="device-detail"><span class="detail-label">Cores:</span><span class="detail-value">@snap.CoresText</span></div>
+                                <div class="device-detail"><span class="detail-label">Uptime:</span><span class="detail-value">@TimeFormatHelper.FormatDurationCompact(TimeSpan.FromSeconds(snap.UptimeSeconds))</span></div>
+                                @* Under the facts, where the column has room the CPU graph leaves; on a phone it still sits right above the table. *@
+                            <div class="device-proc-filter">
+                                <div class="lt-search">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                                    <input class="form-control" placeholder="Filter by name, command, or PID" aria-label="Filter processes"
+                                           value="@_procFilter" @oninput="e => _procFilter = e.Value?.ToString() ?? string.Empty" />
+                                    <span class="lt-search-hint" aria-hidden="true">Name, command, or PID</span>
+                                    @if (!string.IsNullOrEmpty(_procFilter))
+                                    {
+                                        <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick="() => _procFilter = string.Empty">×</button>
+                                    }
+                                </div>
+                            </div>
+                            </div>
+                            @if (ShapedWans(snap) is { Count: > 0 } shaped)
+                            {
+                                <div class="device-proc-shapers">
+                                    <div class="device-proc-head"><span>Smart Queues (SQM)</span><span class="device-proc-shaper-unit">Mbps / limit</span></div>
+                                    <div class="device-proc-wans">
+                                        @foreach (var (wan, down, up) in shaped)
+                                        {
+                                            <div class="device-proc-wan" @key="wan.Interface">
+                                                <div class="device-proc-wan-head">
+                                                    @if (wan.Adaptive)
+                                                    {
+                                                        <a class="device-proc-wan-name" href="/sqm" data-tooltip="Managed by Adaptive SQM" data-tooltip-hover-only><span class="device-proc-wan-label">@wan.Label</span><span class="device-proc-wan-token">@wan.Token</span></a>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="device-proc-wan-name"><span class="device-proc-wan-label">@wan.Label</span><span class="device-proc-wan-token">@wan.Token</span></span>
+                                                    }
+                                                    <span class="device-proc-wan-meta">@QueueSummary(down, up)</span>
+                                                </div>
+                                                @ShaperRow("↓", "Download", down, "var(--speed-download-color)")
+                                                @ShaperRow("↑", "Upload", up, "var(--speed-upload-color)")
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+
+                        var rows = ProcessRows(_heldSnap ?? snap);
+                        var shown = rows.Take(_procShown).ToList();
+                        <div class="table-scroll-top" style="display: none;" @ref="_procScrollTop"><div></div></div>
+                        @* In a -stats-table wrapper, so both scrollbars and their gaps are Port Statistics' own. *@
+                        <div class="device-proc-stats-table">
+                        <div class="table-responsive" @ref="_procTableWrap">
+                            <table class="data-table device-proc-table">
+                                <thead>
+                                    <tr>
+                                        @SortHeader("pid", "PID", "")
+                                        @SortHeader("name", "Name", "")
+                                        @SortHeader("state", "State", "hide-mobile")
+                                        @SortHeader("cpu", "CPU %", "")
+                                        @SortHeader("rss", "Mem", "")
+                                        @SortHeader("mem", "Mem %", "hide-mobile")
+                                        @SortHeader("threads", "Threads", "hide-mobile")
+                                        <th class="hide-mobile">Command</th>
+                                    </tr>
+                                </thead>
+                                <tbody @onmouseenter="() => _procHover = true" @onmouseleave="() => { _procHover = false; if (_heldSnap == null) _heldOrder = null; }">
+                                    @foreach (var (i, p) in shown.Index())
+                                    {
+                                        <tr @key="p.Pid" style="--proc-row: @ProcessRowColors.Text(i)">
+                                            <td class="detail-id device-proc-pid">@p.Pid</td>
+                                            <td class="device-proc-name" style="@LoadCell(p.CpuPercent, i)" data-copy-card="@p.Name" data-card-filter>@p.Name</td>
+                                            <td class="hide-mobile">@StateLabel(p.State)</td>
+                                            <td class="device-proc-num" style="@LoadCell(p.CpuPercent, i)">@(p.CpuPercent is double c ? c.ToString("0.0") : "·")</td>
+                                            <td class="device-proc-num" style="@LoadCell(p.MemPercent, i)">@Bytes(p.RssBytes)</td>
+                                            <td class="device-proc-num hide-mobile" style="@LoadCell(p.MemPercent, i)">@p.MemPercent.ToString("0.0")</td>
+                                            <td class="device-proc-num hide-mobile" style="--proc-color: @ProcessRowColors.Threads(p.Threads, i); --proc-full: @ProcessRowColors.Threads(p.Threads, 0)">@p.Threads</td>
+                                            <td class="device-proc-cmd hide-mobile" data-copy-card="@(string.IsNullOrEmpty(p.Command) ? null : p.Command)">@p.Command</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        </div>
+                        @if (rows.Count > _procShown)
+                        {
+                            <div class="device-proc-more">
+                                <button type="button" class="btn btn-secondary btn-sm" @onclick="() => _procShown += ProcessPage">Show more</button>
+                            </div>
+                        }
+                    }
+                </div>
+                </div>
+                </div>
+            </div>
         }
-    </div>
+        </SiteAdminOnly>
+        </div>
+
+        @* One card for both tabs, so its time range is one too: the Wi-Fi tab shows its Wi-Fi charts, Health the rest.
+           The charts Device Stats runs, pinned to this device (device-health-charts.js mount({ device })). *@
+        <div class="device-tab-pane" data-tabs="@(HasWifiTab ? "health wifi" : "health")">
+        <div class="card" id="device-health-charts-container" data-charts-loading>
+            <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
+            <div class="card-header monitoring-chart-header">
+                <h2 class="card-title device-tab-only" data-tabs="health">Device Health</h2>
+                <h2 class="card-title device-tab-only" data-tabs="wifi">Wi-Fi Metrics</h2>
+                @* Chart groups, drawn by device-health-charts.js. On a phone too: there is no search here to do their job. *@
+                <div class="device-status-filters device-tab-only" data-tabs="health">
+                    <div class="time-range-selector device-type-tabs health-group-tabs" style="display:none"></div>
+                </div>
+                <div class="chart-header-controls">
+                    @if (HasWifi && HasOtherAps) {<a class="page-title-link device-tab-only" data-tabs="wifi" href="@AllApMetricsHref" data-tooltip="View all AP metrics to compare" data-tooltip-hover-only><img src="/icons/wifi-optimizer.png" alt="" width="16" height="16" />View All APs</a>}
+                    <div class="time-window-controls">
+                        <button class="time-btn" data-shift="back" data-tooltip="Shift window back">&#x25C0;</button>
+                        <div class="time-range-selector" style="position: relative;">
+                            <button class="time-btn" data-range="0">15m</button>
+                            <button class="time-btn active" data-range="1">1h</button>
+                            <button class="time-btn" data-range="6">6h</button>
+                            <button class="time-btn" data-range="24">24h</button>
+                            <button class="time-btn" data-range="168">7d</button>
+                            <button class="time-btn" data-range="720">30d</button>
+                            <button class="time-btn custom-range-btn" data-action="custom-range" data-tooltip="Custom date range" data-tooltip-hover-only>
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                            </button>
+                            <div class="custom-range-popover" data-popover="custom-range">
+                                <div class="custom-range-form">
+                                    <div class="custom-range-title">Custom Range</div>
+                                    <div class="custom-range-field">
+                                        <label>From</label>
+                                        <input type="datetime-local" data-input="from" class="custom-range-input" />
+                                    </div>
+                                    <div class="custom-range-field">
+                                        <label>To</label>
+                                        <input type="datetime-local" data-input="to" class="custom-range-input" />
+                                    </div>
+                                    <div class="custom-range-actions">
+                                        <button class="btn btn-sm btn-secondary" data-action="cancel-custom">Cancel</button>
+                                        <button class="btn btn-sm btn-primary" data-action="apply-custom">Apply</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <button class="time-btn" data-shift="forward" data-tooltip="Shift window forward">&#x25B6;</button>
+                    </div>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
+                <div class="health-filter-badges wan-filter-badges"></div>
+                @* Two charts per mesh link, link speed and signal, built by the script from the links in the window. *@
+                <div class="health-mesh-charts" data-health-group="wifi"></div>
+                @* What the console keeps per radio, one chart per reading and one line per band. *@
+                <div class="chart-card health-wifi-card" data-wifi-metric="airtime" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Airtime</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-wifi-airtime-chart"></div>
+                </div>
+                <div class="chart-card health-wifi-card" data-wifi-metric="interference" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Interference</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-wifi-interference-chart"></div>
+                </div>
+                <div class="chart-card health-wifi-card" data-wifi-metric="retries" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">TX Retries</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-wifi-retries-chart"></div>
+                </div>
+                <div class="chart-card health-wifi-card" data-wifi-metric="clients" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Clients</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-wifi-clients-chart"></div>
+                </div>
+                <div class="chart-card health-radio-card" data-health-group="wifi" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Radio Temperatures</h3><span class="chart-band-chips"></span></div>
+                    <div class="health-radio-chart"></div>
+                </div>
+                <p class="empty-state health-wifi-empty" style="display:none">No metrics data available for the selected time range</p>
+                <div class="chart-card" id="device-chart-temp" data-health-group="thermal">
+                    <div class="chart-header"><h3 class="chart-title">Temperature</h3></div>
+                    <div class="health-temp-chart"></div>
+                </div>
+                <div class="chart-card health-fan-card" data-health-group="thermal" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Fan Speed</h3></div>
+                    <div class="health-fan-chart"></div>
+                </div>
+                <div class="chart-card" id="device-chart-cpu" data-health-group="resources">
+                    <div class="chart-header"><h3 class="chart-title">CPU</h3></div>
+                    <div class="health-cpu-chart"></div>
+                </div>
+                <div class="chart-card" id="device-chart-mem" data-health-group="resources">
+                    <div class="chart-header"><h3 class="chart-title">Memory</h3></div>
+                    <div class="health-mem-chart"></div>
+                </div>
+                <div class="chart-card health-wan-card" data-health-group="network" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">WAN Throughput</h3></div>
+                    <div class="health-wan-chart"></div>
+                </div>
+                <div class="chart-card health-fabric-card" id="device-chart-fabric" data-health-group="network" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Total Throughput</h3></div>
+                    <div class="health-fabric-chart"></div>
+                </div>
+                <div class="chart-card health-latency-card" id="device-chart-latency" data-health-group="network" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Latency</h3></div>
+                    <div class="health-latency-chart"></div>
+                </div>
+                <div class="chart-card health-clients-card" id="device-chart-clients" data-health-group="network" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Clients</h3></div>
+                    <div class="health-clients-chart"></div>
+                </div>
+                <div class="health-custom-charts" data-health-group="custom"></div>
+                <div class="health-check-charts" data-health-group="custom"></div>
+                <div class="health-stats-table"></div>
+            </div>
+        </div>
+        </div>
+
+        @if (HasPorts)
+        {
+            @* Live View's Port Statistics for this one device: every column, sort, and filter it has, each port's
+               LAN Health score, and its link in the row's detail. *@
+            <div class="device-tab-pane" data-tabs="ports">
+            <div class="card" id="@MonitoringLinks.PortStatisticsAnchor">
+                <div class="card-header device-status-header">
+                    <h2 class="card-title">Port Statistics</h2>
+                    <span class="lan-flow-map-mode" id="port-stats-mode" data-tooltip-hover-only>Live</span>
+                    @* The Dashboard Device Status filters, driven by port-stats-table.js. Hidden tabs on mobile, where a
+                       category's name ("trunk", "mesh") in the search does the same job. *@
+                    <div class="device-status-filters" id="port-stats-filters" style="display:none">
+                        <div class="lt-search device-status-search">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                            <input class="form-control" placeholder="Filter by port, name, or client" aria-label="Filter ports" />
+                            <span class="lt-search-hint" aria-hidden="true">Port, name, or client</span>
+                            <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" style="display:none">×</button>
+                        </div>
+                        <div class="time-range-selector device-type-tabs hide-mobile" style="display:none"></div>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
+                    <div id="port-stats-timeline"></div>
+                    <div class="table-scroll-top" id="port-stats-scroll-top" style="display: none;"><div></div></div>
+                    <div class="port-stats-table" id="port-stats-table"></div>
+                    <div class="port-speed-legend" id="port-stats-legend"></div>
+                </div>
+            </div>
+            </div>
+        }
+
+        <div class="device-tab-pane" data-tabs="speed">
+            <DeviceSpeedTestsCard @ref="_speedTests" Host="@_speedTestHost" OnLoaded="StateHasChanged" />
+        </div>
+
+        @* The marks the charts draw, as a list over the same window (device-health-charts.js renderDeviceEvents). *@
+        <div class="device-tab-pane" data-tabs="health">
+        <div class="card" id="device-events">
+            <div class="card-header monitoring-chart-header">
+                <h2 class="card-title">Device Events</h2>
+                @* The Device Health time selector, mirrored: one window for the charts and this list (device-page.js mirrorTimeControls). *@
+                <div class="chart-header-controls device-events-range" data-mirror-of="device-health-charts-container"></div>
+            </div>
+            <div class="card-body">
+                <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
+                <div class="health-filter-badges wan-filter-badges device-events-filters"></div>
+                <div class="table-scroll-top" style="display: none;"><div></div></div>
+                <div class="device-events-table events-stats-table"></div>
+            </div>
+        </div>
+        </div>
+
+        @* The tabs again, at the bottom of the view once the ones above are scrolled past (device-page.js). *@
+        <div class="device-page-tabs-rail">
+            <div class="device-page-tabs-bottom" role="group" aria-label="Device Details">
+                <div class="tab-bar">
+                    @foreach (var (key, label) in Tabs)
+                    {
+                        <button type="button" @key="key" class="tab-btn @(key == _openTab ? "active" : "")" data-tab-key="@key">@label</button>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (_finishedTest is { } done)
+    {
+        @* Stays until opened or dismissed: a test takes long enough to look away from. *@
+        <div class="wifi-toast alert alert-success speed-result-toast" role="status">
+            <button type="button" class="speed-result-toast-open" @onclick="OpenFinishedTestAsync">
+                Speed test completed: <span class="speed-result-toast-rates"><span class="speed-down">↓ @Rate(done.UploadMbps)</span> <span class="speed-up">↑ @Rate(done.DownloadMbps)</span></span>
+                <span class="speed-result-toast-link">View Result</span>
+            </button>
+            <button type="button" class="ap-repair-result-close" aria-label="Dismiss" @onclick="() => _finishedTest = null"><AppIcon Name="close" /></button>
+        </div>
+    }
 </div>
 
 @code {
     [Parameter] public string Mac { get; set; } = string.Empty;
 
-    private DeviceLiveStats? _stats;
-    private string? _displayName;
-    private System.Threading.Timer? _refreshTimer;
-    private System.Threading.Timer? _chartRefreshTimer;
-    private TimeSpan _selectedRange = TimeSpan.FromHours(1);
+    [SupplyParameterFromQuery(Name = "at")] public string? AtParam { get; set; }
+    [SupplyParameterFromQuery(Name = "range")] public int? RangeParam { get; set; }
+    [SupplyParameterFromQuery(Name = "span")] public long? SpanParam { get; set; }
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabParam { get; set; }
+
+    private const int ProcessPage = 10;
+
+    private ElementReference _root;
+    private ElementReference _procScrollTop;
+    private ElementReference _procTableWrap;
+    private NetworkOptimizer.UniFi.DiscoveredDevice? _device;
+    // The console answered and does not have this device. Never set from an empty list: that is a console still connecting.
+    private bool _missing;
+    private bool _loadingDevice;
+    private string? _storedName;
+    private NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap _icons = NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap.Empty;
+
+    private string? HeaderImage => IconRegistry.BundledImage(_device?.FriendlyModelName) ?? _icons.DeviceCatalogUrlFor(_device?.Mac);
+
     private string? _fabricTargetId;
+    private bool _gatewayAgentOnly;
+    private NetworkOptimizer.Web.Services.Monitoring.RebootReason.DeviceRebootReason? _rebootReason;
+    private NetworkOptimizer.Web.Services.DeviceRestart.DeviceRestartBadge? _restartBadge;
 
-    // Series fields (per the ApexCharts memory: use fields, not computed properties that
-    // return new lists each render - that would force chart destruction).
-    private List<RatePoint> _rateSeries = new();
-    private List<LatencyPlotPoint> _latencySeries = new();
-    private List<HealthPlotPoint> _healthSeries = new();
+    /// <summary>Device Status's uptime hover: the reason the device is on this boot, with its evidence. Null with none known.</summary>
+    private string? UptimeTooltip => _rebootReason == null ? null
+        : string.IsNullOrEmpty(_rebootReason.Detail) ? $"Last restart: {_rebootReason.Summary}"
+        : $"Last restart: {_rebootReason.Summary} - {_rebootReason.Detail}";
 
-    private ApexChart<RatePoint>? _rateChart;
-    private ApexChart<LatencyPlotPoint>? _latencyChart;
-    private ApexChart<HealthPlotPoint>? _healthChart;
-
-    private ApexChartOptions<RatePoint> _rateChartOptions = BuildRateOptions();
-    private ApexChartOptions<LatencyPlotPoint> _latencyChartOptions = BuildLatencyOptions();
-    private ApexChartOptions<HealthPlotPoint> _healthChartOptions = BuildHealthOptions();
-
-    private static readonly (string Label, TimeSpan Window)[] TimeRanges =
+    private async Task LoadRestartBadgeAsync()
     {
-        ("5m", TimeSpan.FromMinutes(5)),
-        ("15m", TimeSpan.FromMinutes(15)),
-        ("1h", TimeSpan.FromHours(1)),
-        ("6h", TimeSpan.FromHours(6)),
-        ("24h", TimeSpan.FromHours(24))
-    };
+        try { _restartBadge = (await DeviceRestarts.GetBadgesAsync()).GetValueOrDefault(NetworkOptimizer.Web.Services.Firmware.MacNormalizer.Normalize(NormalizedMac)); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: restart badges unavailable"); }
+    }
+    private DeviceLiveStats? _stats;
+    private LinkHealth? _uplink;
+    private IReadOnlyList<LinkHealth> _meshLinks = [];
+    // When LAN Health was last read, and null until the page's first load is through: the refresh never overlaps it.
+    private DateTime? _linksReadAt;
+    private IReadOnlyList<SparkPoint>? _uplinkPoints;
+    private LiveViewSparkRequest _sparkRequest = new(null, null, [], []);
+    private System.Threading.Timer? _refreshTimer;
+    private IJSObjectReference? _pageModule;
+    private IJSObjectReference? _chartsModule;
+    private IJSObjectReference? _portsModule;
+    private DotNetObjectReference<MonitoringDevice>? _selfRef;
+    private bool _mounted;
+    private bool _disposed;
+
+    // The charts' window, reported by device-health-charts.js: the All Device Stats link carries it.
+    private long _windowFrom;
+    private long _windowTo;
+    private int _windowHours = 1;
+    private bool _windowLive = true;
+
+    private DeviceProcessAvailability? _procAvailability;
+    private bool _procOn;
+    private bool _procPaused;
+    private DeviceProcessSubscription? _procSub;
+    private DeviceProcessViewer? _procViewer;
+    private DeviceProcessSnapshot? _snap;
+    private DeviceProcessState _procState;
+    private string? _procError;
+    private string _procSort = "cpu";
+    private bool _procDesc = true;
+    private string _procFilter = string.Empty;
+    // Rows shown: Show more adds a page of ProcessPage at a time.
+    private int _procShown = ProcessPage;
+    // The snapshot the table keeps showing while the pointer reads a name or command; the rest of the card stays live.
+    private DeviceProcessSnapshot? _heldSnap;
+    private bool _procHover;
+    private List<int>? _heldOrder;
+
+    private string NormalizedMac => MacAddressUtilities.Normalize(Mac ?? string.Empty);
+    // Before the console answers, the name monitoring stored for it; a bare MAC only for a device nobody knows.
+    private string DisplayName => _device?.Name is { Length: > 0 } n ? n : _storedName
+        ?? (_device != null || _missing ? NormalizedMac : MonitoringLinks.DevicePageName);
+    /// <summary>The Wi-Fi tab: its own radios, or a mesh link (a bridge has only that).</summary>
+    private bool HasWifiTab => HasWifi || _meshLinks.Count > 0 || _device?.Type is DeviceType.BuildingBridge or DeviceType.DeviceBridge;
+
+    // An access point, or a gateway with Wi-Fi built in.
+    private bool HasWifi => _device != null && (_device.Type == DeviceType.AccessPoint || _device.RadioTable is { Count: > 0 });
+    private bool HasOtherAps => Connection.CachedDevices?.Count(d => d.Type == DeviceType.AccessPoint || d.RadioTable is { Count: > 0 }) > 1;
+    private bool HasFabric => _device?.Type is DeviceType.Switch or DeviceType.Gateway;
+    // Ports include APs, as Live View's APs tab does; HasFabric does not: an AP's radio interfaces over-count, so its throughput is its uplink's.
+    private bool HasPorts => HasFabric || IsAp;
+    private bool IsAp => _device?.Type == DeviceType.AccessPoint;
+    // The console's, as Device Status shows. Never _stats': SNMP counts from its own start, so restarting SNMP zeroes it.
+    private long? UptimeSeconds => _device != null && _device.Uptime > TimeSpan.Zero ? (long)_device.Uptime.TotalSeconds : null;
+    private string ClientStatsHref => $"/wifi-optimizer?tab=client&ap={Uri.EscapeDataString(NormalizedMac)}";
+
+    // Live: the fleet tab on the same range; otherwise on the window's center and width.
+    private string DeviceStatsHref => _windowLive || _windowTo <= _windowFrom
+        ? MonitoringLinks.DeviceStats(null, MonitoringLinks.LiveAtToken, _windowHours)
+        : MonitoringLinks.DeviceStats(null, ((_windowFrom + _windowTo) / 2).ToString(System.Globalization.CultureInfo.InvariantCulture), null, _windowTo - _windowFrom);
 
     protected override async Task OnInitializedAsync()
     {
-        ChartTimeFormat.ApplyTimeAxis(_rateChartOptions.Xaxis.Labels, DisplayTime);
-        ChartTimeFormat.ApplyTimeAxis(_latencyChartOptions.Xaxis.Labels, DisplayTime);
-        ChartTimeFormat.ApplyTimeAxis(_healthChartOptions.Xaxis.Labels, DisplayTime);
-        Refresh();
-        await LoadDisplayNameAsync();
-        await LoadChartsAsync();
-
-        // Disposed while the load awaited: a timer started now would never be stopped.
-        if (_disposed) return;
-
-        // Snapshot card refreshes from the in-memory cache every 5s.
+        _openTab = _tab = TabParam?.ToLowerInvariant() is "wifi" or "ports" or "speed" ? TabParam.ToLowerInvariant()
+            : new Uri(Nav.Uri).Fragment == $"#{MonitoringLinks.PortStatisticsAnchor}" ? "ports" : "health";
+        // Both before the first load: a console that connects while it runs is not missed.
+        Connection.OnConnectionChanged += OnConnectionChanged;
+        // The tiles read the in-memory cache; their lines are cached for 30 s, so a 10 s tick is cheap.
         _refreshTimer = new System.Threading.Timer(_ =>
         {
             if (!CircuitLink.IsConnected) return;
-            try { _ = InvokeAsync(() => { Refresh(); StateHasChanged(); }); }
+            try { _ = InvokeAsync(RefreshReadingsAsync); }
             catch { }
-        }, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        }, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
 
-        // Charts reload from InfluxDB on a longer cadence to limit query load. The user can
-        // also tap a different time-range button to refresh immediately.
-        _chartRefreshTimer = new System.Threading.Timer(_ =>
-        {
-            if (!CircuitLink.IsConnected) return;
-            try { _ = InvokeAsync(LoadChartsAsync); }
-            catch { }
-        }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
-    }
-
-    private void Refresh()
-    {
-        _stats = LiveStats.GetForDevice(Mac);
-    }
-
-    private async Task LoadDisplayNameAsync()
-    {
+        _stats = LiveStats.GetForDevice(NormalizedMac);
         try
         {
+            // Device Status's Ping: the device's enabled fabric target, as Live View finds the gateway's.
             await using var db = SiteDb.CreateForSite(SiteCtx.Slug, SiteCtx.IsDefault);
-            var fabric = await db.MonitoringTargets
-                .Where(t => t.TargetType == MonitoringTargetType.Fabric
-                            && t.RetiredAt == null
-                            && t.DeviceMac != null && t.DeviceMac.ToLower() == NormalizeMac(Mac))
-                .Select(t => new { t.Name, t.TargetId })
-                .FirstOrDefaultAsync();
-            if (fabric != null)
+            var fabric = await db.MonitoringTargets.AsNoTracking()
+                .Where(t => t.TargetType == NetworkOptimizer.Storage.Models.MonitoringTargetType.Fabric && t.Enabled && t.DeviceMac != null)
+                .Select(t => new { t.TargetId, t.DeviceMac, t.Name }).ToListAsync();
+            var target = fabric.FirstOrDefault(t => MacAddressUtilities.Bare(t.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac));
+            _fabricTargetId = target?.TargetId;
+            _storedName = string.IsNullOrWhiteSpace(target?.Name) ? null : target.Name;
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: the fabric target could not be read"); }
+        await LoadDeviceAsync();
+    }
+
+    // The device this page was opened on, and whether the address has since moved to another one.
+    private string? _openedOn;
+    private bool _leaving;
+
+    // Back, or a link to another device, keeps this component and only changes Mac, and the page reads its device,
+    // SSH session, and charts once. So it loads again in place, as SwitchDevice does, on the same history entry.
+    protected override async Task OnParametersSetAsync()
+    {
+        _openedOn ??= MacAddressUtilities.Bare(Mac);
+        if (_leaving || _openedOn == MacAddressUtilities.Bare(Mac)) return;
+        _leaving = true;
+        try { await JS.InvokeVoidAsync("__fullLoad", Nav.Uri, true); }
+        catch (JSDisconnectedException) { }
+        // The reload can take the circuit down before the call is answered.
+        catch (TaskCanceledException) { }
+    }
+
+    // Never a mix of the old device's readings under the new one's name while the page reloads.
+    protected override bool ShouldRender() => !_leaving;
+
+    // Fires from a background thread, as the site's console or its agent comes and goes.
+    private void OnConnectionChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_disposed) return;
+        StateHasChanged();
+        if (Connection.IsConnected) await RefreshReadingsAsync();
+    });
+
+    /// <summary>
+    /// Finds the device on the console and loads what hangs off it. Runs at page load, then on every connection change
+    /// and tick until the device is found, so a page opened while the console is still connecting fills in by itself.
+    /// </summary>
+    private async Task LoadDeviceAsync()
+    {
+        if (_device != null || _loadingDevice || _disposed || !Connection.IsConnected) return;
+        _loadingDevice = true;
+        try
+        {
+            var devices = await Connection.GetDiscoveredDevicesAsync();
+            // Empty is a fetch that failed, not an answer.
+            if (devices.Count == 0) return;
+            _pickerItems = devices.Where(d => !string.IsNullOrEmpty(d.Mac))
+                // Keyed as NormalizedMac is (lowercase, colons), so the current device reads as selected.
+                .Select(d => (Device: d, Mac: MacAddressUtilities.Normalize(d.Mac!)))
+                .Select(x => (x.Device, x.Mac, Name: x.Device.Name is { Length: > 0 } n ? n : x.Mac))
+                // The model and IP beside each name, as Device Status shows a device; the MAC searches but is not shown.
+                .Select(x => new ClientSelector.Item(x.Mac, x.Name, x.Mac,
+                    UniFiDeviceStateMap.IsOnline(x.Device.State), x.Device.DisplayIpAddress,
+                    Detail: string.Join(" · ", new[] { x.Device.FriendlyModelName, x.Device.DisplayIpAddress }.Where(s => !string.IsNullOrEmpty(s))),
+                    DeviceModel: x.Device.FriendlyModelName, Group: PickerGroup(x.Device.Type),
+                    SortKey: NetworkUtilities.IpSortKey(x.Device.DisplayIpAddress)))
+                .ToList();
+            _device = devices.FirstOrDefault(d => MacAddressUtilities.Bare(d.Mac) == MacAddressUtilities.Bare(NormalizedMac));
+            _missing = _device == null;
+            if (_device == null) return;
+            NetworkOptimizer.Web.Services.DevicePage.ApUplinkThroughput? apUplink = null;
+            if (IsAp)
             {
-                _displayName = fabric.Name;
-                _fabricTargetId = fabric.TargetId;
+                // Its own catch: a failed read costs the Download and Upload lines, never every tile's.
+                try
+                {
+                    await using var db = SiteDb.CreateForSite(SiteCtx.Slug, SiteCtx.IsDefault);
+                    apUplink = await NetworkOptimizer.Web.Services.DevicePage.ApUplinkThroughput.ResolveAsync(db, _device);
+                }
+                catch (Exception ex) { Logger.LogDebug(ex, "Device page: the access point's uplink port could not be read"); }
+            }
+            _sparkRequest = new LiveViewSparkRequest(NormalizedMac, _fabricTargetId, [], [],
+                Device: new DeviceSparkScope(HasFabric, _device.Type == DeviceType.Gateway, apUplink));
+            _rebootReason = Reboots.GetReasonForReportedUptime(NormalizedMac, UptimeSeconds, DateTime.UtcNow);
+            await RefreshGatewayAgentOnlyAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Device page: the console's device list could not be read");
+            return;
+        }
+        finally { _loadingDevice = false; }
+
+        _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _icons = map; StateHasChanged(); }));
+        // Each part draws as it lands, the slow one last: LAN Health's first report after a start is not cached, and
+        // the page would sit on its spinner behind it. Never together: they share the page's database context.
+        if (_disposed) return;
+        StateHasChanged();
+        await LoadRestartBadgeAsync();
+        await LoadSpeedTestSetupAsync();
+        if (!_disposed) StateHasChanged();
+        try { _procAvailability = await ProcessMonitor.GetAvailabilityAsync(NormalizedMac); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: Processes is not offered to this viewer"); }
+        if (!_disposed) StateHasChanged();
+        await LoadLinksAsync();
+        if (!_disposed) StateHasChanged();
+    }
+
+    private async Task RefreshReadingsAsync()
+    {
+        await RefreshGatewayAgentOnlyAsync();
+        _stats = LiveStats.GetForDevice(NormalizedMac);
+        if (_device == null)
+        {
+            await LoadDeviceAsync();
+            if (!_disposed) StateHasChanged();
+            return;
+        }
+        try
+        {
+            // Status, firmware, and uptime from the list the whole site shares, which refetches only once it is stale.
+            if (Connection.IsConnected
+                && (await Connection.GetDiscoveredDevicesAsync()).FirstOrDefault(d => MacAddressUtilities.Bare(d.Mac) == MacAddressUtilities.Bare(NormalizedMac)) is { } device)
+            {
+                _device = device;
+                _rebootReason = Reboots.GetReasonForReportedUptime(NormalizedMac, UptimeSeconds, DateTime.UtcNow);
             }
         }
-        catch { /* fall back to MAC */ }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: the console's device list could not be refreshed"); }
+        await RefreshSpeedTestBlockedAsync();
+        if (!_disposed) StateHasChanged();
+        // The report is cached a minute across viewers, so reading it more often shows nothing newer.
+        if (_linksReadAt is { } read && DateTime.UtcNow - read > TimeSpan.FromSeconds(60) && Connection.IsConnected && !_disposed)
+        {
+            _linksReadAt = null;
+            await LoadLinksAsync();
+            if (!_disposed) StateHasChanged();
+        }
     }
 
-    private async Task SelectRangeAsync(TimeSpan window)
+    // The tab the page opened on, which the markup keeps, and the one on screen, which the address carries.
+    private string _openTab = "health";
+    private string _tab = "health";
+
+    private IEnumerable<(string Key, string Label)> Tabs
     {
-        _selectedRange = window;
-        await LoadChartsAsync();
+        get
+        {
+            yield return ("health", "Health");
+            if (HasWifiTab) yield return ("wifi", "Wi-Fi");
+            if (HasPorts) yield return ("ports", "Ports");
+            if (_device != null && !_speedTestBlocked && NetworkOptimizer.UniFi.UniFiProductDatabase.CanRunIperf3(_device.Model, _device.Shortname) || _speedTests?.Newest != null) yield return ("speed", "Speed");
+        }
     }
 
-    private async Task LoadChartsAsync()
+    /// <summary>device-page.js showed another tab: the address carries it.</summary>
+    [JSInvokable]
+    public async Task DeviceTabShown(string tab)
     {
-        if (!Influx.IsConfigured) return;
+        _tab = tab;
+        await WriteWindowToUrlAsync();
+        StateHasChanged();
+    }
 
-        var to = DateTime.UtcNow;
-        var from = to - _selectedRange;
+    // Wi-Fi Optimizer - Metrics for every AP, on its closest range to the one shown. Never for this AP: its charts are all here.
+    private string AllApMetricsHref
+    {
+        get
+        {
+            var hours = _windowLive || _windowTo <= _windowFrom ? _windowHours : (int)Math.Ceiling((_windowTo - _windowFrom) / 3_600_000d);
+            var range = hours switch { <= 0 => "30m", 1 => "1h", <= 24 => "24h", <= 168 => "7d", _ => "30d" };
+            return $"/wifi-optimizer?tab=metrics&range={range}";
+        }
+    }
+
+    // A test that finished while this page was open, until its result is opened or dismissed.
+    private NetworkOptimizer.Storage.Models.Iperf3Result? _finishedTest;
+
+    private static string Rate(double mbps) => NetworkOptimizer.Core.Helpers.DisplayFormatters.FormatRate(mbps * 1_000_000);
+
+    private async Task OpenFinishedTestAsync()
+    {
+        if (_finishedTest is not { } done) return;
+        _finishedTest = null;
+        try { if (_pageModule != null) await _pageModule.InvokeVoidAsync("showTab", "speed"); }
+        catch (JSDisconnectedException) { return; }
+        if (_speedTests != null) await _speedTests.OpenResultAsync(done.Id);
+    }
+
+    private DeviceSpeedTestsCard? _speedTests;
+    private string? _speedTestHost;
+    private bool _speedTestSsh;
+    private bool _speedTestBlocked;
+
+    private async Task ReloadSpeedTestsAsync()
+    {
+        if (_speedTests == null) return;
+        var before = _speedTests.Newest?.Id;
+        await _speedTests.ReloadAsync();
+        // A failed test adds no result here; its reason is under the device's name.
+        if (_speedTests.Newest is { } newest && newest.Id != before) _finishedTest = newest;
+        StateHasChanged();
+    }
+
+    private async Task RefreshGatewayAgentOnlyAsync()
+    {
+        try { _gatewayAgentOnly = _device?.Type == DeviceType.Gateway && await ProbeSink.GatewayProbedOnlyFromItselfAsync(SiteCtx.Slug); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: where the gateway is probed from could not be read"); }
+    }
+
+    // LAN Speed Test's own lockouts: a managed site with no agent online has nothing to test from, and a gateway whose only
+    // agent runs on it would test itself. Read on every refresh, since agents come and go. Past results still show.
+    private async Task RefreshSpeedTestBlockedAsync()
+    {
         try
         {
-            // Aggregate rates from per-port records.
-            var rates = await Influx.QueryInterfaceRatesAsync(Mac, from, to);
-            _rateSeries = rates
-                .GroupBy(r => r.Time)
-                .Select(g => new RatePoint
-                {
-                    Time = g.Key,
-                    RateInBps = g.Sum(p => p.RateInBps ?? 0),
-                    RateOutBps = g.Sum(p => p.RateOutBps ?? 0)
-                })
-                .OrderBy(r => r.Time)
-                .ToList();
+            var agentOnline = TunnelRouting.IsAgentOnline(SiteCtx.Slug);
+            _speedTestBlocked = agentOnline
+                ? _device?.Type == DeviceType.Gateway && await OnGatewayDetector.GatewayTestIsSelfTestAsync(SiteCtx.Slug)
+                : !SiteCtx.IsDefault;
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: where this site's speed tests run from could not be read"); }
+    }
 
-            // Health.
-            var health = await Influx.QueryDeviceHealthAsync(Mac, from, to);
-            _healthSeries = health
-                .Select(h => new HealthPlotPoint
-                {
-                    Time = h.Time,
-                    CpuPercent = h.CpuPercent,
-                    MemoryUsedPercent = h.MemoryUsedPercent,
-                    TemperatureC = h.TemperatureC
-                })
-                .OrderBy(h => h.Time)
-                .ToList();
-
-            // Latency (fabric target only - WAN/transit lives on the WAN view).
-            if (!string.IsNullOrEmpty(_fabricTargetId))
+    // A gateway is tested on the address in Gateway SSH, and its results are stored under it.
+    private async Task LoadSpeedTestSetupAsync()
+    {
+        await RefreshSpeedTestBlockedAsync();
+        try
+        {
+            if (_device!.Type == DeviceType.Gateway)
             {
-                var lat = await Influx.QueryLatencyAsync(_fabricTargetId, from, to);
-                _latencySeries = lat
-                    .Select(p => new LatencyPlotPoint
-                    {
-                        Time = p.Time,
-                        RttMs = p.RttAvgMs,
-                        LossPercent = p.LossPercent
-                    })
-                    .OrderBy(p => p.Time)
-                    .ToList();
+                var gateway = await GatewaySpeedTest.GetSettingsAsync();
+                _speedTestSsh = gateway.Enabled && gateway.HasCredentials && !string.IsNullOrEmpty(gateway.Host);
+                _speedTestHost = gateway.Host;
+                return;
             }
+            var ssh = await DeviceSsh.GetSettingsAsync();
+            _speedTestSsh = ssh.Enabled && ssh.HasCredentials;
+            _speedTestHost = _device.IpAddress;
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: the speed test setup could not be read"); }
+    }
+
+    /// <summary>The device's links from LAN Health: its uplink's score, then its mesh links.</summary>
+    private async Task LoadLinksAsync()
+    {
+        try
+        {
+            var report = await LanHealth.GetReportAsync(DeviceMeshCards.Hours, DisplayTime.Zone, DisplayTime.Format);
+            _uplink = report.Links.FirstOrDefault(l => l.Link.IsFabric && MacAddressUtilities.Bare(l.Link.Downstream.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac));
+            if (_uplink != null)
+            {
+                var hours = await LanHealth.GetLinkScoreHistoryAsync(_uplink.Link.Id, 24, _uplink.Score);
+                _uplinkPoints = hours.Select(h => new SparkPoint(h.Hour, h.Score)).ToList();
+            }
+            _meshLinks = report.Links
+                         .Where(l => l.Link.IsMesh && (MacAddressUtilities.Bare(l.Link.Downstream.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac) || MacAddressUtilities.Bare(l.Link.Upstream.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac)))
+                         .OrderByDescending(l => MacAddressUtilities.Bare(l.Link.Downstream.DeviceMac) == MacAddressUtilities.Bare(NormalizedMac))
+                         .ThenBy(l => l.Link.Downstream.DeviceName, StringComparer.OrdinalIgnoreCase)
+                         .ToList();
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: its LAN Health links could not be read"); }
+        finally { _linksReadAt = DateTime.UtcNow; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_procOn && _snap != null && _pageModule != null)
+        {
+            try { await _pageModule.InvokeVoidAsync("syncProcessScroll", _procScrollTop, _procTableWrap); }
+            catch (JSDisconnectedException) { }
+        }
+        if (_mounted || _device == null) return;
+        _mounted = true;
+        try
+        {
+            _selfRef = DotNetObjectReference.Create(this);
+            _pageModule = await JS.InvokeAsync<IJSObjectReference>("import", Versioned("/js/device-page.js"));
+            await _pageModule.InvokeVoidAsync("bind", _root, _selfRef);
+
+            _chartsModule = await JS.InvokeAsync<IJSObjectReference>("import", Versioned("/js/device-health-charts.js"));
+            await _chartsModule.InvokeVoidAsync("mount", "device-health-charts-container", _selfRef, new { device = NormalizedMac, user = Caller.Current?.UserId, wifi = HasWifi });
+            if (AtMs is long at)
+                await _chartsModule.InvokeVoidAsync("frameMoment", DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime.ToString("O"), SpanParam);
+            else if (RangeParam is int hours)
+                await _chartsModule.InvokeVoidAsync("framePreset", hours);
+            await _chartsModule.InvokeVoidAsync("armReveal");
+
+            if (HasPorts)
+            {
+                _portsModule = await JS.InvokeAsync<IJSObjectReference>("import", Versioned("/js/port-stats-table.js"));
+                // Live, whatever moment the charts frame, on purpose: it has its own timeline, and a link's old moment opened it empty.
+                await _portsModule.InvokeVoidAsync("mount", MonitoringLinks.PortStatisticsAnchor, new { pin = NormalizedMac, user = Caller.Current?.UserId });
+            }
+
+            // A link to a card on this page (#port-statistics, #device-events) lands once the page has drawn.
+            var fragment = new Uri(Nav.Uri).Fragment.TrimStart('#');
+            if (fragment is MonitoringLinks.PortStatisticsAnchor or "device-events")
+            {
+                await Task.Delay(300);
+                await _pageModule.InvokeVoidAsync("landOn", fragment, "start");
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: chart mount failed"); }
+    }
+
+    private long? AtMs => long.TryParse(AtParam, out var ms) && ms > 0 ? ms : null;
+
+    /// <summary>device-health-charts.js reports the window it shows: the All Device Stats link and the address follow it.</summary>
+    [JSInvokable]
+    public async Task DeviceChartWindow(long from, long to, int hours, bool live, bool hasDevice)
+    {
+        (_windowFrom, _windowTo, _windowHours, _windowLive) = (from, to, hours, live);
+        await WriteWindowToUrlAsync();
+        StateHasChanged();
+    }
+
+    /// <summary>The reader picked the window: a link's ?at= is used, and the URL now carries their window instead.</summary>
+    [JSInvokable]
+    public void DeviceWindowChosen() { }
+
+    /// <summary>A device's page on the window and tab this one shows. A device without that tab opens on Health.</summary>
+    private string WindowUrl(string mac)
+    {
+        var path = MonitoringLinks.Device(mac);
+        var url = _windowLive || _windowTo <= _windowFrom
+            ? (_windowHours == 1 ? path : $"{path}?range={_windowHours}")
+            : $"{path}?at={(_windowFrom + _windowTo) / 2}&span={_windowTo - _windowFrom}";
+        return _tab == "health" ? url : $"{url}{(url.Contains('?') ? '&' : '?')}tab={_tab}";
+    }
+
+    private List<ClientSelector.Item> _pickerItems = [];
+
+    private static int PickerGroup(DeviceType type) => type switch
+    {
+        DeviceType.Gateway => 0,
+        DeviceType.Switch => 1,
+        DeviceType.AccessPoint => 2,
+        _ => 3,
+    };
+
+    // A full load, as Client Performance switches clients: the page reads its device, SSH session, and charts once.
+    // Never NavigateTo(forceLoad) first: it restarts the history numbering, and the new page has no Back button.
+    private async Task SwitchDevice(string mac)
+    {
+        if (MacAddressUtilities.Bare(mac) == MacAddressUtilities.Bare(NormalizedMac)) return;
+        var url = await SiteSwitch.StampSiteAsync(WindowUrl(mac));
+        try { await JS.InvokeVoidAsync("__fullLoad", url, false); }
+        catch (JSDisconnectedException) { Nav.NavigateTo(url, forceLoad: true); }
+    }
+
+    // The URL keeps the window, so a reload or a shared link opens on it: ?range= live, ?at= and ?span= otherwise.
+    // Written by the browser, never Nav.NavigateTo: from here it can land after the reader has clicked a link, and it
+    // then replaced the page they had just opened with this one.
+    private async Task WriteWindowToUrlAsync()
+    {
+        if (_disposed || _pageModule == null) return;
+        var url = WindowUrl(NormalizedMac);
+        try { if (await _pageModule.InvokeAsync<bool>("writeWindowUrl", url)) AddressBar.Wrote(url); }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    // ── Processes ──────────────────────────────────────────────────────────
+
+    private string ProcStatusKind =>
+        !_procOn || _procAvailability?.Available != true ? ""
+        : _procPaused ? "paused"
+        : _procState is DeviceProcessState.Ended or DeviceProcessState.Busy ? "ended"
+        : _snap == null || _snap.TotalCpuPercent == null ? "measuring"
+        : "running";
+
+    /// <summary>What device-page.js watches: a value that changes with every sample, "paused", or nothing to watch.</summary>
+    private string? ProcTick => ProcStatusKind switch
+    {
+        "paused" => "paused",
+        "running" => _snap!.At.Ticks.ToString(),
+        _ => null,
+    };
+
+    private async Task ToggleProcessesAsync()
+    {
+        if (_procOn) { StopProcesses(); _procOn = false; return; }
+        _procOn = true;
+        // Unavailable, the card opens on how to set it up and starts nothing.
+        if (_procAvailability?.Available == true) await StartProcessesAsync();
+    }
+
+    /// <summary>The header button: opens the card if closed, closes it if open, and lands on it when it opens.</summary>
+    private async Task OpenProcessesFromHeaderAsync()
+    {
+        var opening = !_procOn;
+        await ToggleProcessesAsync();
+        if (opening && _pageModule != null)
+        {
+            try { await _pageModule.InvokeVoidAsync("landOn", "device-processes"); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private async Task RetryProcessesAsync() { StopProcesses(); await StartProcessesAsync(); }
+
+    private async Task StartProcessesAsync()
+    {
+        _snap = null;
+        _heldSnap = null;
+        _procShown = ProcessPage;
+        _cpuHistory.Clear();
+        _sampleSeconds.Clear();
+        _coreHistory.Clear();
+        _shaperHistory.Clear();
+        _procError = null;
+        _procPaused = false;
+        _procUnwatchedSince = null;
+        _procState = DeviceProcessState.Connecting;
+        _procViewer = new DeviceProcessViewer(
+            snap => _ = InvokeAsync(() => OnProcessSample(snap)),
+            (state, error) => _ = InvokeAsync(() => { _procState = state; _procError = error; StateHasChanged(); }));
+        try { _procSub = await ProcessMonitor.OpenAsync(NormalizedMac, _procViewer); }
+        catch (Exception ex)
+        {
+            _procState = DeviceProcessState.Ended;
+            _procError = ex.Message;
+        }
+    }
+
+    private void OnProcessSample(DeviceProcessSnapshot snap)
+    {
+        if (!_procOn || _procPaused) return;
+        // A computer that sleeps with the tab in view never reports it hidden, and the circuit outlives its connection
+        // by far longer than the grace: without this the SSH session would run on for nobody.
+        if (CircuitLink.IsConnected) _procUnwatchedSince = null;
+        else if (DateTime.UtcNow - (_procUnwatchedSince ??= DateTime.UtcNow) > HiddenGrace)
+        {
+            StopProcesses();
+            _procPaused = true;
+            StateHasChanged();
+            return;
+        }
+        _snap = snap;
+        RecordHistory(snap);
+        _procState = DeviceProcessState.Running;
+        StateHasChanged();
+    }
+
+    /// <summary>The pointer is on a process name or command, or its copy card (device-page.js), or has left it.</summary>
+    [JSInvokable]
+    public void ProcessesHold(bool on)
+    {
+        _heldSnap = on ? _snap : null;
+        // The order outlasts the pointer's trip from the table to the card, or the rows would sort anew under the card.
+        if (!on && !_procHover) _heldOrder = null;
+        StateHasChanged();
+    }
+
+    /// <summary>The filter button on a process name's card (device-page.js).</summary>
+    [JSInvokable]
+    public void FilterProcesses(string name)
+    {
+        _procFilter = name;
+        StateHasChanged();
+    }
+
+    private void StopProcesses()
+    {
+        _procSub?.Dispose();
+        _procSub = null;
+        _procViewer = null;
+    }
+
+    /// <summary>How long a hidden tab keeps its session: a quick tab or window switch comes back to the history it left.</summary>
+    private static readonly TimeSpan HiddenGrace = TimeSpan.FromMinutes(2);
+    private CancellationTokenSource? _hiddenStop;
+    // Since when samples have arrived with no browser connected; null while one is.
+    private DateTime? _procUnwatchedSince;
+
+    /// <summary>The tab went to the background or came back: past <see cref="HiddenGrace"/> hidden, the SSH session stops.</summary>
+    [JSInvokable]
+    public async Task ProcessesVisibility(bool visible)
+    {
+        if (!_procOn) return;
+        if (!visible)
+        {
+            if (_procPaused || _hiddenStop != null) return;
+            var cts = _hiddenStop = new CancellationTokenSource();
+            try { await Task.Delay(HiddenGrace, cts.Token); }
+            catch (OperationCanceledException) { return; }
+            finally { if (_hiddenStop == cts) _hiddenStop = null; cts.Dispose(); }
+            if (!_procOn) return;
+            StopProcesses();
+            _procPaused = true;
+        }
+        else
+        {
+            _hiddenStop?.Cancel();
+            if (_procPaused) await StartProcessesAsync();
+        }
+        StateHasChanged();
+    }
+
+    private List<DeviceProcess> ProcessRows(DeviceProcessSnapshot snap)
+    {
+        IEnumerable<DeviceProcess> rows = snap.Processes;
+        var f = _procFilter.Trim();
+        if (f.Length > 0)
+            rows = rows.Where(p => p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)
+                || (p.Command?.Contains(f, StringComparison.OrdinalIgnoreCase) ?? false)
+                || p.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture) == f);
+        var sorted = Sort(rows).ToList();
+        // Rows hold still under the pointer: a 2 s tick updates the values but keeps the order, so a row does not
+        // move away as it is read. New processes join at the end; gone ones drop.
+        if (_procHover || _heldSnap != null)
+        {
+            if (_heldOrder == null) _heldOrder = sorted.Select(p => p.Pid).ToList();
             else
             {
-                _latencySeries = new();
+                var byPid = sorted.ToDictionary(p => p.Pid);
+                var held = _heldOrder.Where(byPid.ContainsKey).Select(pid => byPid[pid]).ToList();
+                var seen = new HashSet<int>(_heldOrder);
+                held.AddRange(sorted.Where(p => !seen.Contains(p.Pid)));
+                _heldOrder = held.Select(p => p.Pid).ToList();
+                return held;
             }
         }
-        catch (Exception)
+        return sorted;
+    }
+
+    private IEnumerable<DeviceProcess> Sort(IEnumerable<DeviceProcess> rows)
+    {
+        Func<DeviceProcess, object> key = _procSort switch
         {
-            // Don't blank the UI on a transient InfluxDB hiccup - keep last data.
+            "pid" => p => p.Pid,
+            "name" => p => p.Name,
+            "state" => p => p.State,
+            "rss" => p => p.RssBytes,
+            "mem" => p => p.MemPercent,
+            "threads" => p => p.Threads,
+            _ => p => p.CpuPercent ?? -1,
+        };
+        var ordered = _procDesc ? rows.OrderByDescending(key) : rows.OrderBy(key);
+        return ordered.ThenByDescending(p => p.RssBytes);
+    }
+
+    private void SortBy(string column)
+    {
+        if (_procSort == column) _procDesc = !_procDesc;
+        else { _procSort = column; _procDesc = column is "cpu" or "rss" or "mem" or "threads"; }
+        _heldOrder = null;
+    }
+
+    private RenderFragment SortHeader(string column, string label, string cls) => __builder =>
+    {
+        var sortCls = _procSort == column ? (_procDesc ? "sort-desc" : "sort-asc") : "";
+        <th class="@($"sortable {cls} {sortCls}".Trim())" @onclick="() => SortBy(column)">@label</th>
+    };
+
+    // ── Formatting ─────────────────────────────────────────────────────────
+
+    private static string Percent(double? v) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(v);
+    private static double? Share(long part, long whole) => whole > 0 ? 100.0 * part / whole : null;
+    private static string Width(double? pct) => $"{Math.Clamp(pct ?? 0, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%";
+    private static string LoadColor(double? pct) => pct switch { >= 80 => "var(--load-high)", >= 50 => "var(--load-mid)", _ => "var(--load-low)" };
+
+    /// <summary>A cell's load color on its row, and at full color for the row under the pointer.</summary>
+    private static string LoadCell(double? pct, int row) =>
+        $"--proc-color: {ProcessRowColors.Load(pct, row)}; --proc-full: {ProcessRowColors.Load(pct, 0)}";
+
+    /// <summary>Two seconds a slot: the total graph holds ten minutes of the session, a core row five.</summary>
+    private const int HistorySlots = 300;
+    private const int CoreSlots = 150;
+    private readonly List<double?> _cpuHistory = [];
+    private readonly List<List<double?>> _coreHistory = [];
+
+    /// <summary>When each sample was taken (Unix seconds), one per entry of <see cref="_cpuHistory"/>.</summary>
+    private readonly List<long> _sampleSeconds = [];
+
+    /// <summary>The sample times for the CPU graphs' hover line: the first, then the gap to each next one, since this goes out every tick.</summary>
+    private string SampleTimes() =>
+        string.Join(',', _sampleSeconds.Select((s, i) => i == 0 ? s : s - _sampleSeconds[i - 1]));
+
+    private IReadOnlyList<double?> CoreHistory(int core) => core < _coreHistory.Count ? _coreHistory[core] : [];
+
+    /// <summary>Appends a tick to the session's history; the oldest falls off past the total graph's width.</summary>
+    private void RecordHistory(DeviceProcessSnapshot snap)
+    {
+        Push(_cpuHistory, snap.TotalCpuPercent);
+        _sampleSeconds.Add(new DateTimeOffset(DateTime.SpecifyKind(snap.At, DateTimeKind.Utc)).ToUnixTimeSeconds());
+        if (_sampleSeconds.Count > HistorySlots) _sampleSeconds.RemoveAt(0);
+        for (var i = 0; i < snap.CoreCpuPercent.Count; i++)
+        {
+            if (i >= _coreHistory.Count) _coreHistory.Add([]);
+            Push(_coreHistory[i], snap.CoreCpuPercent[i]);
         }
-
-        StateHasChanged();
-        // Multi-series ApexCharts need RenderAsync (per the project memory note -
-        // UpdateSeriesAsync silently fails on multi-series).
-        try { if (_rateChart != null) await _rateChart.RenderAsync(); } catch { }
-        try { if (_latencyChart != null) await _latencyChart.RenderAsync(); } catch { }
-        try { if (_healthChart != null) await _healthChart.RenderAsync(); } catch { }
-    }
-
-    private static string FormatBps(double? bps)
-    {
-        if (!bps.HasValue) return "-";
-        var v = bps.Value;
-        if (v >= 1_000_000_000) return $"{v / 1_000_000_000:0.##} Gbps";
-        if (v >= 1_000_000) return $"{v / 1_000_000:0.##} Mbps";
-        if (v >= 1_000) return $"{v / 1_000:0.##} Kbps";
-        return $"{v:0} bps";
-    }
-
-    private static string NormalizeMac(string mac) =>
-        string.IsNullOrEmpty(mac) ? string.Empty : mac.ToLowerInvariant().Replace('-', ':');
-
-    private static ApexChartOptions<RatePoint> BuildRateOptions() => new()
-    {
-        Chart = new Chart
+        foreach (var s in snap.Shapers) _shaperHistory.TryAdd(s.Interface, []);
+        // Every known interface takes a slot each tick, so its graph stays on the CPU graph's clock.
+        foreach (var (name, history) in _shaperHistory)
+            Push(history, snap.Shapers.FirstOrDefault(s => s.Interface == name) is { RateBps: double rate } s ? 100 * rate / s.LimitBps : null);
+        static void Push(List<double?> list, double? v)
         {
-            Background = "transparent",
-            Toolbar = new Toolbar { Show = false },
-            Zoom = new Zoom { Enabled = false },
-            Animations = new Animations { Enabled = false }
-        },
-        Colors = new List<string> { "#3385d6", "#24bc70" }, // downstream blue, upstream green
-        Stroke = new Stroke { Curve = Curve.Smooth, Width = 2 },
-        Fill = new Fill { Type = new List<FillType> { FillType.Solid }, Opacity = new List<double> { 0.18, 0.18 } },
-        Xaxis = new XAxis
-        {
-            Type = XAxisType.Datetime,
-            Labels = new XAxisLabels
-            {
-                Style = new AxisLabelStyle { Colors = "#9ca3af" }
-            },
-            AxisBorder = new AxisBorder { Show = false }
-        },
-        Yaxis = new List<YAxis>
-        {
-            new()
-            {
-                Min = 0,
-                Labels = new YAxisLabels
-                {
-                    Style = new AxisLabelStyle { Colors = "#9ca3af" },
-                    // chart-format.js formatBpsAxis, inline: a Razor-built chart cannot import the module.
-                    Formatter = @"function(v) { if (v == null || v < 1) return '0'; var s = v >= 1e9 ? [1e9,'G'] : v >= 1e6 ? [1e6,'M'] : v >= 1e3 ? [1e3,'K'] : [1,'']; var n = v / s[0]; var t = n >= 100 ? n.toFixed(0) : String(+n.toFixed(1)); return matchMedia('(max-width: 768px)').matches ? t + s[1] : t + ' ' + s[1] + 'bps'; }"
-                }
-            }
-        },
-        Grid = new Grid { BorderColor = "#374151", StrokeDashArray = 3 },
-        Legend = new Legend { Show = true, Labels = new LegendLabels { Colors = new Color("#cbd5e1") } },
-        Tooltip = new Tooltip
-        {
-            Theme = Mode.Dark, Shared = true, X = new TooltipX { Format = "MMM dd, HH:mm:ss", Formatter = ChartTimeFormat.TooltipSeconds },
-            // The full value: without its own formatter the tooltip reuses the axis's short one.
-            Y = new TooltipY { Formatter = @"function(v) { if (v == null) return ''; if (v >= 1e9) return (v/1e9).toFixed(2)+' Gbps'; if (v >= 1e6) return (v/1e6).toFixed(2)+' Mbps'; if (v >= 1e3) return (v/1e3).toFixed(0)+' Kbps'; return v.toFixed(0)+' bps'; }" }
+            list.Add(v);
+            if (list.Count > HistorySlots) list.RemoveAt(0);
         }
-    };
-
-    private static ApexChartOptions<LatencyPlotPoint> BuildLatencyOptions() => new()
-    {
-        Chart = new Chart
-        {
-            Background = "transparent",
-            Toolbar = new Toolbar { Show = false },
-            Zoom = new Zoom { Enabled = false },
-            Animations = new Animations { Enabled = false }
-        },
-        Colors = new List<string> { "#2ba89a", "#ef5858" },
-        Stroke = new Stroke { Curve = Curve.Smooth, Width = 2 },
-        Xaxis = new XAxis
-        {
-            Type = XAxisType.Datetime,
-            Labels = new XAxisLabels
-            {
-                Style = new AxisLabelStyle { Colors = "#9ca3af" }
-            }
-        },
-        Yaxis = new List<YAxis>
-        {
-            new() { Min = 0, Title = new AxisTitle { Text = "ms" }, Labels = new YAxisLabels { Style = new AxisLabelStyle { Colors = "#9ca3af" } } },
-            new() { Min = 0, Max = 100, Opposite = true, Title = new AxisTitle { Text = "% loss" }, Labels = new YAxisLabels { Style = new AxisLabelStyle { Colors = "#9ca3af" } } }
-        },
-        Grid = new Grid { BorderColor = "#374151", StrokeDashArray = 3 },
-        Legend = new Legend { Show = true, Labels = new LegendLabels { Colors = new Color("#cbd5e1") } },
-        Tooltip = new Tooltip { Theme = Mode.Dark, Shared = true, X = new TooltipX { Format = "MMM dd, HH:mm:ss", Formatter = ChartTimeFormat.TooltipSeconds } }
-    };
-
-    private static ApexChartOptions<HealthPlotPoint> BuildHealthOptions() => new()
-    {
-        Chart = new Chart
-        {
-            Background = "transparent",
-            Toolbar = new Toolbar { Show = false },
-            Zoom = new Zoom { Enabled = false },
-            Animations = new Animations { Enabled = false }
-        },
-        Colors = new List<string> { "#3b82f6", "#a78bfa", "#f59e0b" },
-        Stroke = new Stroke { Curve = Curve.Smooth, Width = 2 },
-        Xaxis = new XAxis
-        {
-            Type = XAxisType.Datetime,
-            Labels = new XAxisLabels
-            {
-                Style = new AxisLabelStyle { Colors = "#9ca3af" }
-            }
-        },
-        Yaxis = new List<YAxis>
-        {
-            new() { Min = 0, Labels = new YAxisLabels { Style = new AxisLabelStyle { Colors = "#9ca3af" } } }
-        },
-        Grid = new Grid { BorderColor = "#374151", StrokeDashArray = 3 },
-        Legend = new Legend { Show = true, Labels = new LegendLabels { Colors = new Color("#cbd5e1") } },
-        Tooltip = new Tooltip { Theme = Mode.Dark, Shared = true, X = new TooltipX { Format = "MMM dd, HH:mm:ss", Formatter = ChartTimeFormat.TooltipSeconds } }
-    };
-
-    public class RatePoint
-    {
-        public DateTime Time { get; set; }
-        public double RateInBps { get; set; }
-        public double RateOutBps { get; set; }
     }
 
-    public class LatencyPlotPoint
+    // ── CPU breakdown and Smart Queues ──────────────────────────────────────
+
+    /// <summary>Each shaped interface's rate as a share of its limit, on the CPU graph's clock.</summary>
+    private readonly Dictionary<string, List<double?>> _shaperHistory = [];
+
+    /// <summary>Past this share of its limit a direction is at it: tc's own pacing keeps it a little under.</summary>
+    private const double AtLimitPercent = 95;
+
+    private static (string Label, double? Percent, string Color, string Tooltip)[] CpuParts(DeviceProcessSnapshot snap) =>
+    [
+        ("Apps", snap.CpuParts?.Apps, "var(--info-color)", "User time: programs running their own code"),
+        ("Kernel", snap.CpuParts?.Kernel, "var(--cpu-kernel)", "System time: the kernel working for a process"),
+        ("Network", snap.CpuParts?.Network, "var(--cpu-network)", "SoftIRQ time: routing, NAT, Smart Queues, and Wi-Fi packets, plus some timers. Not in any process row."),
+        ("Interrupts", snap.CpuParts?.Interrupts, "var(--cpu-interrupts)", "IRQ time: hardware interrupts. Not in any process row."),
+    ];
+
+    /// <summary>The WANs tc shapes in at least one direction.</summary>
+    private List<(DeviceShapedWan Wan, DeviceShaper? Down, DeviceShaper? Up)> ShapedWans(DeviceProcessSnapshot snap) =>
+        (_procSub?.Wans ?? [])
+            .Select(w => (w, snap.Shapers.FirstOrDefault(s => s.Interface == w.IfbInterface), snap.Shapers.FirstOrDefault(s => s.Interface == w.Interface)))
+            .Where(x => x.Item2 != null || x.Item3 != null)
+            .ToList();
+
+    private static string QueueSummary(DeviceShaper? down, DeviceShaper? up)
     {
-        public DateTime Time { get; set; }
-        public double? RttMs { get; set; }
-        public double? LossPercent { get; set; }
+        var both = new[] { down, up }.OfType<DeviceShaper>().ToList();
+        double? drops = both.Any(s => s.DropsPerSecond != null) ? both.Sum(s => s.DropsPerSecond ?? 0) : null;
+        return $"{string.Join(" / ", both.Select(s => s.Queue).Distinct())} · {Drops(drops)} · {Bytes(both.Sum(s => s.BacklogBytes))} queued";
     }
 
-    public class HealthPlotPoint
+    private static string Drops(double? perSecond) =>
+        $"{perSecond?.ToString(perSecond is > 0 and < 10 ? "0.#" : "0", System.Globalization.CultureInfo.InvariantCulture) ?? "-"} drops/s";
+
+    private static string Mbps(double bps) => bps >= 9_950_000
+        ? (bps / 1e6).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)
+        : DisplayFormatters.FormatMbpsCompact(bps / 1e6);
+
+    private RenderFragment ShaperRow(string arrow, string direction, DeviceShaper? s, string ink) => __builder =>
     {
-        public DateTime Time { get; set; }
-        public double? CpuPercent { get; set; }
-        public double? MemoryUsedPercent { get; set; }
-        public double? TemperatureC { get; set; }
-    }
+        if (s == null) return;
+        double? pct = s.RateBps is double r ? 100 * r / s.LimitBps : null;
+        <div class="device-proc-shaper" data-tooltip="@($"{direction}: {s.Queue} · {Drops(s.DropsPerSecond)} · {Bytes(s.BacklogBytes)} queued")">
+            <span style="color: @ink">@arrow</span>
+            <LoadHistoryGraph Values="_shaperHistory.GetValueOrDefault(s.Interface) ?? []" Capacity="HistorySlots" Class="load-history-shaper" Ink="@ink" />
+            <div class="lt-meter"><span style="width: @Width(pct); background: @ink;"></span></div>
+            <span class="device-proc-shaper-value"><b class="@(pct >= AtLimitPercent ? "at-limit" : null)">@(s.RateBps is double rate ? Mbps(rate) : "-")</b> / @Mbps(s.LimitBps)</span>
+        </div>
+    };
 
-    private bool _disposed;
+    private static string Kb(long kb) => DisplayFormatters.FormatBytes(kb * 1024);
+    private static string Bytes(long b) => DisplayFormatters.FormatBytes(b);
 
-    public void Dispose()
+    // /proc/[pid]/stat state letters, in the words top and ps use.
+    private static string StateLabel(char s) => s switch
+    {
+        'R' => "Running",
+        'S' => "Sleeping",
+        'D' => "Disk wait",
+        'Z' => "Zombie",
+        'T' or 't' => "Stopped",
+        'I' => "Idle",
+        _ => s.ToString(),
+    };
+
+    private string Versioned(string path) => FileVersionProvider.AddFileVersionToPath("", path);
+
+    public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        Connection.OnConnectionChanged -= OnConnectionChanged;
         _refreshTimer?.Dispose();
-        _chartRefreshTimer?.Dispose();
+        _hiddenStop?.Cancel();
+        StopProcesses();
+        try
+        {
+            if (_pageModule != null) { await _pageModule.InvokeVoidAsync("unbind"); await _pageModule.DisposeAsync(); }
+            if (_chartsModule != null) { await _chartsModule.InvokeVoidAsync("unmount"); await _chartsModule.DisposeAsync(); }
+            if (_portsModule != null) { await _portsModule.InvokeVoidAsync("unmount"); await _portsModule.DisposeAsync(); }
+        }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+        _selfRef?.Dispose();
     }
 }

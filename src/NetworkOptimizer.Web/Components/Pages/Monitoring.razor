@@ -814,6 +814,7 @@
                 </div>
             </div>
             <div class="card-body">
+                <div class="card-busy-overlay" aria-hidden="true"><div class="spinner"></div></div>
                 <div class="health-filter-badges wan-filter-badges"></div>
                 @* The tour anchor lands on a chart rather than the card: the marks are the
                    feature, and they only read as marks with a plotted line behind them. *@
@@ -2229,6 +2230,10 @@
     [SupplyParameterFromQuery(Name = "device")]
     public string? DeviceParam { get; set; }
 
+    /// <summary>A preset window in hours (0 for 15 minutes), for Device Stats opened live from a device page on its range.</summary>
+    [SupplyParameterFromQuery(Name = "range")]
+    public string? RangeParam { get; set; }
+
     /// <summary>The page a link came from (live, np, isp-health, dashboard), named by the link context chip.</summary>
     [SupplyParameterFromQuery(Name = "via")]
     public string? ViaParam { get; set; }
@@ -3439,6 +3444,8 @@
     // consumed by the latency charts' mount and cleared there, so one tab's jump would eat the
     // other's instant on a page that carries both.
     private long? _deviceAtMs;
+    private long? _deviceSpanMs;
+    private int? _deviceRangeHours;
     private bool _deviceAtTrailing;
     private string? _soloTargetId;
     private bool _mapOrder2dFirst;
@@ -3575,6 +3582,8 @@
             // Read whether or not a device rode along: a gateway the console has not named yet
             // still links here, and the moment is worth framing on its own.
             _deviceAtMs = long.TryParse(AtParam, out var deviceAtMs) && deviceAtMs > 0 ? deviceAtMs : null;
+            _deviceSpanMs = long.TryParse(SpanParam, out var deviceSpanMs) && deviceSpanMs > 0 ? deviceSpanMs : null;
+            _deviceRangeHours = int.TryParse(RangeParam, out var deviceRange) && deviceRange >= 0 ? deviceRange : null;
             _deviceAtTrailing = string.Equals(AtParam, LiveAtToken, StringComparison.OrdinalIgnoreCase);
         }
 
@@ -4656,6 +4665,7 @@
         "isp-health" => "From ISP Health",
         "lan-health" => "From LAN Health",
         "dashboard" => "From the Dashboard",
+        "device" => $"From {DevicePageName}",
         _ => "From a link",
     };
 
@@ -5663,7 +5673,7 @@
                         && mac.Replace("-", ":").Equals(_gatewayMac, StringComparison.OrdinalIgnoreCase);
                     if (isGateway)
                         points = points
-                            .Where(p => System.Text.RegularExpressions.Regex.IsMatch(p.IfName, @"^eth\d+$"))
+                            .Where(p => LanFabricAggregator.IncludeInFabricSum(DeviceType.Gateway, p.IfName))
                             .ToList();
                     var closest = points
                         .GroupBy(p => p.Time)
@@ -5920,7 +5930,7 @@
     private RenderFragment GatewayStatCards => __builder =>
     {
         var gwStats = GetGatewayStats();
-        var gwDeviceUrl = DeviceStats(_gatewayMac, CurrentAtToken());
+        var gwDeviceUrl = string.IsNullOrEmpty(_gatewayMac) ? NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.DeviceStats(null, CurrentAtToken()) : NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.Device(_gatewayMac, CurrentAtToken());
         var gwFabricUrl = FabricTarget(GetGatewayFabricTargetId(), CurrentAtToken(), LiveWan) + "&via=live";
         var gwLatency = GetGatewayLatency();
         <div class="monitoring-stat-cards" style="margin-top: 0.5rem;">
@@ -6127,31 +6137,15 @@
 
     private static string FormatRate(double? bps) => DisplayFormatters.FormatRate(bps);
 
-    /// <summary>
-    /// Splits a formatted rate into its numeric value and unit so the unit can be styled separately.
-    /// </summary>
-    private static (string Value, string? Unit) FormatRateParts(double? bps)
-    {
-        var text = FormatRate(bps);
-        var space = text.IndexOf(' ');
-        return space < 0 ? (text, null) : (text[..space], text[(space + 1)..]);
-    }
+    private static (string Value, string? Unit) FormatRateParts(double? bps) => DisplayFormatters.FormatRateParts(bps);
 
     private static string FormatRtt(double? ms) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Rtt(ms);
 
     private static string FormatLoss(double? percent) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(percent);
 
-    private static string FormatPercent(double? val)
-    {
-        if (!val.HasValue) return "-";
-        return $"{val.Value:0.#}%";
-    }
+    private static string FormatPercent(double? val) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(val);
 
-    private static string FormatTemp(double? val)
-    {
-        if (!val.HasValue) return "-";
-        return $"{val.Value:0.#} °C";
-    }
+    private static string FormatTemp(double? val) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Temp(val);
 
     // ─── SFP chart remount ───
 
@@ -6884,13 +6878,17 @@
                 if (_deviceAtMs is { } deviceAtMs)
                 {
                     _deviceAtMs = null;
-                    await m.InvokeVoidAsync("frameMoment", DateTimeOffset.FromUnixTimeMilliseconds(deviceAtMs).UtcDateTime.ToString("O"));
+                    await m.InvokeVoidAsync("frameMoment", DateTimeOffset.FromUnixTimeMilliseconds(deviceAtMs).UtcDateTime.ToString("O"), _deviceSpanMs);
                 }
                 else if (_deviceAtTrailing)
                 {
                     _deviceAtTrailing = false;
-                    await m.InvokeVoidAsync("frameTrailing");
+                    // A device page's All Device Stats carries its range; any other live jump opens on an hour.
+                    if (_deviceRangeHours is int hours) await m.InvokeVoidAsync("framePreset", hours);
+                    else await m.InvokeVoidAsync("frameTrailing");
                 }
+                _deviceSpanMs = null;
+                _deviceRangeHours = null;
                 if (!string.IsNullOrEmpty(_soloDeviceMac))
                 {
                     var mac = _soloDeviceMac;

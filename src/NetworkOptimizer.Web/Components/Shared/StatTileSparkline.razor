@@ -7,7 +7,7 @@
 
 @*
     The last hour behind a Live View tile (ISP and Transit RTT and Loss; Gateway RTT, Loss, CPU, Mem,
-    Temp; WAN Download and Upload). The tile takes .signal-spark-host; this renders the chart and the
+    Temp; WAN Download and Upload; the device page's tiles for any device). The tile takes .signal-spark-host; this renders the chart and the
     strip it fills, both as its children. Every tile on the page passes the same Request, so they share
     one fetch. A Traceable tile also carries the series on the strip, for spark-trace.js: a dot follows
     the pointer along the line, and a click moves Live View to that moment.
@@ -16,13 +16,13 @@
 {
     var (lo, hi) = SparklinePath.AutoDomain(_points, _end, MinSpan, floorZero: IsLoss || IsRate);
     <SignalSparkline Points="_points" Current="_end" DomainLow="lo" DomainHigh="hi"
-                     Stops="_stops" Tint="@Tint" Window="SignalSparklineService.TileWindow" End="@Request.At?.ToUniversalTime()" />
+                     Stops="_stops" Tint="@Tint" Window="@SpanWindow" End="@Request.At?.ToUniversalTime()" />
     @if (Traceable)
     {
         <div class="stat-spark-area" data-spark-area @ref="_area"
              data-trace-points="@TraceJson()" data-trace-lo="@F(lo)" data-trace-hi="@F(hi)"
-             data-trace-window="@F(SignalSparklineService.TileWindow.TotalMilliseconds)"
-             data-trace-kind="@(IsRate ? "bps" : "")" data-trace-href="@TraceHref"></div>
+             data-trace-window="@F(SpanWindow.TotalMilliseconds)" data-trace-snap="@(Points != null ? "" : null)"
+             data-trace-kind="@TraceKind" data-trace-href="@TraceHref" data-trace-strip="@(TileLinks ? "" : null)"></div>
     }
     else
     {
@@ -56,6 +56,20 @@
     /// </summary>
     [Parameter] public string? TraceHref { get; set; }
 
+    /// <summary>
+    /// The tile is a link of its own: the line traces and seeks only over its strip, and a click above the strip
+    /// follows the tile's link.
+    /// </summary>
+    [Parameter] public bool TileLinks { get; set; }
+
+    /// <summary>The line's points when the tile reads them itself (the LAN Health score's hours); null reads the request's.</summary>
+    [Parameter] public IReadOnlyList<SparkPoint>? Points { get; set; }
+
+    /// <summary>The span the line covers; null is the Live View hour.</summary>
+    [Parameter] public TimeSpan? Window { get; set; }
+
+    private TimeSpan SpanWindow => Window ?? SignalSparklineService.TileWindow;
+
     private IReadOnlyList<SparkPoint>? _points;
     private double? _end;
     private DateTime _seenAt;
@@ -64,8 +78,16 @@
     private IJSObjectReference? _module;
 
     private bool IsLoss => Spark is LiveViewSpark.GatewayLoss or LiveViewSpark.IspLoss or LiveViewSpark.TransitLoss;
+    private string TraceKind => Spark switch
+    {
+        _ when IsRate => "bps",
+        LiveViewSpark.DeviceClients => "count",
+        _ => "",
+    };
+
     private bool IsRtt => Spark is LiveViewSpark.GatewayRtt or LiveViewSpark.IspRtt or LiveViewSpark.TransitRtt;
-    private bool IsRate => Spark is LiveViewSpark.WanDownload or LiveViewSpark.WanUpload;
+    private bool IsRate => Spark is LiveViewSpark.WanDownload or LiveViewSpark.WanUpload
+        or LiveViewSpark.DeviceThroughputIn or LiveViewSpark.DeviceThroughputOut;
 
     // RTT and loss take the live WAN chart's colors (wan-live-chart.js); the WAN rates the speed test
     // pair, as every download and upload does; the rest, the graph palette.
@@ -75,6 +97,10 @@
         _ when IsLoss => "#ef4444",
         LiveViewSpark.WanDownload => "var(--speed-download-color)",
         LiveViewSpark.WanUpload => "var(--speed-upload-color)",
+        LiveViewSpark.DeviceThroughputIn => "var(--speed-download-color)",
+        LiveViewSpark.DeviceThroughputOut => "var(--speed-upload-color)",
+        LiveViewSpark.DeviceClients => "#10b981",
+        LiveViewSpark.DeviceLanHealth => "#22c55e",
         LiveViewSpark.GatewayCpu => "#3b82f6",
         LiveViewSpark.GatewayMemory => "#a78bfa",
         _ => "#f59e0b",
@@ -86,6 +112,7 @@
         _ when IsRtt || IsLoss => 2,
         _ when IsRate => 1_000_000,
         LiveViewSpark.GatewayTemperature => 5,
+        LiveViewSpark.DeviceClients => 2,
         _ => 10,
     };
 
@@ -94,6 +121,11 @@
         _stops = [new(0, Tint), new(100, Tint)];
         if (!Live) return;
         IReadOnlyList<SparkPoint>? points;
+        if (Points != null)
+        {
+            (_points, _end, _seenAt) = (Points.Count >= 2 ? Points : null, Current, DateTime.UtcNow);
+            return;
+        }
         try
         {
             // Cached for 30 seconds and shared across the tiles, so the 10-second renders are cheap.

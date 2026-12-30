@@ -123,14 +123,6 @@ function navigate(url) {
     if(window.__navigate)window.__navigate(u); else window.location.href=u;
 }
 
-// Opens Live View with a device picked in its Port Statistics table, for a page without the
-// table. The key matches port-stats-table.js's HANDOFF_KEY.
-function openPortStatsOnLiveView(mac){
-    try{sessionStorage.setItem('portStatsSelect',mac);}
-    catch(e){console.debug('[lan-flow-map-2d] session storage unavailable; Live View opens unfiltered',e);}
-    navigate('/monitoring?tab=live');
-}
-
 // Duration of the fade-in applied to a client that gets re-attached to a different
 // AP during historic playback (roam), so it doesn't pop at its new position.
 const ROAM_FADE_MS = 350;
@@ -674,8 +666,7 @@ class LanFlowMap2D {
                 <div class="lan-flow-map-help-row"><span>Zoom</span><span class="kbd">Scroll</span></div>
                 <div class="lan-flow-map-help-row"><span>Hover detail</span><span class="kbd">Mouse over</span></div>
                 <div class="lan-flow-map-help-row"><span>Open Client</span><span class="kbd">Double-click</span></div>
-                <div class="lan-flow-map-help-row"><span>Open Port Statistics</span><span class="kbd">Double-click</span></div>
-                <div class="lan-flow-map-help-row"><span>Open an AP's Client Stats</span><span class="kbd">Double-click</span></div>
+                <div class="lan-flow-map-help-row"><span>Open ${window.noDevicePage.name}</span><span class="kbd">Double-click</span></div>
                 <div class="lan-flow-map-help-row"><span>Open a modem's Cellular Stats</span><span class="kbd">Double-click</span></div>
                 <div class="lan-flow-map-help-row"><span>Open ISP Health</span><span class="kbd">Double-click</span></div>
                 <div class="lan-flow-map-help-row"><span>Open a link's LAN Health</span><span class="kbd">Double-click</span></div>${scrubRows}
@@ -725,6 +716,7 @@ class LanFlowMap2D {
                 </span>
                 <span data-role="right">Live</span>
             </div>`;
+        noTime.holdTimeWidth(scrubber.querySelector('[data-role="right"]'),'Live (Paused)');
         const windowSel=scrubber.querySelector('[data-role="window"]');
         for(const p of flowData.SCRUBBER_PRESETS){
             const opt=document.createElement('option');
@@ -1277,22 +1269,10 @@ class LanFlowMap2D {
             navigate(`/monitoring?tab=cellular&modem=${encodeURIComponent(d.cellularModemId)}`);
             return;
         }
-        // An Access Point opens Wi-Fi Optimizer's Client Stats, filtered to its clients.
-        if(d.kind===NK.AP&&d.mac){
-            navigate(`/wifi-optimizer?tab=client&ap=${encodeURIComponent(d.mac)}`);
-            return;
-        }
-        // Switches and gateways scroll to the port stats table and isolate that device. The
-        // Dashboard's card has no table, so it opens Live View with the device picked there.
-        if(d.kind===NK.Switch||d.kind===NK.Gateway){
-            if(d.mac&&window.__portStatsTable){
-                // The table is under the map, so fullscreen would hide the jump.
-                if(this._isFullscreen)this._toggleFullscreen();
-                window.__portStatsTable.selectDevice(d.mac);
-                document.getElementById('port-stats-card')?.scrollIntoView({behavior:'smooth',block:'start'});
-            }else if(d.mac&&this._liveOnly){
-                openPortStatsOnLiveView(d.mac);
-            }
+        // A UniFi device (AP, switch, gateway) opens its device page, which holds its Port Statistics and an AP's
+        // View Clients, on Live View as well: the page is the one place a device's ports, links, and health sit together.
+        if((d.kind===NK.AP||d.kind===NK.Switch||d.kind===NK.Gateway)&&d.mac){
+            navigate(window.noDevicePage.href(d.mac));
             return;
         }
         // A shared-port hub carries the IP of its busiest interface, so it opens like a client.
@@ -1529,8 +1509,7 @@ class LanFlowMap2D {
         const gesture=this._touch?'Double-tap':'Double-click';
         let hint='';
         if(d.cellularModemId!=null&&d.kind!==NK.Gateway)hint=`${gesture} for Stats`;
-        else if(d.kind===NK.AP&&d.mac)hint=`${gesture} for Clients`;
-        else if((d.kind===NK.Switch||d.kind===NK.Gateway)&&d.mac&&(window.__portStatsTable||this._liveOnly))hint=`${gesture} for Port Statistics`;
+        else if((d.kind===NK.AP||d.kind===NK.Switch||d.kind===NK.Gateway)&&d.mac)hint=`${gesture} for ${window.noDevicePage.name}`;
         else if((d.kind===NK.WifiClient||d.kind===NK.WiredClient)&&(d.mac||d.ip))hint=`${gesture} for client details`;
         else if(d.kind===NK.VirtualHub&&d.ip)hint=`${gesture} for client details`;
 

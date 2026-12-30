@@ -150,15 +150,17 @@ public class SpeedTestRepository : ISpeedTestRepository
     /// </summary>
     /// <param name="deviceHost">The device host to filter by.</param>
     /// <param name="count">Maximum number of results to return.</param>
+    /// <param name="direction">Only tests run this way, or null for all.</param>
+    /// <param name="successfulOnly">Leaves out failed tests.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A list of results for the device ordered by time descending.</returns>
-    public async Task<List<Iperf3Result>> GetIperf3ResultsForDeviceAsync(string deviceHost, int count = 50, CancellationToken cancellationToken = default)
+    public async Task<List<Iperf3Result>> GetIperf3ResultsForDeviceAsync(string deviceHost, int count = 50, SpeedTestDirection? direction = null, bool successfulOnly = false, CancellationToken cancellationToken = default)
     {
         try
         {
             return await _context.Iperf3Results
                 .AsNoTracking()
-                .Where(r => r.DeviceHost == deviceHost)
+                .Where(r => r.DeviceHost == deviceHost && (direction == null || r.Direction == direction) && (!successfulOnly || r.Success))
                 .OrderByDescending(r => r.TestTime)
                 .Take(count)
                 .ToListAsync(cancellationToken);

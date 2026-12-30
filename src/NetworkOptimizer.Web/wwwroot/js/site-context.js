@@ -267,6 +267,18 @@ window.noScrollToSection = function (id, covers) {
     requestAnimationFrame(frame);
 };
 
+// The device page, for the JS that links to one (the maps, the stats tables). Mirrors MonitoringLinks.Device and
+// MonitoringLinks.DevicePageName: a hint or link built here reads and lands the same as one built in Razor.
+window.noDevicePage = {
+    name: 'Device Details',
+    href: function (mac, at, fragment) {
+        var m = String(mac || '').trim().toLowerCase().replace(/-/g, ':');
+        return '/monitoring/device/' + encodeURIComponent(m)
+            + (at && at !== 'live' ? '?at=' + encodeURIComponent(at) : '')
+            + (fragment ? '#' + fragment : '');
+    },
+};
+
 // A card or section: ringed. Pass a CSS length as `radius` for a target that is not card-shaped,
 // e.g. "var(--border-radius)" for a form or control inside a card.
 window.noHighlightTarget = function (id, block, radius) { noHighlight(id, block, 'nav-highlight', radius); };

@@ -634,7 +634,7 @@ public class LanFlowMapService
                 CpuPercent = dev.CpuPercent,
                 MemoryUsedPercent = dev.MemoryUsedPercent,
                 TemperatureC = dev.TemperatureC,
-                UptimeSeconds = dev.UptimeSeconds,
+                UptimeSeconds = ConsoleUptime(node.Mac, DateTime.UtcNow) ?? dev.UptimeSeconds,
             };
         }
 
@@ -1166,7 +1166,7 @@ public class LanFlowMapService
                 {
                     var isGw = node.Kind == LanNodeKind.Gateway;
                     var filtered = isGw
-                        ? rates.Where(p => System.Text.RegularExpressions.Regex.IsMatch(p.IfName, @"^eth\d+$"))
+                        ? rates.Where(p => LanFabricAggregator.IncludeInFabricSum(DeviceType.Gateway, p.IfName))
                         // Exclude the synthetic UDB bridge-downlink series: it's a single directional
                         // flow, not a switch fabric, so summing it as ingress/egress makes a bridge
                         // look asymmetric. Dropping it leaves the bridge with no fabric badge, so it
@@ -1255,7 +1255,7 @@ public class LanFlowMapService
                     CpuPercent = healthPt?.CpuPercent,
                     MemoryUsedPercent = healthPt?.MemoryUsedPercent,
                     TemperatureC = healthPt?.TemperatureC,
-                    UptimeSeconds = healthPt?.UptimeSeconds,
+                    UptimeSeconds = ConsoleUptime(node.Mac, at) ?? healthPt?.UptimeSeconds,
                     FabricIngressBps = fabIn,
                     FabricEgressBps = fabOut,
                     AggregateInBps = aggIn,
@@ -3392,6 +3392,20 @@ public class LanFlowMapService
         LanNodeKind.Gateway when !string.IsNullOrEmpty(mountType) => mountType == "wall" ? "wall" : "desktop",
         _ => null,
     };
+
+    /// <summary>
+    /// A device's uptime at a moment, by the console's own reading, as Device Status shows it. SNMP's counts from the SNMP
+    /// service's start, so turning SNMP off and on zeroes it. Null before the current boot, or with no reading.
+    /// </summary>
+    private long? ConsoleUptime(string? mac, DateTime at)
+    {
+        if (string.IsNullOrEmpty(mac)) return null;
+        var key = NormalizeMac(mac);
+        var uptime = _connection.CachedDevices?.FirstOrDefault(d => NormalizeMac(d.Mac) == key)?.Uptime ?? TimeSpan.Zero;
+        if (uptime <= TimeSpan.Zero) return null;
+        var seconds = (long)(uptime - (DateTime.UtcNow - at.ToUniversalTime())).TotalSeconds;
+        return seconds > 0 ? seconds : null;
+    }
 
     private static string NormalizeMac(string? mac) =>
         string.IsNullOrEmpty(mac) ? string.Empty : mac.ToLowerInvariant().Replace("-", ":");

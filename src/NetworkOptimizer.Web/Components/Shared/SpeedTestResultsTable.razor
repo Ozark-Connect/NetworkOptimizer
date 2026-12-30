@@ -1,0 +1,148 @@
+@* A client's or device's speed test results, each row opening to its details. For Client Performance and Device Details.
+   The page renders SpeedResultStyles and holds the page number and open row, so a link can go to one result. *@
+@using NetworkOptimizer.Storage.Models
+@using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic
+@inject IDisplayTimeZone DisplayTime
+
+<div class="results-table-container">
+    <table class="results-table">
+        <thead>
+            <tr>
+                <th>Time</th>
+                @* The tested device's side on purpose: the speed test pages read a LAN result from the server's. *@
+                <th class="hide-mobile">
+                    <span class="tooltip-wrapper tooltip-bottom">
+                        <span class="lt-recent"><RecentArrow /> Download</span>
+                        <span class="tooltip-icon">?</span>
+                        <span class="tooltip-content">
+                            <strong>To Device</strong><br />
+                            Data transferred to the tested device.
+                        </span>
+                    </span>
+                </th>
+                <th class="hide-mobile">
+                    <span class="tooltip-wrapper tooltip-bottom">
+                        <span class="lt-recent"><RecentArrow Up="true" /> Upload</span>
+                        <span class="tooltip-icon">?</span>
+                        <span class="tooltip-content">
+                            <strong>From Device</strong><br />
+                            Data transferred from the tested device.
+                        </span>
+                    </span>
+                </th>
+                <th class="show-mobile">Result</th>
+                @if (!HideApRates)
+                {
+                    <th class="hide-mobile" data-tooltip="AP transmit rate (to device)">TX Rate</th>
+                    <th class="hide-mobile" data-tooltip="AP receive rate (from device)">RX Rate</th>
+                    <th class="show-mobile" data-tooltip="AP link rates (TX / RX)">TX / RX Rate</th>
+                }
+
+                <th class="hide-mobile">Ping</th>
+                <th class="hide-mobile">Type</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var r in PagedResults)
+            {
+                // A LAN result is stored from the server's side, so the device's download is
+                // UploadMbps; a WAN result is already the site's (and the client's) download.
+                var wan = r.Direction == SpeedTestDirection.OpenSpeedTestWan;
+                var down = wan ? r.DownloadMbps : r.UploadMbps;
+                var up = wan ? r.UploadMbps : r.DownloadMbps;
+                <tr id="result-@r.Id" class="result-row @(ExpandedId == r.Id ? "expanded" : "")"
+                    @onclick="() => ToggleAsync(r.Id)">
+                    <td>@TimeShort(r.TestTime)</td>
+                    <td class="hide-mobile"><span class="speed-down">@SpeedResultFormat.Speed(down, "F1")</span> Mbps</td>
+                    <td class="hide-mobile"><span class="speed-up">@SpeedResultFormat.Speed(up, "F1")</span> Mbps</td>
+                    <td class="show-mobile"><span class="speed-down">@SpeedResultFormat.SpeedCompact(down)</span> / <span class="speed-up">@SpeedResultFormat.SpeedCompact(up)</span></td>
+                    @if (!HideApRates)
+                    {
+                        <td class="hide-mobile">@SpeedResultFormat.Rate(r.WifiTxRateKbps, "speed-down")</td>
+                        <td class="hide-mobile">@SpeedResultFormat.Rate(r.WifiRxRateKbps, "speed-up")</td>
+                        <td class="show-mobile">@SpeedResultFormat.RateShort(r.WifiTxRateKbps, "speed-down") / @SpeedResultFormat.RateShort(r.WifiRxRateKbps, "speed-up")</td>
+                    }
+                    <td class="hide-mobile">@(r.PingMs.HasValue ? $"{r.PingMs.Value:F1} ms" : "-")</td>
+                    <td class="hide-mobile">
+                        @if (wan)
+                        {
+                            <span class="wan-test-icon"><AppIcon Name="globe" /></span> <text>WAN</text>
+                        }
+                        else
+                        {
+                            @(r.Direction == SpeedTestDirection.BrowserToServer ? "Browser" : "iperf3")
+                        }
+                    </td>
+                    <td class="expand-chevron"><span>@(ExpandedId == r.Id ? "▲" : "▼")</span></td>
+                </tr>
+                @* Always rendered, so the standard expand-wrapper can animate it open and shut. *@
+                <tr class="result-details-row">
+                    <td colspan="@(HideApRates ? 6 : 8)">
+                        <div class="expand-wrapper @(ExpandedId == r.Id ? "expanded" : "")">
+                            <div class="expand-content">
+                                <div class="result-details">
+                                    <SpeedTestDetails Result="r" HideDeviceName="true" HideClientDashboardLink="true"
+                                                      Perspective="@(wan ? SpeedPerspective.Wan : SpeedPerspective.Device)"
+                                                      ShowLiveViewLink="ShowLiveViewLink"
+                                                      OnDelete="OnDelete" OnNotesChanged="OnNotesChanged" />
+                                </div>
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@if (TotalPages > 1)
+{
+    <div class="pagination">
+        <button class="btn btn-sm btn-secondary" disabled="@(Page <= 1)" @onclick="() => ChangePageAsync(-1)"><AppIcon Name="chevron-left" /> Prev</button>
+        <span class="pagination-info">Page @Page of @TotalPages (@Results.Count results)</span>
+        <button class="btn btn-sm btn-secondary" disabled="@(Page >= TotalPages)" @onclick="() => ChangePageAsync(1)">Next <AppIcon Name="chevron-right" /></button>
+    </div>
+}
+
+@code {
+    /// <summary>Results shown on one page, unless the caller sets its own. A caller opening a result works out its page from this.</summary>
+    public const int DefaultPageSize = 20;
+
+    [Parameter] public int PageSize { get; set; } = DefaultPageSize;
+
+    /// <summary>The results, newest first.</summary>
+    [Parameter, EditorRequired] public List<Iperf3Result> Results { get; set; } = [];
+
+    /// <summary>Hides the AP transmit and receive rates, which only a Wi-Fi client's results have.</summary>
+    [Parameter] public bool HideApRates { get; set; }
+
+    [Parameter] public bool ShowLiveViewLink { get; set; }
+
+    /// <summary>The page shown, from 1.</summary>
+    [Parameter] public int Page { get; set; } = 1;
+    [Parameter] public EventCallback<int> PageChanged { get; set; }
+
+    /// <summary>The open row's result, or null with none open.</summary>
+    [Parameter] public int? ExpandedId { get; set; }
+    [Parameter] public EventCallback<int?> ExpandedIdChanged { get; set; }
+
+    /// <summary>The result was deleted by the viewer. Not set: the details offer no delete.</summary>
+    [Parameter] public EventCallback<int> OnDelete { get; set; }
+    [Parameter] public EventCallback<(int Id, string? Notes)> OnNotesChanged { get; set; }
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(Results.Count / (double)PageSize));
+
+    private IEnumerable<Iperf3Result> PagedResults => Results.Skip((Page - 1) * PageSize).Take(PageSize);
+
+    private Task ChangePageAsync(int delta) => PageChanged.InvokeAsync(Math.Clamp(Page + delta, 1, TotalPages));
+
+    private Task ToggleAsync(int resultId) => ExpandedIdChanged.InvokeAsync(ExpandedId == resultId ? null : resultId);
+
+    private string TimeShort(DateTime utcTimestamp)
+    {
+        var local = utcTimestamp.ToLocalTime(DisplayTime);
+        return local.Date == DisplayTime.Now.Date
+            ? local.ToString(DisplayTime.Format.Time, DisplayFormat.Culture)
+            : local.ToString(DisplayTime.Format.DayTime, DisplayFormat.Culture);
+    }
+}

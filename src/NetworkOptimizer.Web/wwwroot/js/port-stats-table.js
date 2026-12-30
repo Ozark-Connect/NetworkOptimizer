@@ -2,9 +2,12 @@
 // at the current map scrubber position (or live), renders them via the shared
 // renderStatsTable(), and exposes selectDevice() so a map double-click can
 // isolate a single switch/gateway.
-import { renderStatsTable as renderTable } from './chart-stats.js?v=14';
+import { createBusy } from './chart-busy.js?v=1';
+import { renderStatsTable as renderTable, expandBusy } from './chart-stats.js?v=16';
 import { renderFilterReset } from './chart-filter.js?v=7';
-import { syncTopScroll } from './table-top-scroll.js?v=2';
+import { syncTopScroll } from './table-top-scroll.js?v=3';
+import { createTimeline } from './card-timeline.js?v=3';
+import { loadPick, savePick, renderTabs as renderFilterTabs, renderDeviceChips } from './card-filter.js?v=2';
 
 const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s == null ? '' : String(s); return _esc.innerHTML; }
@@ -65,11 +68,29 @@ let seekDebounce = null;
 let paused = false;        // timeline paused on the live edge (distinct from historic scrub)
 let tabsEl = null;
 let activeTab = 'infra';   // 'infra' = gateways + switches, 'aps' = access points
+// The device page's one device: the table shows only its ports, with no tabs, chips, or name column, and leaves the
+// Live View table's saved tab and filter alone.
+let pinnedMac = null;
+// Its own timeline, live until moved: it never follows the page's time range.
+let timeline = null;
+// The device page's LAN Health tile opens the uplink row once the rows are in.
+let openUplinkPending = false;
+// The device page's header filters: a search, and the category tab picked (kept per user and device type). The search
+// is for this visit: a saved one would open the next device on a table with rows missing.
+let filtersEl = null;
+let portQuery = '';
+let portCategory = null;
+let filterUser = '';
+let pickLoaded = false;
+const onFilterResize = () => { renderPortFilters(); renderTableWhenFree(); };
+const narrowScreen = matchMedia('(max-width: 768px)');
+const CATEGORY_ORDER = ['WAN', 'VPN', 'LAN', 'Trunk', 'Access', 'Uplink', 'Mesh', '2.4 GHz', '5 GHz', '6 GHz'];
 
 const STORE_TAB = 'portStats.activeTab';
 const STORE_VIS = 'portStats.visibility';
 
 function savePrefs() {
+    if (pinnedMac) return;
     try {
         localStorage.setItem(STORE_TAB, activeTab);
         localStorage.setItem(STORE_VIS, JSON.stringify(visibility));
@@ -167,7 +188,12 @@ function portCell(p) {
     const name = p.friendlyName || p.ifName || (p.portId ? `Port ${p.portId}` : '');
     // Tooltip only when the shown label isn't already the raw interface name.
     const tip = (p.ifName && p.ifName !== name) ? ` data-tooltip="${escapeHtml(p.ifName)}"` : '';
-    const inner = `${portIcon(p)}<span class="port-label"${tip}>${escapeHtml(name)}</span>`;
+    // The port the device hangs below: the one that takes it off the network when it goes.
+    const uplink = p.lanHealth?.isUplink || p.isUplink
+        ? `<span class="port-uplink-tag">${p.category === 'Mesh' ? 'Mesh Uplink' : 'Uplink'}</span>`
+        // The parent's end of a child's mesh uplink.
+        : p.isMeshLink ? '<span class="port-uplink-tag">Mesh Link</span>' : '';
+    const inner = `${portIcon(p)}<span class="port-label"${tip}>${escapeHtml(name)}</span>${uplink}`;
     if (!p.lanHealthHref) return `<span class="port-cell">${inner}</span>`;
     // A port LAN Health has a link on opens that link's page from anywhere on the icon and name.
     const icon = window.noLinkOutIcon ? window.noLinkOutIcon('port-lan-health-icon') : '';
@@ -177,16 +203,53 @@ function portCell(p) {
 // The single wired client on this port, linked to its Client Performance dashboard. By MAC where known: a past
 // client's last address may be another device's now.
 function clientCell(p) {
+    // A fabric port's other end is a UniFi device: its image and name, opening its device page.
+    if (p.peer) {
+        const img = p.peer.imageUrl ? `<img class="device-icon device-icon-sm port-client-icon" src="${escapeHtml(p.peer.imageUrl)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '';
+        const name = escapeHtml(p.peer.name || p.peer.mac);
+        const tipText = `View ${window.noDevicePage?.name || 'Device Details'}`;
+        return `<a class="port-client-link port-client-device" href="${escapeHtml(p.peer.href)}" data-tooltip="${escapeHtml(tipText)}" data-tooltip-hover-only>${img}<span>${name}</span></a>`;
+    }
     // A port several clients share (a hypervisor's VMs, an unmanaged switch) shows how many, and opens the one
     // LAN Health names for the port, as its link page does.
     const label = p.connectedCount > 1 ? `${p.connectedCount} Clients`
         : p.connectedName || p.connectedMac || p.connectedIp;
     if (!label) return '';
+    const icon = p.connectedCount > 1 || !p.connectedIconUrl ? ''
+        : `<img class="client-icon port-client-icon" src="${escapeHtml(p.connectedIconUrl)}" width="16" height="16" alt="" loading="lazy" decoding="async">`;
     const href = window.noClientPerformanceUrl?.(p.connectedMac, p.connectedIp);
     if (href) {
-        return `<a class="port-client-link" href="${escapeHtml(href)}" data-tooltip="Open the Client Performance dashboard" data-tooltip-hover-only>${escapeHtml(label)}</a>`;
+        return `<a class="port-client-link" href="${escapeHtml(href)}" data-tooltip="Open the Client Performance dashboard" data-tooltip-hover-only>${icon}<span>${escapeHtml(label)}</span></a>`;
     }
-    return escapeHtml(label);
+    return icon ? `<span class="port-client-link">${icon}<span>${escapeHtml(label)}</span></span>` : escapeHtml(label);
+}
+
+// The port's LAN Health score, opening its link page. A number to sort on, carrying its own cell markup.
+function scoreValue(p) {
+    const l = p.lanHealth;
+    if (!l) return null;
+    const html = `<a class="port-score ${escapeHtml(l.scoreClass)}" href="${escapeHtml(l.href)}" data-tooltip="View in LAN Health" data-tooltip-hover-only>${l.score}</a>`;
+    return { html, valueOf: () => l.score };
+}
+
+// A port's row detail: its LAN Health link in brief, and the way to its link page.
+function portDetail(p) {
+    const l = p.lanHealth;
+    if (!l) return null;
+    const fact = (label, value) => `<div class="port-detail-fact"><span class="detail-label">${label}</span>${value}</div>`;
+    const findings = l.findings?.length
+        ? `<div class="lan-health-chips">${l.findings.map(f => `<span class="lan-health-chip">${escapeHtml(f)}</span>`).join('')}</div>` : '';
+    return `<div class="port-detail">
+        <div class="port-detail-facts">
+            ${fact('Score', `<span class="detail-value ${escapeHtml(l.scoreClass)}">${l.score}</span>`)}
+            ${fact('Status', `<span class="status-badge ${escapeHtml(l.statusClass)}">${escapeHtml(l.status)}</span>`)}
+            ${fact('Link', `<span class="detail-value">${escapeHtml(l.kind)}</span>`)}
+            ${fact('Drops', `<span class="detail-value">${l.drops}</span>`)}
+            ${p.linkSpeedMbps ? fact('Speed', `<span class="detail-value">${escapeHtml(fmtLinkSpeed(p.linkSpeedMbps))}</span>`) : ''}
+        </div>
+        ${findings}
+        <div class="port-detail-actions"><a class="btn btn-contrast btn-sm" href="${escapeHtml(l.href)}">View in LAN Health</a></div>
+    </div>`;
 }
 
 // A PoE port's draw now, as UniFi Network shows it; '-' on a port that cannot source PoE.
@@ -196,6 +259,7 @@ const POE_COLUMN = { header: 'PoE', format: fmtWatts };
 
 const COLUMNS = [
     { header: 'Port', format: v => v.html, sortable: false },
+    { header: 'Score', format: v => v == null ? '-' : v.html },
     { header: 'Client', format: v => v.html, sortable: false },
     { header: 'Rate In', format: fmtRate },
     { header: 'Rate Out', format: fmtRate },
@@ -218,11 +282,12 @@ function isApDevice(d) { return (d.type || '').toLowerCase() === 'ap'; }
 // Devices shown under the current tab: APs on the "APs" tab, everything else
 // (gateways, switches, unknown) on the "Gateways & Switches" tab.
 function tabDevices() {
+    if (pinnedMac) return lastDevices;
     return lastDevices.filter(d => activeTab === 'aps' ? isApDevice(d) : !isApDevice(d));
 }
 
 function renderTabs() {
-    if (!tabsEl) return;
+    if (!tabsEl || pinnedMac) return;
     const hasAps = lastDevices.some(isApDevice);
     const hasInfra = lastDevices.some(d => !isApDevice(d));
     // Only worth splitting when both classes are present. Hidden, not just emptied:
@@ -257,25 +322,122 @@ function tabHasPoe() {
 }
 
 function tableColumns(poe) {
-    return poe ? [COLUMNS[0], COLUMNS[1], POE_COLUMN, ...COLUMNS.slice(2)] : COLUMNS;
+    return poe ? [COLUMNS[0], COLUMNS[1], COLUMNS[2], POE_COLUMN, ...COLUMNS.slice(3)] : COLUMNS;
 }
+
+// The ports the table can show, before the device page's filters.
+function listedPorts(d) {
+    return (d.ports || []).filter(p => p.operStatus === 1 || p.friendlyName || !NOISE_IF.test(p.ifName || ''));
+}
+
+// A mesh uplink is both the device's uplink and a mesh link, so it lists under either.
+const categoriesOf = p => p.isUplink && p.category && p.category !== 'Uplink' ? ['Uplink', p.category] : p.category ? [p.category] : [];
+
+function presentCategories() {
+    const counts = {};
+    for (const d of lastDevices) for (const p of listedPorts(d)) for (const c of categoriesOf(p)) counts[c] = (counts[c] || 0) + 1;
+    return CATEGORY_ORDER.filter(c => counts[c]).map(c => ({ key: c, label: c, count: counts[c] }));
+}
+
+// The tab in force. None while the tabs are hidden (a phone, or a device with one category), so a remembered pick
+// never hides rows with no control on screen to say so.
+function effectiveCategory() {
+    if (!portCategory || narrowScreen.matches) return null;
+    const present = presentCategories();
+    return present.length > 1 && present.some(c => c.key === portCategory) ? portCategory : null;
+}
+
+const hexOf = s => (s || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+
+/** A MAC by any part of it, however it is separated, as the client search (ClientSearch.cs) matches one: a separator
+    typed has to fall between the MAC's pairs, so "15:a" is not in 92:71:5a. */
+function matchesMac(mac, q) {
+    if (!mac || !/^[0-9a-f:.\-]+$/.test(q)) return false;
+    const hex = hexOf(q);
+    if (hex.length < (/[:.\-]/.test(q) ? 2 : 3)) return false;
+    const full = hexOf(mac);
+    for (let at = full.indexOf(hex); at >= 0; at = full.indexOf(hex, at + 1)) {
+        let digits = 0;
+        if ([...q].every(c => /[0-9a-f]/.test(c) ? ++digits : (at + digits) % 2 === 0)) return true;
+    }
+    return false;
+}
+
+// Every word in a name, a number whole: "1" is port 1 and eth1, never port 10. A category's own name finds its ports,
+// which is how a phone narrows to one.
+function matchesPort(p, query) {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    if ((q.length >= 3 || q.includes(' ')) && categoriesOf(p).some(c => c.toLowerCase().startsWith(q))) return true;
+    const macs = [p.connectedMac, p.peer?.mac];
+    if (macs.some(m => matchesMac(m, q))) return true;
+    if (q.includes('.') && (p.connectedIp || '').startsWith(q)) return true;
+    const names = [p.ifName, p.friendlyName, p.portNumber != null ? `Port ${p.portNumber}` : null, p.connectedName, p.peer?.name,
+        p.lanHealth?.isUplink || p.isUplink ? 'Uplink' : null, p.connectedIp].filter(Boolean).map(s => String(s).toLowerCase());
+    const has = (n, w) => /\d$/.test(w) && /^(port )?\d+$/.test(w) ? new RegExp(`(?<!\\d)${w}(?!\\d)`).test(n) : n.includes(w);
+    // "port 4" is that port, never also port 5 for being eth4.
+    const phrase = q.replace(/\s+/g, ' ');
+    return (/^port \d+$/.test(phrase) ? [phrase] : phrase.split(' ')).every(w => names.some(n => has(n, w)));
+}
+
+function filteredPorts(d) {
+    const ports = listedPorts(d);
+    if (!pinnedMac) return ports;
+    const category = effectiveCategory();
+    return ports.filter(p => (!category || categoriesOf(p).includes(category)) && matchesPort(p, portQuery));
+}
+
+function renderPortFilters() {
+    if (!filtersEl) return;
+    // One port has nothing to search or narrow to.
+    filtersEl.style.display = lastDevices.reduce((n, d) => n + listedPorts(d).length, 0) > 1 ? '' : 'none';
+    const search = filtersEl.querySelector('.device-status-search');
+    const input = search.querySelector('input');
+    const clear = search.querySelector('.lt-search-clear');
+    const typed = portQuery.trim() !== '';
+    if (input.value !== portQuery) input.value = portQuery;
+    search.classList.toggle('is-active', typed);
+    clear.style.display = typed ? '' : 'none';
+    renderFilterTabs(filtersEl.querySelector('.device-type-tabs'), presentCategories(), effectiveCategory(), (key) => {
+        portCategory = key;
+        savePick(portPickName(), filterUser, key);
+        renderPortFilters();
+        renderTableNow();
+    });
+    if (filtersEl._wired) return;
+    filtersEl._wired = true;
+    const apply = (text) => { portQuery = text; renderPortFilters(); renderTableNow(); };
+    input.addEventListener('input', () => apply(input.value));
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && input.value) { e.preventDefault(); apply(''); }
+    });
+    clear.addEventListener('click', () => { apply(''); input.focus(); });
+}
+
+// Per device type: Trunk picked on one switch holds on the next, and says nothing about an access point.
+const portPickName = () => `ports.${(lastDevices[0]?.type || 'unknown')}`;
 
 function buildRows(poe) {
     const rows = [];
     for (const d of tabDevices()) {
         const vis = visibility[d.mac] !== false;
-        for (const p of (d.ports || [])) {
-            const down = p.operStatus !== 1;
-            if (down && !p.friendlyName && NOISE_IF.test(p.ifName || '')) continue;
+        for (const p of filteredPorts(d)) {
             rows.push({
                 // Row id is the device mac so the name-column click filter (and pills)
                 // toggle the whole device; multiple port rows share the same id.
                 id: d.mac,
+                // The expand state's key: one per port series.
+                key: `${d.mac}|${p.ifName}`,
+                port: p,
                 label: d.name || d.mac,
                 color: hashColor(d.name || d.mac),
                 visible: vis,
+                // The name links out to the device's own page.
+                href: window.noDevicePage?.href(d.mac),
+                hrefTip: `View ${window.noDevicePage?.name || 'Device Details'}`,
                 values: [
                     { html: portCell(p) },
+                    scoreValue(p),
                     { html: clientCell(p) },
                     ...(poe ? [p.poeWatts] : []),
                     p.rateInBps, p.rateOutBps,
@@ -313,13 +475,7 @@ function clearTabFilter() {
 function renderBadges() {
     if (!badgesEl) return;
     if (deviceMeta.length <= 1) { badgesEl.innerHTML = ''; return; }
-    badgesEl.innerHTML = deviceMeta.map(d => {
-        const vis = visibility[d.mac] !== false;
-        return `<button class="wan-filter-badge ${vis ? 'active' : 'inactive'}" data-mac="${escapeHtml(d.mac)}">
-            <span class="wan-badge-dot" style="background-color: ${d.color}"></span>
-            <span>${escapeHtml(d.name)}</span>
-        </button>`;
-    }).join('');
+    renderDeviceChips(badgesEl, deviceMeta, mac => visibility[mac] !== false);
     if (!badgesEl._delegated) {
         badgesEl._delegated = true;
         badgesEl.addEventListener('click', (e) => {
@@ -351,6 +507,13 @@ function renderBadges() {
 
 function renderTableNow(showAll) {
     if (!tableEl) return;
+    // The LAN Health tile's uplink row shows whatever the filters say, for this visit: the saved tab stays saved.
+    if (openUplinkPending && lastDevices.some(d => listedPorts(d).some(p => p.lanHealth?.isUplink))
+        && !lastDevices.some(d => filteredPorts(d).some(p => p.lanHealth?.isUplink))) {
+        portQuery = '';
+        portCategory = null;
+        renderPortFilters();
+    }
     const poe = tabHasPoe();
     const rows = buildRows(poe);
     // When a single device is in view, the Device column is redundant - drop it on
@@ -358,10 +521,26 @@ function renderTableNow(showAll) {
     // container, not the table element, so the table's class stays exactly
     // "port-stats-table" and keeps matching the [class$="-stats-table"] scrollbar style.
     const visibleDevices = tabDevices().filter(d => visibility[d.mac] !== false).length;
-    if (container) container.classList.toggle('port-stats-1dev', visibleDevices <= 1);
-    if (rows.length === 0) { tableEl.innerHTML = ''; syncTopScrollbar(); return; }
+    // Pinned, the table has no Device column at all, so nothing to hide.
+    if (container) container.classList.toggle('port-stats-1dev', !pinnedMac && visibleDevices <= 1);
+    if (rows.length === 0) {
+        const filtered = pinnedMac && lastDevices.some(d => listedPorts(d).length);
+        tableEl.innerHTML = filtered ? '<div class="empty-state"><p>No ports match.</p></div>'
+            : pinnedMac ? `<div class="empty-state"><p>${currentAt ? 'No port statistics at this time.' : 'No port statistics yet.'}</p></div>` : '';
+        syncTopScrollbar();
+        return;
+    }
+    if (openUplinkPending) {
+        const up = rows.find(r => r.port?.lanHealth?.isUplink);
+        if (up) {
+            openUplinkPending = false;
+            (tableEl._expanded || (tableEl._expanded = new Set())).add(up.key);
+        }
+    }
     renderTable(tableEl, container, {
         nameHeader: 'Device', title: '', rows, columns: tableColumns(poe), showAllRows: showAll,
+        nameColumn: !pinnedMac,
+        detail: r => portDetail(r.port),
         // Clicking a device name in the table filters that device, mirroring the pills.
         filter: {
             meta: () => deviceMeta,
@@ -392,7 +571,8 @@ function renderLegend() {
 
 function updateCardVisibility() {
     if (!container) return;
-    container.style.display = lastDevices.length > 0 ? '' : 'none';
+    // Pinned, the card is its tab's only one: hidden, it left the tab blank.
+    container.style.display = pinnedMac || lastDevices.length > 0 ? '' : 'none';
 }
 
 async function fetchData() {
@@ -400,6 +580,7 @@ async function fetchData() {
     fetchController = new AbortController();
     const params = new URLSearchParams();
     if (currentAt) params.set('at', currentAt);
+    if (pinnedMac) params.set('macs', pinnedMac);
     try {
         const resp = await fetch(`/api/monitoring/port-stats?${params.toString()}`, { signal: fetchController.signal });
         if (!resp.ok) return null;
@@ -425,8 +606,15 @@ function dropDegenerateFilter() {
     }
 }
 
-async function loadAndRender() {
-    const data = await fetchData();
+// Not on Live View: the map's playback seeks the table many times a minute.
+const busy = createBusy(() => [pinnedMac ? container : null]);
+function loadAndRender(asked = false) { return busy.track(loadAndRenderCore(), asked); }
+
+async function loadAndRenderCore() {
+    const asked = currentAt;
+    let data = await fetchData();
+    // A moment that failed to load must not leave another moment's ports under its time. One replaced by a newer load is left to it.
+    if (!data && pinnedMac && asked && asked === currentAt && !fetchController.signal.aborted) data = { devices: [] };
     if (!data) return;
     lastDevices = data.devices || [];
     if (!sanitized) { sanitized = true; dropDegenerateFilter(); }
@@ -441,7 +629,10 @@ async function loadAndRender() {
         pendingScroll = false;
         requestAnimationFrame(() => container?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
+    // Read once the device's type is known; a pick made since is already in portCategory.
+    if (pinnedMac && !pickLoaded && lastDevices.length) { pickLoaded = true; portCategory = loadPick(portPickName(), filterUser); }
     renderTabs();
+    renderPortFilters();
     renderBadges();
     renderTableWhenFree();
 }
@@ -450,6 +641,8 @@ async function loadAndRender() {
 // its tooltip. It renders when the pointer leaves. Not on touch, where :hover sticks after a tap.
 let heldRender = false;
 function renderTableWhenFree() {
+    // A row opening or closing finishes first: the re-render would rebuild it mid-animation.
+    if (expandBusy(tableEl)) { setTimeout(renderTableWhenFree, 340); return; }
     const hovered = !IS_TOUCH && tableEl ? tableEl.querySelector('[data-tooltip]:hover') : null;
     if (!hovered) { heldRender = false; renderTableNow(); return; }
     if (heldRender) return;
@@ -468,7 +661,7 @@ function startPoll() {
     // Poll whenever live on the tab (live reads the in-memory cache, so this is
     // cheap). No viewport gating - a display:none card while the cache is cold must
     // keep polling so it recovers once data arrives, instead of dead-loading.
-    pollTimer = setInterval(loadAndRender, LIVE_POLL_MS);
+    pollTimer = setInterval(() => loadAndRender(), LIVE_POLL_MS);
 }
 function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
@@ -478,10 +671,10 @@ const api = {
         if (currentAt) {
             stopPoll();
             clearTimeout(seekDebounce);
-            seekDebounce = setTimeout(loadAndRender, 200);
+            seekDebounce = setTimeout(() => loadAndRender(true), 200);
         } else {
             // Back at the live edge: refresh + resume polling unless paused.
-            loadAndRender();
+            loadAndRender(true);
             startPoll();
         }
     },
@@ -514,6 +707,13 @@ const api = {
         }
         if (typeof opts.onDeviceSelected === 'function') opts.onDeviceSelected(mac);
     },
+    // The device page: a click on a moment that lands on this card.
+    showMoment(ms) { timeline?.seekTo(ms); },
+    // The device page: opens the uplink row, now or when the rows arrive.
+    openUplink() {
+        openUplinkPending = true;
+        if (lastDevices.length) renderTableNow();
+    },
     updateDeviceMeta(meta) {
         if (!Array.isArray(meta)) return;
         for (const d of meta) if (d && d.mac && d.name) nameOverrides[d.mac] = d.name;
@@ -522,6 +722,7 @@ const api = {
     },
     unmount() {
         stopPoll();
+        busy.clear();
         clearTimeout(seekDebounce);
         if (fetchController) fetchController.abort();
         if (window.__portStatsTable === api) window.__portStatsTable = null;
@@ -529,13 +730,64 @@ const api = {
         lastDevices = [];
         deviceMeta = [];
         visibility = {};
+        pinnedMac = null;
+        timeline?.destroy();
+        timeline = null;
+        openUplinkPending = false;
+        narrowScreen.removeEventListener('change', onFilterResize);
+        filtersEl = null;
+        portQuery = '';
+        portCategory = null;
+        pickLoaded = false;
     },
 };
 
+/**
+ * Mounts the table. mountOpts.pin names the device page's one device: only its ports, no device tabs, chips, or name
+ * column, its own header filters (mountOpts.user keys their memory), and no map hand-off (the page has no map).
+ */
 export function mount(el, mountOpts = {}) {
     container = typeof el === 'string' ? document.getElementById(el) : el;
     if (!container) return;
     opts = mountOpts;
+    pinnedMac = mountOpts.pin || null;
+    if (pinnedMac) {
+        visibility = {};
+        badgesEl = null;
+        tableEl = container.querySelector('#port-stats-table');
+        legendEl = container.querySelector('#port-stats-legend');
+        topScrollEl = container.querySelector('#port-stats-scroll-top');
+        tabsEl = null;
+        filtersEl = container.querySelector('#port-stats-filters');
+        filterUser = mountOpts.user || '';
+        portQuery = '';
+        portCategory = null;
+        pickLoaded = false;
+        // The tabs come and go at this width, and the pick with them.
+        narrowScreen.addEventListener('change', onFilterResize);
+        renderLegend();
+        currentAt = null;
+        paused = false;
+        sanitized = true;
+        // The device page has no map, so nothing else claims this handle: its LAN Health tile opens the uplink row through it.
+        window.__portStatsTable = api;
+        timeline?.destroy();
+        timeline = createTimeline(container.querySelector('#port-stats-timeline'), {
+            badge: container.querySelector('#port-stats-mode'),
+            storageKey: 'portStats.timelineRange',
+            onPause: () => api.pause(),
+            onResume: () => api.resume(),
+            onSeek: (at, playing) => {
+                currentAt = at ? at.toISOString() : null;
+                const load = loadAndRender(!playing);
+                startPoll();
+                return load;
+            },
+        });
+        loadAndRender('now');
+        startPoll();
+        return;
+    }
     loadPrefs();
     badgesEl = container.querySelector('#port-stats-filter-badges') || container.querySelector('.health-filter-badges');
     tableEl = container.querySelector('#port-stats-table');

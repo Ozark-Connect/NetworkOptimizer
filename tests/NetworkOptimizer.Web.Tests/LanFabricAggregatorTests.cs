@@ -300,4 +300,21 @@ public class LanFabricAggregatorTests
 
         liveStats.GetForDevice(BridgeWirelessMac).Should().BeNull();
     }
+
+    [Theory]
+    [InlineData("eth1", true)]
+    [InlineData("wifi0ap4", true)]
+    [InlineData("vwireap2", true)]
+    [InlineData("rai0", true)]
+    [InlineData("eth1.100", false)]
+    [InlineData("wifi0", false)]
+    [InlineData("wifi0ap4.150", false)]
+    [InlineData("vwireap4.sta1", false)]
+    [InlineData("vwap4s1.150", false)]
+    [InlineData("mld1", false)]
+    [InlineData("ifbeth1", false)]
+    [InlineData("br0", false)]
+    [InlineData("switch0", false)]
+    public void Gateway_fabric_sum_counts_each_byte_once(string ifName, bool counted) =>
+        LanFabricAggregator.IncludeInFabricSum(NetworkOptimizer.Core.Enums.DeviceType.Gateway, ifName).Should().Be(counted);
 }

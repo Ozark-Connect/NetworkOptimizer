@@ -3,14 +3,16 @@
 // Same control pattern as cellular-charts.js and cm-charts.js.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
-import { createAxisDateCaption } from './chart-axis-date.js?v=5';
+import { createAxisDateCaption } from './chart-axis-date.js?v=6';
 import { syncIdentity } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
 import { detailsTableHtml, fmtUptime } from './detail-table.js?v=1';
+import { yAxisLabels } from './chart-format.js?v=4';
+import { createEvenAxes } from './chart-even-axes.js?v=2';
 import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
@@ -48,7 +50,10 @@ const axisDate = createAxisDateCaption({ charts: () => [powerChart, dropChart, o
 // Every chart this tab stacks shares one group - see chart-sync.js.
 const SYNC_GROUP = 'starlink';
 
-function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
+// The stacked plots share one left edge on a desktop: see chart-even-axes.js.
+const scheduleEvenAxes = createEvenAxes(() => document.getElementById(containerId));
+
+function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     return {
         chart: {
             type: 'area', height,
@@ -56,7 +61,7 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             background: 'transparent',
             toolbar: { show: false },
             zoom: { enabled: !matchMedia('(pointer:coarse)').matches, type: 'x', allowMouseWheelZoom: false },
-            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis) },
+            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis), mounted: scheduleEvenAxes, updated: scheduleEvenAxes },
             animations: { enabled: false },
         },
         stroke: { curve: 'smooth', width: 2 },
@@ -74,10 +79,9 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             title: axisDate.option(),
         },
         yaxis: {
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: yAxisLabels(yFormatter),
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0 } },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip },
         noData: { text: 'No data in this time range', style: { color: '#64748b' } },
@@ -484,27 +488,27 @@ export async function mount(elId) {
     if (alignmentChart) { alignmentChart.destroy(); alignmentChart = null; }
 
     powerChart = new ApexCharts(powerEl, {
-        ...baseOpts(200, 'W', v => v != null ? v.toFixed(0) + ' W' : ''),
+        ...baseOpts(200, v => v != null ? v.toFixed(0) + ' W' : ''),
         series: [], colors: PALETTE,
     });
     dropChart = new ApexCharts(dropEl, {
-        ...baseOpts(160, '%', v => v != null ? v.toFixed(1) + '%' : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + '%' : ''),
         series: [], colors: PALETTE,
     });
     obstructionChart = new ApexCharts(obstructionEl, {
-        ...baseOpts(160, '%', v => v != null ? v.toFixed(2) + '%' : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(2) + '%' : ''),
         series: [], colors: PALETTE,
     });
     outageChart = new ApexCharts(outageEl, {
-        ...baseOpts(160, 's', v => v != null ? v.toFixed(0) + ' s' : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(0) + ' s' : ''),
         series: [], colors: PALETTE,
     });
     gpsChart = new ApexCharts(gpsEl, {
-        ...baseOpts(160, 'sats', v => v != null ? v.toFixed(0) : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(0) : ''),
         series: [], colors: PALETTE,
     });
     alignmentChart = new ApexCharts(alignmentEl, {
-        ...baseOpts(160, 'deg', v => v != null ? v.toFixed(1) + '°' : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + '°' : ''),
         series: [], colors: PALETTE,
     });
 
@@ -610,7 +614,6 @@ export function unmount() {
     customFrom = null;
     customTo = null;
     isInViewport = true;
-    axisDate.reset();
 }
 
 // Current state under the charts. A column no dish fills is dropped.

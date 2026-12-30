@@ -418,7 +418,7 @@ public class DeviceStateAlertEvaluator
             DeviceId = state.Mac,
             DeviceName = state.Name,
             DeviceIp = state.Ip,
-            SourceUrl = MonitoringLinks.DeviceStats(state.Mac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(state.Mac, MonitoringLinks.NowMs()),
             Context = context
         }, ct);
 
@@ -440,7 +440,7 @@ public class DeviceStateAlertEvaluator
                 DeviceId = state.Mac,
                 DeviceName = state.Name,
                 DeviceIp = state.Ip,
-                SourceUrl = MonitoringLinks.DeviceStats(state.Mac, MonitoringLinks.NowMs()),
+                SourceUrl = MonitoringLinks.Device(state.Mac, MonitoringLinks.NowMs()),
                 Context = new Dictionary<string, string> { ["device_type"] = state.Type.ToString() }
             }, ct);
             _logger.LogInformation("Published device.managed for {Device} ({Mac})", state.Label, state.Mac);
@@ -464,7 +464,7 @@ public class DeviceStateAlertEvaluator
             DeviceId = state.Mac,
             DeviceName = state.Name,
             DeviceIp = state.Ip,
-            SourceUrl = MonitoringLinks.DeviceStats(state.Mac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(state.Mac, MonitoringLinks.NowMs()),
             Context = new Dictionary<string, string>
             {
                 ["device_type"] = state.Type.ToString(),
@@ -552,7 +552,7 @@ public class DeviceStateAlertEvaluator
             DeviceId = deviceMac,
             DeviceName = label,
             DeviceIp = deviceIp,
-            SourceUrl = MonitoringLinks.DeviceStats(deviceMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(deviceMac, MonitoringLinks.NowMs()),
             Context = new Dictionary<string, string> { ["device_type"] = deviceType.ToString() }
         }, ct);
 

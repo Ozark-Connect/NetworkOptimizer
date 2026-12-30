@@ -75,7 +75,7 @@ public static class LiveTrafficLinks
     /// Client Performance's Data / Apps tab. Null when there is no client address.
     /// </summary>
     public static string? Client(string? clientIp, string? deviceMac) =>
-        deviceMac != null ? MonitoringLinks.DeviceStats(deviceMac, MonitoringLinks.LiveAtToken)
+        deviceMac != null ? MonitoringLinks.Device(deviceMac, MonitoringLinks.LiveAtToken)
         : string.IsNullOrEmpty(clientIp) ? null
         : "/client-dashboard?ip=" + Uri.EscapeDataString(clientIp) + "&tab=data";
 

@@ -152,7 +152,7 @@ public static class SiteHealthSeriesBuilder
     {
         "Internet" => "Monitoring - Network Performance",
         "Wi-Fi" => ownPage ? "Wi-Fi Optimizer - Metrics" : "Wi-Fi Optimizer",
-        "Availability" => "Monitoring - Device Stats",
+        "Availability" => ownPage ? MonitoringLinks.DevicePageName : "Monitoring - Device Stats",
         "LAN" => ownPage ? "Monitoring - LAN Health" : "Monitoring - Network Performance",
         _ => null,
     };
@@ -163,9 +163,12 @@ public static class SiteHealthSeriesBuilder
     private static long HourCenterMs(DateTime hour) =>
         new DateTimeOffset(DateTime.SpecifyKind(hour, DateTimeKind.Utc)).ToUnixTimeMilliseconds() + HourMs / 2;
 
-    /// <summary>Device Stats on one device (every device when null) over the hour.</summary>
-    internal static string DeviceHref(string? mac, DateTime hour) =>
-        MonitoringLinks.DeviceStats(mac, HourCenterMs(hour).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    /// <summary>The device's page over the hour, or Device Stats on every device when there is none.</summary>
+    internal static string DeviceHref(string? mac, DateTime hour)
+    {
+        var at = HourCenterMs(hour).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return string.IsNullOrEmpty(mac) ? MonitoringLinks.DeviceStats(null, at) : MonitoringLinks.Device(mac, at);
+    }
 
     /// <summary>
     /// Wi-Fi Optimizer - Metrics on one radio over the last day, which holds any hour the Sites card names.

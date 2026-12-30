@@ -366,6 +366,14 @@ public static class DisplayFormatters
         return $"{v:0} bps";
     }
 
+    /// <summary><see cref="FormatRate"/> as its value and its unit, so the unit can be styled separately. No unit for a dash.</summary>
+    public static (string Value, string? Unit) FormatRateParts(double? bps)
+    {
+        var text = FormatRate(bps);
+        var space = text.IndexOf(' ');
+        return space < 0 ? (text, null) : (text[..space], text[(space + 1)..]);
+    }
+
     /// <summary>
     /// Get link status display string for a port.
     /// </summary>

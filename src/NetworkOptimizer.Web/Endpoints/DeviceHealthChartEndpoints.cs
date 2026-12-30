@@ -7,7 +7,9 @@ using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ApAgent;
 using NetworkOptimizer.Web.Services.Authorization;
+using NetworkOptimizer.Web.Services.DevicePage;
 using NetworkOptimizer.Web.Services.Monitoring;
+using NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 using NetworkOptimizer.Web.Services.Monitoring.HealthChecks;
 using NetworkOptimizer.Web.Services.Monitoring.RebootReason;
 
@@ -22,10 +24,62 @@ public static class DeviceHealthChartEndpoints
         // authentication disabled (GlobalRoleHandler).
         var group = app.MapGroup("").RequireAuthorization(Policies.RequireViewer);
 
+        // One device's Wi-Fi history for Device Details. The console holds it, not InfluxDB, so it is its own request: a slow
+        // or absent console never holds back the charts drawn from monitoring data.
+        group.MapGet("/api/monitoring/devices/{mac}/wifi-metrics", async (
+            string mac,
+            WiFiOptimizerService wifi,
+            int? rangeHours,
+            DateTime? from,
+            DateTime? to) =>
+        {
+            var (queryFrom, queryTo) = Window(rangeHours, from, to);
+            foreach (var granularity in DeviceWifiMetrics.Granularities(queryTo - queryFrom))
+            {
+                var rows = await wifi.GetApMetricsAsync([DeviceWifiMetrics.ConsoleMac(mac)], queryFrom, queryTo, granularity);
+                var metrics = DeviceWifiMetrics.Build(rows, queryFrom, queryTo, DeviceWifiMetrics.Step(granularity));
+                if (metrics.Count > 0) return Results.Ok(new { metrics });
+            }
+            return Results.Ok(new { metrics = new Dictionary<string, object>() });
+        });
+
+        // One device's mesh links on the same window: each band's link speed and signal, both ways. Its own request, as the
+        // Wi-Fi history is, so neither waits for the other.
+        group.MapGet("/api/monitoring/devices/{mac}/mesh-metrics", async (
+            string mac,
+            ILanHealthService lanHealth,
+            int? rangeHours,
+            DateTime? from,
+            DateTime? to,
+            CancellationToken ct) =>
+        {
+            var (queryFrom, queryTo) = Window(rangeHours, from, to);
+            static object Points(IReadOnlyList<MeshBackhaulPoint> points) => points.Select(p => new { time = p.At, value = p.Value });
+            var links = await lanHealth.GetDeviceMeshAsync(mac, queryFrom, queryTo, ct);
+            return Results.Ok(new
+            {
+                links = links.Where(l => l.Lines.Count > 0).Select(l => new
+                {
+                    id = l.Link.Id,
+                    uplink = l.Uplink,
+                    parent = l.Link.Upstream.DeviceName,
+                    child = l.Link.Downstream.DeviceName,
+                    lines = l.Lines.Select(m => new
+                    {
+                        band = LinkCharts.BandKey(m.Band),
+                        up = m.FromChild,
+                        speed = Points(m.SpeedBps),
+                        signal = Points(m.SignalDbm),
+                    }),
+                }),
+            });
+        });
+
         group.MapGet("/api/monitoring/device-health-chart", async (
             MonitoringInfluxClient influx,
             SiteDbContextFactory siteDbFactory,
             SiteContextService siteContext,
+            AgentProbeResultSink probeSink,
             HealthCheckTemplateService templateService,
             WanCounterInterfaces wanCounters,
             UniFiConnectionService connectionService,
@@ -34,20 +88,10 @@ public static class DeviceHealthChartEndpoints
             DateTime? to,
             bool? wanThroughput,
             bool? radioTemps,
+            string? device,
             CancellationToken ct) =>
         {
-            DateTime queryFrom, queryTo;
-            if (from.HasValue && to.HasValue)
-            {
-                queryFrom = from.Value.ToUniversalTime();
-                queryTo = to.Value.ToUniversalTime();
-            }
-            else
-            {
-                var hours = rangeHours ?? 1;
-                queryTo = DateTime.UtcNow;
-                queryFrom = hours == 0 ? queryTo.AddMinutes(-15) : queryTo.AddHours(-hours);
-            }
+            var (queryFrom, queryTo) = Window(rangeHours, from, to);
 
             await using var db = siteDbFactory.CreateForSite(siteContext.Slug, siteContext.IsDefault);
             var targets = await db.MonitoringTargets.AsNoTracking()
@@ -56,9 +100,24 @@ public static class DeviceHealthChartEndpoints
                 .Select(t => new { t.TargetId, t.Name, t.DeviceMac })
                 .ToListAsync(ct);
 
+            // The device page pins the charts to its one device. A device with no fabric target (its probe
+            // retired or never made) still has health samples, so it charts under the console's name.
+            var pin = string.IsNullOrWhiteSpace(device) ? null : NormalizeMac(device);
+            if (pin != null)
+            {
+                targets = targets.Where(t => !string.IsNullOrEmpty(t.DeviceMac) && NormalizeMac(t.DeviceMac) == pin).Take(1).ToList();
+                if (targets.Count == 0)
+                {
+                    var known = (await connectionService.GetDiscoveredDevicesAsync(ct))
+                        .FirstOrDefault(d => !string.IsNullOrEmpty(d.Mac) && NormalizeMac(d.Mac) == pin);
+                    if (known != null) targets.Add(new { TargetId = (string)null!, Name = known.Name, DeviceMac = (string?)known.Mac });
+                }
+            }
+
             if (targets.Count == 0)
                 return Results.Ok(new { devices = Array.Empty<object>(), customFields = Array.Empty<object>() });
 
+            var window = MonitoringInfluxClient.DeviceChartWindow(queryTo - queryFrom);
             var deviceMacs = targets
                 .Where(t => !string.IsNullOrEmpty(t.DeviceMac))
                 .Select(t => t.DeviceMac!)
@@ -133,7 +192,7 @@ public static class DeviceHealthChartEndpoints
                 var (gatewayMac, wanIfNames) = await wanCounters.AllAsync(ct);
                 if (gatewayMac != null && wanIfNames.Count > 0)
                 {
-                    var rates = await influx.QueryGatewayWanRatesAsync(gatewayMac, wanIfNames, queryFrom, queryTo,
+                    var rates = await influx.QueryGatewayWanRatesAsync(gatewayMac, wanIfNames, queryFrom, queryTo, window,
                         sumAcrossInterfaces: true, ct: ct);
                     wanRates = new
                     {
@@ -148,7 +207,7 @@ public static class DeviceHealthChartEndpoints
             foreach (var t in targets)
             {
                 if (string.IsNullOrEmpty(t.DeviceMac)) continue;
-                var points = await influx.QueryDeviceHealthAsync(t.DeviceMac, queryFrom, queryTo, ct: ct);
+                var points = await influx.QueryDeviceHealthAsync(t.DeviceMac, queryFrom, queryTo, window, ct: ct);
 
                 Dictionary<string, List<(DateTime Time, double Value)>>? customData = null;
                 var deviceCustomFields = customOidConfigs
@@ -158,7 +217,7 @@ public static class DeviceHealthChartEndpoints
                     .ToList();
                 if (deviceCustomFields.Count > 0)
                     customData = await influx.QueryCustomOidFieldsAsync(
-                        t.DeviceMac, deviceCustomFields, queryFrom, queryTo, ct: ct);
+                        t.DeviceMac, deviceCustomFields, queryFrom, queryTo, window, ct: ct);
 
                 Dictionary<string, List<(DateTime Time, double Value)>>? checkData = null;
                 var deviceCheckFields = healthChecks
@@ -168,7 +227,7 @@ public static class DeviceHealthChartEndpoints
                     .ToList();
                 if (deviceCheckFields.Count > 0)
                     checkData = await influx.QueryCustomOidFieldsAsync(
-                        t.DeviceMac, deviceCheckFields, queryFrom, queryTo, ct: ct);
+                        t.DeviceMac, deviceCheckFields, queryFrom, queryTo, window, ct: ct);
 
                 var hasRadios = radioKeys.Contains(NormalizeMac(t.DeviceMac));
                 discoveredByMac.TryGetValue(NormalizeMac(t.DeviceMac), out var known);
@@ -177,7 +236,7 @@ public static class DeviceHealthChartEndpoints
                 Dictionary<string, List<(DateTime Time, double Value)>>? radioData = null;
                 if (radioTemps == true && hasRadios)
                     radioData = await influx.QueryCustomOidFieldsAsync(
-                        t.DeviceMac, ApAgentThermalReader.RadioTempFields, queryFrom, queryTo, ct: ct);
+                        t.DeviceMac, ApAgentThermalReader.RadioTempFields, queryFrom, queryTo, window, ct: ct);
 
                 result.Add(new
                 {
@@ -198,7 +257,8 @@ public static class DeviceHealthChartEndpoints
                         cpu = p.CpuPercent,
                         mem = p.MemoryUsedPercent,
                         temp = p.TemperatureC,
-                        fan = p.FanSpeedRpm
+                        fan = p.FanSpeedRpm,
+                        clients = p.ClientCount
                     }),
                     custom = customData?.ToDictionary(
                         kvp => kvp.Key,
@@ -217,9 +277,44 @@ public static class DeviceHealthChartEndpoints
                 .GroupBy(t => NormalizeMac(t.DeviceMac!))
                 .ToDictionary(g => g.Key, g => (Key: g.First().DeviceMac!, Name: g.First().Name));
 
-            var events = await BuildAnnotationsAsync(influx, db, macsByNormalized, queryFrom, queryTo, ct);
+            var events = await BuildAnnotationsAsync(influx, db, macsByNormalized, queryFrom, queryTo, ct, linkFarEnds: pin != null);
+
+            // The device page's own charts: the device's throughput (an access point's from its uplink: its radio
+            // interfaces over-count) and its fabric target's latency and loss.
+            object? fabricThroughput = null, fabricLatency = null;
+            if (pin != null)
+            {
+                var t0 = targets[0];
+                discoveredByMac.TryGetValue(pin, out var pinned);
+                if (pinned?.Type is DeviceType.Switch or DeviceType.Gateway or DeviceType.AccessPoint)
+                {
+                    var isAp = pinned.Type == DeviceType.AccessPoint;
+                    var rates = isAp
+                        ? await (await ApUplinkThroughput.ResolveAsync(db, pinned, ct)).QueryAsync(influx, queryFrom, queryTo, window, ct: ct)
+                        : await influx.QueryDeviceFabricThroughputAsync(t0.DeviceMac!, pinned.Type == DeviceType.Gateway, queryFrom, queryTo, window, ct: ct);
+                    fabricThroughput = new
+                    {
+                        // In the order of the maps' down and up arrows.
+                        names = isAp ? new[] { "Download", "Upload" } : new[] { "Ingress", "Egress" },
+                        ingress = rates.Select(p => new { time = p.Time.ToString("o"), value = p.DownloadBps }),
+                        egress = rates.Select(p => new { time = p.Time.ToString("o"), value = p.UploadBps }),
+                    };
+                }
+                // A gateway only its own agent probes has no latency to show, as its tiles do.
+                if (!string.IsNullOrEmpty(t0.TargetId)
+                    && !(pinned?.Type == DeviceType.Gateway && await probeSink.GatewayProbedOnlyFromItselfAsync(siteContext.Slug, ct)))
+                {
+                    var lat = await influx.QueryLatencyAsync(t0.TargetId, queryFrom, queryTo, window, ct: ct);
+                    fabricLatency = new
+                    {
+                        rtt = lat.Select(p => new { time = p.Time.ToString("o"), value = p.RttAvgMs }),
+                        loss = lat.Select(p => new { time = p.Time.ToString("o"), value = p.LossPercent }),
+                    };
+                }
+            }
 
             return Results.Ok(new { devices = result, customFields = customFieldDefs, healthChecks = healthCheckDefs, events, wanThroughput = wanRates, radioTemps = radioTemps == true,
+                fabricThroughput, fabricLatency,
                 types = DeviceStatusFilter.PresentTypes(deviceTypes)
                     // A monitored device the console does not list (a third-party SNMP device) has no type.
                     .Select(x => new { type = x.Type.ToString(), label = x.Type == DeviceType.Unknown ? "Other" : x.Type.ToDisplayName(), count = x.Count }) });
@@ -281,6 +376,7 @@ public static class DeviceHealthChartEndpoints
     /// <param name="ct">Cancellation token.</param>
     /// <param name="excludeAlertTypes">Alert types the caller marks itself, left out here (SFP Stats' own SFP alerts).</param>
     /// <param name="excludeLinkAlerts">Leaves out alerts that carry a <c>link_id</c>, for a caller that marks them per port.</param>
+    /// <param name="linkFarEnds">Marks a link alert on the downstream device too, for a page about one device.</param>
     internal static async Task<List<object>> BuildAnnotationsAsync(
         MonitoringInfluxClient influx,
         NetworkOptimizerDbContext db,
@@ -289,7 +385,8 @@ public static class DeviceHealthChartEndpoints
         DateTime to,
         CancellationToken ct,
         IReadOnlySet<string>? excludeAlertTypes = null,
-        bool excludeLinkAlerts = false)
+        bool excludeLinkAlerts = false,
+        bool linkFarEnds = false)
     {
         // Carried alongside the payload so the two sources can be merged into one time-ordered
         // list; the payload itself stays an anonymous object to keep the JSON property names
@@ -302,6 +399,7 @@ public static class DeviceHealthChartEndpoints
         // the raw rows are collapsed to one mark per boot first.
         var reboots = CollapseToOneRecordPerBoot(
             await influx.QueryDeviceRebootsInRangeAsync(from, to, ct));
+        var rolloutSteps = reboots.Count == 0 ? [] : await RolloutStepsAsync(db, from, to, ct);
 
         foreach (var reboot in reboots)
         {
@@ -322,6 +420,7 @@ public static class DeviceHealthChartEndpoints
                         ? $"Firmware {reboot.FirmwareVersion}"
                         : $"{reboot.Detail}. Firmware {reboot.FirmwareVersion}",
                 firmware = FirmwareVersionFormat.ShortOrNull(reboot.FirmwareVersion),
+                link = DeviceEventLinks.ForReboot(series.Key, reboot.BootedAt, rolloutSteps),
             }));
         }
 
@@ -340,6 +439,7 @@ public static class DeviceHealthChartEndpoints
                 title = ActionLabel(action.CheckName, action.Remedy),
                 detail = action.Detail,
                 reading = action.Value?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+                link = DeviceEventLinks.OnPage(series.Key, action.At),
             }));
         }
 
@@ -359,35 +459,18 @@ public static class DeviceHealthChartEndpoints
                 title = $"{radio} radio thermal throttling",
                 detail = throttle.Detail,
                 reading = throttle.TempC?.ToString("0", System.Globalization.CultureInfo.InvariantCulture) is { } c ? $"{c} °C" : null,
+                link = DeviceEventLinks.ForThrottle(series.Key, throttle.At),
             }));
         }
 
-        // Device-scoped alerts. DeviceId holds a MAC for the device evaluators but an unrelated
-        // key for others ("all-wans", a WAN key, "network-audit"), and the MAC spelling is
-        // whatever the publishing evaluator had. Narrowing in SQL to the spellings a charted
-        // device could plausibly be stored under keeps a noisy 30d window from being pulled into
-        // memory just to be discarded; the normalized compare below is still the decider.
-        var macCandidates = macsByNormalized
-            .SelectMany(kvp => new[]
-            {
-                kvp.Value.Key, kvp.Value.Key.ToLowerInvariant(), kvp.Value.Key.ToUpperInvariant(),
-                kvp.Key, kvp.Key.ToUpperInvariant(),
-            })
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-
-        var alerts = await db.AlertHistory.AsNoTracking()
-            .Where(a => a.DeviceId != null && macCandidates.Contains(a.DeviceId)
-                && a.TriggeredAt >= from && a.TriggeredAt <= to)
-            .Select(a => new { a.EventType, a.Severity, a.Title, a.Message, a.DeviceId, a.TriggeredAt, a.ContextJson })
-            .ToListAsync(ct);
+        var alerts = await DeviceAlertsAsync(db, macsByNormalized, from, to, linkFarEnds, ct);
 
         foreach (var alert in alerts)
         {
             if (AlertTypesCoveredElsewhere.Contains(alert.EventType)) continue;
             if (excludeAlertTypes?.Contains(alert.EventType) == true) continue;
             if (excludeLinkAlerts && SfpChartEndpoints.LinkId(alert.ContextJson) != null) continue;
-            if (!macsByNormalized.TryGetValue(NormalizeMac(alert.DeviceId!), out var series)) continue;
+            var series = alert.Series;
 
             // TriggeredAt is written as UtcNow but comes back from SQLite as Unspecified, and "o"
             // on an Unspecified value emits no zone - which the browser then reads as LOCAL time,
@@ -409,10 +492,65 @@ public static class DeviceHealthChartEndpoints
                 title = AlertLabel(alert.EventType, alert.Title),
                 detail = alert.Message,
                 reading = AlertReading(alert.EventType, alert.Message),
+                link = DeviceEventLinks.ForAlert(alert.EventType, alert.SourceUrl, alert.ContextJson, series.Key, triggeredAtUtc),
             }));
         }
 
         return events.OrderBy(e => e.At).Select(e => e.Payload).ToList();
+    }
+
+    /// <summary>An alert with the charted device it is marked on.</summary>
+    internal sealed record DeviceAlert(string EventType, AlertSeverity Severity, string Title, string Message, DateTime TriggeredAt,
+        string? ContextJson, string? SourceUrl, (string Key, string Name) Series);
+
+    /// <summary>
+    /// The window's alerts about the charted devices. A link alert is stored on the link's upstream device;
+    /// <paramref name="linkFarEnds"/> also returns it for the downstream one. Only for a page about one device: on
+    /// charts of every device it would mark the same alert twice.
+    /// </summary>
+    internal static async Task<List<DeviceAlert>> DeviceAlertsAsync(NetworkOptimizerDbContext db,
+        IReadOnlyDictionary<string, (string Key, string Name)> macsByNormalized, DateTime from, DateTime to, bool linkFarEnds, CancellationToken ct)
+    {
+        // DeviceId holds a MAC for the device evaluators but an unrelated key for others ("all-wans", a WAN key,
+        // "network-audit"), in whatever spelling the evaluator had. Narrowing in SQL to a charted device's plausible
+        // spellings keeps a noisy 30d window out of memory; the normalized compare below is still the decider.
+        var macCandidates = macsByNormalized
+            .SelectMany(kvp => new[]
+            {
+                kvp.Value.Key, kvp.Value.Key.ToLowerInvariant(), kvp.Value.Key.ToUpperInvariant(),
+                kvp.Key, kvp.Key.ToUpperInvariant(),
+            })
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var rows = await db.AlertHistory.AsNoTracking()
+            .Where(a => a.DeviceId != null && a.TriggeredAt >= from && a.TriggeredAt <= to
+                && (macCandidates.Contains(a.DeviceId) || (linkFarEnds && a.ContextJson != null && a.ContextJson.Contains("\"link_id\""))))
+            .Select(a => new { a.EventType, a.Severity, a.Title, a.Message, a.DeviceId, a.TriggeredAt, a.ContextJson, a.SourceUrl })
+            .ToListAsync(ct);
+        var alerts = new List<DeviceAlert>();
+        foreach (var a in rows)
+        {
+            if (!macsByNormalized.TryGetValue(NormalizeMac(a.DeviceId!), out var series))
+            {
+                if (!linkFarEnds || SfpChartEndpoints.LinkId(a.ContextJson) is not { } link) continue;
+                series = macsByNormalized.Values.FirstOrDefault(s => LanLinkBuilder.Touches(link, s.Key));
+                if (series.Key == null) continue;
+            }
+            alerts.Add(new(a.EventType, a.Severity, a.Title, a.Message, a.TriggeredAt, a.ContextJson, a.SourceUrl, series));
+        }
+        return alerts;
+    }
+
+    /// <summary>The rollout steps commanded around the window, for a reboot's link to the rollout behind it.</summary>
+    private static async Task<List<DeviceEventLinks.RolloutStep>> RolloutStepsAsync(NetworkOptimizerDbContext db, DateTime from, DateTime to, CancellationToken ct)
+    {
+        var since = from.AddHours(-2);
+        var rows = await db.FirmwareRolloutSteps.AsNoTracking()
+            .Where(s => s.CommandedAt != null && s.CommandedAt >= since && s.CommandedAt <= to)
+            .Select(s => new { s.PlanId, s.DeviceMac, s.CommandedAt, s.BackAt }).ToListAsync(ct);
+        return rows.Select(r => new DeviceEventLinks.RolloutStep(r.PlanId, r.DeviceMac,
+            DateTime.SpecifyKind(r.CommandedAt!.Value, DateTimeKind.Utc),
+            r.BackAt is { } back ? DateTime.SpecifyKind(back, DateTimeKind.Utc) : null)).ToList();
     }
 
     /// <summary>
@@ -530,6 +668,15 @@ public static class DeviceHealthChartEndpoints
                     ? $"{m.Groups[1].Value}{(m.Groups[2].Value == "%" ? "%" : " °C")}" : null,
             _ => null,
         };
+    }
+
+    /// <summary>The window a chart asks for: a range ending now (0 is 15 minutes), or two instants.</summary>
+    private static (DateTime From, DateTime To) Window(int? rangeHours, DateTime? from, DateTime? to)
+    {
+        if (from.HasValue && to.HasValue) return (from.Value.ToUniversalTime(), to.Value.ToUniversalTime());
+        var hours = rangeHours ?? 1;
+        var now = DateTime.UtcNow;
+        return (hours == 0 ? now.AddMinutes(-15) : now.AddHours(-hours), now);
     }
 
     /// <summary>Strips MAC separators and case so spellings from different sources compare equal.</summary>

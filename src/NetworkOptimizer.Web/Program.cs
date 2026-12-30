@@ -1,4 +1,5 @@
 using NetworkOptimizer.Web.Services.Monitoring.LanHealth;
+using NetworkOptimizer.Web.Services.DevicePage;
 using NetworkOptimizer.Web.Services.ChangeControl;
 using NetworkOptimizer.Web.Services.Monitoring;
 using NetworkOptimizer.Web.Services.Monitoring.IspHealth;
@@ -396,6 +397,11 @@ builder.Services.AddScoped<IUdmBootService, UdmBootService>();
 // registry and pin GetDefault() or GetFor(slug).
 builder.Services.AddSiteScopedRegistry<UniFiSshRegistry>();
 builder.Services.AddSiteScopedRegistry<NetworkOptimizer.Web.Services.Ssh.DeviceSshRouterRegistry>();
+
+// The device page's live process monitor: one shared SSH sampler per device per site (Admin, gated).
+builder.Services.AddSiteScopedRegistry<DeviceProcessSamplerHub>();
+builder.Services.AddSiteScopedRegistry<DeviceSpeedTestTracker>();
+builder.Services.AddMutatingService<IDeviceProcessMonitor, DeviceProcessMonitor>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<UniFiSshRegistry>()
     .GetFor(sp.GetRequiredService<SiteContextService>().Slug));
 

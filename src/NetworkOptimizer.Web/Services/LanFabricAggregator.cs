@@ -478,12 +478,14 @@ public sealed class LanFabricAggregator
     /// interfaces like eth5.200, bridges br0/br200/..., bond0, the internal
     /// switch-chip alias switch0[.X], honeypot*, wgclt*, gre*, *_vti, etc.) that
     /// all alias counters carried by a physical eth port. Summing those gives
-    /// 3-4x the real total, so we restrict gateway fabric sum to plain ethN.
+    /// 3-4x the real total, so a gateway counts plain ethN and, with its own
+    /// Wi-Fi, each SSID's and mesh link's interface: traffic to a wireless
+    /// client leaves through no eth port.
     /// </summary>
     public static bool IncludeInFabricSum(DeviceType type, string ifDescr)
     {
         if (type == DeviceType.Gateway)
-            return System.Text.RegularExpressions.Regex.IsMatch(ifDescr, @"^eth\d+$");
+            return System.Text.RegularExpressions.Regex.IsMatch(ifDescr, NetworkOptimizer.Storage.Services.MonitoringInfluxClient.GatewayFabricInterfaces);
         return true;
     }
 

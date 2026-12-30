@@ -321,7 +321,7 @@
         _topScrollFor = _tableBox.Id;
         try
         {
-            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/table-top-scroll.js?v=2");
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/table-top-scroll.js?v=3");
             await module.InvokeVoidAsync("syncTopScroll", _topScroll, _tableBox);
         }
         catch (Exception ex) { Logger.LogDebug(ex, "All Clients: the scrollbar above the table did not load"); }

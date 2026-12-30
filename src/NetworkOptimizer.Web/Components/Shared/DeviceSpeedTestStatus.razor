@@ -1,0 +1,68 @@
+@* Where a device's LAN speed test is, or why it failed, on the line under the device's name. *@
+@using NetworkOptimizer.Web.Services.DevicePage
+@implements IDisposable
+@inject DeviceSpeedTestTracker Tracker
+@inject SiteContextService SiteCtx
+@inject CircuitLink CircuitLink
+
+<SiteOperatorOnly>
+    @if (_run is { Finished: false } run)
+    {
+        var p = LanSpeedTestProgress.At(DateTime.UtcNow - run.StartedUtc, run.DurationSeconds);
+        <span class="device-speed-status" role="status">Speed test: @p.Phase<span class="device-speed-bar"><span style="width: @(p.Percent)%"></span></span></span>
+    }
+    else if (_run?.Error is { Length: > 0 } error)
+    {
+        <span class="device-speed-status is-failed" role="status" data-tooltip="@error" data-tooltip-click>Test failed: @error</span>
+    }
+</SiteOperatorOnly>
+
+@code {
+    /// <summary>The device's MAC, as the page keys it.</summary>
+    [Parameter, EditorRequired] public string Mac { get; set; } = "";
+
+    private DeviceSpeedTestRun? _run;
+    private System.Threading.Timer? _tick;
+
+    protected override void OnInitialized()
+    {
+        Tracker.Changed += OnTrackerChanged;
+        _run = Tracker.Get(SiteCtx.Slug, Mac);
+        // An earlier visit's failure is old news; a running test is not.
+        if (_run is { Finished: true }) _run = null;
+        SyncTick();
+    }
+
+    private void OnTrackerChanged(string slug, string mac)
+    {
+        if (slug != SiteCtx.Slug || mac != Mac) return;
+        _ = InvokeAsync(() =>
+        {
+            _run = Tracker.Get(slug, mac);
+            SyncTick();
+            StateHasChanged();
+        });
+    }
+
+    private void SyncTick()
+    {
+        if (_run is not { Finished: false })
+        {
+            _tick?.Dispose();
+            _tick = null;
+            return;
+        }
+        _tick ??= new System.Threading.Timer(_ =>
+        {
+            if (!CircuitLink.IsConnected) return;
+            try { _ = InvokeAsync(StateHasChanged); }
+            catch { }
+        }, null, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
+    }
+
+    public void Dispose()
+    {
+        Tracker.Changed -= OnTrackerChanged;
+        _tick?.Dispose();
+    }
+}

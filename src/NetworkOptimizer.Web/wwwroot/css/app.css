@@ -41,8 +41,9 @@
     /* What "look here" is drawn in: the nav-to-card ring and a card held called out. Its own name
        rather than borrowing a score color, so changing either cannot move the other. */
     --highlight-color: var(--primary-color);
-    /* A row picked to match another view (a chart column), light enough to keep its links and colored values readable. */
-    --highlight-bg: color-mix(in srgb, var(--highlight-color) 22%, transparent);
+    /* A highlight that stays on while the table is read: a stats table's Latest columns, a ticked row, a row picked on
+       a chart. Light enough to keep links and colored values readable. */
+    --highlight-bg: color-mix(in srgb, var(--highlight-color) 10%, transparent);
     /* The selected item in a set (page tab, time range, WAN pill): the brand blue held back into
        the slate, with a full-strength edge under it. Buttons keep the solid brand blue. */
     --selected-bg: color-mix(in srgb, var(--primary-color) 42%, var(--bg-tertiary));
@@ -878,6 +879,36 @@ h1:focus {
     margin-top: min(clamp(8rem, 35vh, 18rem), calc(50cqh - 0.5rem));
 }
 
+/* A card's body while a load the reader asked for runs (chart-busy.js): the last data stays, dimmed, under a spinner that
+   keeps to the screen on a card taller than it. */
+.card-busy-overlay {
+    display: none;
+}
+
+[data-card-busy] > .card-body {
+    position: relative;
+    min-height: 7rem;
+}
+
+[data-card-busy] > .card-body > .card-busy-overlay {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    z-index: 900;
+    justify-content: center;
+    align-items: flex-start;
+    container-type: size;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--bg-card) 65%, transparent);
+    pointer-events: none;
+}
+
+.card-busy-overlay > .spinner {
+    position: sticky;
+    top: 40vh;
+    margin-top: min(8rem, calc(50cqh - 1rem));
+}
+
 @keyframes charts-loading-failsafe {
     to { visibility: hidden; }
 }
@@ -1148,6 +1179,17 @@ h1:focus {
         flex: 1 1 100%;
         justify-content: flex-start;
     }
+
+    /* On its own line under the title, the time filter is centered. */
+    .monitoring-chart-header .chart-header-controls {
+        justify-content: center;
+    }
+
+    /* The stacked charts run into the card's 1rem side padding. Before they draw: ApexCharts takes its width from here.
+       Both class forms on purpose: a hover or tap adds classes after the chart's own, which then no longer ends the list. */
+    [id$="-charts-container"] .chart-card > :is([class$="-chart"], [class*="-chart "], [data-custom-field], [data-check-field]) {
+        margin-inline: -1rem;
+    }
 }
 
 .time-window-controls {
@@ -1197,6 +1239,10 @@ h1:focus {
         margin: 0;
     }
 
+    /* The gear's room is the title's: on their own line, the controls take it back, so they center on the card. */
+    .monitoring-chart-header:has(.time-range-selector):has(.settings-link) .chart-header-controls {
+        margin-right: -2.75rem;
+    }
 }
 
 .card-header-collapsible {
@@ -2458,6 +2504,7 @@ a.stat-card-link:active {
 #device-health-charts-container > .card-header,
 #alert-rules-card > .card-header,
 .all-clients-card > .card-header,
+#port-statistics > .card-header,
 .sites-filter-bar {
     container-type: inline-size;
 }
@@ -4088,7 +4135,7 @@ a.stat-card-link:active {
    and far weaker: this one is read against, not glanced at. */
 .data-table th.stats-lead,
 .data-table td.stats-lead {
-    background-color: color-mix(in srgb, var(--highlight-color) 10%, transparent);
+    background-color: var(--highlight-bg);
 }
 
 .data-table {
@@ -4704,6 +4751,8 @@ a.btn-lg {
 }
 
 select.form-control,
+select:is(.ap-filter-select, .filter-select, .time-range-select, .purpose-select, .wan-reassign-select, .cadence-select, .param-select,
+    .noise-filter-input, .fp-select, .fp-input, .lan-flow-map-scrubber-window),
 .form-control.all-clients-pick {
     padding-right: 2.5rem;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
@@ -4718,7 +4767,9 @@ select.select-wheel-wait {
     cursor: progress;
 }
 
-select.form-control.select-wheel-wait {
+select.form-control.select-wheel-wait,
+select:is(.ap-filter-select, .filter-select, .time-range-select, .purpose-select, .wan-reassign-select, .cadence-select, .param-select,
+    .noise-filter-input, .fp-select, .fp-input, .lan-flow-map-scrubber-window).select-wheel-wait {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='3' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9' stroke-opacity='.25'/%3E%3Cpath d='M21 12a9 9 0 0 0-9-9'%3E%3CanimateTransform attributeName='transform' type='rotate' from='0 12 12' to='360 12 12' dur='.7s' repeatCount='indefinite'/%3E%3C/path%3E%3C/svg%3E");
 }
 
@@ -10567,7 +10618,8 @@ h4 > .tooltip-icon-sm {
 .tippy-box[data-theme~='custom'] .tip-name-part code { color: var(--text-primary); }
 
 /* Copy beside an address or domain on a Live Traffic hover card. */
-.tippy-box[data-theme~='custom'] .tip-copy {
+.tippy-box[data-theme~='custom'] .tip-copy,
+.tippy-box[data-theme~='custom'] .tip-filter {
     display: inline-flex;
     align-items: center;
     margin-left: 0.3em;
@@ -10579,12 +10631,20 @@ h4 > .tooltip-icon-sm {
     vertical-align: -1px;
 }
 
-.tippy-box[data-theme~='custom'] .tip-copy:hover {
+.tippy-box[data-theme~='custom'] .tip-copy:hover,
+.tippy-box[data-theme~='custom'] .tip-filter:hover {
     color: var(--text-primary);
 }
 
 .tippy-box[data-theme~='custom'] .tip-copy.is-copied {
     color: var(--success-color);
+}
+
+/* A long command has no spaces to break at: it wraps anywhere, with its copy button after the last character. */
+.tippy-box[data-theme~='custom'] .tip-copy-text {
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.75rem;
 }
 
 .tippy-box[data-theme~='custom'] a:hover {
@@ -11373,11 +11433,13 @@ h4 > .tooltip-icon-sm {
 }
 
 .upnp-controls .filter-select {
-    background: var(--bg-primary);
+    min-height: 33px;
+    background-color: var(--bg-primary);
     border: 1px solid var(--border-color);
     border-radius: var(--border-radius-lg);
     color: var(--text-primary);
-    padding: 0.4rem 0.75rem;
+    padding: 0.4rem 2rem 0.4rem 0.75rem;
+    background-position: right 0.625rem center;
     font-size: 0.875rem;
 }
 
@@ -12928,8 +12990,9 @@ h4 > .tooltip-icon-sm {
     max-width: 200px;
     height: 34px;
     font-size: 0.875rem;
-    padding: 0 0.75rem;
-    background: var(--bg-primary);
+    padding: 0 2rem 0 0.75rem;
+    background-color: var(--bg-primary);
+    background-position: right 0.6875rem center;
     border: 1px solid var(--border-color);
     border-radius: var(--border-radius-lg);
     color: var(--text-primary);
@@ -13385,13 +13448,56 @@ h4 > .tooltip-icon-sm {
 }
 
 .ap-filter-select {
-    background: var(--bg-primary);
+    background-color: var(--bg-primary);
     border: 1px solid var(--border-color);
     border-radius: var(--border-radius);
     color: var(--text-primary);
     padding: 0.25rem 0.5rem;
     font-size: 0.8rem;
     min-width: 120px;
+}
+
+/* The chevron as far from the side as from the top and bottom, on every compact select. A rule more specific than these
+   sets background-color, never background: that would take the chevron away. The heights are what the browser gave each
+   one, which is two pixels less without its own arrow. */
+select:is(.ap-filter-select, .fp-select, .wan-reassign-select) {
+    min-height: 27px;
+}
+
+select:is(.cadence-select, .param-select) {
+    min-height: 24px;
+}
+
+select.noise-filter-input {
+    min-height: 29px;
+}
+
+select.filter-select {
+    min-height: 31px;
+}
+
+select:is(.time-range-select, .purpose-select) {
+    min-height: 32px;
+    line-height: normal;
+}
+
+select:is(.ap-filter-select, .filter-select, .time-range-select, .fp-select, .fp-input, .noise-filter-input) {
+    padding-right: 1.75rem;
+    background-position: right 0.5rem center;
+}
+
+select.purpose-select {
+    padding-right: 2rem;
+    background-position: right 0.625rem center;
+}
+
+select:is(.wan-reassign-select, .cadence-select, .param-select, .lan-flow-map-scrubber-window) {
+    padding-right: 1.5rem;
+    background-position: right 0.375rem center;
+}
+
+select:is(.param-select, .lan-flow-map-scrubber-window) {
+    padding-left: 0.4rem;
 }
 
 .ap-filter-select:focus {
@@ -20929,6 +21035,23 @@ tr.stats-row-filtered {
     flex-direction: column;
     gap: 0.3rem;
 }
+/* In a card's body (card-timeline.js) rather than over a map. */
+.lan-flow-map-scrubber.is-inline {
+    position: static;
+    transform: none;
+    width: 100%;
+    margin-bottom: 0.75rem;
+    padding: 0;
+    background: none;
+    border: 0;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+/* A slider's own width would push the time past the edge on a phone. */
+.lan-flow-map-scrubber .lan-flow-map-scrubber-track,
+.lan-flow-map-scrubber .lan-flow-map-scrubber-range {
+    min-width: 0;
+}
 .lan-flow-map-scrubber-row {
     display: flex;
     align-items: center;
@@ -20974,7 +21097,7 @@ tr.stats-row-filtered {
     flex-shrink: 0;
 }
 .lan-flow-map-scrubber-window:hover {
-    background: var(--bg-hover);
+    background-color: var(--bg-hover);
     color: var(--text-primary);
 }
 .lan-flow-map-scrubber-window option {
@@ -20984,15 +21107,25 @@ tr.stats-row-filtered {
 .lan-flow-map-scrubber-window option:disabled {
     color: var(--text-muted);
 }
-/* Right label swaps between "Live" and a long locale datetime as the user
-   scrubs; without a min-width the flex row reflows and the slider thumb
-   jumps right under the cursor as it approaches the live edge. */
+/* The right label swaps between "Live" and a full date and time; noTime.holdTimeWidth keeps it as wide as the
+   longest one, or the slider resizes and its thumb jumps under the cursor. */
 .lan-flow-map-scrubber-row [data-role="right"] {
-    display: inline-block;
-    min-width: min(7.5rem, 30vw);
     text-align: center;
+}
+.holds-time-width {
+    display: inline-block;
+    flex-shrink: 0;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+/* Unseen, and no height: only its width counts. */
+.holds-time-width::before {
+    content: attr(data-widest);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    white-space: pre;
 }
 .lan-flow-map-scrubber-row [data-role="left"] {
     white-space: nowrap;
@@ -21780,6 +21913,15 @@ tr.stats-row-filtered {
 
 /* The ISP Health and LAN Health tiles share these: .health-tile carries the gradient and the grade accent. */
 
+/* A health tile with a spark behind it: the spark host's halo would paint over the gradient score,
+   and its position: relative would lift the score bar off the tile's bottom edge. */
+.health-tile.signal-spark-host > .health-tile-score {
+    text-shadow: none;
+}
+.health-tile.signal-spark-host > .health-tile-bar {
+    position: absolute;
+}
+
 /* LAN Health badges on the LAN maps: beside a link's rate pill (3D) or over the canvas (2D). */
 .lan-health-map-layer {
     position: absolute;
@@ -21869,7 +22011,7 @@ tr.stats-row-filtered {
 .lan-health .lan-health-explained-toggle { background: none; border: none; padding: 0; color: var(--primary-hover); cursor: pointer; text-decoration: underline; font: inherit; }
 .lan-health .lan-health-explained { margin-bottom: 1rem; }
 .lan-health .lan-health-row-link { cursor: pointer; }
-/* A Timeline row picked on the chart or by a press: the selected-item fill, with the row bar. */
+/* A Timeline row picked on the chart or by a press: the held highlight, with the row bar. */
 .lan-health .lan-health-timeline-table tr.is-selected > td { background: var(--highlight-bg); }
 .lan-health .lan-health-timeline-table tr.is-selected > td:first-child { box-shadow: inset 3px 0 0 var(--primary-hover); }
 .lan-health .lan-health-timeline-chart { cursor: pointer; }
@@ -23581,6 +23723,52 @@ a.isp-outage-ack:hover {
     z-index: 5;
 }
 
+/* In the title row without adding to its height, so the charts below do not move when it appears. */
+.chart-header:has(> .chart-zoom-reset) {
+    position: relative;
+}
+
+.chart-header > .chart-zoom-reset {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 5;
+}
+.chart-zoom-reset > svg {
+    display: none;
+}
+@media (max-width: 768px) {
+    .chart-zoom-reset {
+        min-width: 0;
+        padding: 0 0.4rem;
+    }
+    .chart-zoom-reset > svg {
+        display: block;
+    }
+    .chart-zoom-reset > span {
+        display: none;
+    }
+}
+/* Beside series chips it takes its place in the row, left of them: over them, they could not be clicked. */
+.chart-header:has(> .chart-band-chips) > .chart-zoom-reset {
+    position: static;
+    transform: none;
+    flex-shrink: 0;
+    margin: -0.5rem 0;
+}
+.chart-header:has(> .chart-band-chips) > :is(.chart-band-chips, .mesh-chart-key) {
+    order: 1;
+    flex-shrink: 0;
+}
+.chart-header:has(> .chart-band-chips) > .chart-title {
+    margin-right: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .isp-hop-list {
     display: flex;
     flex-direction: column;
@@ -23801,8 +23989,15 @@ body.kiosk-mode .status-indicators {
 
 /* The shared stats table drops its top margin because it normally follows a chart, which brings
    its own space below the plot. This one follows the filter chips instead and needs the gap. */
-.port-stats-table .chart-card {
+.port-stats-table .chart-card,
+.device-proc-stats-table,
+.events-stats-table {
     margin-top: 0.5rem;
+}
+/* The shared stats table's size (chart-stats.js), so the three tables on the device page read as one set. */
+.device-proc-stats-table .data-table,
+.events-stats-table .data-table {
+    font-size: 0.8125rem;
 }
 
 .port-stats-table .data-table th,
@@ -23854,6 +24049,42 @@ body.kiosk-mode .status-indicators {
     background: var(--text-muted);
 }
 
+/* The bars table-top-scroll.js draws where the browser's own are overlays: a classic bar's 15px, with its thumb. */
+.table-responsive.has-drawn-scroll {
+    padding-bottom: 0;
+    scrollbar-width: none;
+}
+
+.table-responsive.has-drawn-scroll::-webkit-scrollbar {
+    display: none;
+}
+
+.table-scroll-drawn {
+    height: 15px;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+}
+
+.table-responsive > .table-scroll-drawn {
+    position: sticky;
+    left: 0;
+    width: 100%;
+    margin-top: 0.5rem;
+}
+
+.table-scroll-drawn > div {
+    height: 9px;
+    margin-top: 3px;
+    background: var(--bg-tertiary);
+    border-radius: 5px;
+}
+
+.table-scroll-drawn > div:hover,
+.table-scroll-drawn > div:active {
+    background: var(--text-muted);
+}
+
 .port-label {
     color: var(--text-primary);
 }
@@ -23880,6 +24111,1264 @@ body.kiosk-mode .status-indicators {
     text-decoration: underline;
 }
 
+/* The Client column's icon sits beside the name; the name alone takes the underline. */
+.port-client-link:has(.port-client-icon) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.port-client-link:has(.port-client-icon):hover {
+    text-decoration: none;
+}
+
+.port-client-link:has(.port-client-icon):hover > span {
+    text-decoration: underline;
+}
+
+.port-client-icon {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+}
+
+.port-uplink-tag {
+    margin-left: 0.4rem;
+    padding: 0 0.35rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius);
+    color: var(--text-secondary);
+    font-size: 0.6875rem;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.port-score {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.port-score:hover {
+    text-decoration: underline;
+}
+
+/* Expandable stats-table rows (chart-stats.js detail): the app's expand-wrapper animation inside a full-width row. */
+.data-table tr.stats-row-expandable {
+    cursor: pointer;
+}
+
+.data-table tr.row-expanded {
+    background: var(--bg-hover);
+}
+
+.data-table tr.row-expanded:hover {
+    background: var(--bg-row-expanded-hover);
+}
+
+.data-table tr.row-detail > td {
+    padding: 0;
+    border-top: none;
+}
+
+.data-table tr.row-detail .expand-wrapper.expanded {
+    border-top: 1px solid var(--border-color);
+}
+
+/* The chevron leads the cell's own content on one line, centered on it. */
+.data-table .row-lead {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+}
+.data-table .row-lead > .row-chevron {
+    flex: 0 0 auto;
+}
+.data-table .row-lead > .row-chevron-spacer {
+    visibility: hidden;
+}
+.row-detail-panel {
+    padding: 0.75rem 1rem 1rem;
+    background: var(--bg-tertiary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .data-table tr.row-detail .expand-wrapper {
+        transition: none;
+    }
+}
+
+.port-detail-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+}
+
+.port-detail-fact {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.port-detail .lan-health-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+/* On the panel's tertiary background, the chip takes the card color to stay visible. */
+.port-detail .lan-health-chip {
+    padding: 0.125rem 0.5rem;
+    border-radius: var(--border-radius);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+}
+
+.port-detail-actions {
+    margin-top: 0.75rem;
+}
+
+/* Sticks to the visible part of the scrolled table, so the button stays on screen on a phone. */
+.port-detail {
+    position: sticky;
+    left: 1rem;
+    max-width: calc(100vw - 4rem);
+}
+
+/* Tab bar (Client Performance, Device Details): in the page on a desktop, fixed to the bottom on a phone. */
+.dashboard-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    margin: 0 -16px -12px;
+    background: var(--bg-primary);
+    border-radius: 0;
+    position: relative;
+    flex-wrap: wrap;
+}
+.dashboard-controls::before,
+.dashboard-controls::after {
+    content: '';
+    position: absolute;
+    top: -6px;
+    width: 6px;
+    height: 6px;
+    background: var(--bg-primary);
+}
+.dashboard-controls::before {
+    left: 0;
+    mask: radial-gradient(circle at 100% 0, transparent 6px, black 6px);
+    -webkit-mask: radial-gradient(circle at 100% 0, transparent 6px, black 6px);
+}
+.dashboard-controls::after {
+    right: 0;
+    mask: radial-gradient(circle at 0 0, transparent 6px, black 6px);
+    -webkit-mask: radial-gradient(circle at 0 0, transparent 6px, black 6px);
+}
+.tab-bar {
+    display: flex;
+    gap: 0.25rem;
+    background: var(--bg-primary);
+    border-radius: var(--border-radius-lg);
+    padding: 0.25rem;
+}
+.tab-btn {
+    padding: 0.625rem 1.25rem;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    border-radius: var(--border-radius-lg);
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 500;
+    min-height: 44px;
+    transition: all 0.15s ease;
+}
+.tab-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+}
+.tab-btn.active {
+    background: var(--selected-bg);
+    box-shadow: var(--selected-edge);
+    color: white;
+}
+@media (max-width: 768px) {
+    .dashboard-controls,
+    .device-page-tabs {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        z-index: 10;
+        background: var(--bg-card);
+        padding: 8px 12px 17px;
+        box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.3);
+        flex-direction: row;
+        align-items: center;
+        margin: 0;
+    }
+    .dashboard-controls::before {
+        display: none;
+    }
+    /* A phone browser draws the page on below bottom: 0, under its own toolbar and the home indicator. This covers it. */
+    .dashboard-controls::after,
+    .device-page-tabs::after {
+        content: '';
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        width: auto;
+        height: 8rem;
+        background: linear-gradient(var(--bg-card), color-mix(in srgb, var(--bg-card) 70%, transparent) 4rem);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        mask: none;
+        -webkit-mask: none;
+        pointer-events: none;
+    }
+    .tab-bar {
+        justify-content: stretch;
+        flex: 1;
+    }
+    /* Sized to the label, never wrapped: "Data / Apps" in a quarter of a phone took two lines. */
+    .tab-btn {
+        flex: 1 1 auto;
+        white-space: nowrap;
+        text-align: center;
+        padding: 0.5rem 0.4rem;
+    }
+}
+
+/* Device Details (/monitoring/device/{mac}) */
+/* A device's restart reason beside its uptime: the Dashboard's device cards and the Uptime tile. */
+.uptime-value.has-reboot-reason,
+.reboot-reason-icon {
+    cursor: help;
+}
+.reboot-reason-icon {
+    color: var(--text-muted);
+}
+.reboot-reason-icon.reboot-unexpected {
+    color: var(--warning-color);
+}
+.monitoring-stat-card .reboot-reason-icon {
+    margin-right: 0.35rem;
+    font-size: 0.8em;
+}
+.device-page .page-title-row {
+    align-items: center;
+    gap: 0.75rem;
+}
+.device-page .page-title-row .device-icon {
+    flex: 0 0 auto;
+}
+/* The restart button at the title's scale: the Device Status card's corner size is too small beside an h1. */
+.device-page .page-title-row .device-restart-btn {
+    width: 36px;
+    height: 36px;
+}
+.device-page .page-title-row .device-restart-btn .line-icon {
+    width: 22px;
+    height: 22px;
+}
+.device-page .page-title-row .device-restart-btn:disabled {
+    cursor: default;
+}
+/* The two buttons act on the same device: closer to each other than to its name. */
+.device-page .page-title-row .device-speed-btn {
+    margin-left: -0.5rem;
+}
+/* Gray at rest, as the restart button beside it. The artwork is wider than tall: never a square size. */
+.device-speed-btn img {
+    width: auto;
+    height: 20px;
+    filter: grayscale(1);
+    opacity: 0.75;
+    transition: filter 0.15s ease, opacity 0.15s ease;
+}
+.device-speed-btn:is(:hover, :focus-visible) img {
+    filter: none;
+    opacity: 1;
+}
+/* A speed test's phase or failure, last on the line under the name, cut to one line so the header never moves. */
+.device-speed-status {
+    max-width: 17rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+}
+.device-speed-status.is-failed {
+    color: var(--danger-color);
+    cursor: help;
+}
+.device-speed-bar {
+    display: inline-block;
+    vertical-align: middle;
+    margin-left: 0.5rem;
+    width: 90px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--bg-tertiary);
+    overflow: hidden;
+}
+.device-speed-bar > span {
+    display: block;
+    height: 100%;
+    background: var(--primary-color);
+    transition: width 0.5s linear;
+}
+@media (max-width: 768px) {
+    /* Its own line, without the separator. The 17rem cap stays: a percentage lets a long failure widen the page. */
+    .device-page-meta > .device-speed-status {
+        flex: 1 0 17rem;
+    }
+    .device-page-meta > .device-speed-status::before {
+        display: none;
+    }
+}
+.device-speed-latest {
+    margin-bottom: 1.25rem;
+}
+.device-page-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0;
+    margin-top: 0.35rem;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+.device-page-meta > span + span::before {
+    content: "·";
+    margin: 0 0.5rem;
+    color: var(--text-muted);
+}
+.device-page-meta .device-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+/* The title block on the left; on the right, All Device Stats beside the device picker on the title line, and
+   Live Processes on its own at the foot of the header, so it reads as the page's action, not the picker's. */
+.device-page .page-header {
+    align-items: stretch;
+}
+.device-page .page-header-actions {
+    flex: 1 1 400px;
+    min-width: 0;
+    display: grid;
+    /* The picker keeps 300 px for a name; the links wrap onto a second line before it gives up more. */
+    grid-template-columns: minmax(0, max-content) minmax(300px, 460px);
+    grid-template-rows: auto auto;
+    justify-content: end;
+    align-content: space-between;
+    gap: 0.75rem 1rem;
+}
+.device-page .device-page-links {
+    display: contents;
+}
+.device-page .device-page-link-group {
+    grid-row: 1;
+    grid-column: 1;
+    align-self: center;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.25rem 1rem;
+}
+/* No picker (one device, or a console still connecting): the links take its place at the right edge. */
+.device-page .page-header-actions:not(:has(.device-picker)) .device-page-link-group {
+    grid-column: 1 / -1;
+    justify-self: end;
+}
+.device-page .device-page-links .device-proc-toggle {
+    grid-row: 2;
+    grid-column: 2;
+    justify-self: end;
+    align-self: end;
+    /* Down into the header's bottom margin, away from the picker, without making the header any taller. */
+    margin-bottom: -10px;
+}
+/* .card's overflow is not in play here, but the header's is: the list drops over the page below it. */
+.device-page .device-picker {
+    grid-row: 1;
+    grid-column: 2;
+    position: relative;
+    z-index: 20;
+    min-width: 0;
+}
+.device-page .device-picker .filterable-select {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+}
+.filterable-select .device-icon {
+    flex: 0 0 auto;
+}
+.device-page .device-proc-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+.device-page .device-proc-toggle.is-disabled {
+    opacity: 0.55;
+}
+/* A chart group its tab does not show. Out of view at its full width on purpose, never display: none: ApexCharts redraws
+   a chart whose card changes size, twice per tab change. A card with no data keeps its own inline display: none. */
+.device-page #device-health-charts-container > .card-body {
+    position: relative;
+}
+.chart-card.health-group-off {
+    position: absolute;
+    top: 0;
+    inset-inline: 1rem;
+    visibility: hidden;
+}
+/* The card body has no side padding on a phone. */
+@media (max-width: 768px) {
+    .chart-card.health-group-off {
+        inset-inline: 0;
+    }
+}
+/* The groups that hold several cards take no room; their cards keep their size. */
+.health-group-off:not(.chart-card) {
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
+
+/* The charts stack tighter than on Device Stats: one device's tooltip never needs the room (see device-health-charts.js). */
+.device-page #device-health-charts-container .chart-header {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+}
+/* A chart's band chips, on its title's line and no taller than it, so every chart header is the same height. */
+.device-page #device-health-charts-container .chart-header:has(.chart-band-chips) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+.chart-band-chips {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin: -0.25rem 0;
+}
+.chart-band-chips .band-badge {
+    border: none;
+    font-family: inherit;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.chart-band-chips .band-badge.inactive {
+    opacity: 0.4;
+}
+.chart-band-chips .wan-filter-reset {
+    position: static;
+    padding: 0 0.15rem;
+}
+
+/* A device's icon and name, linked to its page: the text around it sets the size, weight, and color. */
+.device-name-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    max-width: 100%;
+    color: inherit;
+    text-decoration: none;
+    vertical-align: middle;
+}
+a.device-name-link:is(:hover, :focus-visible),
+a.device-name-link:is(:hover, :focus-visible) .ap-name {
+    color: var(--primary-hover);
+}
+.device-name-link.ap-header-link {
+    gap: 0.6rem;
+}
+
+/* A mesh link's charts: which device it is to, and the line each direction draws. */
+.mesh-chart-peer {
+    margin-left: 0.5rem;
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+.device-page .chart-header:has(.mesh-chart-key) .chart-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.mesh-chart-key {
+    display: inline-flex;
+    gap: 0.6rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+.mesh-chart-key > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+.mesh-chart-key i {
+    width: 16px;
+    border-top: 2px solid currentColor;
+}
+.mesh-chart-key i.up {
+    border-top-style: dashed;
+}
+
+/* Mesh links on the Wi-Fi tab: a table over their charts, a row each. Where they do not fit side by side, a phone
+   included, each row stacks under its device, so no band is off screen. */
+.device-page .mesh-links {
+    container-type: inline-size;
+    margin-bottom: 1rem;
+}
+.mesh-links .mesh-links-table {
+    min-width: 0;
+    margin: 0;
+}
+.mesh-links-table td {
+    vertical-align: middle;
+}
+.mesh-links-table .is-empty {
+    color: var(--text-muted);
+}
+.mesh-link-peer {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: 0.75rem;
+}
+.mesh-link-peer > :first-child {
+    grid-row: span 2;
+}
+.mesh-link-peer-name {
+    color: var(--text-primary);
+    font-weight: 600;
+    text-decoration: none;
+}
+.mesh-link-peer-name:hover {
+    color: var(--primary-hover);
+}
+.mesh-link-kind {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+.mesh-link-health,
+.mesh-link-values,
+.mesh-link-channel {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    white-space: nowrap;
+}
+.mesh-link-channel {
+    margin-top: 0.15rem;
+}
+.mesh-link-band + .mesh-link-band {
+    margin-top: 0.5rem;
+}
+/* The words stay neutral: only the score is colored. */
+.mesh-link-score {
+    color: var(--text-secondary);
+    text-decoration: none;
+}
+.mesh-link-score:hover {
+    color: var(--text-primary);
+}
+/* What the column headers say, for the stacked layout. */
+.mesh-link-stacked {
+    display: none;
+}
+@container (max-width: 1100px) {
+    .mesh-links-table :is(th, td) {
+        padding-inline: 0.6rem;
+    }
+}
+@container (max-width: 900px) {
+    /* A phone's card has this padding already. */
+    @media (min-width: 769px) {
+        .mesh-links > .table-responsive {
+            padding: 0.75rem 1rem;
+        }
+    }
+    .mesh-links-table,
+    .mesh-links-table tbody {
+        display: block;
+    }
+    .mesh-links-table thead,
+    .mesh-link-row > td.is-empty:nth-child(n) {
+        display: none;
+    }
+    .mesh-link-row {
+        padding: 0;
+        display: grid;
+        grid-template-columns: auto minmax(0, auto) 1fr;
+        align-items: center;
+        gap: 0 0.75rem;
+    }
+    .mesh-link-row + .mesh-link-row {
+        margin-top: 0.75rem;
+        padding-top: 0.75rem;
+        border-top: 1px solid var(--border-color);
+    }
+    /* The device and health cells dissolve into the row's grid: name and status, then kind and score. */
+    .mesh-link-row > td:nth-child(-n+2),
+    .mesh-link-peer,
+    .mesh-link-health {
+        display: contents;
+    }
+    .mesh-link-peer > :first-child {
+        grid-area: 1 / 1 / 3;
+    }
+    .mesh-link-peer-name,
+    .mesh-link-kind {
+        grid-column: 2;
+    }
+    .mesh-link-health > * {
+        grid-column: 3;
+        justify-self: start;
+    }
+    .mesh-link-health > .status-badge {
+        grid-row: 1;
+    }
+    .mesh-link-kind,
+    .mesh-link-health > .mesh-link-score {
+        grid-row: 2;
+        margin-top: 0.2rem;
+        font-size: 0.8rem;
+    }
+    .mesh-link-row > td:nth-child(n+3):not(.is-empty) {
+        display: block;
+        grid-column: 1 / -1;
+        padding: 0.6rem 0 0;
+        border: 0;
+    }
+    .mesh-link-band {
+        display: flex;
+        flex-direction: column-reverse;
+        gap: 0.2rem;
+    }
+    .mesh-link-stacked {
+        display: inline;
+    }
+}
+
+/* Device Details' tabs. A tab off screen keeps its layout width, so its charts and tables are drawn when it opens. */
+.device-page {
+    position: relative;
+}
+.device-page-tabs {
+    display: flex;
+    margin-bottom: 1rem;
+}
+.device-page-tabs-rail {
+    display: none;
+}
+/* Above a phone, where the tabs are in the page: a second bar shows at the bottom of the view while they are scrolled
+   past. It sticks to the scroll area's edge, never the window's, so it never covers the footer or the scrollbar. */
+@media (min-width: 769px) {
+    .device-page {
+        padding-bottom: 56px;
+    }
+    /* Over the page's own height plus the view's bottom padding, so the bar has the whole page to stick through. */
+    .device-page-tabs-rail {
+        display: flex;
+        align-items: flex-end;
+        position: absolute;
+        inset: 0 0 -24px;
+        z-index: 10;
+        pointer-events: none;
+    }
+    .device-page-tabs-bottom {
+        position: sticky;
+        bottom: -24px;
+        display: flex;
+        flex: 1;
+        padding: 6px 12px;
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
+        border-bottom: 0;
+        border-radius: var(--border-radius-lg) var(--border-radius-lg) 0 0;
+        box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.3);
+        visibility: hidden;
+        opacity: 0;
+        transition: opacity 0.15s ease, visibility 0.15s;
+    }
+    .device-page-tabs-bottom.is-shown {
+        visibility: visible;
+        opacity: 1;
+        pointer-events: auto;
+    }
+    /* Clear of the bar and the footer under it. */
+    .device-page .wifi-toast {
+        bottom: 9rem;
+    }
+}
+/* The page scrolls in .main-content here, which has no padding to stick through. */
+@media (min-width: 769px) and (max-width: 1024px) {
+    .device-page-tabs-bottom {
+        bottom: 0;
+    }
+}
+.device-page[data-tab="health"] .device-tab-pane:not([data-tabs~="health"]),
+.device-page[data-tab="wifi"] .device-tab-pane:not([data-tabs~="wifi"]),
+.device-page[data-tab="ports"] .device-tab-pane:not([data-tabs~="ports"]),
+.device-page[data-tab="speed"] .device-tab-pane:not([data-tabs~="speed"]) {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
+/* What a shared card shows on one of its tabs only. */
+.device-page[data-tab="health"] .device-tab-only:not([data-tabs~="health"]),
+.device-page[data-tab="wifi"] .device-tab-only:not([data-tabs~="wifi"]) {
+    display: none !important;
+}
+.device-tab-pane > .card:first-child {
+    margin-top: 0 !important;
+}
+@media (max-width: 768px) {
+    .device-page {
+        padding-bottom: 80px;
+    }
+    /* Clear of the tab bar. */
+    .device-page .wifi-toast {
+        bottom: calc(80px + 0.5rem);
+    }
+}
+/* One line where it fits; on a phone it can break only before the two speeds. */
+.speed-result-toast {
+    display: flex;
+    width: max-content;
+    max-width: min(32rem, calc(100vw - 2rem));
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+.speed-result-toast-open {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.speed-result-toast-open:is(:hover, :focus-visible) .speed-result-toast-link {
+    text-decoration: underline;
+}
+.speed-result-toast-rates {
+    white-space: nowrap;
+}
+.speed-result-toast-link {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--primary-hover);
+}
+
+/* One device, and its lines are colored by reading: the device's own color stands for nothing here. */
+.device-page .health-stats-table .wan-badge-dot {
+    display: none;
+}
+
+.device-page .device-stat-cards {
+    margin-bottom: 1rem;
+}
+/* Eight tiles or more wrap as rows of five, or fit one row on a wide screen: never one tile alone on a row.
+   The throughput pair is one child and two tiles. */
+@media (min-width: 769px) and (max-width: 1499px) {
+    .device-page .device-stat-cards:has(> :nth-child(7)) > .monitoring-stat-card {
+        flex-basis: 17%;
+    }
+    .device-page .device-stat-cards:has(> :nth-child(7)) > .monitoring-stat-pair {
+        flex-basis: calc(34% + 0.75rem);
+    }
+}
+@media (min-width: 1500px) {
+    .device-page .device-stat-cards > .monitoring-stat-card {
+        flex-basis: 100px;
+    }
+    .device-page .device-stat-cards > .monitoring-stat-pair {
+        flex-basis: 212px;
+    }
+}
+@media (max-width: 768px) {
+    .device-page .device-stat-cards:has(> :nth-child(7)) > .monitoring-stat-card {
+        flex-basis: 21%;
+    }
+    .device-page .device-stat-cards:has(> :nth-child(7)) > .monitoring-stat-pair {
+        flex-basis: calc(42% + 0.5rem);
+    }
+    /* Eight or nine tiles: the pair leaves room for one tile only, which pushes the rest to a full last row. */
+    .device-page .device-stat-cards:has(> :nth-child(7)):not(:has(> :nth-child(9))) > .monitoring-stat-pair {
+        flex-basis: 60%;
+    }
+}
+.device-page a.device-tile-link {
+    color: inherit;
+    text-decoration: none;
+}
+.device-proc-card {
+    margin-bottom: 1rem;
+}
+.device-proc-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: 0.75rem;
+}
+.device-proc-status .lan-flow-map-mode {
+    /* Letter spacing also follows the last letter: taken off here, the word sits centered. */
+    padding-right: calc(0.55rem - 0.05em);
+}
+.device-proc-card:not([data-proc-stale]) .device-proc-reconnecting,
+.device-proc-card[data-proc-stale] .device-proc-status > :not(.device-proc-reconnecting) {
+    display: none !important;
+}
+.device-proc-status-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+/* Load shades for Live Processes: soft green, sand, and brick, as a top-style monitor reads load at a glance. */
+:root {
+    --load-low: #77ca9b;
+    --load-mid: #cbc06c;
+    --load-high: #dc4c4c;
+    /* The process list's own shades, a step brighter: load, plain text, and the gray its rows fade to. */
+    --proc-low: #80d0a3;
+    --proc-mid: #dcd179;
+    --proc-high: #d45454;
+    --proc-text: #cccccc;
+    --proc-gray: var(--text-muted);
+    /* CPU Breakdown's parts beside --info-color, from the chart series colors. */
+    --cpu-kernel: #a78bfa;
+    --cpu-network: #2ba89a;
+    --cpu-interrupts: #f59e0b;
+}
+.load-history {
+    display: block;
+    width: 100%;
+}
+.load-history-total {
+    height: 96px;
+    margin-top: 0.35rem;
+    border-radius: 4px;
+    background: var(--bg-tertiary);
+}
+/* The pointer's line over a CPU graph (load-history-hover.js). */
+.load-history-line {
+    display: none;
+    position: fixed;
+    width: 1px;
+    background: var(--text-secondary);
+    pointer-events: none;
+    z-index: 999;
+}
+.load-history-core {
+    height: 18px;
+    border-radius: 2px;
+    background: var(--bg-tertiary);
+}
+.load-history-shaper {
+    height: 24px;
+    border-radius: 2px;
+    background: var(--bg-tertiary);
+}
+/* One row, or two by two: never a wrap that a longer number can trigger, which would move the table each tick. */
+.device-proc-parts {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.2rem 0.5rem;
+    margin-top: 0.45rem;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-parts i {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 0.35rem;
+    border-radius: 2px;
+}
+.device-proc-parts b,
+.device-proc-shaper-value b {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+.device-proc-hot-core {
+    margin-top: 0.35rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+/* The WANs' shapers, across the card under the summary's columns. */
+.device-proc-shapers {
+    grid-column: 1 / -1;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color);
+}
+.device-proc-wans {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 0.9rem 1.5rem;
+}
+.device-proc-wan {
+    min-width: 0;
+}
+.device-proc-wan-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.75rem;
+    white-space: nowrap;
+}
+.device-proc-wan-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+a.device-proc-wan-name:hover {
+    color: var(--primary-hover);
+}
+.device-proc-wan-meta,
+.device-proc-shaper-unit {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-shaper {
+    display: grid;
+    grid-template-columns: 0.8rem minmax(0, 1fr) 6rem;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.3rem;
+    font-size: 0.75rem;
+}
+.device-proc-shaper-value {
+    text-align: right;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-shaper-value .at-limit {
+    color: var(--warning-color);
+}
+/* Desktop draws each direction's history; a phone has room for one meter row per WAN instead. */
+.device-proc-shaper > .lt-meter,
+.device-proc-wan-token {
+    display: none;
+}
+/* Each cell's color comes from ProcessRowColors, down to gray along the list. By color, never opacity, which would fade
+   the row lines too. The row under the pointer reads at full color. */
+.device-proc-table tbody td {
+    color: var(--proc-color, var(--proc-row));
+}
+.device-proc-table tbody tr:hover td {
+    color: var(--proc-full, var(--proc-text));
+}
+.device-events-range {
+    margin-left: auto;
+}
+.device-proc-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr);
+    gap: 1rem 1.5rem;
+    margin-bottom: 1rem;
+}
+.device-proc-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    margin-bottom: 0.4rem;
+}
+.device-proc-head strong {
+    color: var(--text-primary);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-size {
+    margin-right: 0.6rem;
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+.device-proc-head-sub {
+    margin-top: 0.75rem;
+}
+.device-proc-cores {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 0.35rem 1rem;
+    margin-top: 0.6rem;
+}
+.device-proc-core {
+    display: grid;
+    grid-template-columns: 1.5rem 1fr 2.75rem;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-core-label {
+    color: var(--text-muted);
+    text-align: right;
+}
+.device-proc-core-value {
+    color: var(--text-secondary);
+    text-align: right;
+}
+.device-proc-facts {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.8125rem;
+}
+.device-proc-block > .lt-meter {
+    margin-top: 0;
+}
+.device-events-data .device-event-kind {
+    white-space: nowrap;
+}
+.device-event-glyph {
+    display: inline-block;
+    width: 1.1em;
+    margin-right: 0.3rem;
+    text-align: center;
+    font-weight: 600;
+}
+.device-proc-facts .detail-value {
+    font-variant-numeric: tabular-nums;
+}
+/* At the foot of the column, so it keeps one distance from the table however many cores the CPU block shows. */
+.device-proc-filter {
+    margin-top: auto;
+    padding-top: 0.75rem;
+}
+.device-proc-table td {
+    white-space: nowrap;
+}
+.device-proc-table .device-proc-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.device-proc-table th.sortable:nth-child(n+4):not(:nth-child(8)) {
+    text-align: right;
+}
+.device-proc-table .device-proc-name {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* Fixed widths, never sized by content: every sample brings other names and commands, and one long enough to
+   overflow would show both scrollbars and move everything below the table. The copy card holds the full text. */
+.device-proc-table {
+    table-layout: fixed;
+    min-width: 900px;
+}
+.device-proc-table th:nth-child(1) { width: 84px; }
+.device-proc-table th:nth-child(2) { width: 20%; }
+.device-proc-table th:nth-child(3) { width: 104px; }
+.device-proc-table th:nth-child(4) { width: 92px; }
+.device-proc-table th:nth-child(5) { width: 100px; }
+.device-proc-table th:nth-child(6) { width: 98px; }
+.device-proc-table th:nth-child(7) { width: 108px; }
+.device-proc-table .device-proc-cmd {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+}
+.device-proc-more,
+.device-events-more {
+    display: flex;
+    justify-content: center;
+    margin-top: 0.75rem;
+}
+.device-proc-ended {
+    padding: 1.5rem 1rem;
+}
+.device-events-data td {
+    vertical-align: top;
+}
+.device-events-data .device-event-time {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+}
+.device-events-data .device-event-title {
+    font-weight: 500;
+}
+.device-events-data .device-event-detail {
+    color: var(--text-secondary);
+    min-width: 220px;
+}
+@media (max-width: 1500px) {
+    .device-proc-parts {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 1024px) {
+    .device-proc-summary {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .device-proc-summary > .device-proc-block:first-child {
+        grid-column: 1 / -1;
+    }
+}
+@media (max-width: 768px) {
+    /* The back button stands beside the title only, so the picker and links below take the full width. */
+    .device-page .page-header {
+        padding-left: 0;
+        row-gap: 0.75rem;
+        margin-bottom: 0.75rem;
+    }
+    .device-page .page-header > .page-back-btn {
+        position: static;
+        flex: 0 0 32px;
+        max-height: none;
+    }
+    .device-page .device-page-title {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    /* Every item has a separator box on its left, and the first column of them is clipped: a wrapped line never starts with one. */
+    .device-page-meta {
+        margin-left: -1.25rem;
+        clip-path: inset(0 0 0 1.25rem);
+    }
+    .device-page-meta > span::before,
+    .device-page-meta > span + span::before {
+        content: "·";
+        display: inline-block;
+        width: 1.25rem;
+        margin: 0;
+        text-align: center;
+    }
+    .device-page-meta > .device-status::before {
+        margin-right: -0.35rem;
+    }
+    .device-page-meta > .device-speed-status {
+        padding-left: 1.25rem;
+    }
+    .device-page .page-header-actions {
+        flex-basis: 100%;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.75rem;
+        margin-left: 0;
+    }
+    .device-page .device-page-links .device-proc-toggle {
+        margin-bottom: 0;
+    }
+    .device-page .device-page-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+    }
+    .device-page .device-picker .filterable-select {
+        min-width: 0;
+        max-width: none;
+        flex: 1;
+    }
+    /* A phone's closed picker gives the name the whole width; the list still shows each device's model and IP. */
+    .device-page .device-picker .filterable-select-display .option-mac {
+        display: none;
+    }
+    .device-proc-summary {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .device-proc-cores {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    /* The filter closes the facts, and it stays right above the table. */
+    .device-proc-facts {
+        order: 1;
+    }
+    .device-proc-wans {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.4rem;
+    }
+    .device-proc-wan {
+        display: grid;
+        grid-template-columns: 2.9rem minmax(0, 1fr) minmax(0, 1fr);
+        align-items: center;
+        gap: 0.6rem;
+    }
+    .device-proc-wan-label,
+    .device-proc-wan-meta,
+    .device-proc-shaper > .load-history {
+        display: none;
+    }
+    .device-proc-wan-token {
+        display: inline;
+        font-size: 0.75rem;
+    }
+    .device-proc-shaper {
+        grid-template-columns: 0.6rem minmax(0, 1fr) 4.6rem;
+        gap: 0.3rem;
+        margin-top: 0;
+    }
+    .device-proc-shaper > .lt-meter {
+        display: flex;
+        margin-top: 0;
+    }
+    .device-proc-filter {
+        max-width: none;
+    }
+    /* Columns drop on a phone, so these two fit the screen: the table-wide 500 px floor would push CPU % off it. */
+    .device-proc-table,
+    .device-events-data {
+        min-width: 0;
+    }
+    .device-proc-table th:nth-child(1) { width: 64px; }
+    .device-proc-table th:nth-child(2) { width: auto; }
+    .device-proc-table th:nth-child(4) { width: 88px; }
+    .device-proc-table th:nth-child(5) { width: 84px; }
+    .device-proc-table th,
+    .device-proc-table td,
+    .device-events-data th,
+    .device-events-data td {
+        padding: 0.6rem 0.5rem;
+    }
+    .device-events-data .device-event-sub {
+        display: block;
+        margin-top: 0.2rem;
+        font-weight: 400;
+        color: var(--text-secondary);
+    }
+}
+@media (min-width: 769px) {
+    .device-events-data .device-event-sub {
+        display: none;
+    }
+}
 @media (max-width: 768px) {
     .port-stats-1dev .data-table thead th:first-child,
     .port-stats-1dev .data-table td[data-stat-id] {
@@ -31902,11 +33391,11 @@ body:has(.top-bar-hidden) .btn-fit {
     }
 }
 
-/* A row ticked for an action (a snapshot for Compare, a device for a batch test): the app's selected-item
-   color, with its edge drawn down the left of the row. */
+/* A row ticked for an action (a snapshot for Compare, a device for a batch test): the shade of a stats table's
+   Latest columns, with the selected edge drawn down the left of the row. */
 .change-control .cc-snap-item.is-selected,
 .data-table tr.row-ticked > td {
-    background: var(--selected-bg);
+    background: var(--highlight-bg);
 }
 
 .change-control .cc-snap-item.is-selected,

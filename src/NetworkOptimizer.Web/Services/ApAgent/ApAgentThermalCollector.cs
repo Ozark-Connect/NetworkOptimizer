@@ -10,10 +10,10 @@ namespace NetworkOptimizer.Web.Services.ApAgent;
 /// Writes one site's AP Agent temperatures to <c>device_health</c> and turns radio TX thermal
 /// throttling into events and alerts.
 ///
-/// The CPU temperature lands on <c>temperature_c</c> for access point hardware only. A Wi-Fi
-/// gateway already has a temperature from SNMP or the console, and a second writer on that field
-/// would interleave two sensors on one line. Radio temperatures are their own fields, so they are
-/// written for every target.
+/// The CPU temperature lands on <c>temperature_c</c> for access points only, a Wi-Fi gateway in AP
+/// mode included. A site's own gateway already has a temperature from SNMP or the console, and a
+/// second writer on that field would interleave two sensors on one line. Radio temperatures are
+/// their own fields, so they are written for every target.
 /// </summary>
 public sealed class ApAgentThermalCollector
 {
@@ -64,10 +64,9 @@ public sealed class ApAgentThermalCollector
 
         var now = DateTime.UtcNow;
         var mac = ApAgentWifiFieldMapper.NormalizeMac(target.Mac);
-        var deviceType = MonitoringCollectionAgent.DescribeDeviceType(target.HardwareType);
-        var isAp = target.HardwareType == DeviceType.AccessPoint;
+        var deviceType = MonitoringCollectionAgent.DescribeDeviceType(target.Role);
 
-        var cpu = isAp ? ApAgentThermalReader.CpuTempC(thermal) : null;
+        var cpu = CpuTempFor(target, thermal);
         var fields = new List<KeyValuePair<string, object>>();
         if (cpu is { } c) fields.Add(new("temperature_c", c));
         foreach (var (field, value) in ApAgentThermalReader.RadioTemps(payload).OrderBy(kv => kv.Key, StringComparer.Ordinal))
@@ -93,6 +92,10 @@ public sealed class ApAgentThermalCollector
                 await RecordThrottleAsync(target, mac, deviceType, onset, now, ct);
         }
     }
+
+    /// <summary>The CPU temperature this target's agent supplies, or null on the site's gateway, which has its own source.</summary>
+    internal static double? CpuTempFor(ApAgentTarget target, ApAgentThermal thermal) =>
+        target.Role == DeviceType.AccessPoint ? ApAgentThermalReader.CpuTempC(thermal) : null;
 
     private async Task RecordThrottleAsync(
         ApAgentTarget target, string mac, string deviceType, ApRadioThrottleOnset onset, DateTime at, CancellationToken ct)

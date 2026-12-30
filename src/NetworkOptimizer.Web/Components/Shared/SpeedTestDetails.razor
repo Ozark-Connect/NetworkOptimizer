@@ -1039,14 +1039,13 @@
     private string? GetDeviceTooltip(NetworkHop hop)
     {
         var tip = GetDeviceTooltipBody(hop);
-        var opens = DeviceStatsHref(hop) != null ? "Device Stats"
+        var opens = DeviceStatsHref(hop) != null ? NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.DevicePageName
             : ClientPerformanceHref(hop) != null || (IsClickableWirelessClient(hop) && !HideClientDashboardLink) ? "Client Performance" : null;
         return opens == null ? tip : tip + $"<div class='wifi-tooltip-hint'>Click for {opens}</div>";
     }
 
     /// <summary>
-    /// Monitoring - Device Stats for a switch, AP, or gateway hop, framed on the middle of the test
-    /// and picked out on the chips. Null for other hops, or when the site has no monitoring.
+    /// The device page for a switch, AP, or gateway hop, framed on the middle of the test. Null for other hops, or when the site has no monitoring.
     /// </summary>
     private string? DeviceStatsHref(NetworkHop hop)
     {
@@ -1054,7 +1053,7 @@
         if (hop.Type is not (HopType.Switch or HopType.AccessPoint or HopType.Gateway)) return null;
         // LiveViewAtMs is where the traffic starts; one leg on from there is the middle of both.
         var midMs = LiveViewAtMs + DurationSeconds * 1000L;
-        return NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.DeviceStats(hop.DeviceMac, midMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.Device(hop.DeviceMac, midMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     /// <summary>

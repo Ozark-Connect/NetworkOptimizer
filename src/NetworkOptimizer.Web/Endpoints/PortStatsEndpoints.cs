@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
+using NetworkOptimizer.UniFi;
+using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.Authorization;
 
@@ -49,6 +51,8 @@ public static class PortStatsEndpoints
             NetworkOptimizer.Web.Services.Monitoring.LanHealth.ILanHealthService lanHealth,
             NetworkOptimizer.Web.Services.LanFlowMap.LanFlowMapCache mapCache,
             NetworkOptimizer.Web.Services.WiredPortPresence.IWiredPortPresenceService portPresence,
+            NetworkOptimizer.Web.Services.ClientIcons.IClientIcons clientIcons,
+            NetworkOptimizer.Web.Services.ClientIcons.ClientIconRegistry iconRegistry,
             string? macs,
             DateTime? at,
             CancellationToken ct) =>
@@ -115,16 +119,24 @@ public static class PortStatsEndpoints
                     friendlyByMacIf[k] = m.FriendlyName!;
             }
 
+            points = ResolveConsoleOnlyPorts(points, mapByKey);
+
             var poeByPort = at.HasValue
                 ? await HistoricPoeAsync(influx, at.Value, mapByKey, ct)
                 : await LivePoeAsync(connectionService, ct);
 
+            var (classifiers, labels) = await PortClassifiersAsync(connectionService,
+                await db.MonitoringInterfaces.AsNoTracking().Select(i => i.Name).ToListAsync(ct), ct);
+
             // Each port's LAN Health link (today's), so a row opens its link page. Empty when LAN Health has none yet.
             var lanByPort = new Dictionary<(string Mac, int Port), NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth>();
+            var uplinkByMac = new Dictionary<string, NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth>();
             try
             {
                 var report = await lanHealth.GetReportAsync(48, TimeZoneInfo.Utc, NetworkOptimizer.Core.Helpers.DisplayFormat.Fallback, ct);
                 lanByPort = NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinkMatch.ByPort(report.Links);
+                foreach (var l in report.Links.Where(l => l.Link.IsFabric && !string.IsNullOrEmpty(l.Link.Downstream.DeviceMac)))
+                    uplinkByMac.TryAdd(Norm(l.Link.Downstream.DeviceMac), l);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { /* The table renders without the links. */ }
 
@@ -132,7 +144,8 @@ public static class PortStatsEndpoints
             // before then, as the live table shows the port's last client. A port shared at the instant stays empty.
             if (histClients != null && at.HasValue)
             {
-                var empty = points
+                // Never for a console-only port: unused since its device started, so its last client is from before that.
+                var empty = points.Where(p => !p.ConsoleOnly)
                     .Select(p => (Mac: Norm(p.DeviceMac), Port: mapByKey.GetValueOrDefault((Norm(p.DeviceMac), p.IfName))?.PortNumber))
                     .Where(p => p.Port is int n && !histClients.ContainsKey((p.Mac, n)) && !histShared.ContainsKey((p.Mac, n))
                         && !IsFabricPort(lanByPort, p.Mac, n))
@@ -144,6 +157,13 @@ public static class PortStatsEndpoints
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { /* The column shows the instant's clients only. */ }
             }
+
+            // Icons for the Client column: the client's as UniFi Network shows it, a device's product image.
+            var icons = NetworkOptimizer.Web.Services.ClientIcons.ClientIconMap.Empty;
+            try { icons = await clientIcons.GetMapAsync(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { /* The column shows names alone. */ }
+            string? DeviceImage(string? model) =>
+                iconRegistry.DeviceImageUrl(model, siteContext.Slug) ?? NetworkOptimizer.Web.Components.Shared.DeviceIcon.GetIconPath(model);
 
             NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkRecord? LanClient(string deviceMac, int port) =>
                 LanHealthPortClient(lanByPort, deviceMac, port);
@@ -172,15 +192,23 @@ public static class PortStatsEndpoints
                     var mac = Norm(g.Key);
                     targetByMac.TryGetValue(mac, out var target);
                     var type = NormalizeType(target?.AutoLabel);
+                    var classifier = classifiers(type, mac);
+                    var labelByIf = labels(mac, g.Select(p => p.IfName));
                     return new
                     {
                         mac = g.Key,
                         name = !string.IsNullOrWhiteSpace(target?.Name) ? target!.Name : g.Key,
                         type,
-                        // Switches only: drop logical-interface noise before the friendly-name
-                        // resolution below. Physical and renamed ports pass through untouched.
+                        // Switches: drop logical-interface noise before the friendly-name resolution
+                        // below. Physical and renamed ports pass through untouched. APs: drop the kernel's
+                        // unused tunnel devices.
                         ports = g
-                            .Where(p => type != "switch" || !IsJunkSwitchInterface(p.IfName))
+                            .Where(p => type switch
+                            {
+                                "switch" => !IsJunkSwitchInterface(p.IfName),
+                                "ap" => !PortClassifier.IsStub(p.IfName),
+                                _ => true,
+                            })
                             .Select(p =>
                             {
                                 mapByKey.TryGetValue((mac, p.IfName), out var nm);
@@ -192,6 +220,16 @@ public static class PortStatsEndpoints
                                 if (sub.Success)
                                     mapByKey.TryGetValue((mac, sub.Groups["base"].Value), out parent);
                                 var portNumber = nm?.PortNumber ?? parent?.PortNumber;
+                                // An access point's uplink often has no port number (a mesh link never does), so its LAN Health
+                                // link is found by the device it belongs to.
+                                var isUplink = classifier.IsUplink(p.IfName);
+                                var link = nm?.PortNumber is int own && lanByPort.TryGetValue((mac, own), out var byPort) ? byPort
+                                    : isUplink ? uplinkByMac.GetValueOrDefault(mac) : null;
+                                // A mesh parent's end of the same link, by the child on this interface.
+                                var isMeshLink = false;
+                                if (link == null && classifier.MeshChildOf(p.IfName) is { } child
+                                    && uplinkByMac.GetValueOrDefault(Norm(child)) is { } down && Norm(down.Link.Upstream.DeviceMac) == mac)
+                                    (link, isMeshLink) = (down, true);
                                 // Single wired client on this physical port (links to the
                                 // Client Dashboard). Keyed on the port's OWN number so a
                                 // VLAN sub-interface doesn't borrow the parent's client.
@@ -236,23 +274,33 @@ public static class PortStatsEndpoints
                                     ifName = p.IfName,
                                     portId = p.PortId,
                                     portNumber,
+                                    // Trunk, WAN, 5 GHz...: as configured now, on a historic scrub too.
+                                    category = classifier.CategoryOf(p.IfName, portNumber),
                                     connectedMac = clientMac,
                                     connectedIp = clientIp,
                                     connectedName = clientName,
                                     connectedCount = clientCount,
                                     // The port's own number, as the client: a VLAN sub-interface draws no power.
                                     // The port's own number: a VLAN sub-interface is not a link.
-                                    lanHealthHref = nm?.PortNumber is int lp && lanByPort.TryGetValue((mac, lp), out var lh)
-                                        ? NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(lh.Link.Id) : null,
+                                    // Also set on a mesh uplink, whose category is Mesh.
+                                    isUplink,
+                                    isMeshLink,
+                                    lanHealthHref = link != null
+                                        ? NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(link.Link.Id) : null,
+                                    lanHealth = link != null ? PortLink(link, mac) : null,
+                                    peer = link != null ? Peer(link, mac, DeviceImage) : null,
+                                    connectedIconUrl = clientMac != null ? icons.UrlFor(clientMac) : null,
                                     poeWatts = nm?.PortNumber is int pp && poeByPort.TryGetValue((mac, pp), out var watts) ? watts : (double?)null,
                                     // Agent-resolved WAN/carrier label wins (e.g. gre1 ->
                                     // "WAN3 - AT&T Wireless"); otherwise the port_table /
                                     // sub-interface friendly name.
                                     friendlyName = liveStats.GetInterfaceLabel(mac, p.IfName)
+                                        // The live labels are in memory only: none after a restart until the device is read again.
+                                        ?? labelByIf.GetValueOrDefault(p.IfName)
                                         ?? ResolveFriendly(mac, p.IfName),
                                     isSfp = nm?.IsSfp ?? parent?.IsSfp,
                                     linkSpeedMbps = LinkSpeedAt(p, type, historic: at.HasValue) ?? nm?.SpeedMbps,
-                                    operStatus = p.OperStatus,
+                                    operStatus = OperStatusOf(p.OperStatus, classifier.IsMeshUplink(p.IfName), at.HasValue, p.RateInBps, p.RateOutBps),
                                     rateInBps = p.RateInBps,
                                     rateOutBps = p.RateOutBps,
                                     bytesIn = p.BytesIn,
@@ -281,6 +329,72 @@ public static class PortStatsEndpoints
 
             return Results.Ok(new { at = at?.ToUniversalTime().ToString("o"), devices });
         });
+    }
+
+    /// <summary>
+    /// The points with each console-only down port under the name SNMP gives it, as the live table lists it. Dropped when
+    /// SNMP has a row for that port number, and on a device SNMP has no rows for, which the live table does not list.
+    /// </summary>
+    internal static IReadOnlyList<MonitoringInfluxClient.PortStatsPoint> ResolveConsoleOnlyPorts(
+        IReadOnlyList<MonitoringInfluxClient.PortStatsPoint> points, IReadOnlyDictionary<(string mac, string ifName), InterfaceNameMap> mapByKey)
+    {
+        if (!points.Any(p => p.ConsoleOnly)) return points;
+        var snmp = points.Where(p => !p.ConsoleOnly).ToList();
+        var devices = snmp.Select(p => Norm(p.DeviceMac)).ToHashSet();
+        var covered = snmp.Select(p => (Norm(p.DeviceMac), mapByKey.GetValueOrDefault((Norm(p.DeviceMac), p.IfName))?.PortNumber)).ToHashSet();
+        // A port keeps a map row per name it has had; the current one carries its friendly name.
+        var nameByPort = mapByKey.Values.Where(m => m.PortNumber is > 0)
+            .GroupBy(m => (Norm(m.DeviceMac), m.PortNumber!.Value))
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(m => m.IfName == m.FriendlyName).First().IfName);
+        foreach (var p in points.Where(p => p.ConsoleOnly))
+        {
+            var mac = Norm(p.DeviceMac);
+            int? port = p.PortId.StartsWith("pt:", StringComparison.Ordinal) && int.TryParse(p.PortId.AsSpan(3), out var n) ? n
+                : mapByKey.GetValueOrDefault((mac, p.IfName))?.PortNumber;
+            if (port is int number && devices.Contains(mac) && !covered.Contains((mac, number))
+                && nameByPort.TryGetValue((mac, number), out var ifName))
+                snmp.Add(p with { IfName = ifName });
+        }
+        return snmp;
+    }
+
+    /// <summary>
+    /// A port's status as SNMP reports it, except on a mesh uplink. An MLO backhaul authenticates on one link, and the
+    /// kernel leaves the others dormant for good, which SNMP reports as down while they carry traffic. Live, the console
+    /// listing the station as the uplink is what makes it up; on a historic scrub, its traffic then.
+    /// </summary>
+    internal static int? OperStatusOf(int? snmp, bool isMeshUplink, bool historic, double? rateIn, double? rateOut) =>
+        isMeshUplink && snmp is not (null or 1) && (!historic || rateIn > 0 || rateOut > 0) ? 1 : snmp;
+
+    /// <summary>
+    /// The port classifier for a device type and MAC, from the console's cached devices and port profiles. With the
+    /// console not answering, interface names alone decide, so a switch's ports have no category until it is back.
+    /// </summary>
+    private static async Task<(Func<string, string, PortClassifier> Classifiers, Func<string, IEnumerable<string>, Dictionary<string, string>> Labels)> PortClassifiersAsync(
+        UniFiConnectionService connection, IReadOnlyList<string> wanSideInterfaces, CancellationToken ct)
+    {
+        var devices = new Dictionary<string, UniFiDeviceResponse>();
+        var profiles = new Dictionary<string, UniFiPortProfile>();
+        IReadOnlyList<NetworkInfo> networks = [];
+        if (connection.Client is { } client)
+        {
+            try
+            {
+                foreach (var device in await client.GetDevicesAsync(ct))
+                    devices[Norm(device.Mac ?? "")] = device;
+                if (devices.Values.Any(d => d.PortTable?.Any(p => !string.IsNullOrEmpty(p.PortConfId)) == true))
+                    foreach (var profile in await client.GetPortProfilesAsync(ct, useCache: true))
+                        profiles[profile.Id] = profile;
+                networks = await connection.GetNetworksAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Categories are a filter and labels have a fallback: the table renders without them.
+            }
+        }
+        return ((type, mac) => new PortClassifier(type, devices.GetValueOrDefault(mac), profiles, wanSideInterfaces),
+            (mac, ifNames) => devices.GetValueOrDefault(mac) is { } device
+                ? InterfaceLabelResolver.BuildLabels(device, networks, ifNames) : []);
     }
 
     /// <summary>
@@ -364,7 +478,41 @@ public static class PortStatsEndpoints
         return (clientMac, string.IsNullOrWhiteSpace(ip) ? null : ip, string.IsNullOrWhiteSpace(name) ? null : name);
     }
 
-    private static string Norm(string mac) =>
+    /// <summary>
+    /// The port's LAN Health link for the table's Score column and its row detail: score and status as the Links table
+    /// shows them, the drops, the findings' titles, and whether the port is this device's own uplink.
+    /// </summary>
+    internal static object PortLink(NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth l, string deviceMac) => new
+    {
+        score = Math.Round(l.Score),
+        scoreClass = NetworkOptimizer.Web.Components.Shared.Monitoring.LanHealthPanel.ScoreClass(l.Score),
+        status = NetworkOptimizer.Web.Components.Shared.Monitoring.LanHealthPanel.StatusLabel(l.Status),
+        statusClass = NetworkOptimizer.Web.Components.Shared.Monitoring.LanHealthPanel.StatusClass(l.Status),
+        drops = l.Drops,
+        findings = l.Findings.Where(f => f.ClearedAt == null).Select(f => f.Class).Distinct().ToList(),
+        kind = l.Link.IsMesh ? "Mesh" : l.Link.IsFabric ? "Fabric" : "Access",
+        // The device's uplink is the fabric link it hangs below: it is that link's downstream end.
+        isUplink = l.Link.IsFabric && Norm(l.Link.Downstream.DeviceMac) == Norm(deviceMac),
+        href = NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(l.Link.Id),
+    };
+
+    /// <summary>The UniFi device at a fabric port's other end, for the Client column: its image, name, and page. Null otherwise.</summary>
+    internal static object? Peer(NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth l, string deviceMac, Func<string?, string?> image)
+    {
+        if (!l.Link.IsFabric) return null;
+        var other = Norm(l.Link.Upstream.DeviceMac) == Norm(deviceMac) ? l.Link.Downstream : l.Link.Upstream;
+        if (!other.IsUniFi || string.IsNullOrEmpty(other.DeviceMac)) return null;
+        return new
+        {
+            mac = other.DeviceMac,
+            name = other.DeviceName,
+            imageUrl = image(other.Model),
+            port = other.PortIdx is int p ? $"Port {p}" : null,
+            href = NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.Device(other.DeviceMac),
+        };
+    }
+
+    internal static string Norm(string mac) =>
         string.IsNullOrEmpty(mac) ? string.Empty : mac.ToLowerInvariant().Replace('-', ':');
 
     // True when a switch interface is logical noise that should not appear in the port stats

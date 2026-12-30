@@ -1,0 +1,144 @@
+@* A mesh backhaul's readings: each band's signal, link speed, and channel now, then what the parent and child count for the
+   whole link over the window. On its LAN Health link page, inside .lan-health. *@
+@using NetworkOptimizer.Core.Helpers
+@using NetworkOptimizer.Web.Components.Shared.WiFi
+@using NetworkOptimizer.Web.Services.Monitoring.LanHealth
+@using NetworkOptimizer.WiFi.Models
+
+@{
+    var link = Health.Link;
+    var bands = MeshBands(link);
+    var mlo = bands.Count > 1;
+    var cols = bands.Count + (mlo ? 1 : 0);
+    var lastCol = Math.Max(1, cols);
+    var downTip = $"{link.Upstream.DeviceName} to {link.Downstream.DeviceName}";
+    var upTip = $"{link.Downstream.DeviceName} to {link.Upstream.DeviceName}";
+    var nowTip = $"As {link.Downstream.DeviceName} reads it now";
+    // Each end's reading per band: the child's own, and the parent's from its downlink_table.
+    var ends = new List<(string Name, Func<MeshBand, int?> Signal)>
+    {
+        (link.Downstream.DeviceName, b => b.SignalDbm),
+        (link.Upstream.DeviceName, b => link.MeshParentSignals.TryGetValue(b.Radio, out var p) ? p : null),
+    };
+    if (bands.All(b => ends[1].Signal(b) == null)) ends.RemoveAt(1);
+    (int Bars, string Color)? Average(Func<MeshBand, int?> signal) =>
+        mlo && bands.Where(b => signal(b) != null && b.Band != RadioBand.Band2_4GHz).ToList() is { Count: > 0 } graded
+            ? NetworkOptimizer.WiFi.Helpers.SignalClassification.GetAverageSignal(graded.Select(b => (signal(b)!.Value, (string?)(b.Band == RadioBand.Band6GHz ? "6" : "5"))).ToList())
+            : null;
+    // In its band's signal color, as Client Stats shows a Client's signal.
+    RenderFragment Dbm(int dbm, RadioBand band) => @<span class="lan-health-dbm @NetworkOptimizer.WiFi.Helpers.SignalClassification.GetSignalClass(dbm, band)" style="color: @NetworkOptimizer.WiFi.Helpers.SignalClassification.GetSignalColor(dbm, band)">@dbm dBm</span>;
+    RenderFragment WindowRow(string label, RenderFragment value) => @<tr>
+        <td>@label</td>
+        @for (var i = 1; i < lastCol; i++) { <td></td> }
+        <td>@value</td>
+    </tr>;
+}
+<div class="table-responsive">
+    <table class="data-table lan-health-ends lan-health-mesh">
+        <thead>
+            <tr>
+                <th></th>
+                @foreach (var b in bands)
+                {
+                    <th><BandBadge Band="b.Band" /></th>
+                }
+                @if (mlo) { <th>@CombinedLabel</th> }
+                @if (bands.Count == 0) { <th></th> }
+            </tr>
+        </thead>
+        <tbody>
+            @if (bands.Count > 0)
+            {
+                @foreach (var end in ends)
+                {
+                    <tr>
+                        <td><span data-tooltip="@($"As {end.Name} reads it now")">Signal at @end.Name</span></td>
+                        @foreach (var b in bands)
+                        {
+                            var s = end.Signal(b);
+                            <td><span class="lan-health-signal">@if (s is int dbm) { @Dbm(dbm, b.Band) } else { <text>-</text> }<SignalBarsInline Dbm="s" Band="b.Band" /></span></td>
+                        }
+                        @if (mlo)
+                        {
+                            <td>
+                                @if (Average(end.Signal) is { } a)
+                                {
+                                    <span class="lan-health-signal"><SignalBarsInline Average="a" /><span class="lan-health-sub">mean</span></span>
+                                }
+                                else { <text>-</text> }
+                            </td>
+                        }
+                    </tr>
+                }
+                <tr>
+                    <td><span data-tooltip="@nowTip">Link speed</span></td>
+                    @foreach (var b in bands)
+                    {
+                        <td><span class="speed-down" data-tooltip="@downTip">↓ @Kbps(b.DownKbps)</span> <span class="speed-up" data-tooltip="@upTip">↑ @Kbps(b.UpKbps)</span></td>
+                    }
+                    @if (mlo)
+                    {
+                        var (down, up) = CombinedKbps(bands);
+                        <td><span class="speed-down" data-tooltip="@downTip">↓ @Kbps(down)</span> <span class="speed-up" data-tooltip="@upTip">↑ @Kbps(up)</span></td>
+                    }
+                </tr>
+                <tr>
+                    <td><span data-tooltip="@nowTip">Channel</span></td>
+                    @foreach (var b in bands) { <td>@ChannelText(b)</td> }
+                    @if (mlo) { <td>-</td> }
+                </tr>
+            }
+            @WindowRow($"TX retries ({RangeLabel})", @<text><span class="speed-down" data-tooltip="@downTip">↓ @Pct(Health.MeshRetryPct)</span> <span class="speed-up" data-tooltip="@upTip">↑ @Pct(Health.MeshChildRetryPct)</span></text>)
+            @WindowRow($"TX dropped ({RangeLabel})", @<text><span class="speed-down" data-tooltip="@downTip">↓ @(Health.MeshTxDropped is double d ? $"{d:N0}" : "-")</span> <span class="speed-up" data-tooltip="@upTip">↑ @(Health.MeshChildTxDropped is double c ? $"{c:N0}" : "-")</span></text>)
+            @WindowRow($"Re-associations ({RangeLabel})", @<text>@(Health.MeshReassociations?.ToString() ?? "-")</text>)
+            @if (Health.MeshWorstSignalDbm is int worst && Health.MeshWorstSignalRadio is { } wr)
+            {
+                var wb = LanHealthDetectors.SignalBand(wr);
+                @WindowRow($"Weakest signal ({RangeLabel})", @<text><span class="lan-health-signal">@Dbm(worst, wb)<SignalBarsInline Dbm="worst" Band="wb" /><span class="lan-health-sub">on @wb.ToDisplayString(), at @(Health.MeshWorstSignalAtParent ? link.Upstream.DeviceName : link.Downstream.DeviceName)</span></span></text>)
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public LinkHealth Health { get; set; } = new();
+
+    /// <summary>The window its counts cover: "24h".</summary>
+    [Parameter, EditorRequired] public string RangeLabel { get; set; } = "";
+
+    /// <summary>One band of a mesh backhaul as the child reads it now: rates in Kbps, down is parent toward child.</summary>
+    internal sealed record MeshBand(NetworkOptimizer.WiFi.Models.RadioBand Band, string Radio, int? SignalDbm, long? DownKbps, long? UpKbps, int? Channel, int? WidthMhz);
+
+    internal const string CombinedLabel = "Combined (MLO)";
+
+    /// <summary>What an MLO backhaul's bands carry together, each way.</summary>
+    internal static (long Down, long Up) CombinedKbps(IReadOnlyList<MeshBand> bands) =>
+        (bands.Sum(b => b.DownKbps ?? 0), bands.Sum(b => b.UpKbps ?? 0));
+
+    /// <summary>A mesh backhaul's bands now, an MLO one link by link and a classic one (a UDB's too) as its one radio.</summary>
+    internal static List<MeshBand> MeshBands(LinkRecord link) => link.Mlo.Count > 0
+        ? link.Mlo.Select(m => new MeshBand(LanHealthDetectors.SignalBand(m.Radio), m.Radio, m.SignalDbm,
+                m.RxRateKbps > 0 ? m.RxRateKbps : null, m.TxRateKbps > 0 ? m.TxRateKbps : null, m.Channel, m.WidthMhz))
+            .OrderByDescending(b => b.Band).ToList()
+        : link.MeshRadio is { Length: > 0 } || link.MeshSignalDbm != null || link.MeshTxRateKbps != null
+            ? [new MeshBand(MeshBandOf(link.MeshRadio, link.MeshChannel), link.MeshRadio ?? "", link.MeshSignalDbm, link.MeshRxRateKbps, link.MeshTxRateKbps, link.MeshChannel, link.MeshChannelWidthMhz)]
+            : [];
+
+    /// <summary>A band's channel with its width when known, as Wi-Fi Optimizer prints it: "40 (160 MHz)".</summary>
+    internal static string ChannelText(MeshBand b) => b.Channel is not int ch ? "-"
+        : b.WidthMhz is int w ? $"{ch} ({w} MHz)" : ch.ToString();
+
+    /// <summary>The uplink's band from its radio, else from its channel (a channel up to 14 is 2.4 GHz, 36 to 177 is 5 GHz).</summary>
+    private static NetworkOptimizer.WiFi.Models.RadioBand MeshBandOf(string? radio, int? channel) =>
+        !string.IsNullOrEmpty(radio) ? LanHealthDetectors.SignalBand(radio)
+        : channel switch
+        {
+            >= 1 and <= 14 => NetworkOptimizer.WiFi.Models.RadioBand.Band2_4GHz,
+            >= 36 and <= 177 => NetworkOptimizer.WiFi.Models.RadioBand.Band5GHz,
+            _ => NetworkOptimizer.WiFi.Models.RadioBand.Unknown,
+        };
+
+    internal static string Kbps(long? kbps) => kbps is > 0 ? DisplayFormatters.FormatRate(kbps.Value * 1000.0) : "-";
+
+    private static string Pct(double? pct) => pct is double p ? $"{p:0.#}%" : "-";
+}

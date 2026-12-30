@@ -406,7 +406,7 @@
         if (!ShowClient || LiveTrafficLinks.Client(f) is not { } href) return;
         if (f.ClientDeviceMac != null)
         {
-            <MonitoringJumpButton Icon="MonitoringJumpButton.JumpIcon.Analyze" Tooltip="Open in Device Stats" Href="@href" />
+            <MonitoringJumpButton Icon="MonitoringJumpButton.JumpIcon.Analyze" Tooltip="@($"Open {NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.DevicePageName}")" Href="@href" />
         }
         else
         {

@@ -243,6 +243,13 @@ public static class LanLinkBuilder
     /// <summary>A mesh backhaul's id.</summary>
     public static string MeshId(string upMac, string downMac) => $"{upMac}|mesh-{downMac}|mesh";
 
+    /// <summary>Whether the device is at either end of the link with this id.</summary>
+    public static bool Touches(string linkId, string deviceMac)
+    {
+        var mac = Mac(deviceMac);
+        return mac.Length > 0 && (linkId.StartsWith($"{mac}|", StringComparison.OrdinalIgnoreCase) || linkId.Contains($"-{mac}|", StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>An access port's id.</summary>
     public static string AccessId(string switchMac, int port) => $"{switchMac}|{port}-access";
 

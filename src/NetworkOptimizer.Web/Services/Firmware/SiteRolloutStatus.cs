@@ -73,7 +73,7 @@ public sealed record SiteRolloutStatus(int PlanId, SiteRolloutStage Stage, DateT
     };
 
     /// <summary>The Firmware Rollout page; a finished rollout opens its report.</summary>
-    public string Href => IsFinished ? $"/firmware-rollout?report={PlanId}" : "/firmware-rollout";
+    public string Href => IsFinished ? RolloutAlerts.PlanUrl(PlanId) : RolloutAlerts.SourceUrl;
 
     /// <summary>The label with its time, relative to <paramref name="nowUtc"/>: "Rollout scheduled, starts in 5 hours".</summary>
     public string Describe(DateTime nowUtc)

@@ -690,11 +690,11 @@ public class Iperf3SpeedTestService : IIperf3SpeedTestService
     /// <summary>
     /// Get speed test results for a specific device
     /// </summary>
-    public async Task<List<Iperf3Result>> GetResultsForDeviceAsync(string deviceHost, int count = 20)
+    public async Task<List<Iperf3Result>> GetResultsForDeviceAsync(string deviceHost, int count = 20, SpeedTestDirection? direction = null, bool successfulOnly = false)
     {
         using var scope = CreateSiteScope();
         var repository = scope.ServiceProvider.GetRequiredService<ISpeedTestRepository>();
-        return await repository.GetIperf3ResultsForDeviceAsync(deviceHost, count);
+        return await repository.GetIperf3ResultsForDeviceAsync(deviceHost, count, direction, successfulOnly);
     }
 
     /// <summary>

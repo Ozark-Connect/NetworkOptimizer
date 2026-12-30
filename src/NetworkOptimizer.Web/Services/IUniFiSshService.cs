@@ -1,4 +1,5 @@
 using NetworkOptimizer.Storage.Models;
+using NetworkOptimizer.Web.Services.Ssh;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -85,6 +86,12 @@ public interface IUniFiSshService
         TimeSpan? timeout,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Run a command on a UniFi device, streaming its output to <paramref name="onOutput"/> as it arrives (drained
+    /// every 200 ms). The device's own credentials win when it has a Device SSH entry. The result carries the exit
+    /// code but no output; a precondition failure (no credentials, agent tunnel down) is a failed result whose Error says why.
+    /// </summary>
+    Task<SshCommandResult> RunCommandStreamingAsync(string host, string command, Action<string> onOutput, TimeSpan timeout, CancellationToken cancellationToken = default);
     /// <summary>
     /// Run an SSH command using device-specific credentials if configured, falling back to global settings.
     /// </summary>

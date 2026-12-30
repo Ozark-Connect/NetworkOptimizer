@@ -136,7 +136,7 @@
                                 <td><ClientIcon Url="@_clientIcons.UrlFor(client.Mac)" Size="20" Class="client-icon-inline" />@client.Name @if (client.FixedApEnabled) { <span class="lock-icon" data-tooltip="Locked to @(client.FixedApName ?? client.FixedApMac ?? "AP")" data-tooltip-hover-only><ApLockIcon /></span> }</td>
                                 <td>@if (!string.IsNullOrEmpty(client.Ip)) { <code>@client.Ip</code> } else { <text>-</text> }</td>
                                 <td><code>@client.Mac</code></td>
-                                <td>@(client.ApName ?? "-")</td>
+                                <td><DeviceNameLink Mac="@client.ApMac" Name="@(client.ApName ?? "-")" IconSize="sm" /></td>
                                 <td class="hide-mobile">@(string.IsNullOrEmpty(client.Essid) ? "-" : client.Essid)</td>
                                 <td>@if (client.IsOnline && client.Band != RadioBand.Unknown) { <span class="band-badge @BandBadge.CssClass(client.Band)">@client.Band.ToDisplayString()</span> } else { <text>-</text> }</td>
                                 <td class="@SignalClassification.GetSignalClass(client.Signal, client.Band)" style="color: @SignalClassification.GetSignalColor(client.Signal, client.Band)">@(client.IsOnline && client.Signal.HasValue ? $"{client.Signal} dBm" : "-")</td>
@@ -207,7 +207,7 @@
                 <div class="client-info-details">
                     <div class="info-item">
                         <span class="info-label">@(_selectedClient.IsOnline ? "Connected To:" : "Last Connected To:")</span>
-                        <span class="info-value">@(_selectedClient.ApName ?? "Unknown AP")</span>
+                        <span class="info-value"><DeviceNameLink Mac="@_selectedClient.ApMac" Name="@(_selectedClient.ApName ?? "Unknown AP")" IconSize="sm" /></span>
                     </div>
                     @if (!string.IsNullOrEmpty(_selectedClient.Essid))
                     {

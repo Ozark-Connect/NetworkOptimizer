@@ -31,6 +31,8 @@ public class WanLatencySeriesTests
         stats.GetTargetLatencyLive("gateway").Should().Be(((double?)null, (double?)null));
         NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(null).Should().Be("-");
         NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(0).Should().Be("0.0%");
+        NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(null).Should().Be("-");
+        NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(18).Should().Be("18.0%", "a whole reading keeps its decimal, so the number holds its width");
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+@using NetworkOptimizer.Web.Services.Monitoring
 @using NetworkOptimizer.Web.Services
 @using NetworkOptimizer.WiFi
 @using NetworkOptimizer.WiFi.Models
@@ -48,6 +49,7 @@
                     <option value="@ap.Mac">@ap.Name</option>
                 }
             </select>
+            @if (!string.IsNullOrEmpty(_selectedApMac)) {<a class="page-title-link" href="@MonitoringLinks.Device(_selectedApMac)" data-tooltip="@($"View {MonitoringLinks.DevicePageName}")" data-tooltip-hover-only><DeviceIcon Model="@_accessPoints.FirstOrDefault(a => a.Mac == _selectedApMac)?.Model" Size="sm" />View Device</a>}
         </div>
         <div class="filter-group">
             <label class="filter-label">Band:</label>

@@ -343,7 +343,7 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
     private readonly ConcurrentDictionary<string, string?> _bundled = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The app's own product image for a model, when it ships one (the path <c>DeviceIcon</c> uses).</summary>
-    private string? BundledImage(string? model)
+    public string? BundledImage(string? model)
     {
         if (Components.Shared.DeviceIcon.GetIconPath(model) is not { } url)
             return null;

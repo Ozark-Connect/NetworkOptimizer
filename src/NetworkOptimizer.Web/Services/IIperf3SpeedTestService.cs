@@ -158,7 +158,7 @@ public interface IIperf3SpeedTestService
     /// <param name="count">The maximum number of results to return (default 20).</param>
     /// <returns>A list of Iperf3Result entries for the specified device.</returns>
     [RequireRole(Roles.Viewer)]
-    Task<List<Iperf3Result>> GetResultsForDeviceAsync(string deviceHost, int count = 20);
+    Task<List<Iperf3Result>> GetResultsForDeviceAsync(string deviceHost, int count = 20, SpeedTestDirection? direction = null, bool successfulOnly = false);
 
     /// <summary>
     /// Gets recent successful LAN speed test results for a set of AP device IPs,

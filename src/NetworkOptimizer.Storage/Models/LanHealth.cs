@@ -63,6 +63,9 @@ public class LanHealthLinkHour
     /// <summary>The AP Agent's carrier_changes on the AP's uplink: two per drop, plus one for the boot link-up.</summary>
     public double? DownCarrierChanges { get; set; }
 
+    /// <summary>The link's score in the trailing report that ends with this hour, as the site hour's score is; null before it was stored.</summary>
+    public double? Score { get; set; }
+
     // Load.
     public double? MaxInBps { get; set; }
     public double? MaxOutBps { get; set; }

@@ -1,0 +1,98 @@
+@* A device's own LAN speed tests on its page: the latest result and the history, as Client Performance shows a client's. *@
+@using NetworkOptimizer.Storage.Models
+@inject IIperf3SpeedTestService SpeedTests
+@inject MonitoringReadinessService Readiness
+@inject IJSRuntime JS
+@inject ILogger<DeviceSpeedTestsCard> Logger
+
+@if (!string.IsNullOrEmpty(Host))
+{
+    <SpeedResultStyles />
+    <div class="card" id="speed-tests" style="margin-top: 1rem;">
+        <div class="card-header">
+            <h2 class="card-title">Speed Tests</h2>
+            @if (_results.Count > 0) {<a class="page-title-link" href="@SpeedTestLinks.LanHistory(Host!)" data-tooltip="View in LAN Speed Test" data-tooltip-hover-only>View All →</a>}
+        </div>
+        <div class="card-body">
+            @if (_results.Count == 0)
+            {
+                <div class="empty-state"><p>No speed test results yet.</p></div>
+            }
+            else
+            {
+                <div class="device-speed-latest">
+                    <SpeedTestLatest Result="_results[0]" Caption="Latest" OnClick="OpenResultAsync" />
+                </div>
+                <SpeedTestResultsTable Results="_results" PageSize="PageSize" HideApRates="true" ShowLiveViewLink="_liveView"
+                                       @bind-Page="_page" @bind-ExpandedId="_expandedId"
+                                       OnDelete="DeleteAsync" OnNotesChanged="SaveNotesAsync" />
+            }
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>The address the device's tests are stored under. Null while it is not known: the card stays hidden.</summary>
+    [Parameter] public string? Host { get; set; }
+
+    /// <summary>The results were read: the page shows its Speed tab for a device that has some.</summary>
+    [Parameter] public EventCallback OnLoaded { get; set; }
+
+    /// <summary>The device's newest result, or null with none.</summary>
+    public Iperf3Result? Newest => _results.FirstOrDefault();
+
+    private const int PageSize = 10;
+
+    // Four pages. Each result carries its raw iperf3 output, tens of KB, so never the whole history.
+    private const int MaxResults = 4 * PageSize;
+
+    private List<Iperf3Result> _results = [];
+    private string? _loadedHost;
+    private bool _liveView;
+    private int _page = 1;
+    private int? _expandedId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.IsNullOrEmpty(Host) || Host == _loadedHost) return;
+        _loadedHost = Host;
+        _liveView = await Readiness.IsHistoricPlaybackAvailableAsync();
+        await ReloadAsync();
+        await OnLoaded.InvokeAsync();
+    }
+
+    /// <summary>Reads the results again, after a test on this device finished.</summary>
+    public async Task ReloadAsync()
+    {
+        if (string.IsNullOrEmpty(Host)) return;
+        try
+        {
+            // Tests the server ran against the device, never one a client at the same address ran.
+            _results = await SpeedTests.GetResultsForDeviceAsync(Host, MaxResults, SpeedTestDirection.ServerToDevice, successfulOnly: true);
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: its speed tests could not be read"); }
+        StateHasChanged();
+    }
+
+    /// <summary>Opens a result in the table and lands on its row.</summary>
+    public async Task OpenResultAsync(int resultId)
+    {
+        var index = _results.FindIndex(r => r.Id == resultId);
+        if (index >= 0) _page = (index / PageSize) + 1;
+        _expandedId = resultId;
+        StateHasChanged();
+        await Task.Delay(100); // the row has to be on the page before it can be scrolled to
+        try { await JS.InvokeVoidAsync("noHighlightRow", $"result-{resultId}"); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private async Task DeleteAsync(int resultId)
+    {
+        if (!await SpeedTests.DeleteResultAsync(resultId)) return;
+        _expandedId = null;
+        await ReloadAsync();
+        _page = Math.Clamp(_page, 1, Math.Max(1, (int)Math.Ceiling(_results.Count / (double)PageSize)));
+    }
+
+    private async Task SaveNotesAsync((int Id, string? Notes) args) => await SpeedTests.UpdateNotesAsync(args.Id, args.Notes);
+}

@@ -246,9 +246,29 @@ public class UniFiSshService : IUniFiSshService
         CancellationToken cancellationToken,
         bool isDeviceSshLogin = false)
     {
+        var (connection, error) = await ResolveConnectionAsync(host, portOverride, usernameOverride, passwordOverride, privateKeyPathOverride, isDeviceSshLogin);
+        if (connection == null) return (false, error!);
+
+        var result = await _sshClient.ExecuteCommandAsync(connection, command, timeout ?? TimeSpan.FromSeconds(30), cancellationToken);
+
+        return (result.Success, result.Success ? result.Output : result.CombinedOutput);
+    }
+
+    /// <summary>
+    /// The connection for a device: per-device credentials over the site's, routed through the site's agent tunnel
+    /// when configured. Null with the reason when the site has no credentials or the tunnel is not up yet.
+    /// </summary>
+    private async Task<(SshConnectionInfo? connection, string? error)> ResolveConnectionAsync(
+        string host,
+        int? portOverride,
+        string? usernameOverride,
+        string? passwordOverride,
+        string? privateKeyPathOverride,
+        bool isDeviceSshLogin)
+    {
         if (await IsAwaitingAgentAsync())
         {
-            return (false, AwaitingAgentMessage);
+            return (null, AwaitingAgentMessage);
         }
 
         var settings = await GetSettingsAsync();
@@ -267,7 +287,7 @@ public class UniFiSshService : IUniFiSshService
 
         if (!hasCredentials)
         {
-            return (false, "SSH credentials not configured");
+            return (null, "SSH credentials not configured");
         }
 
         var port = portOverride ?? settings.Port;
@@ -291,10 +311,22 @@ public class UniFiSshService : IUniFiSshService
             RootRetryKey = isDeviceSshLogin || string.IsNullOrEmpty(usernameOverride) ? $"{_siteSlug}/{host}" : null,
             Timeout = TimeSpan.FromSeconds(5)
         });
+        return (connection, null);
+    }
 
-        var result = await _sshClient.ExecuteCommandAsync(connection, command, timeout ?? TimeSpan.FromSeconds(30), cancellationToken);
-
-        return (result.Success, result.Success ? result.Output : result.CombinedOutput);
+    /// <inheritdoc />
+    public async Task<SshCommandResult> RunCommandStreamingAsync(
+        string host,
+        string command,
+        Action<string> onOutput,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        var device = (await GetDevicesAsync()).FirstOrDefault(d => string.Equals(d.Host, host, StringComparison.OrdinalIgnoreCase));
+        var (connection, error) = await ResolveConnectionAsync(host, null, device?.SshUsername, device?.SshPassword,
+            device?.SshPrivateKeyPath, device?.IsDeviceSshLogin ?? false);
+        if (connection == null) return new SshCommandResult { Success = false, ExitCode = -1, Error = error! };
+        return await _sshClient.ExecuteCommandStreamingAsync(connection, command, onOutput, timeout, cancellationToken);
     }
 
     /// <summary>

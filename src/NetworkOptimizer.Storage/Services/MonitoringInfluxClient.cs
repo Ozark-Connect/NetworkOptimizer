@@ -1021,6 +1021,9 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
         return point;
     }
 
+    /// <summary>A device's directly connected clients, an additive <c>device_health</c> field.</summary>
+    public const string ClientCountField = "client_count";
+
     public Task WriteDeviceHealthAsync(
         string deviceMac,
         string deviceType,
@@ -3112,6 +3115,83 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
     }
 
     /// <summary>
+    /// A gateway's interfaces that count toward its fabric sum: plain ethN, and on a gateway with its own Wi-Fi each
+    /// SSID's and mesh link's own interface. Never the radio itself (wifi0 counts beacons and retries), a VLAN
+    /// sub-interface, a bridge, or an MLO, SQM, or per-child mesh device: each repeats traffic counted here.
+    /// </summary>
+    public const string GatewayFabricInterfaces = @"^(eth\d+|(wifi\d+ap|vwireap|ath|ra[ix]?)\d+)$";
+
+    /// <summary>
+    /// One device's fabric throughput: its ports' ingress and egress, each summed across ports, one point per window.
+    /// The same sum the live fabric load reads (LanFabricAggregator.IncludeInFabricSum): every port on a switch,
+    /// and <see cref="GatewayFabricInterfaces"/> on a gateway.
+    /// </summary>
+    /// <remarks>
+    /// Two aggregateWindow passes, as <see cref="QueryDeviceRateTotalsAsync"/> does and for its reasons: each port's
+    /// mean per window, then those means summed per field. Never group on _time instead (one Flux table per bucket),
+    /// and keep the gateway's port filter a plain tag regex disjunction, which storage pushes down.
+    /// </remarks>
+    /// <param name="gateway">Applies the gateway rule, <see cref="GatewayFabricInterfaces"/>.</param>
+    public Task<IReadOnlyList<WanRatePoint>> QueryDeviceFabricThroughputAsync(
+        string deviceMac, bool gateway, DateTime from, DateTime to, TimeSpan? aggregateWindow = null, CancellationToken ct = default)
+    {
+        const string pattern = "/" + GatewayFabricInterfaces + "/";
+        var portFilter = gateway
+            ? $@"  |> filter(fn: (r) => r.port_id =~ {pattern} or r.if_name =~ {pattern})
+"
+            : "";
+        return QueryCombinedRatesAsync(deviceMac, portFilter, "sum", from, to, aggregateWindow, ct);
+    }
+
+    /// <summary>
+    /// One port's throughput, one point per window: DownloadBps is what the port receives, UploadBps what it sends.
+    /// <paramref name="ifNames"/> are the names of one port, never several ports.
+    /// </summary>
+    public Task<IReadOnlyList<WanRatePoint>> QueryPortThroughputAsync(
+        string deviceMac, IReadOnlyList<string> ifNames, DateTime from, DateTime to, TimeSpan? aggregateWindow = null, CancellationToken ct = default)
+    {
+        if (ifNames.Count == 0) return Task.FromResult<IReadOnlyList<WanRatePoint>>(Array.Empty<WanRatePoint>());
+        var names = string.Join(" or ", ifNames.Select(n => $"r.if_name == {FluxLiteral.Quote(n)} or r.port_id == {FluxLiteral.Quote(n)}"));
+        // Mean, never sum: a port renamed inside a window has a series under each name, and a sum would count it twice.
+        return QueryCombinedRatesAsync(deviceMac, $"  |> filter(fn: (r) => {names})\n", "mean", from, to, aggregateWindow, ct);
+    }
+
+    /// <summary>
+    /// A mesh child's backhaul throughput, one point per window: DownloadBps is what it receives from its parent,
+    /// UploadBps what it sends. Summed, since an MLO backhaul has one interface per link.
+    /// </summary>
+    public Task<IReadOnlyList<WanRatePoint>> QueryMeshUplinkThroughputAsync(
+        string deviceMac, DateTime from, DateTime to, TimeSpan? aggregateWindow = null, CancellationToken ct = default) =>
+        QueryCombinedRatesAsync(deviceMac, "  |> filter(fn: (r) => r.if_name =~ /^vwiresta\\d+$/)\n", "sum", from, to, aggregateWindow, ct);
+
+    /// <summary>One device's interface rates per window, the interfaces <paramref name="portFilter"/> keeps combined by <paramref name="combine"/>.</summary>
+    private async Task<IReadOnlyList<WanRatePoint>> QueryCombinedRatesAsync(
+        string deviceMac, string portFilter, string combine, DateTime from, DateTime to, TimeSpan? aggregateWindow, CancellationToken ct)
+    {
+        if (!IsConfigured || to <= from) return Array.Empty<WanRatePoint>();
+        var window = aggregateWindow ?? PickAggregateWindow(to - from);
+        var flux = $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""interface_counters"")
+  |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))})
+  |> filter(fn: (r) => r._field == ""rate_in_bps"" or r._field == ""rate_out_bps"")
+{portFilter}  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: mean, createEmpty: false)
+  |> group(columns: [""_field""])
+  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: {combine}, createEmpty: false, timeSrc: ""_start"")
+";
+        var byTime = new SortedDictionary<DateTime, (double? In, double? Out)>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+        {
+            var at = ToUtc(record.GetTimeInDateTime() ?? DateTime.UtcNow);
+            var v = AsDoubleOrNull(record.GetValue());
+            byTime.TryGetValue(at, out var cur);
+            byTime[at] = record.GetField() == "rate_in_bps" ? (v, cur.Out) : (cur.In, v);
+        }
+        // Ingress is what the ports receive and egress what they send, the fabric badge's directions.
+        return byTime.Select(kv => new WanRatePoint { Time = kv.Key, DownloadBps = kv.Value.In, UploadBps = kv.Value.Out }).ToList();
+    }
+    /// <summary>
     /// Per-port time-series of computed rates for one device. Used by the diagnostic
     /// view to plot ingress/egress per ifName over a chosen window. Returns rows
     /// ordered by time.
@@ -3609,15 +3689,26 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
                 DiscardsIn = AsLongOrNull(record.GetValueByKey("discards_in")),
                 DiscardsOut = AsLongOrNull(record.GetValueByKey("discards_out")),
                 LinkSpeedMbps = AsIntOrNull(record.GetValueByKey(InfluxFieldNames.LinkSpeedMbps)),
+                ConsoleLinkUp = record.GetValueByKey(InfluxFieldNames.LinkUp) as bool?,
                 Time = ToUtc(record.GetTimeInDateTime() ?? DateTime.UtcNow),
             });
         }
 
-        // Console link-speed points land on their own timestamps and carry nothing else. Keep them
-        // out of the coalescing below so they never decide a row's time or create a row on their own
-        // (a gateway with SNMP off has only these), and attach the best one to the row afterwards.
-        var linkOnly = raw.Where(IsLinkSpeedOnly).ToList();
-        raw = raw.Where(p => !IsLinkSpeedOnly(p)).ToList();
+        return CoalescePortStats(raw, at);
+    }
+
+    /// <summary>
+    /// One row per (device, interface) from the samples around <paramref name="at"/>, or the latest when null. A historic
+    /// read adds a <see cref="PortStatsPoint.ConsoleOnly"/> row for each port the console had as down.
+    /// </summary>
+    internal static IReadOnlyList<PortStatsPoint> CoalescePortStats(List<PortStatsPoint> raw, DateTime? at)
+    {
+        // The console's port snapshots land on their own timestamps and carry none of these counters, at most a link
+        // speed. Keep them out of the coalescing below so they never decide a row's time, or make a row with no status,
+        // which reads as up. The best link speed goes on the row afterwards.
+        var snapshots = raw.Where(IsConsoleSnapshot).ToList();
+        var linkSpeeds = snapshots.Where(p => p.LinkSpeedMbps.HasValue).ToList();
+        raw = raw.Where(p => !IsConsoleSnapshot(p)).ToList();
 
         // Different fields can land on different timestamps - rate_in/out are only
         // written when a rate is computable, so a fresh point may carry oper_status
@@ -3628,6 +3719,14 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         // the table in lockstep with the map, which picks nearest), most recent
         // otherwise.
         var atUtc = at?.ToUniversalTime();
+        // SNMP counters at zero since the device started are never stored, so a port unused since then has no SNMP
+        // history: the console's word that it was down is all there is.
+        var consoleDown = atUtc is not { } instant ? [] : snapshots
+            .Where(p => p.ConsoleLinkUp.HasValue)
+            .GroupBy(p => (p.DeviceMac, p.IfName), TupleMacIfComparer)
+            .Select(g => g.MinBy(p => Math.Abs((p.Time - instant).Ticks))!)
+            .Where(p => p.ConsoleLinkUp == false)
+            .Select(p => p with { OperStatus = 2, LinkSpeedMbps = null, ConsoleOnly = true });
         return raw
             .GroupBy(p => (p.DeviceMac, p.IfName), TupleMacIfComparer)
             .Select(g =>
@@ -3664,11 +3763,12 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
                     Time = ordered[0].Time,
                 };
             })
+            .Concat(consoleDown)
             .ToList();
 
         IEnumerable<int?> BestLinkSpeed(string mac, string ifName)
         {
-            var points = linkOnly.Where(p => TupleMacIfComparer.Equals((p.DeviceMac, p.IfName), (mac, ifName)));
+            var points = linkSpeeds.Where(p => TupleMacIfComparer.Equals((p.DeviceMac, p.IfName), (mac, ifName)));
             var ordered = atUtc.HasValue
                 ? points.OrderBy(p => Math.Abs((p.Time - atUtc.Value).Ticks))
                 : points.OrderByDescending(p => p.Time);
@@ -3676,8 +3776,8 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         }
     }
 
-    private static bool IsLinkSpeedOnly(PortStatsPoint p) =>
-        p.LinkSpeedMbps.HasValue && p.OperStatus == null && p.SpeedBps == null
+    private static bool IsConsoleSnapshot(PortStatsPoint p) =>
+        p.OperStatus == null && p.SpeedBps == null
         && p.BytesIn == null && p.BytesOut == null && p.RateInBps == null && p.RateOutBps == null;
 
     private static readonly IEqualityComparer<(string DeviceMac, string IfName)> TupleMacIfComparer =
@@ -3806,7 +3906,7 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
   |> filter(fn: (r) => r._measurement == ""device_health"")
   |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(mac)})
-  |> filter(fn: (r) => r._field == ""cpu_percent"" or r._field == ""memory_used_percent"" or r._field == ""temperature_c"" or r._field == ""uptime_seconds"" or r._field == ""fan_speed_rpm"")
+  |> filter(fn: (r) => r._field == ""cpu_percent"" or r._field == ""memory_used_percent"" or r._field == ""temperature_c"" or r._field == ""uptime_seconds"" or r._field == ""fan_speed_rpm"" or r._field == ""client_count"")
   |> map(fn: (r) => ({{ r with _value: if r._field == ""temperature_c"" and float(v: r._value) > {FluxMillidegreeThreshold} then float(v: r._value) / {FluxMillidegreeDivisor} else float(v: r._value) }}))
   |> aggregateWindow(every: {ToFluxDuration(window)}, fn: mean, createEmpty: false)
   |> pivot(rowKey:[""_time""], columnKey: [""_field""], valueColumn: ""_value"")
@@ -3821,7 +3921,8 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
                 MemoryUsedPercent = AsDoubleOrNull(record.GetValueByKey("memory_used_percent")),
                 TemperatureC = AsDoubleOrNull(record.GetValueByKey("temperature_c")),
                 UptimeSeconds = (long?)AsDoubleOrNull(record.GetValueByKey("uptime_seconds")),
-                FanSpeedRpm = (int?)AsDoubleOrNull(record.GetValueByKey("fan_speed_rpm"))
+                FanSpeedRpm = (int?)AsDoubleOrNull(record.GetValueByKey("fan_speed_rpm")),
+                ClientCount = AsDoubleOrNull(record.GetValueByKey(ClientCountField))
             });
         }
         results.Sort((a, b) => a.Time.CompareTo(b.Time));
@@ -6685,6 +6786,17 @@ union(tables: [
         return TimeSpan.FromSeconds(windowSeconds);
     }
 
+    /// <summary>
+    /// The window the device health charts aggregate on: never over 5 minutes up to a day, where the usual point budget
+    /// would add a point only every 10 minutes. Never finer on a day: 2 minutes drew as noise, and slowly with many devices.
+    /// </summary>
+    public static TimeSpan DeviceChartWindow(TimeSpan range)
+    {
+        var budget = PickAggregateWindow(range);
+        var most = TimeSpan.FromMinutes(5);
+        return range <= TimeSpan.FromHours(25) && budget > most ? most : budget;
+    }
+
     /// <summary>The window <see cref="QuerySfpByModulesAsync"/> aggregates on for a range, for a caller
     /// that filters raw points and must re-aggregate onto the same buckets.</summary>
     public static TimeSpan SfpChartWindow(TimeSpan range) => PickAggregateWindow(range);
@@ -7471,6 +7583,10 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
         public long? SpeedBps { get; init; }
         /// <summary>Console-reported negotiated speed (gateways only); null where none was recorded.</summary>
         public int? LinkSpeedMbps { get; init; }
+        /// <summary>The console's own link state for the port; null on an SNMP sample.</summary>
+        public bool? ConsoleLinkUp { get; init; }
+        /// <summary>A down port known from the console alone, under the console's name for it (its SNMP row may exist too).</summary>
+        public bool ConsoleOnly { get; init; }
         public double? RateInBps { get; init; }
         public double? RateOutBps { get; init; }
         public long? BytesIn { get; init; }
@@ -7495,6 +7611,8 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
         public double? TemperatureC { get; init; }
         public long? UptimeSeconds { get; init; }
         public int? FanSpeedRpm { get; init; }
+        /// <summary>Directly connected clients, the window's mean (fractional over a long window).</summary>
+        public double? ClientCount { get; init; }
     }
 
     public record LatencyPoint

@@ -301,7 +301,7 @@ public class RolloutAutopilot : IRolloutAutopilot
         foreach (var step in result.Steps) step.PlanId = plan.Id;
         await _repositories.UseAsync((r, c) => r.AddStepsAsync(result.Steps, c), cancellationToken);
 
-        await AnnounceAsync(result, window, startAtUtc, cancellationToken);
+        await AnnounceAsync(plan.Id, result, window, startAtUtc, cancellationToken);
         HoldReason = null;
         RolloutAudit.LogSystem(_audit, NetworkOptimizer.Storage.Models.Identity.AuditActions.FirmwareRolloutScheduled, _siteSlug, plan.Id, new
         {
@@ -320,7 +320,7 @@ public class RolloutAutopilot : IRolloutAutopilot
     }
 
     private async Task AnnounceAsync(
-        RolloutPlanResult result, QuietWindowProposal window, DateTime startAtUtc, CancellationToken cancellationToken)
+        int planId, RolloutPlanResult result, QuietWindowProposal window, DateTime startAtUtc, CancellationToken cancellationToken)
     {
         var devices = RolloutPlanComposer.LiveStepCount(result);
         var zone = _timeZones == null ? TimeZoneInfo.Local : await _timeZones.ResolveAsync(_siteSlug, cancellationToken);
@@ -339,7 +339,7 @@ public class RolloutAutopilot : IRolloutAutopilot
                 + $"{RolloutScopeCopy.AlertStartLabel(startAtUtc, window.TimeZoneId, zone, format)}, "
                 + $"{RolloutScopeCopy.StartsIn(startAtUtc - Now)} - chosen from {window.Basis}. "
                 + "Open Firmware Rollout to postpone or stop it.",
-            SourceUrl = RolloutAlerts.SourceUrl,
+            SourceUrl = RolloutAlerts.PlanUrl(planId),
         }, cancellationToken);
     }
 

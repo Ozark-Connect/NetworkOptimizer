@@ -112,6 +112,10 @@ public static class StatsReportTranslator
                 var key = $"{prefix}{code}-{suffix}";
                 if (attrs.Contains(key) && Value(band, field) is { } v) row[key] = v;
             }
+            // Clients seen in the bucket, where stat/report has the average connected: over an hour or more it reads higher.
+            // A null count is a band with no clients, so 0. A console that has no such field is left out, never 0.
+            var sta = $"{prefix}{code}-num_sta";
+            if (attrs.Contains(sta) && band.TryGetProperty("distinctClientCount", out _)) row[sta] = Number(band, "distinctClientCount") ?? 0;
         }
     }
 

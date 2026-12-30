@@ -35,6 +35,7 @@ public sealed class LanHealthEngine
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DateTime _next = DateTime.MinValue;
+    private bool _linkScoresFilled;
     private readonly DateTime _created = DateTime.UtcNow;
 
     private Topology? _topology;
@@ -124,6 +125,12 @@ public sealed class LanHealthEngine
                 ct.ThrowIfCancellationRequested();
                 var rows = await RollupHourAsync(hour, topology, ct);
                 await SaveHourAsync(hour, rows, topology, stored, ct);
+            }
+            // Once per run of the app, and after the roll-up, whose own hours are scored already.
+            if (!_linkScoresFilled)
+            {
+                await FillLinkScoresAsync(topology, latest, ct);
+                _linkScoresFilled = true;
             }
             if (sw.Elapsed > SlowRun)
                 _logger.LogInformation("LAN Health for {Site} rolled up {Hours} hour(s) in {Seconds:0.0} s", _slug, missing.Count, sw.Elapsed.TotalSeconds);
@@ -849,6 +856,8 @@ public sealed class LanHealthEngine
             list.Add(r);
         }
         var (report, impairment, worst) = ScoreStoredHour(hour, rows, stored, topology);
+        // Each link keeps the hour's score as the site hour does: the device page's LAN Health tile draws it.
+        SetLinkScores(rows, report);
         var site = await db.LanHealthSiteHours.FirstOrDefaultAsync(h => h.HourStart == hour, ct);
         if (site == null) { site = new LanHealthSiteHour { HourStart = hour }; db.LanHealthSiteHours.Add(site); }
         site.Score = report.Score;
@@ -861,6 +870,35 @@ public sealed class LanHealthEngine
         site.Version = Version;
         site.ComputedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Scores the links on the last day's hours that were stored before links kept a score, or the device page's LAN
+    /// Health line covers only the hours since the upgrade. From the stored rows: nothing is read from InfluxDB. An
+    /// hour with any score is left alone, since a link gone from the site stays unscored.
+    /// </summary>
+    internal async Task FillLinkScoresAsync(Topology topology, DateTime latest, CancellationToken ct)
+    {
+        await using var db = await _db(ct);
+        var from = latest.AddHours(-24);
+        var hours = (await db.LanHealthLinkHours.Where(r => r.HourStart >= from && r.HourStart <= latest).ToListAsync(ct))
+            .GroupBy(r => r.HourStart).Where(g => g.All(r => r.Score == null)).ToList();
+        if (hours.Count == 0) return;
+        var stored = await LoadRowsAsync(db, from.AddHours(-47).AddDays(-LanHealthReportBuilder.BaselineDays), latest.AddHours(1), ct);
+        foreach (var hour in hours)
+        {
+            ct.ThrowIfCancellationRequested();
+            var rows = hour.ToList();
+            SetLinkScores(rows, ScoreStoredHour(DateTime.SpecifyKind(hour.Key, DateTimeKind.Utc), rows, stored, topology).Report);
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static void SetLinkScores(IEnumerable<LanHealthLinkHour> rows, LanHealthReport report)
+    {
+        var scores = report.Links.GroupBy(l => l.Link.Id).ToDictionary(g => g.Key, g => g.First().Score);
+        foreach (var r in rows)
+            r.Score = scores.TryGetValue(r.LinkId, out var s) ? Math.Round(s, 1) : null;
     }
 
     /// <summary>
@@ -1489,8 +1527,12 @@ public sealed class LanHealthEngine
         await GetTopologyAsync(ct) is { } topology ? topology.Links.Where(l => l.IsMesh).Select(l => l.Id).ToHashSet() : [];
 
     private static readonly TimeSpan MeshBackhaulTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan MeshBackhaulKeep = TimeSpan.FromMinutes(10);
     private readonly SemaphoreSlim _meshBackhaulGate = new(1, 1);
-    private readonly Dictionary<(string LinkId, int Hours), (DateTime NextAt, IReadOnlyList<MeshBackhaulLine> Lines)> _meshBackhaul = [];
+
+    /// <summary>One read of a mesh link's history: From and To on the grid of Every, so a live range keeps its key for a whole step.</summary>
+    private readonly record struct MeshKey(string LinkId, DateTime From, DateTime To, TimeSpan Every);
+    private readonly Dictionary<MeshKey, (DateTime NextAt, IReadOnlyList<MeshBackhaulLine> Lines)> _meshBackhaul = [];
 
     /// <summary>
     /// A mesh link's link speed and signal over the last hours, for its charts. Cached across viewers for a minute, or
@@ -1499,31 +1541,54 @@ public sealed class LanHealthEngine
     public async Task<IReadOnlyList<MeshBackhaulLine>> GetMeshBackhaulAsync(string linkId, int hours, CancellationToken ct)
     {
         if ((await GetTopologyAsync(ct))?.Links.FirstOrDefault(l => l.Id == linkId) is not { IsMesh: true } link) return [];
+        var now = DateTime.UtcNow;
+        return await ReadMeshAsync(link, now.AddHours(-hours), now, MeshBackhaulSeries.Window(hours), ct);
+    }
+
+    /// <summary>A device's mesh links over [from, to), its uplink first, each averaged to suit the window's length.</summary>
+    public async Task<IReadOnlyList<DeviceMeshHistory>> GetDeviceMeshAsync(string mac, DateTime from, DateTime to, CancellationToken ct)
+    {
+        if (to <= from || await GetTopologyAsync(ct) is not { } topology) return [];
+        var device = NetworkOptimizer.Core.Helpers.MacAddressUtilities.Normalize(mac);
+        bool Is(string end) => NetworkOptimizer.Core.Helpers.MacAddressUtilities.Normalize(end) == device;
+        var every = MeshBackhaulSeries.Window(to - from);
+        var result = new List<DeviceMeshHistory>();
+        // In turn on purpose: the gate below lets one read run at a time, so a parent of several APs never sends them all at once.
+        foreach (var link in topology.Links.Where(l => l.IsMesh && (Is(l.Downstream.DeviceMac) || Is(l.Upstream.DeviceMac)))
+                     .OrderByDescending(l => Is(l.Downstream.DeviceMac)).ThenBy(l => l.Downstream.DeviceName, StringComparer.OrdinalIgnoreCase))
+            result.Add(new DeviceMeshHistory(link, Is(link.Downstream.DeviceMac), await ReadMeshAsync(link, from, to, every, ct)));
+        return result;
+    }
+
+    private async Task<IReadOnlyList<MeshBackhaulLine>> ReadMeshAsync(LinkRecord link, DateTime start, DateTime end, TimeSpan every, CancellationToken ct)
+    {
         // One read at a time on purpose: viewers of the same link then share it instead of each querying InfluxDB.
         await _meshBackhaulGate.WaitAsync(ct);
         try
         {
             var now = DateTime.UtcNow;
-            var key = (linkId, hours);
+            // On the window grid InfluxDB uses, so the first point is a whole window.
+            DateTime OnGrid(DateTime at) => new(at.Ticks - at.Ticks % every.Ticks, DateTimeKind.Utc);
+            var from = OnGrid(start);
+            var key = new MeshKey(link.Id, from, OnGrid(end), every);
             if (_meshBackhaul.TryGetValue(key, out var cached) && now < cached.NextAt) return cached.Lines;
-            foreach (var old in _meshBackhaul.Where(c => now - c.Value.NextAt > TimeSpan.FromHours(1)).Select(c => c.Key).ToList()) _meshBackhaul.Remove(old);
+            foreach (var old in _meshBackhaul.Where(c => now - c.Value.NextAt > MeshBackhaulKeep).Select(c => c.Key).ToList()) _meshBackhaul.Remove(old);
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(MeshBackhaulTimeout);
-                var every = MeshBackhaulSeries.Window(hours);
-                // On the window grid InfluxDB uses, so the first point is a whole window.
-                var start = now.AddHours(-hours);
-                var from = new DateTime(start.Ticks - start.Ticks % every.Ticks, DateTimeKind.Utc);
-                var windows = await _influx().QueryMeshUplinkWindowsAsync(link.Downstream.DeviceMac, from, now, every, timeout.Token);
-                var lines = MeshBackhaulSeries.Build(link, windows, from, now, every);
-                _meshBackhaul[key] = (now + (hours <= 48 ? LiveCache : TimeSpan.FromMinutes(10)), lines);
+                var windows = await _influx().QueryMeshUplinkWindowsAsync(link.Downstream.DeviceMac, from, end, every, timeout.Token);
+                var lines = MeshBackhaulSeries.Build(link, windows, from, end, every);
+                _meshBackhaul[key] = (now + (end - start <= TimeSpan.FromHours(48) ? LiveCache : TimeSpan.FromMinutes(10)), lines);
                 return lines;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 _logger.LogDebug(ex, "LAN Health: mesh backhaul history unavailable for {Site}", _slug);
-                var last = cached.Lines ?? [];
+                // The same range as it read up to an hour ago: a live range has a new key every step.
+                var last = cached.Lines ?? _meshBackhaul.Where(c => c.Key.LinkId == key.LinkId && c.Key.Every == every
+                        && c.Key.To - c.Key.From == key.To - key.From && (key.To - c.Key.To).Duration() <= TimeSpan.FromHours(1))
+                    .OrderByDescending(c => c.Key.To).Select(c => c.Value.Lines).FirstOrDefault() ?? [];
                 _meshBackhaul[key] = (now + RadioRateRetryAfter, last);
                 return last;
             }
@@ -1574,6 +1639,17 @@ public sealed class LanHealthEngine
             }
         }
         return result;
+    }
+
+    /// <summary>A link's stored hourly scores in [from, to), oldest first: empty for hours stored before links kept one.</summary>
+    public async Task<List<(DateTime Hour, double Score)>> GetLinkScoreHoursAsync(string linkId, DateTime from, DateTime to, CancellationToken ct)
+    {
+        await using var db = await _db(ct);
+        return (await db.LanHealthLinkHours.AsNoTracking()
+                .Where(r => r.LinkId == linkId && r.HourStart >= from && r.HourStart < to && r.Score != null)
+                .OrderBy(r => r.HourStart)
+                .Select(r => new { r.HourStart, r.Score }).ToListAsync(ct))
+            .Select(r => (DateTime.SpecifyKind(r.HourStart, DateTimeKind.Utc), r.Score!.Value)).ToList();
     }
 
     /// <summary>When each stored LAN Health hour in [from, to) was last computed, so Site Health can redo hours scored before it.</summary>

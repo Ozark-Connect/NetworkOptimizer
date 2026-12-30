@@ -1,0 +1,96 @@
+@* A device's mesh links on its page: its uplink first, then each AP or bridge meshed to it. Each band's signal, speeds, and
+   channel now: a column per band, or stacked under the device on a phone. Their history is charted below, on the page's time range; the score opens the link in LAN Health. *@
+@using NetworkOptimizer.Web.Components.Shared.WiFi
+@using NetworkOptimizer.Web.Services.Monitoring
+@using NetworkOptimizer.Web.Services.Monitoring.LanHealth
+@using NetworkOptimizer.WiFi.Helpers
+
+@if (Links.Count > 0)
+{
+    var rows = Links.Select(h => (Health: h, Bands: MeshBackhaulTable.MeshBands(h.Link))).ToList();
+    var columns = rows.SelectMany(r => r.Bands).Select(b => b.Band).Distinct().OrderDescending().ToList();
+    var anyMlo = rows.Any(r => r.Bands.Count > 1);
+    <div class="lan-health card mesh-links" id="mesh-links">
+        <div class="table-responsive">
+            <table class="data-table mesh-links-table">
+                <thead>
+                    <tr>
+                        <th>Mesh</th>
+                        <th>LAN Health</th>
+                        @if (anyMlo) { <th>@MeshBackhaulTable.CombinedLabel</th> }
+                        @foreach (var band in columns) { <th><BandBadge Band="band" /></th> }
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var (health, bands) in rows)
+                    {
+                        var link = health.Link;
+                        var uplink = IsUplink(link);
+                        var peer = uplink ? link.Upstream : link.Downstream;
+                        var child = link.Downstream.DeviceName;
+                        <tr class="mesh-link-row" @key="link.Id">
+                            <td>
+                                <div class="mesh-link-peer">
+                                    <DeviceIcon Model="@peer.Model" Size="md" />
+                                    <a class="mesh-link-peer-name" href="@DeviceHref(peer.DeviceMac)" data-tooltip="@($"View {MonitoringLinks.DevicePageName}")" data-tooltip-hover-only>@peer.DeviceName</a>
+                                    <span class="mesh-link-kind">@(uplink ? "Mesh Uplink" : "Mesh Link")</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="mesh-link-health">
+                                    <span class="status-badge @LanHealthPanel.StatusClass(health.Status)">@LanHealthPanel.StatusLabel(health.Status)</span>
+                                    <a class="mesh-link-score" href="@LanHealthLinks.Link(link.Id)" data-tooltip="View in LAN Health" data-tooltip-hover-only><span class="mesh-link-stacked">LAN Health: </span><strong class="@LanHealthPanel.ScoreClass(health.Score)">@Math.Round(health.Score)</strong></a>
+                                </div>
+                            </td>
+                            @if (anyMlo)
+                            {
+                                var (down, up) = MeshBackhaulTable.CombinedKbps(bands);
+                                <td class="@(bands.Count > 1 ? null : "is-empty")">
+                                    @if (bands.Count > 1)
+                                    {
+                                        <div class="mesh-link-stacked lan-health-sub">@MeshBackhaulTable.CombinedLabel</div>
+                                        @Speeds(link, down, up, null)
+                                    }
+                                    else { <text>-</text> }
+                                </td>
+                            }
+                            @foreach (var column in columns)
+                            {
+                                var here = bands.Where(b => b.Band == column).ToList();
+                                <td class="@(here.Count > 0 ? null : "is-empty")">
+                                    @foreach (var b in here)
+                                    {
+                                        <div class="mesh-link-band">
+                                            @Speeds(link, b.DownKbps, b.UpKbps, b.SignalDbm is int dbm
+                                                ? @<span class="lan-health-signal" data-tooltip="@($"As {child} reads it now")"><span class="lan-health-dbm @SignalClassification.GetSignalClass(dbm, b.Band)" style="color: @SignalClassification.GetSignalColor(dbm, b.Band)">@dbm dBm</span><SignalBarsInline Dbm="dbm" Band="b.Band" /></span>
+                                                : null)
+                                            <div class="mesh-link-channel"><span class="mesh-link-stacked"><BandBadge Band="b.Band" /></span>@if (b.Channel != null) {<span class="lan-health-sub">Ch @MeshBackhaulTable.ChannelText(b)</span>}</div>
+                                        </div>
+                                    }
+                                    @if (here.Count == 0) { <text>-</text> }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>A reading's line: its signal, then the speeds, down from parent to child.</summary>
+    private static RenderFragment Speeds(LinkRecord link, long? down, long? up, RenderFragment? signal) =>
+        @<div class="mesh-link-values">@signal<span class="speed-down" data-tooltip="@($"{link.Upstream.DeviceName} to {link.Downstream.DeviceName}")">↓ @MeshBackhaulTable.Kbps(down)</span><span class="speed-up" data-tooltip="@($"{link.Downstream.DeviceName} to {link.Upstream.DeviceName}")">↑ @MeshBackhaulTable.Kbps(up)</span></div>;
+
+    /// <summary>The window the links' scores cover, in hours.</summary>
+    public const int Hours = 24;
+
+    [Parameter, EditorRequired] public string Mac { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<LinkHealth> Links { get; set; } = [];
+
+    /// <summary>A device's page, on the window this one shows.</summary>
+    [Parameter, EditorRequired] public Func<string, string> DeviceHref { get; set; } = mac => MonitoringLinks.Device(mac);
+
+    private bool IsUplink(LinkRecord link) => NetworkOptimizer.Core.Helpers.MacAddressUtilities.Normalize(link.Downstream.DeviceMac) == NetworkOptimizer.Core.Helpers.MacAddressUtilities.Normalize(Mac);
+}
