@@ -13402,6 +13402,12 @@ h4 > .tooltip-icon-sm {
     transition: all 0.15s ease;
 }
 
+/* The label font sits high in its line, so the text is nudged down level with the drawn icons beside it.
+   :where keeps the weight of .time-btn, so a rule that sets its own padding still wins. */
+.time-btn:where(:not(.custom-range-btn, [data-shift])) {
+    padding-block: calc(0.35rem + 0.75px) calc(0.35rem - 0.75px);
+}
+
 .pill-btn:hover,
 .time-btn:hover {
     color: var(--text-primary);
@@ -13728,6 +13734,10 @@ select:is(.param-select, .lan-flow-map-scrubber-window) {
     .time-btn {
         flex: 1;
         padding: 0.5rem 0.25rem;
+    }
+
+    .time-btn:where(:not(.custom-range-btn, [data-shift])) {
+        padding-block: calc(0.5rem + 0.75px) calc(0.5rem - 0.75px);
     }
 
     .wan-all-btn {
