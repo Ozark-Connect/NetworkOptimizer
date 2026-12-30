@@ -3633,6 +3633,7 @@ a.stat-card-link:active {
 .cm-spectrum-bar.cmsp-good { fill: var(--signal-good); stroke: var(--signal-good); }
 .cm-spectrum-bar.cmsp-fair { fill: var(--signal-fair); stroke: var(--signal-fair); }
 .cm-spectrum-bar.cmsp-poor { fill: var(--signal-poor); stroke: var(--signal-poor); }
+.cm-spectrum-bar.cmsp-ofdma { fill: var(--info-color); stroke: var(--info-color); }
 .cm-spectrum-bar.cmsp-none { fill: var(--text-muted); stroke: var(--text-muted); }
 
 /* OFDM spans many subcarriers, so it reads as a lighter block rather than one more bar. */
@@ -3702,6 +3703,7 @@ a.stat-card-link:active {
 .cm-spectrum-swatch.cmsp-good { background: var(--signal-good); }
 .cm-spectrum-swatch.cmsp-fair { background: var(--signal-fair); }
 .cm-spectrum-swatch.cmsp-poor { background: var(--signal-poor); }
+.cm-spectrum-swatch.cmsp-ofdma { background: var(--info-color); }
 
 .cm-spectrum-swatch.range {
     background: color-mix(in srgb, var(--success-color) 18%, transparent);

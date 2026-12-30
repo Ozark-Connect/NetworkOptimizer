@@ -1,6 +1,6 @@
 // Channel Spectrum on CM Stats: the latest poll's channels placed by frequency, so tilt, a notch,
 // or ingress in one band reads at a glance. Downstream bars grow from 0 dBmV and take their SNR
-// grade; upstream bars rise to their power and take its headroom grade.
+// grade; upstream SC-QAM bars rise to their power and take its headroom grade.
 //
 // Per-channel values are cached, not stored, so this always shows the latest poll and never
 // follows the charts' time window.
@@ -37,7 +37,11 @@ function snrGrade(snr) {
     return snr == null ? null : SNR_GRADES.find(g => snr >= g.min);
 }
 
-function usGrade(pwr) {
+// OFDMA gets its own color, never a grade: vendors report its power on their own basis, so the
+// SC-QAM limits do not apply to it.
+function usGrade(c) {
+    if (isOfdm(c)) return { cls: 'cmsp-ofdma', label: null };
+    const pwr = c.pwr;
     if (pwr == null) return null;
     if (pwr > US_MAX_DBMV) return { cls: 'cmsp-poor', label: `Above ${US_MAX_DBMV} dBmV` };
     if (pwr > US_CLEAR_DBMV) return { cls: 'cmsp-fair', label: 'Near the limit' };
@@ -115,8 +119,8 @@ function dsTip(c) {
 }
 
 function usTip(c) {
-    const g = usGrade(c.pwr);
-    const rows = [tipRow('Power', c.pwr == null ? '-' : `${fmt1(c.pwr)} dBmV (${g.label})`)];
+    const g = usGrade(c);
+    const rows = [tipRow('Power', c.pwr == null ? '-' : `${fmt1(c.pwr)} dBmV${g.label ? ` (${g.label})` : ''}`)];
     const kind = [c.type, c.mod].filter(Boolean).join(' · ');
     if (kind) rows.push(tipRow('Type', kind));
     if (!c.locked) rows.push(tipRow('Status', 'Not locked'));
@@ -209,15 +213,31 @@ function drawPlot(host, channels, dir) {
         parts.push(`<text class="cm-spectrum-lane-label" x="${x0 - 6}" y="${LANE_Y + LANE_H - 0.5}" text-anchor="end">FEC</text>`);
     }
 
-    // Channels. Each gets a hit column from the midpoint to its neighbours, so a 2px bar is
-    // still easy to hover and tap.
-    const centers = placed.map(c => x(c.freq));
-    placed.forEach((c, i) => {
-        const cx = centers[i];
-        const left = i === 0 ? Math.max(x0, cx - 12) : (centers[i - 1] + cx) / 2;
-        const right = i === placed.length - 1 ? Math.min(x1, cx + 12) : (cx + centers[i + 1]) / 2;
-        const w = isOfdm(c) ? ofdmW : barW;
-        parts.push(channelGroup(c, dir, cx, w, y, base, yTop, yBottom, Math.min(left, cx - w / 2), Math.max(right, cx + w / 2), maxUncorr));
+    // OFDM blocks go first on purpose: a modem can report one at an SC-QAM channel's frequency, and
+    // a block drawn later covers that bar and takes its hover.
+    const blocks = placed.filter(isOfdm).map(c => {
+        const cx = x(c.freq), l = cx - ofdmW / 2, r = cx + ofdmW / 2;
+        parts.push(channelGroup(c, dir, cx, ofdmW, y, base, yTop, yBottom, l, r, maxUncorr));
+        return [l, r];
+    });
+
+    // Each bar gets a hit column from the midpoint to its neighbors, so a 2px bar is still easy to
+    // hover and tap. The column stops at a block, or stays close to a bar inside one, so the block
+    // keeps its own hover.
+    const bars = placed.filter(c => !isOfdm(c));
+    const centers = bars.map(c => x(c.freq));
+    bars.forEach((c, i) => {
+        const cx = centers[i], barL = cx - barW / 2, barR = cx + barW / 2;
+        let left = i === 0 ? Math.max(x0, cx - 12) : (centers[i - 1] + cx) / 2;
+        let right = i === bars.length - 1 ? Math.min(x1, cx + 12) : (cx + centers[i + 1]) / 2;
+        blocks.forEach(([l, r]) => {
+            if (barR > l && barL < r) {
+                left = Math.max(left, barL - 3);
+                right = Math.min(right, barR + 3);
+            } else if (l >= barR) right = Math.min(right, l);
+            else left = Math.max(left, r);
+        });
+        parts.push(channelGroup(c, dir, cx, barW, y, base, yTop, yBottom, Math.min(left, barL), Math.max(right, barR), maxUncorr));
     });
 
     // Channels with no frequency sit in slots to the right of the axis.
@@ -238,7 +258,7 @@ function drawPlot(host, channels, dir) {
 }
 
 function channelGroup(c, dir, cx, w, y, base, yTop, yBottom, hitL, hitR, maxUncorr) {
-    const grade = dir === 'ds' ? snrGrade(c.snr) : usGrade(c.pwr);
+    const grade = dir === 'ds' ? snrGrade(c.snr) : usGrade(c);
     const cls = ['cm-spectrum-bar', grade?.cls ?? 'cmsp-none'];
     if (isOfdm(c)) cls.push('ofdm');
     if (!c.locked) cls.push('unlocked');
@@ -307,12 +327,22 @@ function dsPanel(ds, idx) {
 
 function usPanel(us, idx) {
     if (!us.length) return panelEmpty('Upstream', 'No upstream channels reported');
-    const pr = range(us.filter(c => c.locked).map(c => c.pwr));
-    const facts = pr ? [fact('Power', `${fmt1(pr[0])} to ${fmt1(pr[1])}`, 'dBmV')] : [];
+    // One combined range would mix two power bases, so SC-QAM and OFDMA each state their own.
+    const hasOfdma = us.some(isOfdm);
+    const facts = [];
+    const addPower = (label, channels) => {
+        const pr = range(channels.filter(c => c.locked).map(c => c.pwr));
+        if (!pr) return;
+        const lo = fmt1(pr[0]), hi = fmt1(pr[1]);
+        facts.push(fact(label, lo === hi ? lo : `${lo} to ${hi}`, 'dBmV'));
+    };
+    addPower(hasOfdma ? 'SC-QAM' : 'Power', us.filter(c => !isOfdm(c)));
+    addPower('OFDMA', us.filter(isOfdm));
     const keys = [
-        `<span class="cm-spectrum-key-label">Power</span>`,
+        `<span class="cm-spectrum-key-label">${hasOfdma ? 'SC-QAM' : 'Power'}</span>`,
         swatch('cmsp-good', `Up to ${US_CLEAR_DBMV} dBmV`), swatch('cmsp-fair', `${US_CLEAR_DBMV}-${US_MAX_DBMV}`), swatch('cmsp-poor', `Over ${US_MAX_DBMV}`),
     ];
+    if (hasOfdma) keys.push(swatch('cmsp-ofdma', 'OFDMA'));
     if (us.some(c => !c.locked)) keys.push(swatch('unlocked', 'Not locked'));
     return panel('Upstream', lockedCount(us), facts, `us-${idx}`, keys);
 }

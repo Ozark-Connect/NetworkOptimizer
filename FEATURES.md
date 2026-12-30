@@ -349,7 +349,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 ### Cable Modem Stats
 
 - **Cable Modem Signal History** - downstream power and SNR, upstream power, FEC errors per channel
-- **Channel Spectrum** - downstream and upstream channels by frequency, colored by SNR (downstream) and power (upstream)
+- **Channel Spectrum** - downstream and upstream channels by frequency, colored by SNR (downstream) and SC-QAM power (upstream), with OFDMA in its own color
 - Modem details (DOCSIS state, locked channels, firmware, uptime, last reinit) and event log
 - **Cable Modem Alert Thresholds** - the downstream power alert range
 
