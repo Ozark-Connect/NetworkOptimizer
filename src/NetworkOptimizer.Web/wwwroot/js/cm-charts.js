@@ -8,7 +8,7 @@ import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter
 import { createAxisDateCaption } from './chart-axis-date.js?v=7';
 import { syncIdentity } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
-import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
+import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved, syncForwardArrow, shiftDelta } from './chart-window.js?v=4';
 import { detailsTableHtml, fmtUptime } from './detail-table.js?v=1';
 import { createMarkLayer } from './chart-event-marks.js?v=17';
 import { renderSpectrum, disposeSpectrum } from './cm-spectrum.js?v=7';
@@ -356,6 +356,7 @@ function getEffectiveTo() {
 }
 
 function updateCustomLabel(container) {
+    syncForwardArrow(container, getEffectiveTo());
     const btn = container.querySelector('.custom-range-btn');
     if (!btn) return;
     let clearBtn = btn.querySelector('.custom-range-clear');
@@ -439,7 +440,7 @@ function shiftWindow(container, direction) {
         : RANGE_MS[currentRangeHours] || 3600000;
     const shiftMs = rangeMs * 0.5;
     if (isCustomRange && customFrom && customTo) {
-        const delta = direction === 'back' ? -shiftMs : shiftMs;
+        const delta = shiftDelta(customTo, direction, shiftMs);
         customFrom = new Date(customFrom.getTime() + delta);
         customTo = new Date(customTo.getTime() + delta);
     } else {
@@ -554,6 +555,7 @@ export async function mount(elId) {
         });
     });
 
+    syncForwardArrow(container, getEffectiveTo());
     container.querySelectorAll('[data-shift]').forEach(btn => {
         btn.addEventListener('click', () => { notifyWindowMoved(); shiftWindow(container, btn.dataset.shift); });
     });

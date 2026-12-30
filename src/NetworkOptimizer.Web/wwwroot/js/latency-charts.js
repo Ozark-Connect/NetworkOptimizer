@@ -12,7 +12,7 @@ import { downloadColor, uploadColor } from './chart-colors.js?v=3';
 import { createAxisDateCaption } from './chart-axis-date.js?v=7';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
-import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
+import { loadWindowHours, saveWindowHours, markActiveRange, syncForwardArrow, shiftDelta } from './chart-window.js?v=4';
 import { formatBps, formatBpsAxis, formatMs, yAxisLabels } from './chart-format.js?v=4';
 import { createEvenAxes } from './chart-even-axes.js?v=2';
 import { createReveal } from './chart-reveal.js?v=1';
@@ -843,7 +843,7 @@ function shiftWindow(direction) {
     const shiftMs = rangeMs * 0.5;
 
     if (isCustomRange && customFrom && customTo) {
-        const delta = direction === 'back' ? -shiftMs : shiftMs;
+        const delta = shiftDelta(customTo, direction, shiftMs);
         customFrom = new Date(customFrom.getTime() + delta);
         customTo = new Date(customTo.getTime() + delta);
     } else {
@@ -884,6 +884,7 @@ function toLocalDatetimeString(d) {
 }
 
 function updateCustomLabel(container) {
+    syncForwardArrow(container, getEffectiveTo());
     const btn = container.querySelector('.custom-range-btn');
     if (!btn) return;
     const label = btn.querySelector('.custom-range-label');
@@ -1087,6 +1088,7 @@ export async function mount(elId, initialWanScope, initialCategory) {
     });
 
     // Shift arrows
+    syncForwardArrow(container, getEffectiveTo());
     container.querySelectorAll('[data-shift]').forEach(btn => {
         btn.addEventListener('click', () => { notifyTimelineMoved(); shiftWindow(btn.dataset.shift); });
     });

@@ -10,7 +10,7 @@ import { createAxisDateCaption } from './chart-axis-date.js?v=7';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { ponSeriesFor, ponDetailsHtml, ponErrorTotalsHtml, updatePonCard, ponPayloadMbps, fmtPonLoad, ponLaunchSeries, createPonLoadMap, renderPonExtras, initPonViewTabs } from './pon-section.js?v=24';
 import { awaitContainer } from './chart-mount.js?v=1';
-import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
+import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved, syncForwardArrow, shiftDelta } from './chart-window.js?v=4';
 import { yAxisLabels } from './chart-format.js?v=4';
 import { createEvenAxes } from './chart-even-axes.js?v=2';
 import { createReveal } from './chart-reveal.js?v=1';
@@ -539,6 +539,7 @@ function getEffectiveTo() {
 }
 
 function updateCustomLabel(container) {
+    syncForwardArrow(container, getEffectiveTo());
     const btn = container.querySelector('.custom-range-btn');
     if (!btn) return;
     let clearBtn = btn.querySelector('.custom-range-clear');
@@ -622,7 +623,7 @@ function shiftWindow(container, direction) {
         : RANGE_MS[currentRangeHours] || 3600000;
     const shiftMs = rangeMs * 0.5;
     if (isCustomRange && customFrom && customTo) {
-        const delta = direction === 'back' ? -shiftMs : shiftMs;
+        const delta = shiftDelta(customTo, direction, shiftMs);
         customFrom = new Date(customFrom.getTime() + delta);
         customTo = new Date(customTo.getTime() + delta);
     } else {
@@ -729,6 +730,7 @@ export async function mount(elId) {
         });
     });
 
+    syncForwardArrow(container, getEffectiveTo());
     container.querySelectorAll('[data-shift]').forEach(btn => {
         btn.addEventListener('click', () => { notifyWindowMoved(); shiftWindow(container, btn.dataset.shift); });
     });

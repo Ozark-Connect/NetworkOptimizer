@@ -9,7 +9,7 @@ import { createMarkLayer, EVENT_GLYPH } from './chart-event-marks.js?v=17';
 import { createAxisDateCaption } from './chart-axis-date.js?v=7';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
-import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
+import { loadWindowHours, saveWindowHours, markActiveRange, syncForwardArrow, shiftDelta } from './chart-window.js?v=4';
 import { downloadColor, uploadColor, bandColor, eventColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis, yAxisLabels } from './chart-format.js?v=4';
 import { createEvenAxes } from './chart-even-axes.js?v=2';
@@ -822,7 +822,7 @@ function drawSeries() {
         const chart = checkCharts[def.fieldName];
         if (!chart) continue;
         const series = checkSeries(def, devices);
-        redraw(chart, chartEls[`check:${def.fieldName}`], series, pinnedDevice ? checkStroke(series) : null);
+        redraw(chart, chartEls[`check:${def.fieldName}`], series, checkStroke(series));
     }
 }
 
@@ -1332,9 +1332,8 @@ async function syncCustomCharts(container, devices, defs) {
         }));
         const padded = padFirst(series);
 
-        if (customCharts[def.fieldName]) {
-            redraw(customCharts[def.fieldName], chartEls[`custom:${def.fieldName}`], padded);
-        } else {
+        // One already up is drawn by the updateVisibility that follows, never here too: that drew it twice.
+        if (!customCharts[def.fieldName]) {
             let chartDiv = customContainer.querySelector(`[data-custom-field="${def.fieldName}"]`);
             if (!chartDiv) {
                 const card = document.createElement('div');
@@ -1373,10 +1372,8 @@ async function syncCheckCharts(container, devices, defs) {
         const series = checkSeries(def, devices.filter(d => isShown(d.mac)));
         const fmt = v => v != null ? `${fmtCustom(v)}${def.unit || ''}` : '-';
 
-        if (checkCharts[def.fieldName]) {
-            redraw(checkCharts[def.fieldName], chartEls[`check:${def.fieldName}`], series, checkStroke(series));
-            continue;
-        }
+        // Drawn by the updateVisibility that follows, as the custom charts are.
+        if (checkCharts[def.fieldName]) continue;
 
         let chartDiv = checkContainer.querySelector(`[data-check-field="${def.fieldName}"]`);
         if (!chartDiv) {
@@ -1494,6 +1491,7 @@ function getEffectiveTo() {
 }
 
 function updateCustomLabel(container) {
+    syncForwardArrow(container, getEffectiveTo());
     const btn = container.querySelector('.custom-range-btn');
     if (!btn) return;
     let clearBtn = btn.querySelector('.custom-range-clear');
@@ -1592,7 +1590,7 @@ function shiftWindow(container, direction) {
         : RANGE_MS[currentRangeHours] || 3600000;
     const shiftMs = rangeMs * 0.5;
     if (isCustomRange && customFrom && customTo) {
-        const delta = direction === 'back' ? -shiftMs : shiftMs;
+        const delta = shiftDelta(customTo, direction, shiftMs);
         customFrom = new Date(customFrom.getTime() + delta);
         customTo = new Date(customTo.getTime() + delta);
     } else {
@@ -1701,6 +1699,7 @@ export async function mount(elId, dotNetRef, opts) {
     });
 
     // Shift arrows
+    syncForwardArrow(container, getEffectiveTo());
     container.querySelectorAll('[data-shift]').forEach(btn => {
         btn.addEventListener('click', () => { shiftWindow(container, btn.dataset.shift); readerChoseWindow(); });
     });

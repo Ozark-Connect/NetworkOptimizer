@@ -23,6 +23,7 @@ public class DeviceChartRedrawTests
     private static string Html(string options) => $$"""
         <!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="css/app.css"><script src="js/display-time.js"></script></head>
         <body><div id="c"><div class="time-range-selector">
+          <button data-shift="back">back</button><button data-shift="forward">forward</button>
           <button data-range="1">1h</button><button data-range="6">6h</button><button data-range="24">24h</button><button data-range="168">7d</button></div>
         <div class="health-filter-badges"></div>
         {{Card("health-temp-chart")}}{{Card("health-cpu-chart")}}{{Card("health-mem-chart")}}{{Card("health-fan-chart")}}
@@ -48,13 +49,14 @@ public class DeviceChartRedrawTests
             mac, name, isGateway = false,
             data = Enumerable.Range(0, 60).Select(i => new { time = At(i / 59.0), cpu = 20 + i % 7, mem = 60 + i % 3, temp = 50 + i % 4, fan = 1600 + i }),
             custom = new { c1 = Enumerable.Range(0, 60).Select(i => new { time = At(i / 59.0), value = 40 + i % 5 }) },
-            @checks = new { },
+            @checks = new { k1 = Enumerable.Range(0, 60).Select(i => new { time = At(i / 59.0), value = 12 + i % 3 }) },
         };
         var first = Device("aa:bb:cc:dd:ee:01", "Device 1");
         return JsonSerializer.Serialize(new
         {
             devices = two ? [first, Device("aa:bb:cc:dd:ee:02", "Device 2")] : new[] { first },
             customFields = new[] { new { fieldName = "c1", description = "Fan Duty" } },
+            healthChecks = new[] { new { fieldName = "k1", name = "Root Disk", op = ">", threshold = 80, unit = "%" } },
             events = new[]
             {
                 new { time = At(0.2), key = "aa:bb:cc:dd:ee:01", kind = "reboot", severity = "Info", title = "Restarted" },
@@ -117,8 +119,8 @@ public class DeviceChartRedrawTests
         foreach (var range in new[] { "24", "168", "1", "6" })
         {
             await PickAsync(page, range);
-            Assert.Equal("1,1,1,1,1", await DrawsAsync(page));
-            Assert.Equal(10, await page.EvaluateAsync<int>("() => document.querySelectorAll('.apexcharts-xaxis-annotation-label').length"));
+            Assert.Equal("1,1,1,1,1,1", await DrawsAsync(page));
+            Assert.Equal(12, await page.EvaluateAsync<int>("() => document.querySelectorAll('.apexcharts-xaxis-annotation-label').length"));
         }
         await page.CloseAsync();
     }
@@ -136,7 +138,54 @@ public class DeviceChartRedrawTests
         await PickAsync(page, "24");
 
         Assert.Equal(one, await page.EvaluateAsync<string>(lines));
+        Assert.Equal("1,1,1,1,1,1", await DrawsAsync(page));
         Assert.DoesNotContain(",", one);
+        await page.CloseAsync();
+    }
+
+    [BrowserFact]
+    public async Task ForwardArrow_IsOffWhileTheWindowEndsNow()
+    {
+        var page = await OpenAsync("{ device: 'aa:bb:cc:dd:ee:01', user: 'u1' }", two: false);
+        Task<bool> Off() => page.IsDisabledAsync("[data-shift='forward']");
+
+        Assert.True(await Off());
+        await page.ClickAsync("[data-shift='back']");
+        Assert.False(await Off());
+        await page.ClickAsync("[data-shift='forward']");
+        Assert.True(await Off());
+
+        await page.ClickAsync("[data-shift='back']");
+        await PickAsync(page, "24");
+        Assert.True(await Off());
+        await page.CloseAsync();
+    }
+
+    /// <summary>A picked range that ends now holds its place, so time passes it and there is a newer window to step to.</summary>
+    [BrowserFact]
+    public async Task ForwardArrow_ComesBackOnceTimePassesAFixedEnd()
+    {
+        var page = await _fx.Browser!.NewPageAsync();
+        await page.RouteAsync($"{Origin}/**", route => route.FulfillAsync(new RouteFulfillOptions
+        {
+            Body = route.Request.Url.Contains("chart-window.js") ? File.ReadAllText(Path.Combine(_fx.WebRoot, "js", "chart-window.js")) : "<div id=\"c\"><button data-shift=\"forward\">forward</button></div>",
+            ContentType = route.Request.Url.Contains("chart-window.js") ? "application/javascript" : "text/html",
+        }));
+        await page.Clock.InstallAsync(new() { TimeDate = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc) });
+        await page.GotoAsync($"{Origin}/arrow.html");
+        // Stopped, or a slow machine's own seconds count too.
+        await page.Clock.PauseAtAsync(new DateTime(2026, 1, 1, 12, 5, 0, DateTimeKind.Utc));
+        await page.EvaluateAsync("async () => { window.w = await import('/js/chart-window.js'); w.syncForwardArrow(document.getElementById('c'), new Date()); }");
+        Assert.True(await page.IsDisabledAsync("button"));
+
+        await page.Clock.RunForAsync(59_000);
+        Assert.True(await page.IsDisabledAsync("button"));
+        await page.Clock.RunForAsync(2_000);
+        Assert.False(await page.IsDisabledAsync("button"));
+
+        // Stepped forward by half of an hour-long window with ten minutes to go, it stops at now.
+        Assert.Equal(600_000, await page.EvaluateAsync<double>("() => w.shiftDelta(new Date(Date.now() - 600000), 'forward', 1800000)"));
+        Assert.Equal(-1_800_000, await page.EvaluateAsync<double>("() => w.shiftDelta(new Date(), 'back', 1800000)"));
         await page.CloseAsync();
     }
 }

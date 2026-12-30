@@ -562,7 +562,7 @@ else
                     </div>
                 </div>
             </div>
-            <button class="time-btn" data-shift="forward" data-tooltip="Shift window forward" @onclick="() => ShiftAsync(false)">&#x25B6;</button>
+            <button class="time-btn" data-shift="forward" data-tooltip="Shift window forward" disabled="@(!_window.IsPast)" @onclick="() => ShiftAsync(false)">&#x25B6;</button>
         </div>
     };
 
