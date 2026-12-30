@@ -311,7 +311,7 @@ const RADIO_DASH = { '2g': 2, '5g': 0, '6g': 6 };
 const WIFI_CHARTS = [
     { key: 'airtime', axis: 'Airtime %', unit: '%', floor: 30 },
     { key: 'interference', axis: 'Interference %', unit: '%', floor: 30 },
-    { key: 'retries', axis: 'TX Retries %', unit: '%', floor: 10 },
+    { key: 'retries', axis: 'TX Retries %', unit: '%', floor: 50 },
     { key: 'clients', axis: 'Clients', unit: '', floor: 5 },
 ];
 // The console adds a point every 5 minutes at its finest, so asking on every poll would only load it.
