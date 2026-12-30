@@ -5,7 +5,7 @@
 # Network Optimizer for UniFi
 
 [![GitHub Release](https://img.shields.io/github/v/release/Ozark-Connect/NetworkOptimizer)](https://github.com/Ozark-Connect/NetworkOptimizer/releases)
-[![Docker Pulls](https://img.shields.io/badge/docker_pulls-960k-blue?logo=docker)](https://github.com/orgs/Ozark-Connect/packages?repo_name=NetworkOptimizer)
+[![Docker Pulls](https://img.shields.io/badge/docker_pulls-1.12M-blue?logo=docker)](https://github.com/orgs/Ozark-Connect/packages?repo_name=NetworkOptimizer)
 [![Windows Downloads](https://img.shields.io/github/downloads/Ozark-Connect/NetworkOptimizer/total?label=windows%20downloads)](https://github.com/Ozark-Connect/NetworkOptimizer/releases)
 [![GitHub last commit](https://img.shields.io/github/last-commit/Ozark-Connect/NetworkOptimizer)](https://github.com/Ozark-Connect/NetworkOptimizer/commits)
 [![GitHub Stars](https://img.shields.io/github/stars/Ozark-Connect/NetworkOptimizer)](https://github.com/Ozark-Connect/NetworkOptimizer/stargazers)
@@ -16,7 +16,7 @@
 
 ## Thank you to all of my sponsors, contributors, and the whole Network Optimizer user base!
 
-We're coming on a year now, wow... over 1400 stars, nearly 1M Docker image pulls. I'm floored by the amount of involvement, support, interest, and just overwhelmingly positive feedback and love this community has given. Thank you, genuinely. I don't plan on stopping or slowing down any time soon, so keep those feature requests and bug reports coming. Here are some of the latest features in NO (sorry in advance for the long readme, but trust me it's worth it):
+We're coming on a year now, wow... 1500 stars, over 1M Docker image pulls. I'm floored by the amount of involvement, support, interest, and just overwhelmingly positive feedback and love this community has given. Thank you, genuinely. I don't plan on stopping or slowing down any time soon, so keep those feature requests and bug reports coming. Here are some of the latest features in NO (sorry in advance for the long readme, but trust me it's worth it):
 
 ## New: LAN Health, a 3D Wi-Fi Propagation Simulator, and Device Restart
 
