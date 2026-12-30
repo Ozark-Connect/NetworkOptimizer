@@ -18,6 +18,7 @@
 @inject UniFiSshService DeviceSsh
 @inject SiteTunnelRouting TunnelRouting
 @inject AgentOnGatewayDetector OnGatewayDetector
+@inject AgentProbeResultSink ProbeSink
 @inject SiteContextService SiteCtx
 @inject SiteSwitchService SiteSwitch
 @inject AddressBarState AddressBar
@@ -196,7 +197,8 @@
                 </div>
             }
             @* Only with a reading: a target that never answered leaves nothing to show. *@
-            @if (_fabricTargetId != null && (_stats?.LatestRttMs != null || _stats?.LatestLossPercent != null))
+            @* As on Live View: with the gateway's own agent as the only probe, its RTT and loss say nothing. *@
+            @if (_fabricTargetId != null && !_gatewayAgentOnly && (_stats?.LatestRttMs != null || _stats?.LatestLossPercent != null))
             {
                 @* Device Status's Ping, as Live View's gateway tiles show it, for this device's fabric target. *@
                 <div class="monitoring-stat-card clickable-stat-card signal-spark-host" data-tile-target="device-chart-latency">
@@ -692,6 +694,7 @@
     private string? HeaderImage => IconRegistry.BundledImage(_device?.FriendlyModelName) ?? _icons.DeviceCatalogUrlFor(_device?.Mac);
 
     private string? _fabricTargetId;
+    private bool _gatewayAgentOnly;
     private NetworkOptimizer.Web.Services.Monitoring.RebootReason.DeviceRebootReason? _rebootReason;
     private NetworkOptimizer.Web.Services.DeviceRestart.DeviceRestartBadge? _restartBadge;
 
@@ -866,6 +869,7 @@
             _sparkRequest = new LiveViewSparkRequest(NormalizedMac, _fabricTargetId, [], [],
                 Device: new DeviceSparkScope(HasFabric, _device.Type == DeviceType.Gateway, apUplink));
             _rebootReason = Reboots.GetReasonForReportedUptime(NormalizedMac, UptimeSeconds, DateTime.UtcNow);
+            await RefreshGatewayAgentOnlyAsync();
         }
         catch (Exception ex)
         {
@@ -891,6 +895,7 @@
 
     private async Task RefreshReadingsAsync()
     {
+        await RefreshGatewayAgentOnlyAsync();
         _stats = LiveStats.GetForDevice(NormalizedMac);
         if (_device == null)
         {
@@ -982,6 +987,12 @@
         // A failed test adds no result here; its reason is under the device's name.
         if (_speedTests.Newest is { } newest && newest.Id != before) _finishedTest = newest;
         StateHasChanged();
+    }
+
+    private async Task RefreshGatewayAgentOnlyAsync()
+    {
+        try { _gatewayAgentOnly = _device?.Type == DeviceType.Gateway && await ProbeSink.GatewayProbedOnlyFromItselfAsync(SiteCtx.Slug); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Device page: where the gateway is probed from could not be read"); }
     }
 
     // LAN Speed Test's own lockouts: a managed site with no agent online has nothing to test from, and a gateway whose only

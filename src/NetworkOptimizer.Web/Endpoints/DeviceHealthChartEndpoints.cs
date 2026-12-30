@@ -79,6 +79,7 @@ public static class DeviceHealthChartEndpoints
             MonitoringInfluxClient influx,
             SiteDbContextFactory siteDbFactory,
             SiteContextService siteContext,
+            AgentProbeResultSink probeSink,
             HealthCheckTemplateService templateService,
             WanCounterInterfaces wanCounters,
             UniFiConnectionService connectionService,
@@ -298,7 +299,9 @@ public static class DeviceHealthChartEndpoints
                         egress = rates.Select(p => new { time = p.Time.ToString("o"), value = p.UploadBps }),
                     };
                 }
-                if (!string.IsNullOrEmpty(t0.TargetId))
+                // A gateway only its own agent probes has no latency to show, as its tiles do.
+                if (!string.IsNullOrEmpty(t0.TargetId)
+                    && !(pinned?.Type == DeviceType.Gateway && await probeSink.GatewayProbedOnlyFromItselfAsync(siteContext.Slug, ct)))
                 {
                     var lat = await influx.QueryLatencyAsync(t0.TargetId, queryFrom, queryTo, ct: ct);
                     fabricLatency = new
