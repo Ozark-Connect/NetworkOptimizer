@@ -6,6 +6,7 @@
 @inject UniFiConnectionService Connection
 @inject SiteSwitchService SiteSwitch
 @inject NavigationManager Nav
+@inject CircuitLink CircuitLink
 @inject ILogger<MonitoringSiteGateway> Logger
 
 <PageTitle>@MonitoringLinks.DevicePageName - Network Optimizer</PageTitle>
@@ -33,7 +34,11 @@
         if (!firstRender) return;
         Connection.OnConnectionChanged += Look;
         // A failed device list raises no event, so it is asked for again.
-        _retry = new System.Threading.Timer(_ => Look(), null, TimeSpan.Zero, TimeSpan.FromSeconds(3));
+        _retry = new System.Threading.Timer(_ =>
+        {
+            if (!CircuitLink.IsConnected) return;
+            Look();
+        }, null, TimeSpan.Zero, TimeSpan.FromSeconds(3));
     }
 
     private void Look() => _ = InvokeAsync(async () =>
