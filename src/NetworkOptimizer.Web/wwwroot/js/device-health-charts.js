@@ -391,7 +391,7 @@ function syncMeshCharts() {
         const { meshChart: key, meshLink: id, meshKind: kind } = card.dataset;
         const link = meshLinks?.find(l => l.id === id);
         if (link) {
-            card.querySelector('.mesh-chart-peer').textContent = link.uplink ? link.parent : link.child;
+            card.querySelector('.mesh-chart-peer').textContent = link.uplink ? `from ${link.parent}` : `to ${link.child}`;
             const [down, up] = card.querySelectorAll('.mesh-chart-key > span');
             down.dataset.tooltip = kind === 'speed' ? `${link.parent} to ${link.child}` : `${link.parent}, as ${link.child} hears it`;
             up.dataset.tooltip = kind === 'speed' ? `${link.child} to ${link.parent}` : `${link.child}, as ${link.parent} hears it`;
