@@ -1198,6 +1198,23 @@ h1:focus {
     gap: 0.25rem;
 }
 
+/* Drawn over the glyph on purpose: which font supplies ◀ ▶, and how low it sits, differs by device. */
+.time-btn[data-shift] {
+    position: relative;
+    -webkit-text-fill-color: transparent;
+}
+.time-btn[data-shift]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 10px;
+    height: 11px;
+    background: currentColor;
+    clip-path: polygon(100% 0, 100% 100%, 0 50%);
+}
+.time-btn[data-shift="forward"]::before { clip-path: polygon(0 0, 100% 50%, 0 100%); }
+
 @media (max-width: 768px) {
     .time-window-controls .time-btn[data-shift] {
         padding: 0.5rem;
