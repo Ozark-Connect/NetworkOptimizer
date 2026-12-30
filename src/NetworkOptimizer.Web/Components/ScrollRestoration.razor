@@ -36,7 +36,7 @@
             // Query-only change (e.g. tab switch): preserve scroll and nav state, unless it was Back or
             // Forward, which returns to where that tab was left.
             try { await JSRuntime.InvokeVoidAsync("scrollRestoration.restoreIfPopState", newUrl); }
-            catch (JSDisconnectedException) { }
+            catch (Exception ex) when (IsUnreachable(ex)) { }
             return;
         }
 
@@ -47,13 +47,16 @@
         {
             await JSRuntime.InvokeVoidAsync("scrollRestoration.restoreOrScrollToTop", newUrl);
         }
-        catch (JSDisconnectedException)
+        catch (Exception ex) when (IsUnreachable(ex))
         {
-            // Circuit disconnected, ignore
+            // The page keeps the scroll it has
         }
 
         _previousPath = newPath;
     }
+
+    /// <summary>The browser is gone, or did not answer in time (a sleeping tab). Uncaught in an async void handler, either ends the circuit.</summary>
+    private static bool IsUnreachable(Exception ex) => ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException;
 
     private static string GetPath(string uri)
     {
