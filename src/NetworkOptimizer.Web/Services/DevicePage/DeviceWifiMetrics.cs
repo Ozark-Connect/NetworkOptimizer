@@ -35,6 +35,13 @@ public static class DeviceWifiMetrics
         return all.Skip(first).Where((g, i) => i == 0 || Step(g) * 4 <= window).ToList();
     }
 
+    /// <summary>
+    /// A device's MAC as the console's report takes it: lowercase, with colons. Never the bare form this page's monitoring
+    /// queries match on: the console answers that one with no rows and no error.
+    /// </summary>
+    public static string ConsoleMac(string mac) =>
+        string.Join(':', mac.Trim().ToLowerInvariant().Replace(":", "").Replace("-", "").Chunk(2).Select(p => new string(p)));
+
     /// <summary>The time between two points of a report.</summary>
     public static TimeSpan Step(MetricGranularity granularity) => granularity switch
     {

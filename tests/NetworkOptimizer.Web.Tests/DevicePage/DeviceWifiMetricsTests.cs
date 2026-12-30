@@ -65,4 +65,11 @@ public class DeviceWifiMetricsTests
     {
         string.Join(",", DeviceWifiMetrics.Granularities(TimeSpan.FromHours(hours))).Should().Be(expected);
     }
+
+    [Theory]
+    [InlineData("aa:bb:cc:dd:ee:ff")]
+    [InlineData("AA-BB-CC-DD-EE-FF")]
+    [InlineData("aabbccddeeff")]
+    public void The_console_is_asked_by_a_MAC_with_colons(string mac) =>
+        Assert.Equal("aa:bb:cc:dd:ee:ff", DeviceWifiMetrics.ConsoleMac(mac));
 }

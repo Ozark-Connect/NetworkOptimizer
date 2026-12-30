@@ -36,7 +36,7 @@ public static class DeviceHealthChartEndpoints
             var (queryFrom, queryTo) = Window(rangeHours, from, to);
             foreach (var granularity in DeviceWifiMetrics.Granularities(queryTo - queryFrom))
             {
-                var rows = await wifi.GetApMetricsAsync([NormalizeMac(mac)], queryFrom, queryTo, granularity);
+                var rows = await wifi.GetApMetricsAsync([DeviceWifiMetrics.ConsoleMac(mac)], queryFrom, queryTo, granularity);
                 var metrics = DeviceWifiMetrics.Build(rows, queryFrom, queryTo, DeviceWifiMetrics.Step(granularity));
                 if (metrics.Count > 0) return Results.Ok(new { metrics });
             }
