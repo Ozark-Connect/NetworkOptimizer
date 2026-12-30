@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Repositories;
 using NetworkOptimizer.Web.Services.Firmware;
@@ -154,5 +155,86 @@ public class RolloutPlanComposerTests
 
         plan.Document.NetworkAppUpdate.Url.Should().Be(Arm64Url);
         plan.Document.Notes.Should().NotContain(n => n.Contains("relies on the Console's own update"));
+    }
+
+    // ---- Device firmware on a Cloud Gateway -----------------------------------------
+
+    private const string ExpressGatewayMac = "aa:bb:cc:dd:ee:01";
+    private const string ExpressApMac = "aa:bb:cc:dd:ee:02";
+    private const string ExpressUrl = "https://fw-download.example.test/data/unifi-firmware/aaaa-UDMA69B-6.2.7.bin";
+
+    private static PlannerDevice Device(string mac, DeviceType type, string model, string display) => new()
+    {
+        Mac = mac,
+        Name = display,
+        Type = type,
+        Model = model,
+        DisplayModel = display,
+        FromVersion = "5.2.17",
+    };
+
+    /// <summary>Two UX7s with one model code, a gateway and an AP, and a device build known for that code.</summary>
+    private async Task TwoExpressesAsync()
+    {
+        ConsoleOffersNothing();
+        _planning.Devices.Clear();
+        _planning.Devices.Add(Device(ExpressGatewayMac, DeviceType.Gateway, "UDMA69B", "UX7"));
+        _planning.Devices.Add(Device(ExpressApMac, DeviceType.AccessPoint, "UDMA69B", "UX7"));
+        await ShareBuildAsync("UDMA69B");
+    }
+
+    private async Task ShareBuildAsync(string model) =>
+        await _catalog.UpsertDeviceBuildsAsync(
+        [
+            new SharedFirmwareBuild
+            {
+                Model = model,
+                Channel = (await _commands.GetDeviceChannelAsync())!,
+                Version = "6.2.7",
+                Url = ExpressUrl,
+            },
+        ]);
+
+    private static void OnlyTheApTakesDeviceFirmware(RolloutPlanInputs inputs, bool includeUniFiOs)
+    {
+        inputs.TargetImages.Should().ContainSingle().Which.Mac.Should().Be(ExpressApMac);
+        RolloutPlanComposer.Plan(inputs, new FirmwareRolloutSettings { IncludeUniFiOs = includeUniFiOs })
+            .Steps.Should().ContainSingle().Which.DeviceMac.Should().Be(ExpressApMac);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASharedDeviceBuildReachesTheExpressApAndNeverTheExpressGateway(bool includeUniFiOs)
+    {
+        await TwoExpressesAsync();
+
+        OnlyTheApTakesDeviceFirmware(await GatherAsync(), includeUniFiOs);
+    }
+
+    [Fact]
+    public async Task ADeviceBuildPickedByModelReachesTheExpressApAndNeverTheExpressGateway()
+    {
+        await TwoExpressesAsync();
+        var pin = new RolloutBuildPin(FirmwareUrlKind.Device, "UDMA69B", "6.2.7", ExpressUrl);
+
+        var inputs = await RolloutPlanComposer.GatherAsync(_planning, [], _commands, pin: pin);
+
+        OnlyTheApTakesDeviceFirmware(inputs, includeUniFiOs: true);
+    }
+
+    [Theory]
+    [InlineData("UXGPRO", "UXG-Pro")]
+    [InlineData("UNKNOWN1", "UNKNOWN1")]
+    public async Task ANetworkOnlyOrUnrecognizedGatewayKeepsItsDeviceFirmware(string model, string display)
+    {
+        ConsoleOffersNothing();
+        _planning.Devices.Clear();
+        _planning.Devices.Add(Device(ExpressGatewayMac, DeviceType.Gateway, model, display));
+        await ShareBuildAsync(model);
+
+        var inputs = await GatherAsync();
+
+        inputs.TargetImages.Should().ContainSingle().Which.Mac.Should().Be(ExpressGatewayMac);
     }
 }

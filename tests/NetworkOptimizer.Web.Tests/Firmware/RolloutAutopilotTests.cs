@@ -32,6 +32,7 @@ public class RolloutAutopilotTests
             IpAddress = "192.0.2.10",
         };
 
+    /// <summary>A Cloud Gateway as the planner sees it: never upgradable as a device, only as UniFi OS.</summary>
     private static PlannerDevice CloudGateway() => new()
     {
         Mac = GatewayMac,
@@ -39,9 +40,7 @@ public class RolloutAutopilotTests
         Model = "UCGMAX",
         DisplayModel = "Cloud Gateway Max",
         Type = DeviceType.Gateway,
-        Upgradable = true,
         FromVersion = "4.0.0",
-        ToVersion = "4.1.0",
         IpAddress = "192.0.2.1",
     };
 
@@ -336,6 +335,7 @@ public class RolloutAutopilotTests
     {
         using var harness = new RolloutHarness();
         harness.Planning.Devices.Add(CloudGateway());
+        harness.Planning.Devices.Add(Ap(ApMac, "AP 1"));
         await harness.WithSettingsAsync(s =>
         {
             s.Mode = FirmwareRolloutMode.Autopilot;
@@ -343,7 +343,7 @@ public class RolloutAutopilotTests
             s.IncludeUniFiOs = true;
             s.MinReleaseAgeDays = 7;
         });
-        harness.Releases.Set("UCGMAX", "4.1.0", harness.Time.GetUtcNow().UtcDateTime.AddDays(-30));
+        harness.Releases.Set("SKU-AP1", "1.1.0", harness.Time.GetUtcNow().UtcDateTime.AddDays(-30));
         harness.Commands.PendingUniFiOs = new UniFiConsoleFirmwareRelease
         {
             Version = "v5.1.28+abc",
@@ -366,6 +366,7 @@ public class RolloutAutopilotTests
     {
         using var harness = new RolloutHarness();
         harness.Planning.Devices.Add(CloudGateway());
+        harness.Planning.Devices.Add(Ap(ApMac, "AP 1"));
         await harness.WithSettingsAsync(s =>
         {
             s.Mode = FirmwareRolloutMode.Autopilot;
@@ -374,7 +375,7 @@ public class RolloutAutopilotTests
             s.MinReleaseAgeDays = 7;
         });
         var now = harness.Time.GetUtcNow().UtcDateTime;
-        harness.Releases.Set("UCGMAX", "4.1.0", now.AddDays(-1));
+        harness.Releases.Set("SKU-AP1", "1.1.0", now.AddDays(-1));
         harness.Commands.PendingUniFiOs = new UniFiConsoleFirmwareRelease { Version = "v5.1.28+abc", Created = now.AddDays(-1) };
 
         (await harness.Autopilot.CreatePlanIfDueAsync()).Should().BeNull();
@@ -390,6 +391,7 @@ public class RolloutAutopilotTests
     {
         using var harness = new RolloutHarness();
         harness.Planning.Devices.Add(CloudGateway());
+        harness.Planning.Devices.Add(Ap(ApMac, "AP 1"));
         await harness.WithSettingsAsync(s =>
         {
             s.Mode = FirmwareRolloutMode.Autopilot;
@@ -397,7 +399,7 @@ public class RolloutAutopilotTests
             s.IncludeUniFiOs = true;
             s.MinReleaseAgeDays = 7;
         });
-        harness.Releases.Set("UCGMAX", "4.1.0", harness.Time.GetUtcNow().UtcDateTime.AddDays(-30));
+        harness.Releases.Set("SKU-AP1", "1.1.0", harness.Time.GetUtcNow().UtcDateTime.AddDays(-30));
         harness.Commands.PendingUniFiOs = new UniFiConsoleFirmwareRelease
         {
             Version = "v5.1.28+abc",
@@ -416,6 +418,7 @@ public class RolloutAutopilotTests
         // site was offered yesterday. The gate must judge that one.
         using var harness = new RolloutHarness();
         harness.Planning.Devices.Add(CloudGateway());
+        harness.Planning.Devices.Add(Ap(ApMac, "AP 1"));
         await harness.WithSettingsAsync(s =>
         {
             s.Mode = FirmwareRolloutMode.Autopilot;
@@ -424,7 +427,7 @@ public class RolloutAutopilotTests
             s.MinReleaseAgeDays = 7;
         });
         var now = harness.Time.GetUtcNow().UtcDateTime;
-        harness.Releases.Set("UCGMAX", "4.1.0", now.AddDays(-30));
+        harness.Releases.Set("SKU-AP1", "1.1.0", now.AddDays(-30));
         harness.Commands.SnapshotConsoleInfoPerRead = true;
         harness.Commands.ConsoleInfo = new UniFiConsoleSystemInfo
         {
