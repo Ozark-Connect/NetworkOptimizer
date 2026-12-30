@@ -15,9 +15,9 @@ Never report a security issue in a public issue, a pull request, or on Discord.
 - Your Network Optimizer version (shown in the footer at the bottom of every page) and how you run it (Docker, Windows, macOS, Proxmox)
 - The part it affects: the web app, the On-Site Agent, the AP Agent, or an install script
 - What an attacker needs to start with (network access, a signed-in account and its role) and what they gain
-- Steps to reproduce it, with any logs or requests that show it
+- Steps to reproduce it, with any logs or requests that show it, or the code path if you found it by reading the code
 
-Sanitize credentials, API keys, and public IP addresses before attaching anything. You don't need to include a patch.
+Sanitize credentials, API keys, and public IP addresses before attaching anything. You don't need to include a patch, and a finding from code analysis alone is fine: every report is worth investigating.
 
 ## Supported versions
 

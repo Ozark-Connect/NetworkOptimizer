@@ -4,8 +4,8 @@ contact_links:
     url: https://discord.gg/pHrmzbBCY3
     about: Ask on the Network Optimizer Discord. Issues are for confirmed bugs and feature requests.
   - name: Security issue
-    url: mailto:tj@ozarkconnect.net
-    about: Report security issues privately by email, never in a public issue.
+    url: https://github.com/Ozark-Connect/NetworkOptimizer/security/advisories/new
+    about: Report security issues privately here or by email to tj@ozarkconnect.net, never in a public issue.
   - name: Deployment Guide
     url: https://github.com/Ozark-Connect/NetworkOptimizer/blob/main/docker/DEPLOYMENT.md
     about: Installation, upgrade, and troubleshooting for every platform.
