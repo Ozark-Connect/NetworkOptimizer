@@ -43,6 +43,8 @@
     --highlight-color: var(--primary-color);
     /* A row picked to match another view (a chart column), light enough to keep its links and colored values readable. */
     --highlight-bg: color-mix(in srgb, var(--highlight-color) 22%, transparent);
+    /* A highlight that stays on while the table is read: a stats table's Latest columns, a ticked row. */
+    --highlight-bg-soft: color-mix(in srgb, var(--highlight-color) 10%, transparent);
     /* The selected item in a set (page tab, time range, WAN pill): the brand blue held back into
        the slate, with a full-strength edge under it. Buttons keep the solid brand blue. */
     --selected-bg: color-mix(in srgb, var(--primary-color) 42%, var(--bg-tertiary));
@@ -4134,7 +4136,7 @@ a.stat-card-link:active {
    and far weaker: this one is read against, not glanced at. */
 .data-table th.stats-lead,
 .data-table td.stats-lead {
-    background-color: color-mix(in srgb, var(--highlight-color) 10%, transparent);
+    background-color: var(--highlight-bg-soft);
 }
 
 .data-table {
@@ -33306,11 +33308,11 @@ body:has(.top-bar-hidden) .btn-fit {
     }
 }
 
-/* A row ticked for an action (a snapshot for Compare, a device for a batch test): the app's selected-item
-   color, with its edge drawn down the left of the row. */
+/* A row ticked for an action (a snapshot for Compare, a device for a batch test): the shade of a stats table's
+   Latest columns, with the selected edge drawn down the left of the row. */
 .change-control .cc-snap-item.is-selected,
 .data-table tr.row-ticked > td {
-    background: var(--selected-bg);
+    background: var(--highlight-bg-soft);
 }
 
 .change-control .cc-snap-item.is-selected,
