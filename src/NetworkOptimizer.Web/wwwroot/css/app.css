@@ -1184,8 +1184,9 @@ h1:focus {
         justify-content: center;
     }
 
-    /* The stacked charts run into the card's 1rem side padding. Before they draw: ApexCharts takes its width from here. */
-    [id$="-charts-container"] .chart-card > :is([class$="-chart"], [data-custom-field], [data-check-field]) {
+    /* The stacked charts run into the card's 1rem side padding. Before they draw: ApexCharts takes its width from here.
+       Both class forms on purpose: a hover or tap adds classes after the chart's own, which then no longer ends the list. */
+    [id$="-charts-container"] .chart-card > :is([class$="-chart"], [class*="-chart "], [data-custom-field], [data-check-field]) {
         margin-inline: -1rem;
     }
 }
