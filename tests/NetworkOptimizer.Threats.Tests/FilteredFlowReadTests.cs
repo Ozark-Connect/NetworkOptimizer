@@ -30,6 +30,7 @@ public class FilteredFlowReadTests : IDisposable
     private HttpStatusCode? _refusesFilters;
     private bool _devicesFail;
     private bool _secondGateway;
+    private string _secondGatewayMode = "managed_shadow_gateway";
     private string _gatewayExtra = "";
     private Func<JsonNode, string>? _flows;
 
@@ -47,7 +48,7 @@ public class FilteredFlowReadTests : IDisposable
     private HttpResponseMessage Answer(HttpRequestMessage request, string? body)
     {
         if (!request.RequestUri!.AbsolutePath.EndsWith("/traffic-flows"))
-            return _devicesFail ? throw new TaskCanceledException("timed out") : Json($$"""{"meta":{"rc":"ok"},"data":[{"mac":"{{GatewayMac}}","type":"{{_deviceType}}"{{_gatewayExtra}}}{{(_secondGateway ? """,{"mac":"02:00:00:00:00:02","type":"udm"}""" : "")}}]}""");
+            return _devicesFail ? throw new TaskCanceledException("timed out") : Json($$"""{"meta":{"rc":"ok"},"data":[{"mac":"{{GatewayMac}}","type":"{{_deviceType}}"{{_gatewayExtra}}}{{(_secondGateway ? $$""",{"mac":"02:00:00:00:00:02","type":"udm","device_mode_override":"{{_secondGatewayMode}}" }""" : "")}}]}""");
         var read = JsonNode.Parse(body!)!;
         _reads.Add(read);
         return _refusesFilters is { } refused && Filtered(read) ? new HttpResponseMessage(refused) { Content = new StringContent("{}") } : Json(_flows?.Invoke(read) ?? """{"data":[]}""");
@@ -131,6 +132,19 @@ public class FilteredFlowReadTests : IDisposable
         await CollectAsync(Lists, everyFlow: false);
 
         _reads.Should().HaveCount(2).And.ContainSingle(r => Unfiltered(r));
+    }
+
+    /// <summary>An Express adopted as an access point passes no WAN traffic, so the site still has one gateway.</summary>
+    [Fact]
+    public async Task GatewayInAccessPointMode_IsNotASecondGateway()
+    {
+        _secondGateway = true;
+        _secondGatewayMode = "mesh";
+
+        await CollectAsync(Lists, everyFlow: false);
+
+        _reads.Should().NotContain(r => Unfiltered(r));
+        Part(_reads.Single(r => Part(r, "source_mac").Length > 0), "source_mac").Should().Equal(GatewayMac);
     }
 
     [Fact]

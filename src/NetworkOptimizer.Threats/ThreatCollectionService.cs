@@ -1110,14 +1110,14 @@ public class ThreatCollectionService : BackgroundService
 
     /// <summary>
     /// The reads that return the gateway's own connections, or null when the site has no single known gateway: with
-    /// two, the one passing traffic may be the one whose agent is offline. UniFi Network records the gateway's IPv6
+    /// two, the one passing traffic may be the one whose agent is offline. One adopted as an access point is not a gateway here. UniFi Network records the gateway's IPv6
     /// connections without its MAC, so those are read by its addresses, <paramref name="earlier"/> ones too: an ISP
     /// can change them inside the range.
     /// </summary>
     internal static IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? GatewayReads(
         IEnumerable<UniFi.Models.UniFiDeviceResponse> devices, IEnumerable<string>? earlier = null)
     {
-        var gateways = devices.Where(d => d.HardwareType.IsGateway() && !string.IsNullOrEmpty(d.Mac)).ToList();
+        var gateways = devices.Where(d => d.DeviceType.IsGateway() && !string.IsNullOrEmpty(d.Mac)).ToList();
         if (gateways is not [var gateway]) return null;
         // LAN addresses too: a WAN that only gets a delegated prefix has no public address of its own.
         var now = gateway.GetWanInterfaces().SelectMany(w => w.Ipv6 ?? [])
