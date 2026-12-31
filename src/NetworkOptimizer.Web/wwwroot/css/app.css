@@ -25278,42 +25278,37 @@ a.device-proc-wan-name:hover {
     }
 }
 @media (min-width: 769px) and (max-width: 1279px) {
-    /* The title has its own row at these widths, whatever the name's length. The picker, the links, and Live
-       Processes share the row under it, which starts at the page's left edge as the tiles do. */
+    /* The picker, the links, and Live Processes stand in the top right corner when the title leaves them room, on two
+       lines. Beside a longer name they drop to a row of their own, on one line. The two wraps decide it, no fixed width. */
     .device-page .page-header {
-        padding-left: 0;
         row-gap: 0.75rem;
     }
-    .device-page .page-header > .page-back-btn {
-        position: static;
-        flex: 0 0 32px;
-    }
     .device-page .device-page-title {
-        flex: 1 1 0;
+        flex: 0 1 auto;
         min-width: 0;
     }
     .device-page .page-header-actions {
-        flex: 1 0 100%;
-        grid-template-columns: minmax(0, 400px) auto 1fr;
-        grid-template-rows: auto;
-        justify-content: stretch;
+        flex: 1 1 360px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
         align-items: center;
-        margin-left: 0;
+        gap: 0.5rem 1rem;
     }
     .device-page .device-picker {
-        grid-column: 1;
+        flex: 1 1 300px;
+        max-width: 400px;
+    }
+    /* The links and the button wrap as one, so they never part onto two lines. */
+    .device-page .device-page-links {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
     }
     .device-page .device-page-link-group {
-        grid-column: 2;
         flex-wrap: nowrap;
     }
-    .device-page .page-header-actions:not(:has(.device-picker)) .device-page-link-group {
-        grid-column: 1 / 3;
-        justify-self: start;
-    }
     .device-page .device-page-links .device-proc-toggle {
-        grid-row: 1;
-        grid-column: 3;
         align-self: center;
         margin-bottom: 0;
     }
