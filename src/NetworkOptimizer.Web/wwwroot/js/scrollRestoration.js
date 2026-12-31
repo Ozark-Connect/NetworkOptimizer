@@ -13,8 +13,11 @@
         landedSincePopState = false;
     });
 
+    // Reads the layout, never innerWidth: while an iPad turns, innerWidth still has the old width after the layout has
+    // changed, and the scroller left behind then passed for the one in use, at 0.
     function getScrollContainer() {
-        if (window.innerWidth <= 1024) return document.querySelector('.main-content');
+        const main = document.querySelector('.main-content');
+        if (!main || getComputedStyle(main).overflowY === 'auto') return main;
         return document.querySelector('.page-content');
     }
 
@@ -115,12 +118,14 @@
         const started = Date.now();
         const events = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
         let timer = null;
+        let appliedTo = getScrollContainer();
         function stop() {
             clearInterval(timer);
             events.forEach(function(e) { window.removeEventListener(e, stop, true); });
             if (stopReapply === stop) stopReapply = null;
-            placeIn = getScrollContainer();
-            place = placeIn ? placeIn.scrollTop : 0;
+            // Stopped after the layout changed scroller, before carryAcross ran: the new one is still at 0, so keep the target.
+            placeIn = appliedTo;
+            place = appliedTo && appliedTo === getScrollContainer() ? appliedTo.scrollTop : target;
         }
         stopReapply = stop;
         reapplyTarget = target;
@@ -129,6 +134,7 @@
             const container = getScrollContainer();
             const done = Date.now() - started >= windowMs;
             if (container) {
+                appliedTo = container;
                 const max = container.scrollHeight - container.clientHeight;
                 // Short of the target, wait for content; at the deadline take the closest point.
                 if ((max >= target || done || follow) && Math.abs(container.scrollTop - Math.min(target, max)) > 2) {
