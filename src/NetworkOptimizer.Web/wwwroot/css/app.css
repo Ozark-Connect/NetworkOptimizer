@@ -25277,7 +25277,7 @@ a.device-proc-wan-name:hover {
         grid-column: 1 / -1;
     }
 }
-@media (min-width: 769px) and (max-width: 1279px) {
+@media (min-width: 1025px) and (max-width: 1279px) {
     /* The picker, the links, and Live Processes stand in the top right corner when the title leaves them room, on two
        lines. Beside a longer name they drop to a row of their own, on one line. The two wraps decide it, no fixed width. */
     .device-page .page-header {
@@ -25313,22 +25313,44 @@ a.device-proc-wan-name:hover {
         margin-bottom: 0;
     }
 }
-@media (max-width: 768px) {
-    /* The back button stands beside the title only, so the picker and links below take the full width. */
+@media (min-width: 769px) and (max-width: 1024px) {
+    /* One layout for every device: the title on the left, and a fixed column in the top right corner with the picker on
+       its own line. The links and Live Processes share the line under it, or with two links the button drops below them. */
     .device-page .page-header {
-        padding-left: 0;
-        row-gap: 0.75rem;
-        margin-bottom: 0.75rem;
-    }
-    .device-page .page-header > .page-back-btn {
-        position: static;
-        flex: 0 0 32px;
-        max-height: none;
+        flex-wrap: nowrap;
     }
     .device-page .device-page-title {
         flex: 1 1 0;
         min-width: 0;
     }
+    .device-page .page-header-actions {
+        flex: 0 0 280px;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 0.5rem;
+    }
+    .device-page .device-page-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 0.5rem 1rem;
+    }
+    .device-page .device-page-link-group {
+        flex-wrap: nowrap;
+    }
+    .device-page .device-page-links .device-proc-toggle {
+        align-self: center;
+        margin-bottom: 0;
+    }
+    /* The title beside it shows the model and IP; the list still does for every device. */
+    .device-page .device-picker .filterable-select-display .option-mac {
+        display: none;
+    }
+}
+@media (max-width: 1024px) {
     /* Every item has a separator box on its left, and the first column of them is clipped: a wrapped line never starts with one. */
     .device-page-meta {
         margin-left: -1.25rem;
@@ -25344,6 +25366,23 @@ a.device-proc-wan-name:hover {
     }
     .device-page-meta > .device-status::before {
         margin-right: -0.35rem;
+    }
+}
+@media (max-width: 768px) {
+    /* The back button stands beside the title only, so the picker and links below take the full width. */
+    .device-page .page-header {
+        padding-left: 0;
+        row-gap: 0.75rem;
+        margin-bottom: 0.75rem;
+    }
+    .device-page .page-header > .page-back-btn {
+        position: static;
+        flex: 0 0 32px;
+        max-height: none;
+    }
+    .device-page .device-page-title {
+        flex: 1 1 0;
+        min-width: 0;
     }
     .device-page-meta > .device-speed-status {
         padding-left: 1.25rem;
