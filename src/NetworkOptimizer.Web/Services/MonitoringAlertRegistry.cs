@@ -51,7 +51,7 @@ public class MonitoringAlertRegistry : ISiteScopedRegistry
             // per-target events for the WAN categories in its favor), so it is created first
             // and handed in rather than exposed on the bundle.
             var wanOutages = ActivatorUtilities.CreateInstance<WanOutageEvaluator>(_serviceProvider, s, bus);
-            // Shared across both evaluators that can fire device offline/recovered so
+            // Shared across both evaluators that can fire device offline so
             // whichever fires first wins and the other is suppressed.
             var dedup = new Monitoring.DeviceOfflineDeduplicator();
             // The device state evaluator reads the target evaluator's fabric results to tell an

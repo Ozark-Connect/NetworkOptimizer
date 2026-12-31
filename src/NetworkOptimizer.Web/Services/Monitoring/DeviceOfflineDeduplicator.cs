@@ -3,10 +3,14 @@ using System.Collections.Concurrent;
 namespace NetworkOptimizer.Web.Services.Monitoring;
 
 /// <summary>
-/// Suppresses duplicate device offline/recovered notifications when both the monitoring target
+/// Suppresses duplicate device offline notifications when both the monitoring target
 /// evaluator (ICMP probes on Fabric targets) and the device state evaluator (UniFi API state)
 /// fire for the same device within a short window. Whichever fires first wins; the second is
 /// suppressed.
+/// <para>
+/// Recoveries are never deduplicated here: each evaluator publishes a recovery only for an offline alert
+/// it published itself. Dropping whichever recovery came second left the other type's alert open for good.
+/// </para>
 /// </summary>
 public class DeviceOfflineDeduplicator
 {
@@ -19,37 +23,34 @@ public class DeviceOfflineDeduplicator
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
 
     private readonly ConcurrentDictionary<string, DateTime> _lastOffline = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, DateTime> _lastRecovered = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Try to claim the right to publish an offline or recovered alert for a device. Returns
+    /// Try to claim the right to publish an offline alert for a device. Returns
     /// true when this is the first alert for this device within the window (publish it), false
     /// when another source already fired for the same device (suppress it).
     /// </summary>
     /// <param name="deviceMac">Device MAC, the stable cross-source identifier.</param>
-    /// <param name="isRecovery">True for a recovered alert, false for an offline alert.</param>
     /// <param name="now">Current time, injectable for tests.</param>
-    public bool TryClaimSlot(string? deviceMac, bool isRecovery, DateTime now)
+    public bool TryClaimSlot(string? deviceMac, DateTime now)
     {
         if (string.IsNullOrWhiteSpace(deviceMac))
             return true;
 
-        var dict = isRecovery ? _lastRecovered : _lastOffline;
         var key = NormalizeMac(deviceMac);
 
         while (true)
         {
-            if (dict.TryGetValue(key, out var existing))
+            if (_lastOffline.TryGetValue(key, out var existing))
             {
                 if ((now - existing).Duration() < Window)
                     return false;
 
-                if (dict.TryUpdate(key, now, existing))
+                if (_lastOffline.TryUpdate(key, now, existing))
                     return true;
             }
             else
             {
-                if (dict.TryAdd(key, now))
+                if (_lastOffline.TryAdd(key, now))
                     return true;
             }
         }

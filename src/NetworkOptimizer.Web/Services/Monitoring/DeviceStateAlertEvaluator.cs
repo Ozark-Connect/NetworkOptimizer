@@ -87,7 +87,7 @@ public class DeviceStateAlertEvaluator
 
     /// <param name="eventBus">Site-stamped alert bus.</param>
     /// <param name="transitions">Which devices UniFi reports as mid-transition.</param>
-    /// <param name="dedup">Shared de-dup tracker for device offline/recovered alerts.</param>
+    /// <param name="dedup">Shared de-dup tracker for device offline alerts.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="siteSlug">Site this instance evaluates for (one per site, owned by the registry).</param>
     /// <param name="rolloutWindows">
@@ -141,8 +141,11 @@ public class DeviceStateAlertEvaluator
         public int ConsecutiveOffline;
         public DateTime FirstOfflineAt;
 
-        /// <summary>device.offline published, or open at start-up.</summary>
+        /// <summary>Judged offline: device.offline published, open at start-up, or left to the target's alert.</summary>
         public bool Announced;
+
+        /// <summary>device.offline published, or open at start-up: its recovery is this evaluator's to publish.</summary>
+        public bool OfflinePublished;
 
         /// <summary>Answering on the network while UniFi reports it disconnected: held, published, or grouped.</summary>
         public DateTime? UnmanagedSince;
@@ -196,7 +199,7 @@ public class DeviceStateAlertEvaluator
             if (state.Announced)
             {
                 state.Announced = false;
-                await PublishRecoveredAsync(deviceMac, label, deviceIp, deviceType,
+                await PublishRecoveredAsync(state,
                     $"{label} is {status.Label.ToLowerInvariant()}, so its outage was an expected restart.", ct);
             }
             // A transitional state is reported through inform, so UniFi Network hears it again.
@@ -272,7 +275,7 @@ public class DeviceStateAlertEvaluator
         if (state.Announced)
         {
             state.Announced = false;
-            await PublishRecoveredAsync(deviceMac, label, deviceIp, deviceType,
+            await PublishRecoveredAsync(state,
                 $"{label} is reporting to UniFi Network again.", ct);
         }
         await ClearUnmanagedAsync(state, ct);
@@ -338,7 +341,8 @@ public class DeviceStateAlertEvaluator
     private DeviceAlertState NewState(string mac)
     {
         var key = OpenAlertSeed.MacSubject(mac);
-        var state = new DeviceAlertState { Mac = mac, Announced = _open.Take(OfflineEventType, key) != null };
+        var wasOpen = _open.Take(OfflineEventType, key) != null;
+        var state = new DeviceAlertState { Mac = mac, Announced = wasOpen, OfflinePublished = wasOpen };
         if (_open.Take(UnmanagedEventType, key) is { } unmanaged)
         {
             state.UnmanagedSince = OpenAlertSeed.ContextTime(unmanaged, "unmanaged_since");
@@ -391,7 +395,7 @@ public class DeviceStateAlertEvaluator
         state.Announced = true;
         state.Probe = null;
 
-        if (!_dedup.TryClaimSlot(state.Mac, isRecovery: false, DateTime.UtcNow))
+        if (!_dedup.TryClaimSlot(state.Mac, DateTime.UtcNow))
         {
             _logger.LogDebug(
                 "Suppressing device.offline for {Device} ({Mac}): monitoring target_offline already fired",
@@ -399,6 +403,7 @@ public class DeviceStateAlertEvaluator
             return;
         }
 
+        state.OfflinePublished = true;
         var context = new Dictionary<string, string>
         {
             ["device_type"] = state.Type.ToString(),
@@ -531,31 +536,35 @@ public class DeviceStateAlertEvaluator
         _seedApplied = true;
     }
 
-    private async ValueTask PublishRecoveredAsync(
-        string deviceMac, string label, string? deviceIp, DeviceType deviceType, string message, CancellationToken ct)
+    /// <summary>
+    /// Closes this evaluator's own device.offline. Never gate it on the target's recovery: only device.recovered
+    /// ends device.offline, so a skipped one leaves the device offline in Site Health until a restart.
+    /// </summary>
+    private async ValueTask PublishRecoveredAsync(DeviceAlertState state, string message, CancellationToken ct)
     {
-        if (!_dedup.TryClaimSlot(deviceMac, isRecovery: true, DateTime.UtcNow))
+        if (!state.OfflinePublished)
         {
             _logger.LogDebug(
-                "Suppressing device.recovered for {Device} ({Mac}): monitoring target_recovered already fired",
-                label, deviceMac);
+                "Not publishing device.recovered for {Device} ({Mac}): its device.offline was suppressed",
+                state.Label, state.Mac);
             return;
         }
+        state.OfflinePublished = false;
 
         await _eventBus.PublishAsync(new AlertEvent
         {
             EventType = RecoveredEventType,
             Source = "device",
             Severity = AlertSeverity.Info,
-            Title = $"Device Recovered: {label}{_siteSuffix}",
+            Title = $"Device Recovered: {state.Label}{_siteSuffix}",
             Message = message,
-            DeviceId = deviceMac,
-            DeviceName = label,
-            DeviceIp = deviceIp,
-            SourceUrl = MonitoringLinks.Device(deviceMac, MonitoringLinks.NowMs()),
-            Context = new Dictionary<string, string> { ["device_type"] = deviceType.ToString() }
+            DeviceId = state.Mac,
+            DeviceName = state.Label,
+            DeviceIp = state.Ip,
+            SourceUrl = MonitoringLinks.Device(state.Mac, MonitoringLinks.NowMs()),
+            Context = new Dictionary<string, string> { ["device_type"] = state.Type.ToString() }
         }, ct);
 
-        _logger.LogInformation("Published device.recovered for {Device} ({Mac})", label, deviceMac);
+        _logger.LogInformation("Published device.recovered for {Device} ({Mac})", state.Label, state.Mac);
     }
 }

@@ -98,7 +98,11 @@ public class MonitoringAlertEvaluator
 
         var open = await _openAtStart.OpenAsync();
         // A target still offline before a restart starts offline, so its recovery is published.
-        var state = _states.GetOrAdd(target.TargetId, id => new TargetAlertState { IsOffline = open.Take(OfflineEventType, id) != null });
+        var state = _states.GetOrAdd(target.TargetId, id =>
+        {
+            var wasOpen = open.Take(OfflineEventType, id) != null;
+            return new TargetAlertState { IsOffline = wasOpen, OfflinePublished = wasOpen };
+        });
         var publishPerTarget = !WanOutageEvaluator.Covers(target);
 
         await EvaluatePerTargetAsync(target, result, state, publishPerTarget, ct);
@@ -124,19 +128,15 @@ public class MonitoringAlertEvaluator
             if (state.IsOffline && state.ConsecutiveSuccesses >= SuccessesToDeclareRecovered)
             {
                 state.IsOffline = false;
+                var published = state.OfflinePublished;
+                state.OfflinePublished = false;
                 if (publishPerTarget)
                 {
-                    if (target.TargetType == MonitoringTargetType.Fabric
-                        && !_dedup.TryClaimSlot(target.DeviceMac, isRecovery: true, DateTime.UtcNow))
-                    {
-                        _logger.LogDebug(
-                            "Suppressing target_recovered for {Target}: device.recovered already fired for the same device",
-                            target.Name);
-                    }
-                    else
-                    {
+                    // Only the recovery of an alert published here: device.recovered closes device.offline.
+                    if (published)
                         await _eventBus.PublishAsync(BuildRecoveredEvent(target, result), ct);
-                    }
+                    else
+                        _logger.LogDebug("Not publishing target_recovered for {Target}: its target_offline was suppressed", target.Name);
                 }
             }
 
@@ -213,7 +213,7 @@ public class MonitoringAlertEvaluator
                 if (publishPerTarget)
                 {
                     if (target.TargetType == MonitoringTargetType.Fabric
-                        && !_dedup.TryClaimSlot(target.DeviceMac, isRecovery: false, DateTime.UtcNow))
+                        && !_dedup.TryClaimSlot(target.DeviceMac, DateTime.UtcNow))
                     {
                         _logger.LogDebug(
                             "Suppressing target_offline for {Target}: device.offline already fired for the same device",
@@ -221,6 +221,7 @@ public class MonitoringAlertEvaluator
                     }
                     else
                     {
+                        state.OfflinePublished = true;
                         await _eventBus.PublishAsync(BuildOfflineEvent(target), ct);
                     }
                 }
@@ -351,6 +352,10 @@ public class MonitoringAlertEvaluator
         public int ConsecutiveFailures;
         public int ConsecutiveSuccesses;
         public bool IsOffline;
+
+        /// <summary>target_offline published, or open at start-up: its recovery is this evaluator's to publish.</summary>
+        public bool OfflinePublished;
+
         public bool IsLossy;
 
         /// <summary>Keeps the mid-transition explanation to one log line per outage, not one per probe.</summary>

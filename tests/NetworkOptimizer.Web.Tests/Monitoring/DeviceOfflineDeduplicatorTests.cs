@@ -12,7 +12,7 @@ public class DeviceOfflineDeduplicatorTests
     {
         var dedup = new DeviceOfflineDeduplicator();
 
-        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", isRecovery: false, Now));
+        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", Now));
     }
 
     [Fact]
@@ -20,8 +20,8 @@ public class DeviceOfflineDeduplicatorTests
     {
         var dedup = new DeviceOfflineDeduplicator();
 
-        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", isRecovery: false, Now));
-        Assert.False(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", isRecovery: false, Now.AddSeconds(8)));
+        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", Now));
+        Assert.False(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", Now.AddSeconds(8)));
     }
 
     [Fact]
@@ -29,18 +29,9 @@ public class DeviceOfflineDeduplicatorTests
     {
         var dedup = new DeviceOfflineDeduplicator();
 
-        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", isRecovery: false, Now));
-        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", isRecovery: false,
+        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", Now));
+        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", 
             Now + DeviceOfflineDeduplicator.Window + TimeSpan.FromSeconds(1)));
-    }
-
-    [Fact]
-    public void OfflineAndRecovery_AreIndependent()
-    {
-        var dedup = new DeviceOfflineDeduplicator();
-
-        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", isRecovery: false, Now));
-        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", isRecovery: true, Now.AddSeconds(30)));
     }
 
     [Fact]
@@ -48,8 +39,8 @@ public class DeviceOfflineDeduplicatorTests
     {
         var dedup = new DeviceOfflineDeduplicator();
 
-        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", isRecovery: false, Now));
-        Assert.True(dedup.TryClaimSlot("11:22:33:44:55:66", isRecovery: false, Now.AddSeconds(5)));
+        Assert.True(dedup.TryClaimSlot("aa:bb:cc:dd:ee:ff", Now));
+        Assert.True(dedup.TryClaimSlot("11:22:33:44:55:66", Now.AddSeconds(5)));
     }
 
     [Fact]
@@ -57,8 +48,8 @@ public class DeviceOfflineDeduplicatorTests
     {
         var dedup = new DeviceOfflineDeduplicator();
 
-        Assert.True(dedup.TryClaimSlot("AA:BB:CC:DD:EE:FF", isRecovery: false, Now));
-        Assert.False(dedup.TryClaimSlot("aabbccddeeff", isRecovery: false, Now.AddSeconds(5)));
+        Assert.True(dedup.TryClaimSlot("AA:BB:CC:DD:EE:FF", Now));
+        Assert.False(dedup.TryClaimSlot("aabbccddeeff", Now.AddSeconds(5)));
     }
 
     [Fact]
@@ -66,8 +57,8 @@ public class DeviceOfflineDeduplicatorTests
     {
         var dedup = new DeviceOfflineDeduplicator();
 
-        Assert.True(dedup.TryClaimSlot(null, isRecovery: false, Now));
-        Assert.True(dedup.TryClaimSlot(null, isRecovery: false, Now.AddSeconds(5)));
+        Assert.True(dedup.TryClaimSlot(null, Now));
+        Assert.True(dedup.TryClaimSlot(null, Now.AddSeconds(5)));
     }
 
     [Fact]
@@ -75,7 +66,7 @@ public class DeviceOfflineDeduplicatorTests
     {
         var dedup = new DeviceOfflineDeduplicator();
 
-        Assert.True(dedup.TryClaimSlot("", isRecovery: false, Now));
-        Assert.True(dedup.TryClaimSlot("", isRecovery: false, Now.AddSeconds(5)));
+        Assert.True(dedup.TryClaimSlot("", Now));
+        Assert.True(dedup.TryClaimSlot("", Now.AddSeconds(5)));
     }
 }
