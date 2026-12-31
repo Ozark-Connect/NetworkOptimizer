@@ -25277,6 +25277,47 @@ a.device-proc-wan-name:hover {
         grid-column: 1 / -1;
     }
 }
+@media (min-width: 769px) and (max-width: 1279px) {
+    /* The title has its own row at these widths, whatever the name's length. The picker, the links, and Live
+       Processes share the row under it, which starts at the page's left edge as the tiles do. */
+    .device-page .page-header {
+        padding-left: 0;
+        row-gap: 0.75rem;
+    }
+    .device-page .page-header > .page-back-btn {
+        position: static;
+        flex: 0 0 32px;
+    }
+    .device-page .device-page-title {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    .device-page .page-header-actions {
+        flex: 1 0 100%;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        grid-template-rows: auto;
+        justify-content: stretch;
+        align-items: center;
+        margin-left: 0;
+    }
+    .device-page .device-picker {
+        grid-column: 1;
+    }
+    .device-page .device-page-link-group {
+        grid-column: 2;
+        flex-wrap: nowrap;
+    }
+    .device-page .page-header-actions:not(:has(.device-picker)) .device-page-link-group {
+        grid-column: 1 / 3;
+        justify-self: start;
+    }
+    .device-page .device-page-links .device-proc-toggle {
+        grid-row: 1;
+        grid-column: 3;
+        align-self: center;
+        margin-bottom: 0;
+    }
+}
 @media (max-width: 768px) {
     /* The back button stands beside the title only, so the picker and links below take the full width. */
     .device-page .page-header {
