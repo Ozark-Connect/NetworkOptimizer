@@ -64,14 +64,43 @@ public class FilteredFlowReadTests : IDisposable
     private async Task<bool> CollectAsync(PublicListMatcher lists, bool everyFlow) =>
         (await CollectAsync(lists, everyFlow ? null : [])).Read;
 
-    private async Task<(List<ThreatEvent> Events, bool Read)> CollectAsync(PublicListMatcher lists, IReadOnlyList<FlowInterestFilter.FlowReadFilter>? contactReads)
+    private Task<(List<ThreatEvent> Events, bool Read)> CollectAsync(PublicListMatcher lists, IReadOnlyList<FlowInterestFilter.FlowReadFilter>? contactReads) =>
+        CollectAsync(Service(), lists, contactReads, 30);
+
+    private Task<(List<ThreatEvent> Events, bool Read)> CollectAsync(ThreatCollectionService service, PublicListMatcher lists,
+        IReadOnlyList<FlowInterestFilter.FlowReadFilter>? contactReads, int minutes) =>
+        service.CollectTrafficFlowsAsync(_client, null, lists, contactReads, Start, Start.AddMinutes(minutes), int.MaxValue, default);
+
+    private static ThreatCollectionService Service()
     {
         var geo = new GeoEnrichmentService(NullLogger<GeoEnrichmentService>.Instance);
-        var service = new ThreatCollectionService(Mock.Of<IServiceScopeFactory>(), NullLogger<ThreatCollectionService>.Instance,
+        return new ThreatCollectionService(Mock.Of<IServiceScopeFactory>(), NullLogger<ThreatCollectionService>.Instance,
             new ThreatEventNormalizer(NullLogger<ThreatEventNormalizer>.Instance), geo, new KillChainClassifier(),
             new ThreatPatternAnalyzer(NullLogger<ThreatPatternAnalyzer>.Instance), Mock.Of<IAlertEventBus>(), Mock.Of<IHttpClientFactory>(),
             Mock.Of<IUniFiClientAccessor>());
-        return await service.CollectTrafficFlowsAsync(_client, null, lists, contactReads, Start, Start.AddMinutes(30), int.MaxValue, default);
+    }
+
+    /// <summary>Several filtered requests cost a quiet site's console more than the one page that holds everything.</summary>
+    [Theory]
+    [InlineData(100, 30, true)]
+    [InlineData(499, 30, true)]
+    [InlineData(100, 300, false)]
+    [InlineData(600, 30, false)]
+    [InlineData(600, 5, true)]
+    public async Task EveryFlowIsRead_WhileOnePageHoldsThem(int recordsIn30Minutes, int nextRange, bool everyFlow)
+    {
+        var service = Service();
+        _flows = read => Unfiltered(read)
+            ? new JsonObject { ["data"] = new JsonArray(Enumerable.Range((int)read["pageNumber"]! * 500, Math.Clamp(recordsIn30Minutes - (int)read["pageNumber"]! * 500, 0, 500))
+                .Select(i => JsonNode.Parse($$"""{"id":"{{i}}","action":"allowed","risk":"low","direction":"outgoing"}""")).ToArray()) }.ToJsonString()
+            : """{"data":[]}""";
+        await CollectAsync(service, Lists, null, 30);
+        _reads.Clear();
+
+        await CollectAsync(service, Lists, [], nextRange);
+
+        _reads.Any(Unfiltered).Should().Be(everyFlow);
+        _reads.Any(Filtered).Should().Be(!everyFlow);
     }
 
     [Fact]

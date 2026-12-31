@@ -1038,7 +1038,7 @@ public class ThreatCollectionService : BackgroundService
         var tally = new FlowReadTally();
         // A null filter reads every flow.
         List<Analysis.FlowInterestFilter.FlowReadFilter?> allowedReads = [null];
-        if (contactReads != null && !apiClient.TrafficFlowFiltersRejected)
+        if (contactReads != null && !apiClient.TrafficFlowFiltersRejected && !FitsOnePage(siteKey, end - start))
         {
             IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? gatewayReads = [];
             if (lists.Count > 0)
@@ -1071,6 +1071,8 @@ public class ThreatCollectionService : BackgroundService
             events.AddRange(allowed.Where(e => ids.Add(e.InnerAlertId)));
         }
         var allowedCount = events.Count;
+        if (everyFlow && end > start)
+            _flowsPerMinute[NormalizeSite(siteKey)] = tally.Records / (end - start).TotalMinutes;
 
         // Blocked-only - ensures ALL blocked flows are captured regardless of pagination
         var (blocked, blockedRead) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
@@ -1085,6 +1087,16 @@ public class ThreatCollectionService : BackgroundService
 
         return (events, blockedRead);
     }
+
+    // Per site, the records a minute its last read of every flow held.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, double> _flowsPerMinute = new();
+
+    /// <summary>
+    /// Whether one page likely holds every flow in a range this long: the console then answers that sooner than the
+    /// filtered reads, which are several requests however little they return.
+    /// </summary>
+    private bool FitsOnePage(string? siteKey, TimeSpan range) =>
+        _flowsPerMinute.TryGetValue(NormalizeSite(siteKey), out var rate) && rate * range.TotalMinutes < FlowPageSize;
 
     // Per site, the gateway's IPv6 addresses its last reads asked for.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> _gatewayIPv6 = new();
