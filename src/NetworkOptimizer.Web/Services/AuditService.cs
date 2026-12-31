@@ -731,34 +731,22 @@ public partial class AuditService : IAuditScanService
     /// </summary>
     public async Task<AuditSummary> GetAuditSummaryAsync()
     {
-        // Try memory cache first (use active counts to exclude dismissed issues)
-        var cachedResult = LastAuditResultCached;
-        var cachedTime = LastAuditTimeCached;
-        if (cachedResult != null && cachedTime != null)
+        // Memory cache first, then the database
+        var result = LastAuditResultCached;
+        if (result == null || LastAuditTimeCached == null)
+            result = await LoadLastAuditFromDatabaseAsync();
+        var auditTime = LastAuditTimeCached;
+        if (result != null && auditTime != null)
         {
-            var activeIssues = GetActiveIssues();
+            // Never the stored audit's own counts: they include acknowledged findings.
+            var activeIssues = await GetActiveIssuesAsync();
             return new AuditSummary
             {
-                Score = cachedResult.Score,
+                Score = result.Score,
                 CriticalCount = activeIssues.Count(i => i.Severity == AuditModels.AuditSeverity.Critical),
                 WarningCount = activeIssues.Count(i => i.Severity == AuditModels.AuditSeverity.Recommended),
-                LastAuditTime = cachedTime.Value,
+                LastAuditTime = auditTime.Value,
                 RecentIssues = activeIssues.Take(5).ToList()
-            };
-        }
-
-        // Try to load from database
-        var dbResult = await LoadLastAuditFromDatabaseAsync();
-        var lastAuditTime = LastAuditTimeCached;
-        if (dbResult != null && lastAuditTime != null)
-        {
-            return new AuditSummary
-            {
-                Score = dbResult.Score,
-                CriticalCount = dbResult.CriticalCount,
-                WarningCount = dbResult.WarningCount,
-                LastAuditTime = lastAuditTime.Value,
-                RecentIssues = dbResult.Issues.Take(5).ToList()
             };
         }
 
