@@ -363,10 +363,16 @@
         };
         // Custom pull-to-refresh (replaces native, blocked by overscroll-behavior)
         (function() {
-            if (window.innerWidth > 1024) return;
             var container = document.querySelector('.main-content');
             var indicator = document.querySelector('.pull-to-refresh');
             if (!container || !indicator) return;
+            // app.css shows the indicator where the gesture is on. Read at every touch, never once at load: a tablet
+            // that loaded in landscape and then turned had no gesture until a reload.
+            function enabled() { return getComputedStyle(indicator).display !== 'none'; }
+            function scroller() {
+                if (getComputedStyle(container).overflowY === 'auto') return container;
+                return document.querySelector('.page-content') || container;
+            }
 
             var startY = 0;
             var pulling = false;
@@ -380,12 +386,14 @@
             var spinner = indicator.querySelector('.ptr-spinner');
 
             container.addEventListener('touchstart', function(e) {
+                if (!enabled()) return;
                 // The client selector's list scrolls itself. Arming here would charge the refresh
                 // while someone is scrolling the options, since the page behind it is still at top.
                 if (e.target.closest && e.target.closest('.filterable-select-dropdown')) return;
                 // A bottom sheet (Live Traffic's filters, Set location) closes on a drag down: never a refresh.
                 if (e.target.closest && e.target.closest('.lt-fpop, .lt-fpop-backdrop')) return;
-                if (container.scrollTop <= 0) {
+                var box = scroller();
+                if (box.scrollTop <= 0) {
                     startY = e.touches[0].pageY;
                     pulling = true;
                     hasMoved = false;
@@ -394,7 +402,7 @@
                     // Adaptive resistance: no overflow = light pull, any overflow = near-max.
                     // Zero-scroll pages get lighter resistance (0.7x = ~63px finger travel).
                     // Pages with overflow start at 2.1x and ramp to 2.5x by 500px.
-                    var overflow = container.scrollHeight - container.clientHeight;
+                    var overflow = box.scrollHeight - box.clientHeight;
                     if (overflow <= 5) {
                         resistance = RESISTANCE_ZERO;
                     } else {
@@ -406,6 +414,8 @@
 
             container.addEventListener('touchmove', function(e) {
                 if (!pulling) return;
+                // A map or an editor handle took this drag (it cancels the page's scroll): never a refresh.
+                if (e.defaultPrevented) { cancelPull(); return; }
                 hasMoved = true;
                 var pullDist = (e.touches[0].pageY - startY) / resistance;
                 if (pullDist <= 0) { pullDist = 0; pulling = false; }
@@ -426,6 +436,14 @@
                 indicator.style.opacity = '0';
                 indicator.classList.remove('ptr-refreshing');
             }
+
+            function cancelPull() {
+                if (!pulling) return;
+                pulling = false;
+                indicator.classList.remove('ptr-ready');
+                resetIndicator();
+            }
+            container.addEventListener('touchcancel', cancelPull);
 
             container.addEventListener('touchend', function() {
                 if (!pulling) return;

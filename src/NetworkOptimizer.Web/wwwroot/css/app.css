@@ -5915,7 +5915,7 @@ input.form-control::-webkit-date-and-time-value {
     display: none;
 }
 
-/* Hidden on desktop, shown only in mobile media query below */
+/* Hidden on desktop, shown in the pull-to-refresh media query below */
 .pull-to-refresh {
     display: none;
 }
@@ -6073,7 +6073,11 @@ input.form-control::-webkit-date-and-time-value {
     .timestamp {
         font-size: 0.75rem;
     }
+}
 
+/* Where pull-to-refresh is on (MainLayout reads whether this shows): the mobile layout, and a touch tablet in
+   landscape. The second query is the one App.razor collapses the side menu with: keep the two the same. */
+@media (max-width: 1024px), (min-width: 1025px) and (max-width: 1600px) and (hover: none) and (pointer: coarse) {
     /* Pull-to-refresh indicator */
     .pull-to-refresh {
         position: absolute;
@@ -6114,6 +6118,18 @@ input.form-control::-webkit-date-and-time-value {
     @keyframes ptr-spin {
         from { transform: rotate(0deg) scale(1.4); }
         to { transform: rotate(360deg) scale(1.4); }
+    }
+}
+
+/* The same tablet: only .page-content scrolls, so a pull at the top never drags the whole app or the browser's own refresh. */
+@media (min-width: 1025px) and (max-width: 1600px) and (hover: none) and (pointer: coarse) {
+    html:has(.app-container),
+    body:has(.app-container) {
+        overflow: hidden;
+    }
+
+    .page-content {
+        overscroll-behavior-y: contain;
     }
 }
 
