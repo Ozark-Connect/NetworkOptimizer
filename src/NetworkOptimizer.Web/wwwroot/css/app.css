@@ -14061,6 +14061,20 @@ select:is(.param-select, .lan-flow-map-scrubber-window) {
     background: var(--bg-tertiary);
 }
 
+/* Over the chevron while the list is open: the chevron is the field's background, so a press on it only reached the field. */
+.filterable-select-collapse {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 2rem;
+    z-index: 1002;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+}
+
 .filterable-select-overlay {
     position: fixed;
     inset: 0;

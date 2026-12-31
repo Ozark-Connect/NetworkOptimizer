@@ -97,6 +97,18 @@ public class SecurityAuditPickerTests
         (await failed.HtmlAsync()).Should().Contain("Past audits could not be loaded.");
     }
 
+    [Fact]
+    public async Task PastAudits_TheChevronClosesTheList_AndPicksNothing()
+    {
+        await using var page = await PastAudits();
+        (await page.HtmlAsync()).Should().Contain("role=\"option\"");
+
+        await page.RaiseAsync("onclick", new MouseEventArgs(), "class", "filterable-select-collapse");
+
+        _picks.Should().BeEmpty();
+        (await page.HtmlAsync()).Should().NotContain("role=\"option\"").And.NotContain("filterable-select-collapse", "closed, a press on the chevron opens it");
+    }
+
     private async Task<(InteractiveRenderer Page, List<IReadOnlyList<string>> Changes)> Vendors(params string[] added)
     {
         var fingerprints = new FingerprintDatabaseService(NullLogger<FingerprintDatabaseService>.Instance);
@@ -157,5 +169,19 @@ public class SecurityAuditPickerTests
         await page.RaiseAsync("onclick", new MouseEventArgs(), "aria-label", "Remove One");
 
         changes.Should().ContainSingle().Which.Should().Equal("Two");
+    }
+
+    [Fact]
+    public async Task Vendors_TheChevronClosesTheList()
+    {
+        var (page, changes) = await Vendors();
+        await using var _ = page;
+        await page.RaiseAsync("onclick", new MouseEventArgs(), "id", "vendors");
+        (await page.HtmlAsync()).Should().Contain("role=\"option\"");
+
+        await page.RaiseAsync("onclick", new MouseEventArgs(), "class", "filterable-select-collapse");
+
+        changes.Should().BeEmpty();
+        (await page.HtmlAsync()).Should().NotContain("role=\"option\"");
     }
 }

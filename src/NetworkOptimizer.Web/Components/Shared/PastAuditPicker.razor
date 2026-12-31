@@ -31,6 +31,7 @@
         @if (_open)
         {
             <div class="filterable-select-overlay" @onclick="Close"></div>
+            <button type="button" class="filterable-select-collapse" tabindex="-1" aria-label="Close" @onclick="Close"></button>
             <div class="filterable-select-dropdown" id="@_listId" role="listbox">
                 @{ var matches = Matches(); }
                 @for (var i = 0; i < Math.Min(matches.Count, _limit); i++)
