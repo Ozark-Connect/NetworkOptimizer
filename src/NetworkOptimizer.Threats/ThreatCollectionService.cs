@@ -220,6 +220,19 @@ public class ThreatCollectionService : BackgroundService
         // Attempt auto-download of MaxMind databases if configured and missing/stale
         await TryAutoDownloadGeoDatabasesAsync(stoppingToken);
 
+        // The first read covers the time the app was down, and without the public lists no contact in it is found.
+        if (_publicLists != null)
+        {
+            try
+            {
+                await _publicLists.Loaded.WaitAsync(TimeSpan.FromMinutes(2), stoppingToken);
+            }
+            catch (TimeoutException)
+            {
+                _logger.LogDebug("The public block lists are not loaded yet; collecting without them");
+            }
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try

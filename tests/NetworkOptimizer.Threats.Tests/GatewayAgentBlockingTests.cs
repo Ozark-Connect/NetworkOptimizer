@@ -268,6 +268,15 @@ public class GatewayAgentBlockingTests
     }
 
     [Fact]
+    public async Task Loaded_CompletesWithTheFirstCycle()
+    {
+        var h = new Harness();
+        h.Service.Loaded.IsCompleted.Should().BeFalse("the collector's first read waits for the lists");
+        await h.Cycle(T0);
+        h.Service.Loaded.IsCompleted.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task ContactReads_ReadEverything_BeforeBlockingBegan_AndForListsTheCycleReplaced()
     {
         var h = new Harness();

@@ -348,7 +348,24 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         }, ct);
     }
 
+    private readonly TaskCompletionSource _firstCycle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <inheritdoc />
+    public Task Loaded => _firstCycle.Task;
+
     internal async Task RunCycleAsync(DateTime now, CancellationToken ct)
+    {
+        try
+        {
+            await CycleAsync(now, ct);
+        }
+        finally
+        {
+            _firstCycle.TrySetResult();
+        }
+    }
+
+    private async Task CycleAsync(DateTime now, CancellationToken ct)
     {
         if (_startedAt == DateTime.MinValue) _startedAt = now;
         _cycleClock.Restart();
