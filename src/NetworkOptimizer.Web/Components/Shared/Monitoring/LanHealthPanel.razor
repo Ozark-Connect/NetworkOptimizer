@@ -554,6 +554,10 @@ else
                         <div class="custom-range-field">
                             <label>To</label>
                             <DateTimeInput class="custom-range-input" @bind-Value="_pickTo" />
+                            @if (_pickFrom >= _pickTo)
+                            {
+                                <small class="custom-range-error">From must be before To</small>
+                            }
                         </div>
                         <div class="custom-range-actions">
                             <button class="btn btn-sm btn-secondary" @onclick="() => _pickRange = false">Cancel</button>

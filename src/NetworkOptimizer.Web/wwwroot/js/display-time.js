@@ -457,6 +457,28 @@
             return new Date(fromWallClock(+m[1], +m[2], +m[3], +m[4], +m[5]));
         },
 
+        /**
+         * Keeps a custom range form's Apply off, and says why under To, while From is not before To. Returns the
+         * check, to run after setting the inputs from code. Never moves a date: which of the two is wrong is a guess.
+         */
+        watchRange(fromInput, toInput, applyButton) {
+            const check = () => {
+                if (!fromInput || !toInput) return;
+                const full = !!fromInput.value && !!toInput.value;
+                const ordered = full && this.fromInputValue(fromInput.value) < this.fromInputValue(toInput.value);
+                if (applyButton) applyButton.disabled = !ordered;
+                let error = toInput.parentElement.querySelector('.custom-range-error');
+                if (full && !ordered && !error) {
+                    error = document.createElement('small');
+                    error.className = 'custom-range-error';
+                    error.textContent = 'From must be before To';
+                    toInput.after(error);
+                } else if (error && (ordered || !full)) error.remove();
+            };
+            for (const input of [fromInput, toInput]) input?.addEventListener('input', check);
+            return check;
+        },
+
         /** The next midnight on the viewer's clock after an instant, in ms. */
         nextMidnight(value) {
             if (!zone()) {

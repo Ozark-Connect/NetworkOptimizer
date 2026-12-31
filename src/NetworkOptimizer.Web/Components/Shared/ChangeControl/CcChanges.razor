@@ -62,10 +62,14 @@
                     <div class="custom-range-field">
                         <label>To</label>
                         <DateTimeInput class="custom-range-input" @bind-Value="_pickTo" />
+                        @if (_pickFrom >= _pickTo)
+                        {
+                            <small class="custom-range-error">From must be before To</small>
+                        }
                     </div>
                     <div class="custom-range-actions">
                         <button class="btn btn-sm btn-secondary" @onclick="() => _showCustomPopover = false">Cancel</button>
-                        <button class="btn btn-sm btn-primary" @onclick="ApplyCustomAsync" disabled="@(_pickFrom == null || _pickTo == null)">Apply</button>
+                        <button class="btn btn-sm btn-primary" @onclick="ApplyCustomAsync" disabled="@(!(_pickFrom < _pickTo))">Apply</button>
                     </div>
                 </div>
             </div>
@@ -466,9 +470,9 @@
 
     private async Task ApplyCustomAsync()
     {
-        if (_pickFrom is not { } from || _pickTo is not { } to) return;
+        if (_pickFrom is not { } from || _pickTo is not { } to || from >= to) return;
         _showCustomPopover = false;
-        (_customFrom, _customTo) = from <= to ? (from, to) : (to, from);
+        (_customFrom, _customTo) = (from, to);
         _range = "custom";
         await ReloadAsync();
         await SaveFiltersAsync();

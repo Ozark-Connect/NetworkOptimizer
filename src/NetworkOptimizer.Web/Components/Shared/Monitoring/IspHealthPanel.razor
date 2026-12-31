@@ -81,13 +81,17 @@
                     <div class="custom-range-field">
                         <label>To</label>
                         <DateTimeInput data-input="to" class="custom-range-input" @bind-Value="_customTo" />
+                        @if (_customFrom >= _customTo)
+                        {
+                            <small class="custom-range-error">From must be before To</small>
+                        }
                     </div>
                     <div class="custom-range-actions">
                         <button class="btn btn-sm btn-secondary" @onclick="() => _showCustomPopover = false">Cancel</button>
                         @* Not gated: choosing a window is a READ. Every other time control here (the
                            presets, the shift arrows) is open to a Viewer, so gating only the custom
                            range left them able to look at any period except the one they picked. *@
-                        <button class="btn btn-sm btn-primary" @onclick="ApplyCustomAsync" disabled="@(_customFrom == null || _customTo == null)">Apply</button>
+                        <button class="btn btn-sm btn-primary" @onclick="ApplyCustomAsync" disabled="@(!(_customFrom < _customTo))">Apply</button>
                     </div>
                 </div>
             </div>
@@ -2327,16 +2331,11 @@ else
 
     private async Task ApplyCustomAsync()
     {
-        if (_customFrom is not { } from || _customTo is not { } to) return;
+        if (_customFrom is not { } from || _customTo is not { } to || from >= to) return;
         _showCustomPopover = false;
         // datetime-local binds local wall-clock (Kind=Unspecified); treat it as local -> UTC.
         var startUtc = DisplayTime.ToUtc(from);
         var endUtc = DisplayTime.ToUtc(to);
-        // A start after the end is a typo, not a request for nothing. Collapsing it onto the end
-        // lets the minimum-window rule below open it back up, so the user gets the shortest real
-        // window instead of a popover that closes and leaves the previous one on screen with no
-        // sign the input was rejected.
-        if (startUtc > endUtc) startUtc = endUtc;
         if (endUtc - startUtc < TimeSpan.FromHours(MinRangeHours))
             startUtc = endUtc.AddHours(-MinRangeHours);   // enforce the minimum window
         if (endUtc - startUtc > TimeSpan.FromHours(MaxRangeHours))

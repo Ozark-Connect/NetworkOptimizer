@@ -739,6 +739,8 @@ export async function mount(elId) {
     const fromInput = container.querySelector('[data-input="from"]');
     const toInput = container.querySelector('[data-input="to"]');
 
+    const checkRange = noTime.watchRange(fromInput, toInput, container.querySelector('[data-action="apply-custom"]'));
+
     container.querySelector('[data-action="custom-range"]')?.addEventListener('click', () => {
         // Filled on every open, never only when empty: a canceled edit would come back as the range.
         if (!popover?.classList.contains('open')) {
@@ -746,6 +748,7 @@ export async function mount(elId) {
             const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
             fromInput.value = toLocalDatetimeString(getEffectiveFrom() ?? new Date(now - rangeMs));
             toInput.value = toLocalDatetimeString(getEffectiveTo() ?? new Date(now));
+            checkRange();
         }
         popover?.classList.toggle('open');
     });

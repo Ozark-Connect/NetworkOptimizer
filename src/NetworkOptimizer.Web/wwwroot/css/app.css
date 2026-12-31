@@ -13353,6 +13353,11 @@ h4 > .tooltip-icon-sm {
     gap: 0.25rem;
 }
 
+.custom-range-error {
+    font-size: 0.75rem;
+    color: var(--warning-color);
+}
+
 .custom-range-field label {
     display: block;
     font-size: 0.75rem;
