@@ -187,9 +187,16 @@ jobs:
           docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
             $(printf '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@sha256:%s ' *)
 
+      # Retries on purpose: GHCR can answer "not found" for a moment after a push, and a failure here
+      # stops the release with :latest already moved.
       - name: Inspect image
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+          for attempt in {1..12}; do
+            docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }} && exit 0
+            echo "Attempt $attempt of 12: not readable yet"
+            sleep 5
+          done
+          exit 1
 
       # On-site agent image - merge the per-arch digests into one manifest list
       - name: Download agent digests
@@ -217,9 +224,16 @@ jobs:
           docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
             $(printf '${{ env.REGISTRY }}/${{ env.AGENT_IMAGE_NAME }}@sha256:%s ' *)
 
+      # Retries on purpose: GHCR can answer "not found" for a moment after a push, and a failure here
+      # stops the release with :latest already moved.
       - name: Inspect agent image
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.AGENT_IMAGE_NAME }}:${{ steps.agent-meta.outputs.version }}
+          for attempt in {1..12}; do
+            docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.AGENT_IMAGE_NAME }}:${{ steps.agent-meta.outputs.version }} && exit 0
+            echo "Attempt $attempt of 12: not readable yet"
+            sleep 5
+          done
+          exit 1
 
       # Speedtest image - trivial build (copy files into nginx:alpine), QEMU is fine
       - name: Extract metadata for speedtest image
