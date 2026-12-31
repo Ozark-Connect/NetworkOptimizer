@@ -22,6 +22,7 @@
     // the scroller here, so a reload (or an OS-discarded tab coming back) would land at the top.
     const RELOAD_KEY = 'no.scrollOnReload';
     const RESTORE_WINDOW_MS = 8000;
+    const RETURN_WINDOW_MS = 1500;
 
     function currentUrl() {
         return location.pathname + location.search;
@@ -31,7 +32,7 @@
         const container = getScrollContainer();
         if (!container) return;
         try {
-            sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ url: currentUrl(), top: container.scrollTop }));
+            sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ url: currentUrl(), top: position() }));
         } catch { /* storage unavailable: reload lands at the top, as before */ }
     }
 
@@ -41,9 +42,19 @@
 
     // Saved on hide, because a mobile OS can discard a backgrounded tab and reload it with no
     // chance to run anything first. Cleared on return: a live page has nothing to carry over.
+    // A live page can still have lost its place: an iPad app resized across the 1024 px breakpoint while hidden
+    // changes scroller, and the old one drops to 0. So the position left is put back on return.
+    let leftAt = null;
     document.addEventListener('visibilitychange', function() {
-        if (document.visibilityState === 'hidden') saveForReload();
-        else clearForReload();
+        if (document.visibilityState === 'hidden') {
+            leftAt = { url: currentUrl(), top: position() };
+            saveForReload();
+            return;
+        }
+        clearForReload();
+        const left = leftAt;
+        leftAt = null;
+        if (left && left.top > 0 && left.url === currentUrl()) reapplyScrollTop(left.top, false, RETURN_WINDOW_MS);
     });
 
     function restoreAfterReload() {
@@ -64,7 +75,16 @@
     // follow: Back's restore. The page tracks down as content arrives instead of waiting at the top for
     // the target to exist, which on a tab that reloads its data (ISP Health) jumped seconds later.
     let stopReapply = null;
-    function reapplyScrollTop(target, follow) {
+    let reapplyTarget = 0;
+
+    // Where the page is, or is being put back to: hidden or reloaded again mid-restore, the target is the real place.
+    function position() {
+        if (stopReapply) return reapplyTarget;
+        const container = getScrollContainer();
+        return container ? container.scrollTop : 0;
+    }
+
+    function reapplyScrollTop(target, follow, windowMs = RESTORE_WINDOW_MS) {
         if (stopReapply) stopReapply();
         const started = Date.now();
         const events = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
@@ -75,10 +95,11 @@
             if (stopReapply === stop) stopReapply = null;
         }
         stopReapply = stop;
+        reapplyTarget = target;
         events.forEach(function(e) { window.addEventListener(e, stop, { capture: true, passive: true }); });
         timer = setInterval(function() {
             const container = getScrollContainer();
-            const done = Date.now() - started >= RESTORE_WINDOW_MS;
+            const done = Date.now() - started >= windowMs;
             if (container) {
                 const max = container.scrollHeight - container.clientHeight;
                 // Short of the target, wait for content; at the deadline take the closest point.
@@ -99,6 +120,7 @@
         // it. Exposed rather than duplicated: the window is NOT the scroller here, and code that
         // assumes it is fails silently - window.scrollBy simply moves nothing.
         container: getScrollContainer,
+        position: position,
 
         // Reload the page and put the scroller back where it was. For recovery reloads (a dead
         // circuit), where the user did not ask to leave their place.
@@ -108,6 +130,7 @@
         },
 
         savePosition: function(path) {
+            leftAt = null;
             if (stopReapply) stopReapply();
             const container = getScrollContainer();
             if (container) {
@@ -121,6 +144,7 @@
         // URL that names something to land on wins over the remembered position, on Back as on a click.
         yieldToLanding: function() {
             landedSincePopState = true;
+            leftAt = null;
             if (stopReapply) stopReapply();
         },
 

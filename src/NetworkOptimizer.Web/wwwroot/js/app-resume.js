@@ -19,10 +19,10 @@
 
     function save() {
         if (signIn || signedOut) return;
-        const box = window.scrollRestoration && window.scrollRestoration.container();
         try {
             localStorage.setItem(PLACE_KEY, JSON.stringify({
-                path: location.pathname + location.search, hash: location.hash, top: box ? box.scrollTop : 0, at: Date.now()
+                path: location.pathname + location.search, hash: location.hash,
+                top: window.scrollRestoration ? window.scrollRestoration.position() : 0, at: Date.now()
             }));
         } catch { /* storage unavailable: the app opens on the Dashboard, as before */ }
     }
@@ -38,16 +38,18 @@
     if (!signIn) {
         let place = null;
         try {
-            if (!sessionStorage.getItem(RUN_KEY) && atStart()) place = JSON.parse(localStorage.getItem(PLACE_KEY) || 'null');
+            if (!sessionStorage.getItem(RUN_KEY)) place = JSON.parse(localStorage.getItem(PLACE_KEY) || 'null');
             sessionStorage.setItem(RUN_KEY, '1');
         } catch { place = null; }
         // Forgotten before the page opens, and kept only while hidden: a page that crashes the app is never reopened in a loop.
         forget();
+        // Left on the page that is opening (the Dashboard): only the scroll position is carried over.
+        const here = !!place && place.path + place.hash === location.pathname + location.search + location.hash;
         const age = place ? Date.now() - place.at : -1;
         // One leading slash only: "//host" would leave the app.
-        if (age >= 0 && age < MAX_AGE_MS && /^\/(?![\/\\])/.test(place.path) && place.path + place.hash !== location.pathname + location.search) {
+        if (age >= 0 && age < MAX_AGE_MS && /^\/(?![\/\\])/.test(place.path) && (here || atStart())) {
             try { sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ url: place.path, top: place.top })); } catch { }
-            location.replace(place.path + place.hash);
+            if (!here) location.replace(place.path + place.hash);
         }
     }
 
