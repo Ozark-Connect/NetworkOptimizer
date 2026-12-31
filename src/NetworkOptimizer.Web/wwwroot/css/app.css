@@ -25294,7 +25294,7 @@ a.device-proc-wan-name:hover {
     }
     .device-page .page-header-actions {
         flex: 1 0 100%;
-        grid-template-columns: minmax(0, 1fr) auto auto;
+        grid-template-columns: minmax(0, 400px) auto 1fr;
         grid-template-rows: auto;
         justify-content: stretch;
         align-items: center;
