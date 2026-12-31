@@ -1892,8 +1892,7 @@
         // Closed while the browser was asked: what is subscribed below would never be released.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = () => LoadTabDataAsync();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/client-dashboard", () => LoadTabDataAsync(), StateHasChanged);
         ConnectionService.OnConnectionChanged += OnConsoleConnectionChanged;
         CircuitLink.Reconnected += OnCircuitReconnected;
 

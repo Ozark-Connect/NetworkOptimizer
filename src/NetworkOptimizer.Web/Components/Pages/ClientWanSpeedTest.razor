@@ -823,8 +823,7 @@
         // Disposed while the load awaited: registering now would replace the callback of the page that is open.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = () => LoadResults();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/client-wan-speedtest", () => LoadResults(), StateHasChanged);
 
         _liveViewLinkEnabled = await Readiness.IsHistoricPlaybackAvailableAsync();
 

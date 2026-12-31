@@ -1142,8 +1142,7 @@
         // Disposed while the load awaited: registering now would replace the callback of the page that is open.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = async () => { if (hasResults) await RunAudit(); };
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/audit", async () => { if (hasResults) await RunAudit(); }, StateHasChanged);
 
         // Dismiss the console-connection banner (and enable Run Audit) once the
         // connection comes up, like the other pages. Running an audit is a manual

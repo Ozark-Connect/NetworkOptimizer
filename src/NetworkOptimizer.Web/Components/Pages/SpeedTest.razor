@@ -1787,8 +1787,7 @@
         // Disposed while the load awaited: registering now would replace the callback of the page that is open.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = () => LoadHistory();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/speedtest", () => LoadHistory(), StateHasChanged);
 
         _tailnet = await Tailscale.GetPeersAsync();
         _sshKey = await LoadSiteSshKey();

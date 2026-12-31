@@ -562,22 +562,15 @@
     [JSInvokable]
     public async Task<bool> OnPullToRefresh()
     {
-        var callback = PullToRefreshState.RefreshCallback;
-        if (callback == null)
-            return false;
-
         try
         {
-            await InvokeAsync(async () =>
-            {
-                await callback();
-                PullToRefreshState.NotifyStateChanged?.Invoke();
-            });
-            return true;
+            var handled = false;
+            await InvokeAsync(async () => handled = await PullToRefreshState.RefreshAsync());
+            return handled;
         }
         catch
         {
-            // Stale callback from a previous page - fall back to reload
+            // The page's own refresh failed: fall back to a full reload
             return false;
         }
     }

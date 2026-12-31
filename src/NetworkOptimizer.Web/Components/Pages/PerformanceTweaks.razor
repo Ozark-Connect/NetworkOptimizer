@@ -1241,8 +1241,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
 
     protected override async Task OnInitializedAsync()
     {
-        PtrState.RefreshCallback = () => LoadStatusAsync();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/perf-tweaks", () => LoadStatusAsync(), StateHasChanged);
         // An On-Site Agent coming online reconnects the site's Console, so this covers both.
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
         try { _gponNoticeDismissed = await Dismissals.IsDismissedAsync(GponNoticeKey); }

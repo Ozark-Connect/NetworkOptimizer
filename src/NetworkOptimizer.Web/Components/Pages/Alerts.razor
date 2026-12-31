@@ -2658,7 +2658,7 @@
         // Disposed while the load awaited: registering now would replace the callback of the page that is open.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = async () =>
+        PtrState.Register("/alerts", async () =>
         {
             switch (_activeTab)
             {
@@ -2672,8 +2672,7 @@
                 case "rules": await LoadRules(); break;
                 case "incidents": await LoadIncidents(); break;
             }
-        };
-        PtrState.NotifyStateChanged = StateHasChanged;
+        }, StateHasChanged);
 
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
 

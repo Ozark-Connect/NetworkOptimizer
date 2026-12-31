@@ -1364,8 +1364,7 @@
         }
 
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
-        PtrState.RefreshCallback = () => RefreshData();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/wifi-optimizer", () => RefreshData(), StateHasChanged);
         _ = LoadDataAsync();
 
         // Poll for new speed test results and signal data every 5 seconds

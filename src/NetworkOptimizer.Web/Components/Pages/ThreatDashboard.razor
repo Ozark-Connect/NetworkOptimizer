@@ -2722,8 +2722,7 @@ else
         // Disposed while the load awaited: registering now would replace the callback of the page that is open.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = () => LoadDataAsync();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/threats", () => LoadDataAsync(), StateHasChanged);
         await LoadDataAsync();
 
         // Disposed while the load awaited: a timer started now would never be stopped.

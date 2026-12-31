@@ -484,8 +484,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        PtrState.RefreshCallback = async () => { if (_result != null) await RunDiagnostics(); };
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/config-optimizer", async () => { if (_result != null) await RunDiagnostics(); }, StateHasChanged);
 
         // Wait for auto-connect to complete (if credentials are saved)
         // This prevents the button from staying disabled after a restart

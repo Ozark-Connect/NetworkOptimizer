@@ -1858,8 +1858,7 @@ else
 
         // Pull-to-refresh on this tab recomputes the scorecard (the Refresh button's action)
         // instead of the layout's full-page-reload fallback.
-        PtrState.RefreshCallback = RefreshAsync;
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/monitoring", RefreshAsync, StateHasChanged);
 
         await LoadWanChoicesAsync();
 
@@ -2602,11 +2601,7 @@ else
         _disposed = true;
         // Restore the default pull-to-refresh (full reload) when leaving the tab, but only
         // if no later page/tab has already registered its own callback.
-        if (PtrState.RefreshCallback == (Func<Task>)RefreshAsync)
-        {
-            PtrState.RefreshCallback = null;
-            PtrState.NotifyStateChanged = null;
-        }
+        PtrState.Unregister(RefreshAsync);
         _ageTimer?.Dispose();
         if (_chartMounted)
         {

@@ -298,9 +298,8 @@
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
         _siteSlug = SiteContext.Slug;
         SpeedTestResults.ResultSaved += OnSpeedTestResultSaved;
-        PtrState.RefreshCallback = () => Task.WhenAll(
-            LoadDashboardData(), LoadSpeedTestData(), LoadWanTestData(), LoadThreatData());
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/", () => Task.WhenAll(
+            LoadDashboardData(), LoadSpeedTestData(), LoadWanTestData(), LoadThreatData()), StateHasChanged);
 
         // Show the current site's name next to the header when multi-site is enabled
         // (including the main site) so each per-site tab is identifiable.
