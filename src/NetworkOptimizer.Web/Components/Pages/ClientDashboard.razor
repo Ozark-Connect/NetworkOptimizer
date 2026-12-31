@@ -4996,6 +4996,52 @@
         overflow: visible;
     }
 
+    /* A tablet in portrait: beside the selector the description took five lines. The title and the selector
+       share the first line, and the description has the whole width under them. */
+    @@media (min-width: 769px) and (max-width: 1024px) {
+        .client-dashboard-header {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 0.35rem 1rem;
+            position: relative;
+            padding-left: 44px;
+        }
+        .client-dashboard-header > div:first-child {
+            display: contents;
+        }
+        .client-dashboard-header h1 {
+            margin-bottom: 0;
+        }
+        .client-dashboard-header .page-description {
+            grid-row: 2;
+            grid-column: 1 / -1;
+        }
+        .client-dashboard-header .header-picker {
+            grid-row: 1;
+            grid-column: 2;
+            flex-direction: row-reverse;
+            align-items: center;
+            gap: 0.75rem;
+            place-self: center end;
+            margin-bottom: 0;
+        }
+        .client-dashboard-header .header-picker-row {
+            align-items: center;
+        }
+        .client-dashboard-header .header-picker-row .monitoring-jump-btn {
+            margin-bottom: 0;
+        }
+        .client-dashboard-header .filterable-select {
+            width: 260px;
+            min-width: 0;
+        }
+        /* The bar under the header shows the MAC. */
+        .client-dashboard-header .filterable-select-display .option-mac {
+            display: none;
+        }
+    }
+
     @@media (max-width: 768px) {
         .client-dashboard-header .header-picker,
         .client-dashboard-header .header-picker-row {

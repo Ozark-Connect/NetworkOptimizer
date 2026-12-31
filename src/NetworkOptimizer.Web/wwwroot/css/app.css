@@ -25314,6 +25314,21 @@ a.device-proc-wan-name:hover {
     }
 }
 @media (min-width: 769px) and (max-width: 1024px) {
+    /* Device Details and Client Performance: the open list is as wide as its longest name with the detail beside it.
+       Both selectors stand at the right edge, so it grows to the left. */
+    .device-page .device-picker .filterable-select-dropdown,
+    .client-dashboard-page .filterable-select-dropdown {
+        left: auto;
+        width: max-content;
+        min-width: 100%;
+        max-width: min(560px, calc(100vw - 3rem));
+    }
+    .device-page .device-picker .filterable-select-option .option-mac,
+    .client-dashboard-page .filterable-select-option .option-mac {
+        white-space: nowrap;
+    }
+}
+@media (min-width: 769px) and (max-width: 1024px) {
     /* One layout for every device: the title on the left, and a fixed column in the top right corner with the picker on
        its own line. The links and Live Processes share the line under it, or with two links the button drops below them. */
     .device-page .page-header {
@@ -25324,7 +25339,7 @@ a.device-proc-wan-name:hover {
         min-width: 0;
     }
     .device-page .page-header-actions {
-        flex: 0 0 280px;
+        flex: 0 0 260px;
         display: flex;
         flex-direction: column;
         align-items: stretch;
@@ -25336,7 +25351,7 @@ a.device-proc-wan-name:hover {
         flex-wrap: wrap;
         align-items: center;
         justify-content: flex-end;
-        gap: 0.5rem 1rem;
+        gap: 0.5rem 0.75rem;
     }
     .device-page .device-page-link-group {
         flex-wrap: nowrap;
