@@ -252,11 +252,11 @@
                                     <div class="issue-context">
                                         @if (!string.IsNullOrEmpty(parsed.ClientName))
                                         {
-                                            <span class="context-item"><strong>Device:</strong> @parsed.ClientName</span>
+                                            <span class="context-item"><strong>Device:</strong> @FindingDevice(issue, parsed.ClientName, parsed.NetworkDeviceName)</span>
                                         }
                                         @if (!string.IsNullOrEmpty(parsed.NetworkDeviceName))
                                         {
-                                            <span class="context-item"><strong>@DisplayFormatters.GetNetworkDeviceLabel(parsed.DeviceType)</strong> @parsed.NetworkDeviceName</span>
+                                            <span class="context-item"><strong>@DisplayFormatters.GetNetworkDeviceLabel(parsed.DeviceType)</strong> <DeviceNameLink Mac="@issue.DeviceMac" Name="@parsed.NetworkDeviceName" IconSize="sm" /></span>
                                         }
                                         @if (!string.IsNullOrEmpty(issue.Port))
                                         {
@@ -371,11 +371,11 @@
                                             <div class="issue-context">
                                                 @if (!string.IsNullOrEmpty(parsed.ClientName))
                                                 {
-                                                    <span class="context-item"><strong>Device:</strong> @parsed.ClientName</span>
+                                                    <span class="context-item"><strong>Device:</strong> @FindingDevice(issue, parsed.ClientName, parsed.NetworkDeviceName)</span>
                                                 }
                                                 @if (!string.IsNullOrEmpty(parsed.NetworkDeviceName))
                                                 {
-                                                    <span class="context-item"><strong>@DisplayFormatters.GetNetworkDeviceLabel(parsed.DeviceType)</strong> @parsed.NetworkDeviceName</span>
+                                                    <span class="context-item"><strong>@DisplayFormatters.GetNetworkDeviceLabel(parsed.DeviceType)</strong> <DeviceNameLink Mac="@issue.DeviceMac" Name="@parsed.NetworkDeviceName" IconSize="sm" /></span>
                                                 }
                                                 @if (!string.IsNullOrEmpty(issue.Port))
                                                 {
@@ -476,11 +476,11 @@
                                                             <div class="issue-context">
                                                                 @if (!string.IsNullOrEmpty(parsed.ClientName))
                                                                 {
-                                                                    <span class="context-item"><strong>Device:</strong> @parsed.ClientName</span>
+                                                                    <span class="context-item"><strong>Device:</strong> @FindingDevice(issue, parsed.ClientName, parsed.NetworkDeviceName)</span>
                                                                 }
                                                                 @if (!string.IsNullOrEmpty(parsed.NetworkDeviceName))
                                                                 {
-                                                                    <span class="context-item"><strong>@DisplayFormatters.GetNetworkDeviceLabel(parsed.DeviceType)</strong> @parsed.NetworkDeviceName</span>
+                                                                    <span class="context-item"><strong>@DisplayFormatters.GetNetworkDeviceLabel(parsed.DeviceType)</strong> <DeviceNameLink Mac="@issue.DeviceMac" Name="@parsed.NetworkDeviceName" IconSize="sm" /></span>
                                                                 }
                                                                 @if (!string.IsNullOrEmpty(issue.Port))
                                                                 {
@@ -781,8 +781,7 @@
                     {
                         <div class="switch-section">
                             <h3 class="switch-title">
-                                <DeviceIcon Model="@sw.ModelName" Size="lg" />
-                                @FormatDeviceName(sw.Name, sw.IsGateway, sw.IsAccessPoint) <span class="switch-model">(@sw.ModelName)</span>
+                                <DeviceNameLink Mac="@sw.Mac" Name="@FormatDeviceName(sw.Name, sw.IsGateway, sw.IsAccessPoint)" Model="@sw.ModelName" IconSize="lg" /> <span class="switch-model">(@sw.ModelName)</span>
                             </h3>
                             <div class="table-responsive">
                             <table class="data-table port-table">
@@ -1143,8 +1142,7 @@
         // Disposed while the load awaited: registering now would replace the callback of the page that is open.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = async () => { if (hasResults) await RunAudit(); };
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/audit", async () => { if (hasResults) await RunAudit(); }, StateHasChanged);
 
         // Dismiss the console-connection banner (and enable Run Audit) once the
         // connection comes up, like the other pages. Running an audit is a manual
@@ -1916,6 +1914,13 @@
 
     // Device name formatting uses shared DisplayFormatters class
     private static string ExtractNetworkName(string deviceName) => DisplayFormatters.ExtractNetworkName(deviceName);
+    /// <summary>A finding's Device: a link when the finding is about the UniFi device itself, text for a client on one.</summary>
+    private static RenderFragment FindingDevice(Services.AuditIssue issue, string name, string? networkDevice) => __builder =>
+    {
+        if (networkDevice == null && string.IsNullOrEmpty(issue.ClientMac)) {<DeviceNameLink Mac="@issue.DeviceMac" Name="@name" IconSize="sm" />}
+        else {@name}
+    };
+
     private static string FormatDeviceName(string deviceName, bool isGateway) => DisplayFormatters.FormatDeviceName(deviceName, isGateway);
     private static string FormatDeviceName(string deviceName, bool isGateway, bool isAccessPoint) => DisplayFormatters.FormatDeviceName(deviceName, isGateway, isAccessPoint);
 

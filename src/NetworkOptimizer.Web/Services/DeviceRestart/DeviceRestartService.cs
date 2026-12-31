@@ -36,6 +36,9 @@ public sealed class DeviceRestartSheetState
     /// <summary>True when SSH credentials cover the route this device takes.</summary>
     public bool HasSsh { get; init; }
 
+    /// <summary>False for a model that runs no SSH daemon: there is nothing to set up.</summary>
+    public bool ModelHasSsh { get; init; } = true;
+
     /// <summary>Devices that run on its PoE, and on theirs: they lose power and restart with it.</summary>
     public IReadOnlyList<string> PoweredDevices { get; init; } = [];
 
@@ -187,6 +190,7 @@ public sealed class DeviceRestartService : IDeviceRestartService
             IsOnline = node.IsOnline,
             Lockout = RestartRules.Lockout(topology, key, site, DateTime.UtcNow),
             HasSsh = await _reader.HasSshAsync(device, ct),
+            ModelHasSsh = UniFi.UniFiProductDatabase.HasSsh(device.Model, device.Shortname),
             PoweredDevices = PoweredBy(topology, key).Select(n => n.Name).ToList(),
             ClientsAffected = await ClientsAffectedAsync(node, below, ct),
             PoePort = _reader.PoweringPort(topology, key),

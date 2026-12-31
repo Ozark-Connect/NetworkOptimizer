@@ -27,8 +27,6 @@ const TITLE_STYLE = {
  *   their own range state, which is where the custom ranges and shift offsets live.
  */
 export function createAxisDateCaption({ charts, window: getWindow }) {
-    let shown = null;
-
     function text() {
         const { from, to } = getWindow() || {};
         if (!from || !to || to - from > SUPPRESS_ABOVE_MS) return '';
@@ -38,14 +36,22 @@ export function createAxisDateCaption({ charts, window: getWindow }) {
         return start === end ? start : `${start} - ${end}`;
     }
 
+    // The caption a chart still has to take, or null when it carries the right one. Each chart's own caption, never one
+    // kept for the set: a chart out of view misses a change.
+    const pending = chart => {
+        const next = text();
+        return (chart.w.config.xaxis.title?.text ?? '') === next ? null : { text: next };
+    };
+
     return {
+        /** For a caller redrawing the chart anyway: the xaxis.title to send along, or null when nothing changed. */
+        pending,
+
         /**
-         * The xaxis.title a chart is created with. Records what it hands out, so the first load
-         * after a mount has nothing to correct - a chart is usually built several times per tab.
+         * The xaxis.title a chart is created with, so the first load after a mount has nothing to correct.
          */
         option() {
-            shown = text();
-            return { text: shown, style: TITLE_STYLE };
+            return { text: text(), style: TITLE_STYLE };
         },
 
         /**
@@ -57,16 +63,12 @@ export function createAxisDateCaption({ charts, window: getWindow }) {
          * label elements that the layer's tooltips are bound to.
          */
         apply() {
-            const next = text();
-            if (next === shown) return;
-            shown = next;
             for (const entry of charts()) {
                 const chart = Array.isArray(entry) ? entry[0] : entry;
-                chart?.updateOptions({ xaxis: { title: { text: next } } }, false, false, false);
+                const title = chart && pending(chart);
+                if (title) chart.updateOptions({ xaxis: { title } }, false, false, false);
             }
         },
 
-        /** Forgets what was drawn, for a module tearing its charts down. */
-        reset() { shown = null; },
     };
 }

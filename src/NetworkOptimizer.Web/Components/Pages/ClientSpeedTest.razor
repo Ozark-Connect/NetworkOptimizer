@@ -861,8 +861,7 @@
     protected override async Task OnInitializedAsync()
     {
         _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _clientIcons = map; StateHasChanged(); }));
-        PtrState.RefreshCallback = () => LoadHistory();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/client-speedtest", () => LoadHistory(), StateHasChanged);
 
         _liveViewLinkEnabled = await Readiness.IsHistoricPlaybackAvailableAsync();
 

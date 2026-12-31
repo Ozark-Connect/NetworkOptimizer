@@ -8,6 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <base href="/" />
+    <script src="@FileVersionProvider.AddFileVersionToPath("/", "js/app-resume.js")"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600&family=Geist+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -96,8 +97,8 @@
         }
     </style>
     <!-- Tippy.js for interactive tooltips/popovers -->
-    <script src="https://unpkg.com/@@popperjs/core@2"></script>
-    <script src="https://unpkg.com/tippy.js@6"></script>
+    <script src="@FileVersionProvider.AddFileVersionToPath("/", "lib/popper/popper.min.js")"></script>
+    <script src="@FileVersionProvider.AddFileVersionToPath("/", "lib/tippy/tippy-bundle.umd.min.js")"></script>
     <!-- Three.js importmap. Vendored under /lib/three/. Used by the 3D LAN flow map (spec 5.7). -->
     <script type="importmap">
     {
@@ -735,6 +736,15 @@
         var ipPattern = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f]*:[0-9a-f:]+)$/i;
         // A host name worth copying ("www.example.com"), not a provider or owner name ("Google LLC").
         function isDomain(s) { return /^[a-z0-9_-]+(\.[a-z0-9_-]+)+\.?$/i.test(s) && !ipPattern.test(s); }
+        // Any cell whose full text is worth copying (a process name or command): the text, then its copy button.
+        // data-card-filter adds a button that filters the cell's table by the text; the page that owns the table handles it.
+        var tipFilterIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8.2V18l-4 2v-6.8z"/></svg>';
+        function copyCardHtml(el) {
+            var value = el.getAttribute('data-copy-card') || '';
+            var filter = el.hasAttribute('data-card-filter')
+                ? '<button type="button" class="tip-filter" data-filter="' + escapeHtml(value) + '" aria-label="Filter by ' + escapeHtml(value) + '">' + tipFilterIcon + '</button>' : '';
+            return value ? '<div class="tip-copy-text">' + escapeHtml(value) + tipCopy(value) + filter + '</div>' : null;
+        }
         function destinationHtml(cell) {
             var name = cell.getAttribute('data-dest-name') || '';
             var ip = cell.getAttribute('data-dest-ip') || '';
@@ -767,12 +777,18 @@
                 return '<div>' + escapeHtml(ip) + tipCopy(ip) + ' ' + tipLink(trace, 'Trace') + '</div>';
             }).join('');
         }
+        // A chip that filters says so above its link (data-filter-hint): the link alone reads as what a click does.
+        function filterHint(el) {
+            if (!el.hasAttribute('data-filter-hint')) return '';
+            var verb = window.matchMedia && window.matchMedia('(hover: none)').matches ? 'Press' : 'Click';
+            return '<div>' + verb + ' to filter</div><div class="wifi-tooltip-divider"></div>';
+        }
         // A client: the name as its Client Performance (or a network device's Device Stats) link, then the cell's detail, one line each.
         // The address line ("192.0.2.10 · TCP 51512") copies the address alone.
         function clientHtml(el) {
             var note = el.getAttribute('data-client-note') || '';
             if (!el.getAttribute('data-client-link')) return null;
-            return '<div>' + tipLink(el.getAttribute('data-client-link'), el.getAttribute('data-client-name') || '') + '</div>'
+            return filterHint(el) + '<div>' + tipLink(el.getAttribute('data-client-link'), el.getAttribute('data-client-name') || '') + '</div>'
                 + note.split('\n').filter(Boolean).map(function (line) {
                     var address = line.split(' · ')[0];
                     return '<div>' + escapeHtml(line) + (ipPattern.test(address) ? tipCopy(address) : '') + '</div>';
@@ -815,13 +831,13 @@
         new MutationObserver(function () { if (activeLinkCard) dropOrphanedLinkCard(); })
             .observe(document.body, { childList: true, subtree: true });
         // A filter chip's click filters and re-renders the chips, which would drop the card and open it
-        // again on the new chip under the pointer. The address of the chip just clicked: its card stays
+        // again on the new chip under the pointer. The address or link of the chip just clicked: its card stays
         // away until the pointer moves off that chip.
         var clickedChipDest = null;
         document.addEventListener('click', function (e) {
-            var chip = e.target.closest && e.target.closest('.wan-filter-badge[data-dest-ip], .stat-filter-badge[data-dest-ip]');
+            var chip = e.target.closest && e.target.closest('.wan-filter-badge[data-dest-ip], .stat-filter-badge[data-dest-ip], .wan-filter-badge[data-client-link]');
             if (!chip) return;
-            clickedChipDest = chip.getAttribute('data-dest-ip');
+            clickedChipDest = chip.getAttribute('data-dest-ip') || chip.getAttribute('data-client-link');
             if (chip._tippy) chip._tippy.hide();
             clearTimeout(chip._ltShowTimer);
         }, true);
@@ -842,11 +858,14 @@
         // Elsewhere a card opens on the first hover. Tippy's own delay does not cover a .show() call,
         // so this does.
         var LT_REST_TIP_DELAY = 500;
+        // Device chips are a filter people aim at: long enough not to open on the way past, no longer.
+        var DEVICE_CHIP_TIP_DELAY = 375;
         function restTipDelay(el) {
             // An expanded row is roomy and opened on purpose: nothing to cross on the way.
             if (el.closest('.lt-detail')) return 0;
             if (el.closest('.live-traffic table, .live-traffic .lt-sankey-svg')) return LT_REST_TIP_DELAY;
             if (el.closest('.live-traffic, .bandwidth-hogs-card')) return 0;
+            if (el.closest('.health-filter-badges')) return DEVICE_CHIP_TIP_DELAY;
             return el.closest('table, .wan-filter-badge') ? LT_REST_TIP_DELAY : 0;
         }
         // Shows the element's tooltip once the pointer has rested on it for delay ms; each new
@@ -863,7 +882,8 @@
             else show();
         }
         // opts.wide: room for rows of name and rate. opts.follow: the cell's data changes under an open
-        // card (a live diagram), so the card re-reads it while it shows.
+        // card (a live diagram), so the card re-reads it while it shows. opts.linger: ms the card outlasts the pointer,
+        // for one whose buttons are reached across other rows; back on the card in that time, it stays.
         function showLinkCard(cell, html, opts) {
             opts = opts || {};
             var delay = restTipDelay(cell);
@@ -884,7 +904,7 @@
                 interactiveBorder: 10,
                 trigger: 'mouseenter',
                 touch: false,
-                delay: [delay || 250, 0],
+                delay: [delay || 250, opts.linger || 0],
                 // The standard interactive model: a link click unmounts the card, or it outlives the
                 // page it came from and drops to the corner once its cell is gone.
                 onMount: function (instance) {
@@ -1036,9 +1056,14 @@
                 var anyDest = e.target.closest('[data-dest-ip]');
                 var anyDestIp = anyDest && anyDest.getAttribute('data-dest-ip');
                 // A clicked filter chip stays quiet until the pointer has left it (see clickedChipDest).
-                if (clickedChipDest && anyDestIp !== clickedChipDest) clickedChipDest = null;
+                var linkChip = e.target.closest('.wan-filter-badge[data-client-link]');
+                var chipLink = linkChip && linkChip.getAttribute('data-client-link');
+                if (clickedChipDest && (anyDestIp || chipLink) !== clickedChipDest) clickedChipDest = null;
+                if (chipLink) { if (chipLink !== clickedChipDest) showLinkCard(linkChip, clientHtml); return; }
                 if (anyDestIp && anyDestIp !== clickedChipDest) { showLinkCard(anyDest, destinationHtml); return; }
                 if (anyDestIp) return;
+                var copyCell = e.target.closest('[data-copy-card]');
+                if (copyCell) { showLinkCard(copyCell, copyCardHtml, { wide: true, linger: 350 }); return; }
                 // Client Performance's Live Traffic and Live DNS cards: a LAN peer's card, and the app cards.
                 var cardHost = e.target.closest('.lt-client');
                 var cardPeer = cardHost && e.target.closest('[data-client-link]');

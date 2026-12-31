@@ -192,7 +192,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=196';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=197';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, desktopBox, clientBox, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=18';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -202,7 +202,7 @@ import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls, focusFilterOnFind } from './map-panel-toggle.js?v=3';
 import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=40';
-import { floorMainLoop } from './lan-flow-openings.js?v=41';
+import { floorMainLoop } from './lan-flow-openings.js?v=42';
 import { HeatmapOverlay, rampColor } from './lan-flow-heatmap.js?v=3';
 
 const COLORS = {
@@ -299,13 +299,6 @@ function navigate(url) {
     if (window.__navigate) window.__navigate(u); else window.location.href = u;
 }
 
-// Opens Live View with a device picked in its Port Statistics table, for a page without the
-// table (the Dashboard's card). The key matches port-stats-table.js's HANDOFF_KEY.
-function openPortStatsOnLiveView(mac) {
-    try { sessionStorage.setItem('portStatsSelect', mac); }
-    catch (e) { console.debug('[lan-flow-map] session storage unavailable; Live View opens unfiltered', e); }
-    navigate('/monitoring?tab=live');
-}
 // How long the arrival focus glow shows once its node exists (mount option focusClient), and
 // how long to wait for the node before giving up.
 const FOCUS_MS = 5000;
@@ -5412,10 +5405,8 @@ export class LanFlowMap {
         this._panels.status = status;
         this._panels.modeBadge = modeBadge;
 
-        // Timeline scrubber (bottom center). The right-side label swaps between
-        // "Live" and a long locale datetime as you scrub; without a min-width on
-        // that span the row reflows and the slider thumb jumps the moment you
-        // approach the right edge, making it almost impossible to land on Live.
+        // Timeline scrubber (bottom center). holdTimeWidth below keeps its right-side
+        // label one width, or the slider thumb jumps as you near the Live edge.
         const scrubber = document.createElement('div');
         scrubber.className = 'lan-flow-map-scrubber';
         scrubber.dataset.tour = 'live-view-timeline';
@@ -5531,6 +5522,7 @@ export class LanFlowMap {
         this._panels.scrubberRange = range;
         this._panels.scrubberLeft = scrubber.querySelector('[data-role="left"]');
         this._panels.scrubberRight = scrubber.querySelector('[data-role="right"]');
+        noTime.holdTimeWidth(this._panels.scrubberRight, 'Live (Paused)');
         this._panels.scrubberPlayPause = playPause;
         this._panels.scrubberWindow = windowSel;
         this._panels.scrubberTicks = scrubber.querySelector('[data-role="ticks"]');
@@ -7682,23 +7674,10 @@ export class LanFlowMap {
             navigate(`/monitoring?tab=cellular&modem=${encodeURIComponent(node.cellularModemId)}`);
             return;
         }
-        // An Access Point opens Wi-Fi Optimizer's Client Stats, filtered to its clients.
-        if (node.kind === NODE_KIND.AccessPoint && node.mac) {
-            navigate(`/wifi-optimizer?tab=client&ap=${encodeURIComponent(node.mac)}`);
-            return;
-        }
-        // Switches and gateways scroll to the port stats table and isolate that device. The
-        // Dashboard's card (the only other page with this map) has no table, so it opens Live View
-        // with the device picked there.
-        if (node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway) {
-            if (node.mac && window.__portStatsTable) {
-                // The table is under the map, so fullscreen would hide the jump.
-                if (this.stage?.classList.contains('lan-flow-map-fullscreen')) this._toggleFullscreen();
-                window.__portStatsTable.selectDevice(node.mac);
-                document.getElementById('port-stats-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            } else if (node.mac) {
-                openPortStatsOnLiveView(node.mac);
-            }
+        // A UniFi device (AP, switch, gateway) opens its device page, which holds its Port Statistics and an AP's
+        // View Clients, on Live View as well. During playback it opens on the moment the map shows.
+        if ((node.kind === NODE_KIND.AccessPoint || node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway) && node.mac) {
+            navigate(window.noDevicePage.href(node.mac, this._historicAt ? String(this._historicAt.getTime()) : null));
             return;
         }
         // A shared-port hub carries the IP of its busiest interface, so it opens like a client.
@@ -7865,8 +7844,7 @@ export class LanFlowMap {
     _openHint(node) {
         const gesture = this._touch ? 'Double-tap' : 'Double-click';
         if (node.cellularModemId != null && node.kind !== NODE_KIND.Gateway) return `${gesture} for Stats`;
-        if (node.kind === NODE_KIND.AccessPoint && node.mac) return `${gesture} for Clients`;
-        if ((node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway) && node.mac) return `${gesture} for Port Statistics`;
+        if ((node.kind === NODE_KIND.AccessPoint || node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway) && node.mac) return `${gesture} for ${window.noDevicePage.name}`;
         if ((node.kind === NODE_KIND.WifiClient || node.kind === NODE_KIND.WiredClient) && (node.mac || node.ip)) return `${gesture} for client details`;
         if (node.kind === NODE_KIND.VirtualHub && node.ip) return `${gesture} for client details`;
         return '';

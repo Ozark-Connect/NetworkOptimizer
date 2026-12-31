@@ -98,4 +98,10 @@ public record AlertEvent
     /// incident's earlier alerts did not.
     /// </summary>
     public bool AlwaysDeliver { get; init; }
+
+    /// <summary>
+    /// Closes the open alerts this event supersedes and does nothing else: no rule, history entry, or notification.
+    /// For a condition that ended without a recovery to report.
+    /// </summary>
+    public bool ResolveOnly { get; init; }
 }

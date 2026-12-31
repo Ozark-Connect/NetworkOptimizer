@@ -123,7 +123,7 @@ public class DeviceHealthAlertEvaluator
                         DeviceName = deviceName,
                         MetricValue = avg,
                         ThresholdValue = cpuThreshold,
-                        SourceUrl = MonitoringLinks.DeviceStats(deviceMac, MonitoringLinks.NowMs()),
+                        SourceUrl = MonitoringLinks.Device(deviceMac, MonitoringLinks.NowMs()),
                         Tags = ["device", "gateway", "cpu"],
                         Context = new Dictionary<string, string>
                         {
@@ -161,7 +161,7 @@ public class DeviceHealthAlertEvaluator
                     DeviceName = deviceName,
                     MetricValue = memoryUsedPercent.Value,
                     ThresholdValue = memoryThreshold,
-                    SourceUrl = MonitoringLinks.DeviceStats(deviceMac, MonitoringLinks.NowMs()),
+                    SourceUrl = MonitoringLinks.Device(deviceMac, MonitoringLinks.NowMs()),
                     Tags = ["device", "gateway", "memory"],
                     Context = new Dictionary<string, string>
                     {
@@ -200,7 +200,7 @@ public class DeviceHealthAlertEvaluator
                     DeviceName = deviceName,
                     MetricValue = temperatureC.Value,
                     ThresholdValue = threshold,
-                    SourceUrl = MonitoringLinks.DeviceStats(deviceMac, MonitoringLinks.NowMs()),
+                    SourceUrl = MonitoringLinks.Device(deviceMac, MonitoringLinks.NowMs()),
                     Tags = ["device", deviceType, "temperature"],
                     Context = new Dictionary<string, string>
                     {

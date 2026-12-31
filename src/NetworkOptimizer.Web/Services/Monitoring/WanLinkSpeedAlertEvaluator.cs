@@ -20,6 +20,10 @@ namespace NetworkOptimizer.Web.Services.Monitoring;
 /// Whether <paramref name="ExpectedMbps"/> comes from the WAN's plan speed rather than the port's
 /// own history, so the alert does not claim the port has reached a speed it was never seen at.
 /// </param>
+/// <param name="HistoryRead">
+/// Whether the port's stored history was read. Without it <paramref name="ExpectedMbps"/> can be the port's
+/// current speed alone, which every port meets.
+/// </param>
 public sealed record WanLinkSpeedObservation(
     string DeviceMac,
     string DeviceName,
@@ -30,7 +34,8 @@ public sealed record WanLinkSpeedObservation(
     bool? FullDuplex,
     bool Autoneg,
     int? ExpectedMbps,
-    bool ExpectedFromPlan = false)
+    bool ExpectedFromPlan = false,
+    bool HistoryRead = true)
 {
     /// <summary>The name the alert uses for this WAN: its label, else the gateway port.</summary>
     public string Label => string.IsNullOrWhiteSpace(WanLabel) ? $"{DeviceName} {PortName}" : WanLabel!;
@@ -38,7 +43,8 @@ public sealed record WanLinkSpeedObservation(
 
 /// <summary>
 /// Publishes <c>wan.link_speed_degraded</c> when a gateway WAN port negotiates below the speed it
-/// normally reaches, or at half duplex, and <c>wan.link_speed_recovered</c> when it is back. A bad
+/// normally reaches, or at half duplex, and <c>wan.link_speed_recovered</c> when the port itself gets
+/// better. When only the expected speed came down to it, the open alert closes with no recovery. A bad
 /// cable, a failing connector, or an auto-negotiation fault with the ISP's equipment silently caps
 /// the connection this way, and nothing else in UniFi raises it.
 /// </summary>
@@ -97,6 +103,8 @@ public class WanLinkSpeedAlertEvaluator
         public DateTime? LastSnapshotAt;
         public int? PublishedSpeedMbps;
         public bool? PublishedFullDuplex;
+        public int? LastDegradedSpeedMbps;
+        public bool? LastDegradedFullDuplex;
     }
 
     /// <summary>The alert key for one gateway port: carried as the alert's DeviceId.</summary>
@@ -129,13 +137,24 @@ public class WanLinkSpeedAlertEvaluator
 
         var halfDuplex = observation.FullDuplex == false;
         var degraded = speed < expected || halfDuplex;
-        var transition = state.Gate.Observe(degraded, !degraded, now, Sustain);
+        if (degraded)
+        {
+            state.LastDegradedSpeedMbps = speed;
+            state.LastDegradedFullDuplex = observation.FullDuplex;
+        }
+        var improved = LinkSpeedImprovement.Improved(
+            state.LastDegradedSpeedMbps, state.LastDegradedFullDuplex, speed, observation.FullDuplex);
+        // With no history read, only an improvement clears: an unchanged port would meet its own current speed,
+        // close here, and alert again as new once the read succeeds.
+        var clear = !degraded && (improved || observation.HistoryRead);
+        var transition = state.Gate.Observe(degraded, clear, now, Sustain);
 
         if (transition == GateTransition.Closed)
         {
             state.PublishedSpeedMbps = null;
             state.PublishedFullDuplex = null;
-            await PublishRecoveredAsync(observation, speed, ct);
+            if (improved) await PublishRecoveredAsync(observation, speed, ct);
+            else await CloseWithoutRecoveryAsync(observation, speed, expected, ct);
             return;
         }
 
@@ -159,6 +178,8 @@ public class WanLinkSpeedAlertEvaluator
             state.PublishedSpeedMbps = int.TryParse(OpenAlertSeed.Context(degraded, "link_speed_mbps"), NumberStyles.Integer,
                 CultureInfo.InvariantCulture, out var speed) ? speed : null;
             state.PublishedFullDuplex = OpenAlertSeed.Context(degraded, "full_duplex") is { } duplex ? duplex == "true" : null;
+            state.LastDegradedSpeedMbps = state.PublishedSpeedMbps;
+            state.LastDegradedFullDuplex = state.PublishedFullDuplex;
         }
         return state;
     }
@@ -204,6 +225,24 @@ public class WanLinkSpeedAlertEvaluator
         _logger.LogInformation(
             "Published {EventType} for {Gateway} {IfName}: {Negotiated}, expected {Expected} Mbps",
             DegradedEventType, o.DeviceName, o.IfName, negotiated, expected);
+    }
+
+    /// <summary>Closes the port's open alert when the expected speed came down to it and the port did not change.</summary>
+    private async ValueTask CloseWithoutRecoveryAsync(WanLinkSpeedObservation o, int speed, int expected, CancellationToken ct)
+    {
+        await _eventBus.PublishAsync(new AlertEvent
+        {
+            EventType = RecoveredEventType,
+            Source = "wan",
+            Title = $"WAN Link Speed: {o.Label}{_siteSuffix}",
+            DeviceId = PortKey(o.DeviceMac, o.IfName),
+            DeviceName = o.Label,
+            ResolveOnly = true,
+        }, ct);
+
+        _logger.LogInformation(
+            "Closed {EventType} for {Gateway} {IfName} without a recovery: still {Speed} Mbps, and {Expected} Mbps is now expected",
+            DegradedEventType, o.DeviceName, o.IfName, speed, expected);
     }
 
     private async ValueTask PublishRecoveredAsync(WanLinkSpeedObservation o, int speed, CancellationToken ct)

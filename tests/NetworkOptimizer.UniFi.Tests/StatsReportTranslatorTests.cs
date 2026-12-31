@@ -55,6 +55,24 @@ public class StatsReportTranslatorTests
     }
 
     [Fact]
+    public void Ap_ReadsClientsPerBand_ZeroForNone_LeftOutWithoutTheField()
+    {
+        var stats = Parse($$"""
+            [{"siteId":"{{Site}}","deviceMac":"aa:bb:cc:dd:ee:ff","series":[{"timestamp":2000,
+              "byRadioBand":[{"radioBand":"ng","distinctClientCount":7.0},
+                             {"radioBand":"na","avgTotalCuPct":5.0,"distinctClientCount":null},
+                             {"radioBand":"6e","avgTotalCuPct":2.0}]}]}]
+            """);
+
+        var row = StatsReportTranslator.ToLegacyRows(stats, StatsReportKind.Ap, Site,
+            ["time", "ng-num_sta", "na-num_sta", "6e-num_sta"])[0];
+
+        row.GetProperty("ng-num_sta").GetDouble().Should().Be(7);
+        row.GetProperty("na-num_sta").GetDouble().Should().Be(0);
+        row.TryGetProperty("6e-num_sta", out _).Should().BeFalse("this console does not count clients there");
+    }
+
+    [Fact]
     public void Ap_RollsFiveMinutePointsUpToTheRequestedHour()
     {
         const long hour = 3_600_000;

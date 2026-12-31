@@ -642,11 +642,12 @@
                         {
                             <div class="ap-card @(ap.Status.IsOffline ? "ap-offline" : "")">
                                 <div class="ap-header">
-                                    <DeviceIcon Model="@ap.Model" Size="xl" />
-                                    <div class="ap-header-text">
-                                        <span class="ap-name">@ap.Name</span>
-                                        <span class="ap-model">@ap.Model</span>
-                                    </div>
+                                    <DeviceNameLink Mac="@ap.Mac" Name="@ap.Name" Model="@ap.Model" IconSize="xl" Class="ap-header-link">
+                                        <span class="ap-header-text">
+                                            <span class="ap-name">@ap.Name</span>
+                                            <span class="ap-model">@ap.Model</span>
+                                        </span>
+                                    </DeviceNameLink>
                                     <div class="ap-status">
                                         <span class="status-dot @ap.Status.CssClass"></span>
                                         <span class="ap-status-text">@ap.Status.Label</span>
@@ -1363,8 +1364,7 @@
         }
 
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
-        PtrState.RefreshCallback = () => RefreshData();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/wifi-optimizer", () => RefreshData(), StateHasChanged);
         _ = LoadDataAsync();
 
         // Poll for new speed test results and signal data every 5 seconds

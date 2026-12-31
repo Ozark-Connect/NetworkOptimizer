@@ -1,4 +1,5 @@
 using NetworkOptimizer.Web.Services.Monitoring.LanHealth;
+using NetworkOptimizer.Web.Services.DevicePage;
 using NetworkOptimizer.Web.Services.ChangeControl;
 using NetworkOptimizer.Web.Services.Monitoring;
 using NetworkOptimizer.Web.Services.Monitoring.IspHealth;
@@ -396,6 +397,11 @@ builder.Services.AddScoped<IUdmBootService, UdmBootService>();
 // registry and pin GetDefault() or GetFor(slug).
 builder.Services.AddSiteScopedRegistry<UniFiSshRegistry>();
 builder.Services.AddSiteScopedRegistry<NetworkOptimizer.Web.Services.Ssh.DeviceSshRouterRegistry>();
+
+// The device page's live process monitor: one shared SSH sampler per device per site (Admin, gated).
+builder.Services.AddSiteScopedRegistry<DeviceProcessSamplerHub>();
+builder.Services.AddSiteScopedRegistry<DeviceSpeedTestTracker>();
+builder.Services.AddMutatingService<IDeviceProcessMonitor, DeviceProcessMonitor>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<UniFiSshRegistry>()
     .GetFor(sp.GetRequiredService<SiteContextService>().Slug));
 
@@ -974,6 +980,7 @@ builder.Services.AddMutatingService<IWanSteerDeploymentService, WanSteerDeployme
 builder.Services.AddMutatingService<IWanSteerRuleService, WanSteerRuleService>();
 builder.Services.AddMutatingService<ISiteConfigurationService, SiteConfigurationService>();
 builder.Services.AddMutatingService<IPerfTweaksDeploymentService, PerfTweaksDeploymentService>();
+builder.Services.AddMutatingService<IPerfTweaksAccessPointService, PerfTweaksAccessPointService>();
 // The site's stored SSH key. Scoped, so its DbContext is the site in context's.
 builder.Services.AddMutatingService<ISshKeyService, SshKeyService>();
 // The SSH settings as the edit forms see them. Separate from IGatewaySshService/IUniFiSshService on

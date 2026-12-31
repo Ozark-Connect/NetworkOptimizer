@@ -1,0 +1,58 @@
+@* The latest speed test's figures, for Client Performance and Device Details. The page renders SpeedResultStyles. *@
+@using NetworkOptimizer.Storage.Models
+@inject IDisplayTimeZone DisplayTime
+
+<div class="speed-hero-results speed-hero-link"
+     @onclick="() => OnClick.InvokeAsync(Result.Id)">
+    @* The device's frame: its download is what the server sent it, the stored UploadMbps. *@
+    <div class="speed-metric download">
+        <span class="speed-label">Download</span>
+        <span class="speed-value speed-down">@SpeedResultFormat.Speed(Result.UploadMbps, "F1")</span>
+        <span class="speed-unit">Mbps</span>
+    </div>
+    <div class="speed-metric upload">
+        <span class="speed-label">Upload</span>
+        <span class="speed-value speed-up">@SpeedResultFormat.Speed(Result.DownloadMbps, "F1")</span>
+        <span class="speed-unit">Mbps</span>
+    </div>
+    @if (Result.PingMs.HasValue)
+    {
+        <div class="speed-metric ping">
+            <span class="speed-label">Ping</span>
+            <span class="speed-value">@Result.PingMs.Value.ToString("F1")</span>
+            <span class="speed-unit">ms</span>
+        </div>
+    }
+    @if (Result.JitterMs.HasValue)
+    {
+        <div class="speed-metric jitter">
+            <span class="speed-label">Jitter</span>
+            <span class="speed-value">@Result.JitterMs.Value.ToString("F1")</span>
+            <span class="speed-unit">ms</span>
+        </div>
+    }
+    @if (Result.DownloadLatencyMs.HasValue || Result.UploadLatencyMs.HasValue)
+    {
+        <div class="speed-metric loaded-latency">
+            <span class="speed-label">Loaded Latency</span>
+            <span class="speed-value">@((Result.DownloadLatencyMs ?? Result.UploadLatencyMs)?.ToString("F1"))</span>
+            <span class="speed-unit">ms</span>
+        </div>
+    }
+</div>
+<div class="speed-hero-meta">
+    <span>@Caption</span>
+    <span>@Result.TestTime.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture)</span>
+    <span>@Result.DurationSeconds s test</span>
+</div>
+
+@code {
+    /// <summary>The result to show, stored from the server's side.</summary>
+    [Parameter, EditorRequired] public Iperf3Result Result { get; set; } = default!;
+
+    /// <summary>What makes this result the one shown, beside its time.</summary>
+    [Parameter] public string Caption { get; set; } = "";
+
+    /// <summary>The figures were clicked: the result's ID.</summary>
+    [Parameter] public EventCallback<int> OnClick { get; set; }
+}

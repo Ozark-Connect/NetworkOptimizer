@@ -1,0 +1,10 @@
+
+from(bucket: "network_monitoring")
+  |> range(start: 2026-01-15T10:00:00Z, stop: 2026-01-15T12:00:00Z)
+  |> filter(fn: (r) => r._measurement == "interface_counters")
+  |> filter(fn: (r) => r.device_mac == "aa:bb:cc:dd:ee:ff")
+  |> filter(fn: (r) => r._field == "rate_in_bps" or r._field == "rate_out_bps")
+  |> filter(fn: (r) => r.if_name == "eth0.10" or r.port_id == "eth0.10" or r.if_name == "eth8" or r.port_id == "eth8")
+  |> aggregateWindow(every: 300s, fn: mean, createEmpty: false)
+  |> group(columns: ["_field"])
+  |> aggregateWindow(every: 300s, fn: mean, createEmpty: false, timeSrc: "_start")

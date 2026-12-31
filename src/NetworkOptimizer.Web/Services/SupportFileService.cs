@@ -28,7 +28,9 @@ public class SupportFileService : ISupportFileService
     private readonly ILogger<SupportFileService> _logger;
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(5);
+    // Longer than the 15 minutes UniFi OS gives each application, on purpose: a stuck application is
+    // skipped at that point and the file still completes.
+    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(20);
 
     public SupportFileService(
         UniFiConnectionService connection,

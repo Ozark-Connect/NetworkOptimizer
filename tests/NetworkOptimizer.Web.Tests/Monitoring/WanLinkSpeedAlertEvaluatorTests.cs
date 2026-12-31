@@ -39,7 +39,8 @@ public class WanLinkSpeedAlertEvaluatorTests
     }
 
     private IEnumerable<AlertEvent> Degraded => _bus.Published.Where(e => e.EventType == WanLinkSpeedAlertEvaluator.DegradedEventType);
-    private IEnumerable<AlertEvent> Recovered => _bus.Published.Where(e => e.EventType == WanLinkSpeedAlertEvaluator.RecoveredEventType);
+    private IEnumerable<AlertEvent> Recovered => _bus.Published.Where(e => e.EventType == WanLinkSpeedAlertEvaluator.RecoveredEventType && !e.ResolveOnly);
+    private IEnumerable<AlertEvent> QuietCloses => _bus.Published.Where(e => e.ResolveOnly);
 
     [Fact]
     public async Task HealthyLink_PublishesNothing()
@@ -72,7 +73,7 @@ public class WanLinkSpeedAlertEvaluatorTests
         await Hold(Port(100), 10);
 
         Degraded.Should().ContainSingle().Which.SourceUrl.Should()
-            .Be($"/monitoring?tab=live&device={Uri.EscapeDataString(Mac)}");
+            .Be($"/monitoring/device/{Uri.EscapeDataString(Mac)}#port-statistics");
     }
 
     private WanLinkSpeedAlertEvaluator AfterRestart(params (string Key, string Value)[] context) =>
@@ -218,4 +219,222 @@ public class WanLinkSpeedAlertEvaluatorTests
         bus.Published.Should().ContainSingle().Which.Title.Should().EndWith("(site branch)");
     }
 
+    // --- The expected speed came down, the port did not change: closed, never recovered -----
+
+    /// <summary>Set up on a 10G port, installed on a 1G one: a week later 1G is its usual speed, and nothing recovered.</summary>
+    [Fact]
+    public async Task UsualSpeedAgesOut_PortUnchanged_ClosesWithoutARecovery()
+    {
+        await Hold(Port(10000, expected: 10000), 5);
+        await Hold(Port(null, expected: 10000), 30);
+        await Hold(Port(1000, expected: 10000), 60);
+        Degraded.Should().ContainSingle();
+
+        await Hold(Port(1000, expected: 1000), 60);
+
+        Recovered.Should().BeEmpty();
+        var close = QuietCloses.Should().ContainSingle().Subject;
+        close.EventType.Should().Be(WanLinkSpeedAlertEvaluator.RecoveredEventType, "that is what closes the open alert");
+        close.DeviceId.Should().Be($"{Mac}/eth3");
+    }
+
+    [Fact]
+    public async Task ExpectedComesDownBriefly_DoesNotClose()
+    {
+        await Hold(Port(1000, expected: 10000), 10);
+        await Hold(Port(1000, expected: 1000), 3);
+        await Hold(Port(1000, expected: 10000), 30);
+
+        _bus.Published.Should().ContainSingle("the alert is still open and still the same one");
+    }
+
+    /// <summary>It climbed part of the way days ago: faster than the alert says, but not when the alert cleared.</summary>
+    [Fact]
+    public async Task PartialClimb_ThenUsualSpeedAgesOut_ClosesWithoutARecovery()
+    {
+        await Hold(Port(100, expected: 2500), 10);
+        await Hold(Port(1000, expected: 2500), 60);
+        Recovered.Should().BeEmpty("1000 is still below 2500");
+
+        await Hold(Port(1000, expected: 1000), 10);
+
+        Recovered.Should().BeEmpty();
+        QuietCloses.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task PlanSpeedLowered_PortUnchanged_ClosesWithoutARecovery()
+    {
+        await Hold(Port(1000, expected: 2500) with { ExpectedFromPlan = true }, 10);
+        await Hold(Port(1000, expected: 1000), 10);
+
+        Recovered.Should().BeEmpty();
+        QuietCloses.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ForcedToFullDuplexAtALowerSpeed_IsNotARecovery()
+    {
+        await Hold(Port(1000, fullDuplex: false), 10);
+        await Hold(Port(100, expected: 100), 10);
+
+        Recovered.Should().BeEmpty();
+        QuietCloses.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task DownForAWeek_BackAtTheSameSlowSpeed_ClosesWithoutARecovery()
+    {
+        await Hold(Port(1000, expected: 10000), 10);
+        await Hold(Port(null, expected: 10000), 10);
+        _now = _now.AddDays(8);
+        await Hold(Port(1000, expected: 1000), 10);
+
+        Recovered.Should().BeEmpty();
+        QuietCloses.Should().ContainSingle();
+    }
+
+    // --- The port itself got better: always a recovery --------------------------------------
+
+    /// <summary>A stale 10G reading ages out while the port is capped at 1G; it then returns to its real 2.5G.</summary>
+    [Fact]
+    public async Task StaleFasterSpeedAgesOutWhileCapped_ThenPortRecovers_PublishesRecovery()
+    {
+        await Hold(Port(1000, expected: 10000), 10);
+        await Hold(Port(1000, expected: 2500), 10);
+        await Hold(Port(2500, expected: 2500), 10);
+
+        Recovered.Should().ContainSingle().Which.Message.Should().Contain("2500 Mbps");
+        QuietCloses.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task HalfToFullDuplex_AtTheSameSpeed_PublishesRecovery()
+    {
+        await Hold(Port(1000, fullDuplex: false), 10);
+        await Hold(Port(1000), 10);
+
+        Recovered.Should().ContainSingle();
+        QuietCloses.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DownWhileOpen_BackAtFullSpeed_PublishesRecovery()
+    {
+        await Hold(Port(100), 10);
+        await Hold(Port(null), 30);
+        Recovered.Should().BeEmpty();
+
+        await Hold(Port(1000), 10);
+
+        Recovered.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task DownWhileOpen_BackAtTheSlowSpeed_StaysOpen()
+    {
+        await Hold(Port(100), 10);
+        await Hold(Port(null), 30);
+        await Hold(Port(100), 30);
+
+        _bus.Published.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task DegradedAgainAfterEitherClose_OpensANewAlert()
+    {
+        await Hold(Port(1000, expected: 10000), 10);
+        await Hold(Port(1000, expected: 1000), 10);
+        await Hold(Port(100, expected: 1000), 10);
+        await Hold(Port(1000, expected: 1000), 10);
+
+        Degraded.Should().HaveCount(2);
+        QuietCloses.Should().ContainSingle();
+        Recovered.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ReachingFullSpeedBriefly_StaysOpen()
+    {
+        await Hold(Port(100), 10);
+        await Hold(Port(1000), 2);
+        await Hold(Port(100), 30);
+
+        _bus.Published.Should().ContainSingle();
+    }
+
+    // --- Restarts ---------------------------------------------------------------------------
+
+    private async Task HoldOn(WanLinkSpeedAlertEvaluator evaluator, WanLinkSpeedObservation o, int minutes)
+    {
+        for (var i = 0; i < minutes; i++)
+            await evaluator.EvaluateAsync(o, _now = _now.AddMinutes(1));
+    }
+
+    [Fact]
+    public async Task UsualSpeedAgedOutAcrossARestart_ClosesWithoutARecovery()
+    {
+        var evaluator = AfterRestart(("link_speed_mbps", "1000"), ("expected_mbps", "10000"), ("full_duplex", "true"));
+
+        await HoldOn(evaluator, Port(1000, expected: 1000), 10);
+
+        Recovered.Should().BeEmpty();
+        Degraded.Should().BeEmpty();
+        QuietCloses.Should().ContainSingle();
+    }
+
+    /// <summary>With no history read, the port's own current speed is all that is expected of it.</summary>
+    [Fact]
+    public async Task HistoryUnreadAfterRestart_PortUnchanged_StaysOpen_AndIsNotRaisedAgain()
+    {
+        var evaluator = AfterRestart(("link_speed_mbps", "100"), ("full_duplex", "true"));
+
+        await HoldOn(evaluator, Port(100, expected: 100) with { HistoryRead = false }, 60);
+        await HoldOn(evaluator, Port(100, expected: 1000), 60);
+        _bus.Published.Should().BeEmpty();
+
+        await HoldOn(evaluator, Port(1000, expected: 1000), 10);
+        Recovered.Should().ContainSingle();
+    }
+
+    /// <summary>An install whose history never reads still gets its recovery.</summary>
+    [Fact]
+    public async Task HistoryUnread_PortFaster_PublishesRecovery()
+    {
+        var evaluator = AfterRestart(("link_speed_mbps", "100"), ("full_duplex", "true"));
+
+        await HoldOn(evaluator, Port(1000, expected: 1000) with { HistoryRead = false }, 10);
+
+        Recovered.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task HalfDuplexBeforeRestart_FullNow_PublishesRecovery()
+    {
+        var evaluator = AfterRestart(("link_speed_mbps", "1000"), ("full_duplex", "false"));
+
+        await HoldOn(evaluator, Port(1000), 10);
+
+        Recovered.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task StoredAlertWithoutItsSpeed_StillRecovers()
+    {
+        await HoldOn(AfterRestart(), Port(1000), 10);
+
+        Recovered.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(100, true, 1000, true, true)]
+    [InlineData(1000, true, 1000, true, false)]
+    [InlineData(1000, true, 100, true, false)]
+    [InlineData(1000, false, 1000, true, true)]
+    [InlineData(1000, false, 100, true, false)]
+    [InlineData(1000, false, 1000, null, false)]
+    [InlineData(1000, null, 1000, true, false)]
+    [InlineData(null, null, 1000, true, true)]
+    public void Improved_IsFaster_OrFullDuplexAtNoLowerSpeed(int? last, bool? lastFull, int now, bool? full, bool expected) =>
+        LinkSpeedImprovement.Improved(last, lastFull, now, full).Should().Be(expected);
 }

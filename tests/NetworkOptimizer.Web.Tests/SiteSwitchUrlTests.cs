@@ -83,6 +83,46 @@ public class SiteSwitchUrlTests
         SiteSwitchService.StripSiteBoundParams(Base + url).Should().Be(Base + "/change-control");
     }
 
+    [Theory]
+    [InlineData("/monitoring/device/aa%3Abb%3Acc%3Add%3Aee%3A01", "")]
+    [InlineData("/monitoring/device/aa%3Abb%3Acc%3Add%3Aee%3A01?range=24&tab=ports#port-statistics", "?range=24&tab=ports")]
+    [InlineData("/monitoring/device/aa:bb:cc:dd:ee:01?at=1700000000000&span=900000", "?at=1700000000000&span=900000")]
+    [InlineData("/monitoring/device/gateway?range=24", "?range=24")]
+    public void StripSiteBoundParams_DevicePage_LandsOnTheNewSitesGateway(string url, string query)
+    {
+        SiteSwitchService.StripSiteBoundParams(Base + url).Should().Be(Base + "/monitoring/device/gateway" + query);
+    }
+
+    private static NetworkOptimizer.UniFi.DiscoveredDevice Device(string mac, NetworkOptimizer.Core.Enums.DeviceType type, int state = 1) =>
+        new() { Mac = mac, Type = type, State = state };
+
+    [Fact]
+    public void SiteGatewayUrl_OpensTheGatewayInUse_WithTheQueryKept()
+    {
+        var url = SiteSwitchService.SiteGatewayUrl(Base + "/monitoring/device/gateway?range=24&tab=ports&site=branch-office",
+        [
+            Device("aa:bb:cc:dd:ee:01", NetworkOptimizer.Core.Enums.DeviceType.Switch),
+            Device("aa:bb:cc:dd:ee:02", NetworkOptimizer.Core.Enums.DeviceType.Gateway, state: 0),
+            Device("aa:bb:cc:dd:ee:03", NetworkOptimizer.Core.Enums.DeviceType.Gateway),
+        ]);
+
+        url.Should().Be(Base + "/monitoring/device/aa%3Abb%3Acc%3Add%3Aee%3A03?range=24&tab=ports&site=branch-office");
+    }
+
+    [Theory]
+    [InlineData("", "&at=live&range=1")]
+    [InlineData("?range=24", "&at=live&range=24")]
+    [InlineData("?at=1700000000000&span=900000", "&at=1700000000000&span=900000")]
+    public void SiteGatewayUrl_WithNoUniFiGateway_OpensDeviceStatsOnTheSameWindow(string query, string window)
+    {
+        SiteSwitchService.SiteGatewayUrl(Base + "/monitoring/device/gateway" + query, [Device("aa:bb:cc:dd:ee:01", NetworkOptimizer.Core.Enums.DeviceType.Switch)])
+            .Should().Be(Base + "/monitoring?tab=devices" + window);
+    }
+
+    [Fact]
+    public void SiteGatewayUrl_WaitsOnAnEmptyList() =>
+        SiteSwitchService.SiteGatewayUrl(Base + "/monitoring/device/gateway", []).Should().BeNull();
+
     [Fact]
     public void StripSiteBoundParams_ChangeControlTabIsKept()
     {

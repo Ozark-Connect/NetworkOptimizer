@@ -1,0 +1,13 @@
+@implements IDisposable
+@* Renders nothing: while it is on the page, the content column takes up to 1920px on a desktop. For a page whose width
+   goes to a wide table or map. *@
+
+@code {
+    [CascadingParameter] public PageFrame? Frame { get; set; }
+
+    private IDisposable? _hold;
+
+    protected override void OnInitialized() => _hold = Frame?.HoldWide();
+
+    public void Dispose() => _hold?.Dispose();
+}

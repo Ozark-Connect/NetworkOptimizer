@@ -62,6 +62,8 @@ public partial class UniFiApiClient : IDisposable
     private List<UniFiNetworkConfig>? _cachedNetworkConfigs;
     private DateTime _networkConfigCacheTime = DateTime.MinValue;
     private static readonly TimeSpan NetworkConfigCacheTtl = TimeSpan.FromSeconds(60);
+    private List<UniFiPortProfile>? _cachedPortProfiles;
+    private DateTime _portProfileCacheTime = DateTime.MinValue;
     private bool _isAuthenticated = false;
     private DateTime _lastApiKeyRevalidationAttempt = DateTime.MinValue;
     private static readonly TimeSpan ApiKeyRevalidationInterval = TimeSpan.FromSeconds(60);
@@ -2535,8 +2537,14 @@ public partial class UniFiApiClient : IDisposable
     /// Port profiles define configuration templates that can be applied to switch ports.
     /// When a port has a portconf_id, its settings (forward mode, isolation, etc.) come from the profile.
     /// </summary>
-    public async Task<List<UniFiPortProfile>> GetPortProfilesAsync(CancellationToken cancellationToken = default)
+    public async Task<List<UniFiPortProfile>> GetPortProfilesAsync(CancellationToken cancellationToken = default, bool useCache = false)
     {
+        if (useCache && _cachedPortProfiles != null
+            && DateTime.UtcNow - _portProfileCacheTime < NetworkConfigCacheTtl)
+        {
+            return _cachedPortProfiles;
+        }
+
         _logger.LogDebug("Fetching port profiles from site {Site}", _site);
 
         var response = await ExecuteApiCallAsync<UniFiApiResponse<UniFiPortProfile>>(
@@ -2545,7 +2553,9 @@ public partial class UniFiApiClient : IDisposable
 
         if (response?.Meta.Rc == "ok")
         {
-            _logger.LogInformation("Retrieved {Count} port profiles", response.Data.Count);
+            _logger.LogDebug("Retrieved {Count} port profiles", response.Data.Count);
+            _cachedPortProfiles = response.Data;
+            _portProfileCacheTime = DateTime.UtcNow;
             return response.Data;
         }
 
@@ -5058,15 +5068,25 @@ public partial class UniFiApiClient : IDisposable
 
     /// <summary>
     /// Checks whether a support file is ready for download. Returns true when the file is
-    /// available, false when generation is still in progress (HTTP 423 Locked).
+    /// available, false when generation is still in progress (HTTP 423 Locked) or the check timed out.
     /// </summary>
     public async Task<bool> IsSupportFileReadyAsync(CancellationToken ct = default)
     {
         if (!await EnsureAuthenticatedAsync(ct)) return false;
         var request = new HttpRequestMessage(HttpMethod.Head,
             $"{_controllerUrl}/api/support/file/download");
-        var response = await _httpClient!.SendAsync(request, ct);
-        return response.IsSuccessStatusCode;
+        try
+        {
+            var response = await _httpClient!.SendAsync(request, ct);
+            return response.IsSuccessStatusCode;
+        }
+        catch (TaskCanceledException ex) when (IsRequestTimeout(ex))
+        {
+            // Not ready, on purpose: a console busy building the file can miss the request timeout,
+            // and throwing here would end a wait that has minutes left.
+            _logger.LogDebug("Support file check timed out, treating it as not ready");
+            return false;
+        }
     }
 
     /// <summary>

@@ -635,8 +635,7 @@
         // Disposed while the load awaited: registering now would replace the callback of the page that is open.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = () => RefreshStatusAsync();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/wan-steering", () => RefreshStatusAsync(), StateHasChanged);
 
         await LoadRulesAsync();
         await RefreshStatusAsync();

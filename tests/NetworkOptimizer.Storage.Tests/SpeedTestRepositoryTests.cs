@@ -144,6 +144,22 @@ public class SpeedTestRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task GetIperf3ResultsForDeviceAsync_FiltersByDirectionAndSuccess_BeforeTheCount()
+    {
+        var now = DateTime.UtcNow;
+        _context.Iperf3Results.AddRange(
+            new Iperf3Result { DeviceHost = "host-1", TestTime = now, Success = false, Direction = SpeedTestDirection.ServerToDevice },
+            new Iperf3Result { DeviceHost = "host-1", TestTime = now.AddMinutes(-1), Success = true, Direction = SpeedTestDirection.BrowserToServer },
+            new Iperf3Result { DeviceHost = "host-1", TestTime = now.AddMinutes(-2), Success = true, Direction = SpeedTestDirection.ServerToDevice, DeviceName = "kept" }
+        );
+        await _context.SaveChangesAsync();
+
+        var results = await _repository.GetIperf3ResultsForDeviceAsync("host-1", 1, SpeedTestDirection.ServerToDevice, successfulOnly: true);
+
+        results.Should().ContainSingle().Which.DeviceName.Should().Be("kept");
+    }
+
+    [Fact]
     public async Task ClearIperf3HistoryAsync_RemovesAllResults()
     {
         _context.Iperf3Results.AddRange(

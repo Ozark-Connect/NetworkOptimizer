@@ -71,7 +71,7 @@ public class ThreatTrendSparkTests
 
         // The drawn line itself reaches both edges: the sparkline keeps only points before its end.
         var path = NetworkOptimizer.Web.Services.Monitoring.SparklinePath.Build(result.Points, null, result.End, result.End - result.Start,
-            0, result.DomainHigh, maxGap: TimeSpan.FromHours(2));
+            0, result.DomainHigh);
         path.Line.Should().StartWith("M0,");
         path.EndX.Should().BeGreaterThan(99.99);
     }

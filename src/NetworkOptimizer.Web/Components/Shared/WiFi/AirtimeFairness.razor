@@ -82,7 +82,7 @@
                 {
                     <div class="radio-util-card">
                         <div class="radio-util-header">
-                            <span class="ap-name"><DeviceIcon Model="@ap.Model" Size="md" /> @ap.Name</span>
+                            <span class="ap-name"><DeviceNameLink Mac="@ap.Mac" Name="@ap.Name" Model="@ap.Model" /></span>
                             <span class="client-count">@ap.TotalClients clients</span>
                         </div>
 
@@ -217,7 +217,7 @@
                                 </div>
                                 <div class="client-detail">
                                     <span class="detail-label">AP</span>
-                                    <span class="detail-value">@(client.ApName ?? "Unknown")</span>
+                                    <span class="detail-value"><DeviceNameLink Mac="@client.ApMac" Name="@(client.ApName ?? "Unknown")" IconSize="sm" /></span>
                                 </div>
                             </div>
                             <div class="client-reason">@GetAirtimeReason(client)</div>
@@ -243,7 +243,7 @@
                         var retryClass = GetRetryClass(retryPct);
                         <div class="retry-row">
                             <div class="retry-ap-info">
-                                <span class="ap-name"><DeviceIcon Model="@ap.Model" Size="md" /> @ap.Name</span>
+                                <span class="ap-name"><DeviceNameLink Mac="@ap.Mac" Name="@ap.Name" Model="@ap.Model" /></span>
                                 <span class="radio-band @BandBadge.CssClass(radio.Band)">@radio.Band.ToDisplayString()</span>
                             </div>
                             <div class="retry-bar-container">

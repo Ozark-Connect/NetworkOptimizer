@@ -515,7 +515,7 @@ public sealed partial class HealthCheckRunner
             DeviceIp = device.Host,
             MetricValue = value,
             ThresholdValue = check.Threshold,
-            SourceUrl = MonitoringLinks.DeviceStats(check.DeviceMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(check.DeviceMac, MonitoringLinks.NowMs()),
             Tags = ["monitoring", "health-check"],
             Context = Context(check, value, check.Remedy.ToString()),
         }, ct);
@@ -583,7 +583,7 @@ public sealed partial class HealthCheckRunner
             DeviceIp = device.Host,
             MetricValue = value,
             ThresholdValue = check.Threshold,
-            SourceUrl = MonitoringLinks.DeviceStats(check.DeviceMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(check.DeviceMac, MonitoringLinks.NowMs()),
             Tags = ["monitoring", "health-check"],
             Context = Context(check, value, null),
         }, ct);
@@ -606,7 +606,7 @@ public sealed partial class HealthCheckRunner
             DeviceIp = device.Host,
             MetricValue = value,
             ThresholdValue = check.Threshold,
-            SourceUrl = MonitoringLinks.DeviceStats(check.DeviceMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(check.DeviceMac, MonitoringLinks.NowMs()),
             Tags = ["monitoring", "health-check"],
             Context = Context(check, value, null),
         }, ct);

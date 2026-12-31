@@ -602,6 +602,168 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeFalse("the save recorded it");
     }
 
+    private const string RetiredHost = "203.0.113.10";
+    private const string NewHost = "203.0.113.20";
+    private const string RetiredId = "access-fallback-as3320-ber-wsqm-telekom-dienste-de";
+    private const string ListedId = "access-fallback-as3320-ber-tc-wsqm-telekom-dienste-de";
+
+    private static AccessHopCandidate Fallback(string address, string targetId, bool silent = false) => new()
+    {
+        TargetId = targetId, Label = "Fallback " + address, Address = address, AsnNumber = 3320, AsnName = "Deutsche Telekom",
+        RespondedTo = silent ? ProbeMode.Icmp : ProbeMode.Tcp, Port = silent ? null : 8080,
+        Method = DiscoveryMethod.ConfiguredFallback, Unreachable = silent, Enabled = !silent,
+    };
+
+    [Fact]
+    public async Task A_replacement_for_a_retired_fallback_flags_a_review_and_the_save_swaps_them()
+    {
+        var h = new Harness(this, vantage: false);
+        await h.SeedTransitAsync(Sibling);
+        var old = await h.SeedFallbackAsync(RetiredHost, RetiredId);
+
+        await h.RunAsync(0, [Fallback(NewHost, ListedId), Fallback(RetiredHost, RetiredId, silent: true)]);
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeTrue();
+        await h.Tracer.CommitResultsAsync(automatic: false, CancellationToken.None, "alice");
+
+        (await h.RowAsync(old)).Enabled.Should().BeFalse();
+        await using (var db = _factory.CreateDbContext())
+        {
+            var added = await db.MonitoringTargets.SingleAsync(t => t.Address == NewHost);
+            (added.Enabled, added.ProbeMode, added.Port).Should().Be((true, ProbeMode.Tcp, 8080));
+        }
+
+        await h.RunAsync(200, [Fallback(NewHost, ListedId)]);
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeFalse("the save recorded it");
+    }
+
+    [Fact]
+    public async Task On_a_vantage_wan_a_retired_fallback_is_replaced_then_paused_after_three_runs()
+    {
+        var h = new Harness(this, vantage: true);
+        await h.SeedTransitAsync(Sibling);
+        var old = await h.SeedFallbackAsync(RetiredHost, RetiredId);
+
+        foreach (var hours in new[] { 0, 6 })
+        {
+            await h.RunAsync(hours, [Fallback(NewHost, ListedId), Fallback(RetiredHost, RetiredId, silent: true)]);
+            (await h.RowAsync(old)).Enabled.Should().BeTrue("fewer than three runs");
+        }
+        await h.RunAsync(12, [Fallback(NewHost, ListedId), Fallback(RetiredHost, RetiredId, silent: true)]);
+
+        var row = await h.RowAsync(old);
+        (row.Enabled, row.PauseOrigin).Should().Be((false, TargetPauseOrigin.Unanswered));
+        await using var db = _factory.CreateDbContext();
+        (await db.MonitoringTargets.SingleAsync(t => t.Address == NewHost)).Enabled.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_listed_fallback_flags_its_replacement_only_once_the_counter_paused_it()
+    {
+        var h = new Harness(this, vantage: false);
+        await h.SeedTransitAsync(Sibling);
+        await h.SeedFallbackAsync(RetiredHost, ListedId);
+        AccessHopCandidate[] silentRun = [Fallback(NewHost, "access-fallback-as3320-hmb-tc-wsqm-telekom-dienste-de"),
+            Fallback(RetiredHost, ListedId, silent: true)];
+
+        foreach (var hours in new[] { 0, 6, 12 })
+        {
+            await h.RunAsync(hours, silentRun);
+            (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeFalse("one silent run is not a retired host");
+        }
+
+        await h.RunAsync(200, [silentRun[0]]);
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeTrue("the counter paused it, so nothing monitors the access ISP");
+    }
+
+    [Fact]
+    public async Task A_replacement_is_not_flagged_while_another_access_target_works()
+    {
+        var h = new Harness(this, vantage: false);
+        await h.SeedTransitAsync(Sibling);
+        await h.SeedFallbackAsync(RetiredHost, RetiredId);
+        await h.SeedFallbackAsync("203.0.113.30", ListedId + "-other");
+
+        await h.RunAsync(0, [Fallback(NewHost, ListedId), Fallback(RetiredHost, RetiredId, silent: true)]);
+
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_this_providers_silent_enabled_fallbacks_become_candidates(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        await h.SeedFallbackAsync(RetiredHost, RetiredId);
+        await h.SeedFallbackAsync(NewHost, ListedId);
+        await h.SeedFallbackAsync("203.0.113.40", "paused", enabled: false);
+        await h.SeedFallbackAsync("203.0.113.50", "other-provider", asn: 701);
+        _probe.Rtt[NewHost] = 12;
+        h.Tracer.AdoptCompletedRun(new UpstreamTracerState { WanInterface = h.Wan });
+
+        await h.Tracer.AddSilentAccessFallbacksAsync(3320, 3, CancellationToken.None);
+
+        var hop = h.Tracer.State.AccessHops.Should().ContainSingle().Subject;
+        (hop.Address, hop.TargetId, hop.Unreachable, hop.Enabled).Should().Be((RetiredHost, RetiredId, true, false));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_fallback_whose_host_moved_is_moved_by_the_save_not_paused(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var row = await h.SeedFallbackAsync(RetiredHost, ListedId);
+        var state = new UpstreamTracerState { WanInterface = h.Wan, AccessHops = [Fallback(NewHost, ListedId)] };
+        h.Tracer.AdoptCompletedRun(state);
+
+        await h.Tracer.AddSilentAccessFallbacksAsync(3320, 3, CancellationToken.None);
+
+        state.AccessHops.Should().ContainSingle();
+        await using (var db = _factory.CreateDbContext())
+            (await UpstreamRediscoveryService.FindFallbackReplacementAsync(db, h.Wan, state, CancellationToken.None))
+                .Should().Be("access:as3320");
+        await h.Tracer.CommitResultsAsync(automatic: false, CancellationToken.None, "alice");
+        var saved = await h.RowAsync(row);
+        (saved.Address, saved.Enabled, saved.ProbeMode, saved.Port).Should().Be((NewHost, true, ProbeMode.Tcp, 8080));
+    }
+
+    [Fact]
+    public async Task The_nearest_curated_host_is_adopted_on_its_tcp_port()
+    {
+        var h = new Harness(this, vantage: false);
+        h.Tracer.AdoptCompletedRun(new UpstreamTracerState { WanInterface = h.Wan });
+        _probe.Rtt["203.0.113.60"] = 20;
+        _probe.Rtt["203.0.113.61"] = 9;
+        Task<string?> Resolve(string host, CancellationToken _) => Task.FromResult<string?>(
+            host.StartsWith("ber-tc") ? "203.0.113.60" : host.StartsWith("hmb-tc") ? "203.0.113.61" : null);
+
+        await h.Tracer.InjectAccessIspFallbackAsync(3320, "Deutsche Telekom", 3, Resolve, CancellationToken.None);
+
+        var hop = h.Tracer.State.AccessHops.Should().ContainSingle().Subject;
+        (hop.Address, hop.RespondedTo, hop.Port).Should().Be(("203.0.113.61", ProbeMode.Tcp, 8080));
+        _probe.Targets.Should().OnlyContain(t => t.Mode == ProbeMode.Tcp && t.Port == 8080);
+    }
+
+    [Fact]
+    public async Task A_hand_made_tcp_target_on_another_port_is_not_taken_over()
+    {
+        await using var db = _factory.CreateDbContext();
+        var mine = new MonitoringTarget
+        {
+            TargetId = "mine", Name = "Mine", Address = NewHost, ProbeMode = ProbeMode.Tcp, Port = 443, Enabled = false,
+            TargetType = MonitoringTargetType.Custom, DiscoveryMethod = DiscoveryMethod.UserProvided, WanInterface = "wan",
+        };
+        db.MonitoringTargets.Add(mine);
+        await db.SaveChangesAsync();
+
+        await UpstreamTracerService.UpsertTargetAsync(db, Fallback(NewHost, ListedId), "wan", null, CancellationToken.None);
+        await db.SaveChangesAsync();
+
+        (mine.Enabled, mine.Name, mine.Port).Should().Be((false, "Mine", 443));
+        (await db.MonitoringTargets.CountAsync(t => t.Address == NewHost && t.Port == 8080)).Should().Be(1);
+    }
+
     [Fact]
     public async Task The_review_diff_leaves_out_what_the_counters_already_did()
     {
@@ -807,6 +969,14 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
                 AsnNumber = AccessAsn, Enabled = enabled, AutoDiscovered = true,
             });
 
+        public Task<MonitoringTarget> SeedFallbackAsync(string address, string targetId, bool enabled = true, int asn = 3320) =>
+            SeedAsync(new MonitoringTarget
+            {
+                TargetId = targetId, Name = "Fallback " + address, Address = address, ProbeMode = ProbeMode.Icmp,
+                TargetType = MonitoringTargetType.AccessIsp, DiscoveryMethod = DiscoveryMethod.ConfiguredFallback,
+                AsnNumber = asn, Enabled = enabled, AutoDiscovered = true,
+            });
+
         private async Task<MonitoringTarget> SeedAsync(MonitoringTarget row)
         {
             row.WanInterface = Wan;
@@ -925,6 +1095,7 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
             TargetId = h.TargetId, Label = h.Label, Address = h.Address, AsnNumber = h.AsnNumber, AsnName = h.AsnName,
             RespondedTo = h.RespondedTo, VerifiedRttMs = h.VerifiedRttMs, Unreachable = h.Unreachable,
             CustomerPremises = h.CustomerPremises, Enabled = h.Enabled, Method = h.Method,
+            Port = h.Port,
         };
     }
 
@@ -938,6 +1109,7 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
     {
         public Dictionary<string, double> Rtt { get; } = new(StringComparer.OrdinalIgnoreCase) { [Old] = 80 };
         public List<string> Pinged { get; } = new();
+        public List<ProbeTarget> Targets { get; } = new();
         public ProbeVantage Vantage => ProbeVantage.Server;
 
         public Task<ProbeCapability> GetCapabilityAsync(CancellationToken ct = default) => throw new NotSupportedException();
@@ -945,6 +1117,7 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         public Task<PingProbeResult> PingAsync(ProbeTarget target, int count = 10, TimeSpan? perPingTimeout = null, CancellationToken ct = default)
         {
             Pinged.Add(target.Address);
+            Targets.Add(target);
             var answers = Rtt.TryGetValue(target.Address, out var rtt);
             return Task.FromResult(new PingProbeResult
             {

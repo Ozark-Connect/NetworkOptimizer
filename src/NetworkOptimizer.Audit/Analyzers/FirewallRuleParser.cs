@@ -266,6 +266,7 @@ public class FirewallRuleParser
         bool destMatchOppositeNetworks = false;
         bool destMatchOppositePorts = false;
         bool hasUnresolvedDestDomainGroup = false;
+        var unreadDestLists = new List<UnreadNetworkList>();
         bool hasUnresolvedDestPortGroup = false;
         if (policy.TryGetProperty("destination", out var dest) && dest.ValueKind == JsonValueKind.Object)
         {
@@ -358,6 +359,10 @@ public class FirewallRuleParser
                     _logger.LogDebug("Flattened destination IP group {GroupId} to {Count} addresses for rule {RuleName}",
                         ipGroupId, groupIps.Count, name);
                 }
+                else if (UnreadListOf(ipGroupId) is { } unread)
+                {
+                    unreadDestLists.Add(unread);
+                }
             }
 
             // Flatten port group reference (port_matching_type == "OBJECT" with port_group_id)
@@ -445,6 +450,7 @@ public class FirewallRuleParser
             HasUnresolvedDestinationDomainGroup = hasUnresolvedDestDomainGroup,
             HasUnresolvedDestinationPortGroup = hasUnresolvedDestPortGroup,
             HasUnresolvedSourcePortGroup = hasUnresolvedSourcePortGroup,
+            UnreadDestinationLists = unreadDestLists,
             // Connection state matching
             ConnectionStateType = connectionStateType,
             ConnectionStates = connectionStates
@@ -563,6 +569,7 @@ public class FirewallRuleParser
         // Track whether address group IDs were specified (even if resolution fails)
         List<string>? destIps = null;
         bool hadDstAddressGroupIds = false;
+        var unreadDestLists = new List<UnreadNetworkList>();
         if (rule.TryGetProperty("dst_firewallgroup_ids", out var dstGroupIds) &&
             dstGroupIds.ValueKind == JsonValueKind.Array)
         {
@@ -590,6 +597,7 @@ public class FirewallRuleParser
                         // Group ID was neither a port group nor a resolvable address group -
                         // it was intended as an address group but failed to resolve
                         hadDstAddressGroupIds = true;
+                        if (UnreadListOf(groupId) is { } unread) unreadDestLists.Add(unread);
                     }
                 }
             }
@@ -780,6 +788,7 @@ public class FirewallRuleParser
             DestinationNetworkIds = destinationNetworkIds,
             DestinationMatchingTarget = destMatchingTarget,
             DestinationIps = destIps,
+            UnreadDestinationLists = unreadDestLists,
             WebDomains = webDomains,
             MatchOppositeProtocol = matchOppositeProtocol,
             // Zone IDs derived from ruleset for compatibility with zone-based analysis
@@ -821,6 +830,12 @@ public class FirewallRuleParser
 
         return MapRulesetToZones(ruleset) != (null, null) ? "IPV4" : null;
     }
+
+    /// <summary>The group as a dynamic Network List still without members, or null when it is anything else.</summary>
+    private UnreadNetworkList? UnreadListOf(string groupId) =>
+        _firewallGroups?.GetValueOrDefault(groupId) is { } group && NetworkOptimizer.UniFi.DynamicFirewallGroups.NeedsMembers(group)
+            ? new UnreadNetworkList(group.Name, group.Url ?? "", group.GroupType == "ipv6-address-group")
+            : null;
 
     /// <summary>
     /// Resolve an address group ID to a list of IP addresses/CIDRs/ranges

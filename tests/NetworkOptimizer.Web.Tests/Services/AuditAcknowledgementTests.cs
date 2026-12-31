@@ -22,8 +22,16 @@ public class AuditAcknowledgementTests
     private readonly List<NetworkOptimizer.Storage.Models.AuditResult> _audits = [];
     private readonly CapturingBus _bus = new();
 
-    /// <summary>A service that has loaded the stored rows, as after a restart.</summary>
+    /// <summary>A service that has loaded the stored rows, as once Security Audit has been opened.</summary>
     private async Task<AuditService> Start()
+    {
+        var service = StartCold();
+        await service.GetActiveIssuesAsync();
+        return service;
+    }
+
+    /// <summary>A service with nothing loaded, as right after a restart.</summary>
+    private AuditService StartCold()
     {
         var repository = new Mock<IAuditRepository>();
         repository.Setup(r => r.GetDismissedIssuesAsync(It.IsAny<CancellationToken>()))
@@ -39,10 +47,8 @@ public class AuditAcknowledgementTests
         repository.Setup(r => r.GetAuditHistoryAsync(It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _audits.OrderByDescending(a => a.AuditDate).ToList());
         var site = new SiteContextService(new HttpContextAccessor(), new SiteDatabasePaths(Path.Combine(Path.GetTempPath(), "ack.db")));
-        var service = new AuditService(NullLogger<AuditService>.Instance, null!, null!, repository.Object, null!, null!, null!,
+        return new AuditService(NullLogger<AuditService>.Instance, null!, null!, repository.Object, null!, null!, null!,
             new MemoryCache(new MemoryCacheOptions()), null!, site, null!, _bus);
-        await service.GetActiveIssuesAsync();
-        return service;
     }
 
     /// <summary>The finding as the audit engine makes it, through the conversion the page reads.</summary>
@@ -120,6 +126,37 @@ public class AuditAcknowledgementTests
         past.Value.Acknowledged.Should().ContainSingle(i => i.Description == hidden.Description);
         service.LastAuditResult!.Score.Should().Be(95);
         service.GetActiveIssues().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheDashboardCounts_LeaveOutAcknowledgedFindings_RightAfterARestart()
+    {
+        var before = await Start();
+        var kept = Convert(before, IssueTypes.IncompleteBlock, "Policy A leaves a gap", []);
+        var hidden = Convert(before, IssueTypes.IncompleteBlock, "Policy B leaves a gap", []);
+        var hiddenCritical = Convert(before, IssueTypes.IncompleteBlock, "Policy C leaves a gap", []);
+        hiddenCritical.Severity = AuditSeverity.Critical;
+        await before.DismissIssueAsync(hidden);
+        await before.DismissIssueAsync(hiddenCritical);
+        var stored = Stored(1, DateTime.UtcNow, 70, kept, hidden, hiddenCritical);
+        stored.FailedChecks = 1;
+        stored.WarningChecks = 2;
+        _audits.Add(stored);
+
+        // The first read loads the audit from the database, the second finds it in the cache.
+        var after = StartCold();
+        foreach (var summary in new[] { await after.GetAuditSummaryAsync(), await after.GetAuditSummaryAsync() })
+        {
+            summary.Score.Should().Be(70);
+            summary.CriticalCount.Should().Be(0);
+            summary.WarningCount.Should().Be(1);
+            summary.RecentIssues.Should().ContainSingle(i => i.Description == kept.Description);
+        }
+
+        // Another reader can cache the audit before any acknowledgement is loaded.
+        var cached = StartCold();
+        await cached.LoadLastAuditFromDatabaseAsync();
+        (await cached.GetAuditSummaryAsync()).WarningCount.Should().Be(1);
     }
 
     [Theory]

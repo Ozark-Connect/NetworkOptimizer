@@ -26,8 +26,28 @@ public sealed class ClientSearch
         || (_words.Length > 1 && _words.All(w => Contains(name, w)))
         || Contains(mac, _text)
         || others.Any(o => Contains(o, _text))
-        || (_hex.Length > 0 && HexDigits(mac ?? "").Contains(_hex, StringComparison.Ordinal))
+        || (_hex.Length > 0 && MacContains(HexDigits(mac ?? "")))
         || (_vendor.Length > 1 && VendorKey(vendor ?? "").Contains(_vendor, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The typed hex, with any separator typed in it on a boundary between the MAC's pairs: "15:a" is not in
+    /// 92:71:5a, though its digits are.
+    /// </summary>
+    private bool MacContains(string mac)
+    {
+        for (var at = mac.IndexOf(_hex, StringComparison.Ordinal); at >= 0; at = mac.IndexOf(_hex, at + 1, StringComparison.Ordinal))
+        {
+            var onBoundaries = true;
+            var digits = 0;
+            foreach (var c in _text)
+            {
+                if (Uri.IsHexDigit(c)) digits++;
+                else onBoundaries &= (at + digits) % 2 == 0;
+            }
+            if (onBoundaries) return true;
+        }
+        return false;
+    }
 
     private static bool Contains(string? value, string text) =>
         value != null && value.Contains(text, StringComparison.OrdinalIgnoreCase);
@@ -43,7 +63,8 @@ public sealed class ClientSearch
     /// <summary>
     /// A search read as a MAC, or empty when it is not one. Every character has to belong in a MAC:
     /// a name is full of hex letters, and stripping the rest of "Nora" leaves "a", which is in
-    /// almost every address. Three digits in, so a single stray character cannot match the fleet.
+    /// almost every address. Three digits in, so a single stray character cannot match the fleet; two once a
+    /// separator is typed ("1c:", "1c-"), since only a MAC prefix is written that way.
     /// </summary>
     private static string MacQuery(string search)
     {
@@ -52,7 +73,8 @@ public sealed class ClientSearch
                 return "";
 
         var hex = HexDigits(search);
-        return hex.Length >= 3 ? hex : "";
+        var separated = search.Trim().Any(c => c is ':' or '-' or '.');
+        return hex.Length >= 3 || (separated && hex.Length >= 2) ? hex : "";
     }
 
     /// <summary>

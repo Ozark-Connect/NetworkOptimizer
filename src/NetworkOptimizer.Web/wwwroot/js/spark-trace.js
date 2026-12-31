@@ -4,7 +4,7 @@
 // (data-trace-*), read on every move because Blazor redraws it. The dot and label live on <body>:
 // Blazor owns the tile's children and would drop anything added among them.
 
-import { formatBps } from './chart-format.js?v=3';
+import { formatBps } from './chart-format.js?v=4';
 
 const bound = new WeakSet();
 let dot = null;
@@ -63,13 +63,15 @@ function perPoint(area, attr, index) {
     try { return JSON.parse(raw)[index] || null; } catch { return null; }
 }
 
-// Where the pointer sits on the line, or null when it is off the chart.
-function readAt(host, clientX) {
+// Where the pointer sits on the line, or null when it is off the chart. A tile that is also a link (data-trace-strip)
+// traces only over its strip: above it, the pointer and the click belong to the tile's own link.
+function readAt(host, clientX, clientY) {
     const area = host.querySelector('[data-trace-points]');
     const chart = host.querySelector('.signal-spark');
     if (!area || !chart) return null;
     const box = chart.getBoundingClientRect();
     if (box.width <= 0 || clientX < box.left || clientX > box.right) return null;
+    if ('traceStrip' in area.dataset && clientY != null && clientY < area.getBoundingClientRect().top) return null;
     const points = series(area);
     if (points.length < 2) return null;
     const windowMs = +area.dataset.traceWindow;
@@ -128,15 +130,22 @@ export function bind(area) {
     bound.add(host);
     host.classList.add('spark-traceable');
     host.addEventListener('pointermove', (e) => {
-        const r = readAt(host, e.clientX);
+        const r = readAt(host, e.clientX, e.clientY);
         if (r) show(host, r); else hide();
     });
     host.addEventListener('pointerleave', hide);
     host.addEventListener('click', (e) => {
         hide();
-        const r = readAt(host, e.clientX);
+        const r = readAt(host, e.clientX, e.clientY);
         if (!r || (!r.href && !r.seek)) return;
         const at = Math.round(r.t);
+        // A click on the strip is the seek, not the tile's link: the tile's own click must not also fire.
+        // Both, never stopPropagation alone: on a tile that is a link the browser then follows it as a full page load,
+        // which starts the history numbering over and leaves the next page with no Back button.
+        if ('traceStrip' in host.querySelector('[data-trace-points]').dataset) { e.stopPropagation(); e.preventDefault(); }
+        // A page that holds its own moment (the device page) takes the seek; Live View's map is the default.
+        const seek = new CustomEvent('spark-seek', { bubbles: true, cancelable: true, detail: { at } });
+        if (!host.dispatchEvent(seek)) return;
         // A page without a Live View map of its own opens Live View at the moment instead.
         if (r.href) {
             const url = r.href + at;

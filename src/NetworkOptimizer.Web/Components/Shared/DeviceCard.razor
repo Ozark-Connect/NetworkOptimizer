@@ -1,6 +1,6 @@
 @if (Device != null)
 {
-    var deviceHref = $"/monitoring?tab=devices&device={Uri.EscapeDataString(Device.Mac ?? "")}";
+    var deviceHref = string.IsNullOrEmpty(Device.Mac) ? "/monitoring?tab=devices" : NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.Device(Device.Mac);
     @* The card is a div holding the link and the restart button side by side: a button inside the
        link would be invalid markup, and its click would follow the link. *@
     <div class="device-card device-@Device.StatusInfo.CssClass">
@@ -8,7 +8,7 @@
         <div class="device-header">
             <div class="device-icon">
                 @{
-                    var imagePath = GetDeviceImagePath(Device.Model) ?? FallbackImageUrl;
+                    var imagePath = IconRegistry.BundledImage(Device.Model) ?? FallbackImageUrl;
                 }
                 @if (!string.IsNullOrEmpty(imagePath))
                 {
@@ -16,7 +16,7 @@
                 }
                 else
                 {
-                    <span class="device-emoji"><AppIcon Name="@GetDeviceIcon(Device.Type)" /></span>
+                    <span class="device-emoji"><AppIcon Name="@AppIcon.ForDeviceType(Device.Type)" /></span>
                 }
             </div>
             <div class="device-info">
@@ -126,21 +126,11 @@
 }
 
 <style>
-    .uptime-value.has-reboot-reason {
-        cursor: help;
-    }
-
-    .reboot-reason-icon {
+    .device-detail .reboot-reason-icon {
         margin-left: auto;
         margin-right: 1rem;
         margin-top: -0.5px;
         font-size: 0.85rem;
-        color: var(--text-muted);
-        cursor: help;
-    }
-
-    .reboot-reason-icon.reboot-unexpected {
-        color: var(--warning-color);
     }
 
     .device-image {
@@ -236,7 +226,7 @@
 @using NetworkOptimizer.Web.Services.DeviceRestart
 @using NetworkOptimizer.Storage.Models
 @using NetworkOptimizer.Core.Enums
-@inject IWebHostEnvironment Environment
+@inject NetworkOptimizer.Web.Services.ClientIcons.ClientIconRegistry IconRegistry
 
 @code {
     [Parameter]
@@ -302,35 +292,4 @@
         return $"{v:0} bps";
     }
 
-    private string? GetDeviceImagePath(string? model)
-    {
-        if (string.IsNullOrEmpty(model))
-            return null;
-
-        // Convention: model name lowercase + .png (e.g., "UCG-Fiber" → "ucg-fiber.png")
-        var imageFile = $"{model.ToLowerInvariant()}.png";
-        var imagePath = Path.Combine(Environment.WebRootPath, "images", "devices", imageFile);
-
-        if (File.Exists(imagePath))
-            return $"/images/devices/{imageFile}";
-
-        return null;
-    }
-
-    // Fallback icons when device image is unavailable
-    private string GetDeviceIcon(DeviceType deviceType)
-    {
-        return deviceType switch
-        {
-            DeviceType.Gateway => "globe",
-            DeviceType.Switch => "switch",
-            DeviceType.AccessPoint => "access-point",
-            DeviceType.CellularModem => "cellular",
-            DeviceType.BuildingBridge => "bridge",
-            DeviceType.CloudKey => "cloud",
-            DeviceType.DeviceBridge => "link",
-            DeviceType.SmartPower => "power",
-            _ => "computer"
-        };
-    }
 }

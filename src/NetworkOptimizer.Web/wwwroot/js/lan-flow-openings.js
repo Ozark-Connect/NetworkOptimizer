@@ -1248,6 +1248,29 @@ export function floorMainLoop(walls, kindOf) {
     return best;
 }
 
+// Walls that can be a building's outside without an Exterior material.
+const MASONRY = /brick|concrete|cinder|block|stone|log|metal/;
+
+/**
+ * Which of a wall's segments belong to the floor's exterior shell, as indexes: from its first exterior segment to its
+ * last, with a door or window beside either end. A partition drawn on from the outline's end is deliberately left
+ * out: counted, it flips which side is outside for doors across the floor. A closed wall counts whole, and masonry
+ * past the ends stays, as it can be outline. kindOf as for extensionRuns.
+ */
+export function shellSegments(w, kindOf) {
+    const n = (w.points || []).length - 1, all = Array.from({ length: Math.max(0, n) }, (_, i) => i);
+    const mat = (i) => (w.materials && w.materials[i]) || w.material || '';
+    const ext = all.filter((i) => mat(i).startsWith('exterior'));
+    if (!ext.length) return [];
+    const fits = all.filter((i) => { const k = _segKindOf(w, i, kindOf); return k !== 'guardrail' && k !== 'open'; });
+    if (_closed(w.points)) return fits;
+    const opening = (i) => i >= 0 && i < n && ['door', 'window'].includes(_segKindOf(w, i, kindOf));
+    let first = ext[0], last = ext[ext.length - 1];
+    while (opening(first - 1)) first--;
+    while (opening(last + 1)) last++;
+    return fits.filter((i) => (i >= first && i <= last) || (_segKindOf(w, i, kindOf) === 'wall' && MASONRY.test(mat(i))));
+}
+
 /**
  * The outline drawn in pieces: loops of exterior segments (and a door or window beside one in its wall), wherever they
  * sit in their open walls (an outline side can start a wall that runs on indoors), ends meeting within

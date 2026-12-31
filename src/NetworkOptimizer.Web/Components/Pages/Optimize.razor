@@ -159,7 +159,7 @@
                                             }
                                         </div>
                                         <div class="issue-context">
-                                            <span class="context-item"><strong>Locked to:</strong> @issue.LockedApName</span>
+                                            <span class="context-item"><strong>Locked to:</strong> <DeviceNameLink Mac="@issue.LockedApMac" Name="@issue.LockedApName" IconSize="sm" /></span>
                                             <span class="context-item"><strong>Type:</strong> @issue.DeviceDetection.Category.GetDisplayName()</span>
                                             @if (issue.RoamCount.HasValue)
                                             {
@@ -217,7 +217,7 @@
                                         <div class="issue-header">
                                             <span class="issue-severity">@GetConfidenceDisplayName(issue.Confidence)</span>
                                         </div>
-                                        <div class="issue-title">@issue.Link.DeviceAName ↔ @issue.Link.DeviceBName</div>
+                                        <div class="issue-title"><DeviceNameLink Mac="@issue.Link.DeviceAMac" Name="@issue.Link.DeviceAName" /> ↔ <DeviceNameLink Mac="@issue.Link.DeviceBMac" Name="@issue.Link.DeviceBName" /></div>
                                         <div class="issue-context">
                                             <span class="context-item"><strong>Link:</strong> Port @issue.Link.DeviceAPort ↔ Port @issue.Link.DeviceBPort</span>
                                             <span class="context-item"><strong>Missing VLANs:</strong> @string.Join(", ", issue.Mismatches.Select(m => $"{m.NetworkName} ({m.VlanId})"))</span>
@@ -359,7 +359,7 @@
                                         <div class="issue-context">
                                             @if (!string.IsNullOrEmpty(issue.DeviceName))
                                             {
-                                                <span class="context-item"><strong>Device:</strong> @issue.DeviceName</span>
+                                                <span class="context-item"><strong>Device:</strong> <DeviceNameLink Name="@issue.DeviceName" IconSize="sm" /></span>
                                             }
                                             <span class="context-item">@issue.Description</span>
                                         </div>
@@ -415,7 +415,7 @@
                                         <div class="issue-context">
                                             @if (!string.IsNullOrEmpty(issue.DeviceName))
                                             {
-                                                <span class="context-item"><strong>Device:</strong> @issue.DeviceName</span>
+                                                <span class="context-item"><strong>Device:</strong> <DeviceNameLink Name="@issue.DeviceName" IconSize="sm" /></span>
                                             }
                                             <span class="context-item">@issue.Description</span>
                                         </div>
@@ -484,8 +484,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        PtrState.RefreshCallback = async () => { if (_result != null) await RunDiagnostics(); };
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/config-optimizer", async () => { if (_result != null) await RunDiagnostics(); }, StateHasChanged);
 
         // Wait for auto-connect to complete (if credentials are saved)
         // This prevents the button from staying disabled after a restart

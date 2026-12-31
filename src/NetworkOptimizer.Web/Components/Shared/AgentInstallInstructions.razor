@@ -37,11 +37,12 @@
 
 @if (string.IsNullOrWhiteSpace(ServerUrl))
 {
-    <p class="form-hint">
-        This server's reverse-proxied HTTPS address isn't set (<code>REVERSE_PROXIED_HOST_NAME</code>), so
+    <div class="form-hint form-hint-warning">
+        <span class="warning-icon"><AppIcon Name="warning" /></span>
+        <span>This server's reverse-proxied HTTPS address isn't set (<code>REVERSE_PROXIED_HOST_NAME</code>), so
         the command below shows a placeholder. Set it so agents have an address to dial back to - the same
-        host serves the app and the agent tunnel.
-    </p>
+        host serves the app and the agent tunnel.</span>
+    </div>
 }
 
     <p class="section-description">

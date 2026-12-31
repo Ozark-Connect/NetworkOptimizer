@@ -1584,6 +1584,8 @@ public class ConfigAuditEngine
             gaps.Add($"missing {string.Join(", ", DnsSecurityAnalyzer.AllMissing(dns.DohMissingProviders.Values))}");
         if (dns.Ipv6DohMissingProviders.Count > 0)
             gaps.Add($"missing {string.Join(", ", DnsSecurityAnalyzer.AllMissing(dns.Ipv6DohMissingProviders.Values))} over IPv6");
+        foreach (var list in dns.DohUnreadBlocks.Concat(dns.Ipv6DohUnreadBlocks).SelectMany(n => n.Value).Select(b => b.List.Name).Distinct())
+            gaps.Add($"{list} not read");
         if (dns.Ipv6DohUnblocked)
             gaps.Add("not blocked over IPv6");
         return gaps.Count > 0 ? string.Join("; ", gaps) : null;

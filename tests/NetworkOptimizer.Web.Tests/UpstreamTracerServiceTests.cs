@@ -1243,25 +1243,48 @@ public class CollectUnannouncedAccessAddressesTests
 public class AccessIspFallbackTests
 {
     [Fact]
-    public void AccessIspFallbackHosts_AS3320_has_the_pingable_telekom_pops()
+    public void AccessIspFallbackHosts_AS3320_has_the_telekom_pops_that_answer_tcp()
     {
         UpstreamTracerService.AccessIspFallbackHosts.Should().ContainKey(3320);
         UpstreamTracerService.AccessIspFallbackHosts[3320].Should().BeEquivalentTo(new[]
         {
-            "ffm.wsqm.telekom-dienste.de",
-            "ham.wsqm.telekom-dienste.de",
-            "mue.wsqm.telekom-dienste.de",
-            "ber.wsqm.telekom-dienste.de",
+            "dtmd-tc.wsqm.telekom-dienste.de",
+            "dssd-tc.wsqm.telekom-dienste.de",
+            "hmb-tc.wsqm.telekom-dienste.de",
+            "stgt-tc.wsqm.telekom-dienste.de",
+            "ber-tc.wsqm.telekom-dienste.de",
+            "lzg-tc.wsqm.telekom-dienste.de",
+            "mchn-tc.wsqm.telekom-dienste.de",
         });
+        UpstreamTracerService.AccessIspFallbackTcpPorts[3320].Should().Be(8080, "these hosts block ICMP");
     }
 
     [Fact]
-    public void AccessIspFallbackHosts_AS3320_omits_non_pingable_dusseldorf()
+    public void AccessIspFallbackHosts_AS3215_has_the_orange_pops_that_answer_tcp()
     {
-        // dssd-tc.wsqm.telekom-dienste.de does not answer ICMP, so it must stay out of the map.
-        UpstreamTracerService.AccessIspFallbackHosts[3320]
-            .Should().NotContain(h => h.StartsWith("dssd"));
+        UpstreamTracerService.AccessIspFallbackHosts[3215].Should().BeEquivalentTo(
+            new[] { "montsouris3", "puteaux3", "lyon3", "lille3", "marseille3", "strasbourg3", "poitiers3", "reunion3" }
+                .Select(h => h + ".d2m.c2d.liveservices.fr"));
+        UpstreamTracerService.AccessIspFallbackTcpPorts[3215].Should().Be(8080, "these hosts block ICMP");
     }
+
+    [Fact]
+    public void AccessIspFallbackHosts_AS9145_has_the_ewe_tel_host_by_icmp()
+    {
+        UpstreamTracerService.AccessIspFallbackHosts[9145].Should().Equal("net-speed1-pp.ewetel.de");
+        UpstreamTracerService.AccessIspFallbackTcpPorts.Should().NotContainKey(9145);
+    }
+
+    [Fact]
+    public void Every_tcp_port_has_a_curated_host_list() =>
+        UpstreamTracerService.AccessIspFallbackTcpPorts.Keys.Should().BeSubsetOf(UpstreamTracerService.AccessIspFallbackHosts.Keys);
+
+    [Theory]
+    [InlineData("access-fallback-as3320-ber-tc-wsqm-telekom-dienste-de", true)]
+    [InlineData("access-fallback-as3320-ber-tc-wsqm-telekom-dienste-de@wan2", true)]
+    [InlineData("access-fallback-as3320-ber-wsqm-telekom-dienste-de", false)]
+    public void A_saved_fallback_is_current_only_while_its_host_is_listed(string targetId, bool current) =>
+        UpstreamTracerService.IsCurrentAccessFallback(targetId, 3320).Should().Be(current);
 
     [Fact]
     public void AccessIspFallbackHosts_AS701_has_the_verified_verizon_pops()

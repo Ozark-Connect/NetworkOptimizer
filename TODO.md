@@ -1623,3 +1623,16 @@ and route every displayed time through it.
 
 Open question: whether the same setting should choose the date order too (Oct 31 vs 31 Oct), since
 the formats are being centralized anyway.
+
+## CI: static analysis of our own code (CodeQL)
+
+The Security Scan workflow checks dependencies only: NuGet, Go modules, browser libraries, the Agent's
+.NET runtime, and the published images. Nothing in CI analyzes the code in this repo. CodeQL covers
+C#, Go, JavaScript, and the workflow files, and its results go to the same Security tab as Trivy's.
+
+- The first run needs triage before a finding can fail a build: report only until the baseline is clean.
+- A finding on code that is deliberate gets its reason in a comment at that line, then a dismissal.
+- Leave out `wwwroot/lib`: third-party files, checked against npm by `scripts/browser-libs/verify.mjs`.
+
+Open question: GitHub's default setup (no workflow file, but no path exclusions) or a CodeQL job in
+`security-scan.yml`.

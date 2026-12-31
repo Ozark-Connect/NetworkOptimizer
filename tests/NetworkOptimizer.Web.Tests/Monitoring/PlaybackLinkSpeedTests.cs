@@ -114,4 +114,14 @@ public class PlaybackLinkSpeedTests
     {
         PortStatsEndpoints.LinkSpeedAt(Port(10_000_000_000), "unknown", historic: true).Should().BeNull();
     }
+
+    [Theory]
+    [InlineData(2, true, false, 0d, 0d, 1)]
+    [InlineData(2, true, true, 0d, 7_000_000d, 1)]
+    [InlineData(2, true, true, 0d, 0d, 2)]
+    [InlineData(2, false, false, 5d, 5d, 2)]
+    [InlineData(1, true, false, 0d, 0d, 1)]
+    [InlineData(null, true, false, 0d, 0d, null)]
+    public void A_dormant_mesh_uplink_reads_as_up(int? snmp, bool meshUplink, bool historic, double rateIn, double rateOut, int? expected) =>
+        NetworkOptimizer.Web.Endpoints.PortStatsEndpoints.OperStatusOf(snmp, meshUplink, historic, rateIn, rateOut).Should().Be(expected);
 }

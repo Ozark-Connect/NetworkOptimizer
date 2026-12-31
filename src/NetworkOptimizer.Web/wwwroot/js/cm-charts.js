@@ -2,16 +2,18 @@
 // Same control pattern as cellular-charts.js.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
-import { createAxisDateCaption } from './chart-axis-date.js?v=5';
+import { createAxisDateCaption } from './chart-axis-date.js?v=7';
 import { syncIdentity } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
-import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
+import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved, syncForwardArrow, shiftDelta } from './chart-window.js?v=4';
 import { detailsTableHtml, fmtUptime } from './detail-table.js?v=1';
-import { createMarkLayer } from './chart-event-marks.js?v=14';
-import { renderSpectrum, disposeSpectrum } from './cm-spectrum.js?v=6';
+import { createMarkLayer } from './chart-event-marks.js?v=17';
+import { renderSpectrum, disposeSpectrum } from './cm-spectrum.js?v=7';
+import { yAxisLabels } from './chart-format.js?v=4';
+import { createEvenAxes } from './chart-even-axes.js?v=2';
 import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
@@ -73,7 +75,10 @@ function onMarkResize() {
     markResizeTimer = setTimeout(applyAnnotations, 200);
 }
 
-function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
+// The stacked plots share one left edge on a desktop: see chart-even-axes.js.
+const scheduleEvenAxes = createEvenAxes(() => document.getElementById(containerId));
+
+function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     const base = {
         chart: {
             type: 'area', height,
@@ -81,7 +86,7 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             background: 'transparent',
             toolbar: { show: false },
             zoom: { enabled: !matchMedia('(pointer:coarse)').matches, type: 'x', allowMouseWheelZoom: false },
-            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis) },
+            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis), mounted: scheduleEvenAxes, updated: scheduleEvenAxes },
             animations: { enabled: false },
         },
         stroke: { curve: 'smooth', width: 2 },
@@ -99,10 +104,9 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             title: axisDate.option(),
         },
         yaxis: {
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: yAxisLabels(yFormatter),
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0 } },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip,
             y: { formatter: yFormatter } },
@@ -352,6 +356,7 @@ function getEffectiveTo() {
 }
 
 function updateCustomLabel(container) {
+    syncForwardArrow(container, getEffectiveTo());
     const btn = container.querySelector('.custom-range-btn');
     if (!btn) return;
     let clearBtn = btn.querySelector('.custom-range-clear');
@@ -435,7 +440,7 @@ function shiftWindow(container, direction) {
         : RANGE_MS[currentRangeHours] || 3600000;
     const shiftMs = rangeMs * 0.5;
     if (isCustomRange && customFrom && customTo) {
-        const delta = direction === 'back' ? -shiftMs : shiftMs;
+        const delta = shiftDelta(customTo, direction, shiftMs);
         customFrom = new Date(customFrom.getTime() + delta);
         customTo = new Date(customTo.getTime() + delta);
     } else {
@@ -515,22 +520,22 @@ export async function mount(elId) {
     if (errorsChart) { errorsChart.destroy(); errorsChart = null; }
 
     dsPowerChart = new ApexCharts(dsPowerEl, {
-        ...baseOpts(200, 'dBmV', v => v != null ? v.toFixed(1) + ' dBmV' : '', {
+        ...baseOpts(200, v => v != null ? v.toFixed(1) + ' dBmV' : '', {
             yaxis: { min: v => Math.floor(v - 2), max: v => Math.ceil(v + 2) } }),
         series: [], colors: PALETTE,
     });
     dsSnrChart = new ApexCharts(dsSnrEl, {
-        ...baseOpts(160, 'dB', v => v != null ? v.toFixed(1) + ' dB' : '', {
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + ' dB' : '', {
             yaxis: { min: v => Math.floor(v - 2), max: v => Math.ceil(v + 2) } }),
         series: [], colors: PALETTE,
     });
     usPowerChart = new ApexCharts(usPowerEl, {
-        ...baseOpts(160, 'dBmV', v => v != null ? v.toFixed(1) + ' dBmV' : '', {
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + ' dBmV' : '', {
             yaxis: { min: v => Math.floor(v - 2), max: v => Math.ceil(v + 2) } }),
         series: [], colors: PALETTE,
     });
     errorsChart = new ApexCharts(errorsEl, {
-        ...baseOpts(160, 'Errors', v => v != null ? Math.round(v).toString() : ''),
+        ...baseOpts(160, v => v != null ? Math.round(v).toString() : ''),
         series: [], colors: PALETTE,
     });
 
@@ -550,6 +555,7 @@ export async function mount(elId) {
         });
     });
 
+    syncForwardArrow(container, getEffectiveTo());
     container.querySelectorAll('[data-shift]').forEach(btn => {
         btn.addEventListener('click', () => { notifyWindowMoved(); shiftWindow(container, btn.dataset.shift); });
     });
@@ -558,11 +564,17 @@ export async function mount(elId) {
     const fromInput = container.querySelector('[data-input="from"]');
     const toInput = container.querySelector('[data-input="to"]');
 
+    const checkRange = noTime.watchRange(fromInput, toInput, container.querySelector('[data-action="apply-custom"]'));
+
     container.querySelector('[data-action="custom-range"]')?.addEventListener('click', () => {
-        const now = new Date();
-        const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
-        if (!fromInput.value) fromInput.value = toLocalDatetimeString(new Date(now.getTime() - rangeMs));
-        if (!toInput.value) toInput.value = toLocalDatetimeString(now);
+        // Filled on every open, never only when empty: a canceled edit would come back as the range.
+        if (!popover?.classList.contains('open')) {
+            const now = Date.now();
+            const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
+            fromInput.value = toLocalDatetimeString(getEffectiveFrom() ?? new Date(now - rangeMs));
+            toInput.value = toLocalDatetimeString(getEffectiveTo() ?? new Date(now));
+            checkRange();
+        }
         popover?.classList.toggle('open');
     });
 
@@ -571,10 +583,10 @@ export async function mount(elId) {
     });
 
     container.querySelector('[data-action="apply-custom"]')?.addEventListener('click', () => {
-        notifyWindowMoved();
         const from = fromInput?.value ? noTime.fromInputValue(fromInput.value) : null;
         const to = toInput?.value ? noTime.fromInputValue(toInput.value) : null;
         if (!from || !to || isNaN(from) || isNaN(to) || from >= to) return;
+        notifyWindowMoved();
         customFrom = from;
         customTo = to;
         isCustomRange = true;
@@ -640,7 +652,6 @@ export function unmount() {
     customFrom = null;
     customTo = null;
     isInViewport = true;
-    axisDate.reset();
 }
 
 // Current state under the charts. A column no modem fills is dropped.

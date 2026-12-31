@@ -338,8 +338,7 @@
         // Disposed while the load awaited: registering now would replace the callback of the page that is open.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = () => RefreshData();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/upnp-inspector", () => RefreshData(), StateHasChanged);
 
         await ConnectionService.WaitForConnectionAsync();
 

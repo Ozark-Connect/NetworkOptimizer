@@ -13,8 +13,11 @@
         landedSincePopState = false;
     });
 
+    // Reads the layout, never innerWidth: while an iPad turns, innerWidth still has the old width after the layout has
+    // changed, and the scroller left behind then passed for the one in use, at 0.
     function getScrollContainer() {
-        if (window.innerWidth <= 1024) return document.querySelector('.main-content');
+        const main = document.querySelector('.main-content');
+        if (!main || getComputedStyle(main).overflowY === 'auto') return main;
         return document.querySelector('.page-content');
     }
 
@@ -22,6 +25,7 @@
     // the scroller here, so a reload (or an OS-discarded tab coming back) would land at the top.
     const RELOAD_KEY = 'no.scrollOnReload';
     const RESTORE_WINDOW_MS = 8000;
+    const HANDOVER_WINDOW_MS = 1500;
 
     function currentUrl() {
         return location.pathname + location.search;
@@ -31,7 +35,7 @@
         const container = getScrollContainer();
         if (!container) return;
         try {
-            sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ url: currentUrl(), top: container.scrollTop }));
+            sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ url: currentUrl(), top: position() }));
         } catch { /* storage unavailable: reload lands at the top, as before */ }
     }
 
@@ -41,9 +45,19 @@
 
     // Saved on hide, because a mobile OS can discard a backgrounded tab and reload it with no
     // chance to run anything first. Cleared on return: a live page has nothing to carry over.
+    // A live page can still have lost its place: iPadOS lays an app being left out in the other orientation and back,
+    // before it reports hidden, which changes scroller (see carryAcross). So the position is put back on return.
+    let leftAt = null;
     document.addEventListener('visibilitychange', function() {
-        if (document.visibilityState === 'hidden') saveForReload();
-        else clearForReload();
+        if (document.visibilityState === 'hidden') {
+            leftAt = { url: currentUrl(), top: position() };
+            saveForReload();
+            return;
+        }
+        clearForReload();
+        const left = leftAt;
+        leftAt = null;
+        if (left && left.top > 0 && left.url === currentUrl()) reapplyScrollTop(left.top, false, HANDOVER_WINDOW_MS);
     });
 
     function restoreAfterReload() {
@@ -64,22 +78,63 @@
     // follow: Back's restore. The page tracks down as content arrives instead of waiting at the top for
     // the target to exist, which on a tab that reloads its data (ISP Health) jumped seconds later.
     let stopReapply = null;
-    function reapplyScrollTop(target, follow) {
+    let reapplyTarget = 0;
+
+    // Where the page is, or is being put back to: hidden or reloaded again mid-restore, the target is the real place.
+    function position() {
+        if (stopReapply) return reapplyTarget;
+        const container = getScrollContainer();
+        if (!container) return 0;
+        // Past the breakpoint, but carryAcross has not run yet: this scroller never held the place.
+        return placeIn && placeIn.isConnected && container !== placeIn ? place : container.scrollTop;
+    }
+
+    // Crossing 1024 px (an iPad rotated, a window resized) swaps the scroller: the one left drops to 0 and the other
+    // starts at 0. The last place in the scroller in use is remembered, and carried to the one that takes over.
+    let place = 0;
+    let placeIn = getScrollContainer();
+    document.addEventListener('scroll', function(e) {
+        const container = getScrollContainer();
+        // The scroller left behind reports its drop to 0 after the swap: not where the reader is.
+        if (e.target !== container || stopReapply || (placeIn && placeIn !== container && placeIn.isConnected)) return;
+        place = container.scrollTop;
+        placeIn = container;
+    }, { capture: true, passive: true });
+
+    function carryAcross() {
+        const container = getScrollContainer();
+        if (!container || container === placeIn) return;
+        const target = position();
+        placeIn = container;
+        place = target;
+        // It can still hold a place from the last time it was in use.
+        container.scrollTop = target;
+        if (target > 0) reapplyScrollTop(target, false, HANDOVER_WINDOW_MS);
+    }
+    window.addEventListener('resize', carryAcross);
+
+    function reapplyScrollTop(target, follow, windowMs = RESTORE_WINDOW_MS) {
         if (stopReapply) stopReapply();
         const started = Date.now();
         const events = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
         let timer = null;
+        let appliedTo = getScrollContainer();
         function stop() {
             clearInterval(timer);
             events.forEach(function(e) { window.removeEventListener(e, stop, true); });
             if (stopReapply === stop) stopReapply = null;
+            // Stopped after the layout changed scroller, before carryAcross ran: the new one is still at 0, so keep the target.
+            placeIn = appliedTo;
+            place = appliedTo && appliedTo === getScrollContainer() ? appliedTo.scrollTop : target;
         }
         stopReapply = stop;
+        reapplyTarget = target;
         events.forEach(function(e) { window.addEventListener(e, stop, { capture: true, passive: true }); });
         timer = setInterval(function() {
             const container = getScrollContainer();
-            const done = Date.now() - started >= RESTORE_WINDOW_MS;
+            const done = Date.now() - started >= windowMs;
             if (container) {
+                appliedTo = container;
                 const max = container.scrollHeight - container.clientHeight;
                 // Short of the target, wait for content; at the deadline take the closest point.
                 if ((max >= target || done || follow) && Math.abs(container.scrollTop - Math.min(target, max)) > 2) {
@@ -99,6 +154,7 @@
         // it. Exposed rather than duplicated: the window is NOT the scroller here, and code that
         // assumes it is fails silently - window.scrollBy simply moves nothing.
         container: getScrollContainer,
+        position: position,
 
         // Reload the page and put the scroller back where it was. For recovery reloads (a dead
         // circuit), where the user did not ask to leave their place.
@@ -108,6 +164,7 @@
         },
 
         savePosition: function(path) {
+            leftAt = null;
             if (stopReapply) stopReapply();
             const container = getScrollContainer();
             if (container) {
@@ -121,6 +178,7 @@
         // URL that names something to land on wins over the remembered position, on Back as on a click.
         yieldToLanding: function() {
             landedSincePopState = true;
+            leftAt = null;
             if (stopReapply) stopReapply();
         },
 

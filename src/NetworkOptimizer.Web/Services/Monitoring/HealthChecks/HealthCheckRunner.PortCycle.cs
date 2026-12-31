@@ -396,7 +396,7 @@ public sealed partial class HealthCheckRunner
                 + "Network Optimizer keeps retrying every minute. To restore it by hand, re-enable the port in UniFi Network.",
             DeviceId = check.DeviceMac,
             DeviceName = check.LastKnownDeviceName ?? check.DeviceMac,
-            SourceUrl = MonitoringLinks.DeviceStats(check.DeviceMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(check.DeviceMac, MonitoringLinks.NowMs()),
             Tags = ["monitoring", "health-check"],
             Context = Context(check, 0, check.Remedy.ToString()),
         }, ct);

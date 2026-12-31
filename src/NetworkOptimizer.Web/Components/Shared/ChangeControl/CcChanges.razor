@@ -57,15 +57,19 @@
                     <div class="custom-range-title">Custom Range</div>
                     <div class="custom-range-field">
                         <label>From</label>
-                        <input type="datetime-local" class="custom-range-input" @bind="_pickFrom" />
+                        <DateTimeInput class="custom-range-input" @bind-Value="_pickFrom" />
                     </div>
                     <div class="custom-range-field">
                         <label>To</label>
-                        <input type="datetime-local" class="custom-range-input" @bind="_pickTo" />
+                        <DateTimeInput class="custom-range-input" @bind-Value="_pickTo" />
+                        @if (_pickFrom >= _pickTo)
+                        {
+                            <small class="custom-range-error">From must be before To</small>
+                        }
                     </div>
                     <div class="custom-range-actions">
                         <button class="btn btn-sm btn-secondary" @onclick="() => _showCustomPopover = false">Cancel</button>
-                        <button class="btn btn-sm btn-primary" @onclick="ApplyCustomAsync">Apply</button>
+                        <button class="btn btn-sm btn-primary" @onclick="ApplyCustomAsync" disabled="@(!(_pickFrom < _pickTo))">Apply</button>
                     </div>
                 </div>
             </div>
@@ -466,8 +470,9 @@
 
     private async Task ApplyCustomAsync()
     {
+        if (_pickFrom is not { } from || _pickTo is not { } to || from >= to) return;
         _showCustomPopover = false;
-        (_customFrom, _customTo) = _pickFrom <= _pickTo ? (_pickFrom, _pickTo) : (_pickTo, _pickFrom);
+        (_customFrom, _customTo) = (from, to);
         _range = "custom";
         await ReloadAsync();
         await SaveFiltersAsync();
@@ -486,8 +491,8 @@
     // copies them over. Seeded in OnInitializedAsync, where the clock is available.
     private DateTime _customFrom;
     private DateTime _customTo;
-    private DateTime _pickFrom;
-    private DateTime _pickTo;
+    private DateTime? _pickFrom;
+    private DateTime? _pickTo;
     private bool _showCustomPopover;
     private DateTime _from;
     private DateTime _to;

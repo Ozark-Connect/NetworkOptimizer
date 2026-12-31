@@ -68,3 +68,28 @@ export function markActiveRange(container, hours) {
     container.querySelectorAll('[data-range]').forEach(b => b.classList.remove('active'));
     container.querySelector(`[data-range="${hours}"]`)?.classList.add('active');
 }
+
+// A window that ends now has a newer one to step to only once this much time has passed.
+const NEWER_AFTER_MS = 60000;
+const unlockTimers = new WeakMap();
+
+/// The forward arrow is off while the window ends at now, and comes back once time has moved past a fixed end.
+/// `to` is the window's fixed end, or null for one that trails now: that one moves with the clock and never unlocks.
+export function syncForwardArrow(container, to) {
+    const btn = container.querySelector('[data-shift="forward"]');
+    if (!btn) return;
+    clearTimeout(unlockTimers.get(btn));
+    const wait = to ? to.getTime() + NEWER_AFTER_MS - Date.now() : Infinity;
+    btn.disabled = wait > 0;
+    // A disabled button gets no mouseleave, so its open tooltip would stay.
+    if (btn.disabled) btn._tippy?.hide();
+    if (to && wait > 0) {
+        // Capped: setTimeout fires at once on a wait past 24 days, and a picked end can be further out.
+        unlockTimers.set(btn, setTimeout(() => { if (btn.isConnected) syncForwardArrow(container, to); }, Math.min(wait, 3600000)));
+    }
+}
+
+/// How far an arrow moves a fixed window, in ms: the step, but forward never past now.
+export function shiftDelta(to, direction, stepMs) {
+    return direction === 'back' ? -stepMs : Math.max(0, Math.min(stepMs, Date.now() - to.getTime()));
+}

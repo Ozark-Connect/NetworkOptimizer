@@ -122,6 +122,10 @@ public class AccessHopCandidate
     public UpstreamRole Role { get; set; }
     public int HopNumber { get; set; }
     public Core.Enums.ProbeMode RespondedTo { get; set; }
+    /// <summary>TCP port to probe when <see cref="RespondedTo"/> is TCP (a curated host that blocks ICMP).</summary>
+    public int? Port { get; set; }
+    /// <summary>A curated host whose saved target is still at an old address that no longer answers.</summary>
+    public bool MovedFromSilentAddress { get; set; }
     public DiscoveryMethod Method { get; set; } = DiscoveryMethod.DirectRouter;
     public bool Enabled { get; set; } = true;
     public bool Unreachable { get; set; }

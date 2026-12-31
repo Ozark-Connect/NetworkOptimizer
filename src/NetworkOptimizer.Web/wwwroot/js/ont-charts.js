@@ -2,15 +2,17 @@
 // Same control pattern as cellular-charts.js.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
-import { createMarkLayer } from './chart-event-marks.js?v=14';
-import { createAxisDateCaption } from './chart-axis-date.js?v=5';
+import { createMarkLayer } from './chart-event-marks.js?v=17';
+import { createAxisDateCaption } from './chart-axis-date.js?v=7';
 import { ponSeriesFor, ponDetailsHtml, ponErrorTotalsHtml, updatePonCard, ponPayloadMbps, fmtPonLoad, ponLaunchSeries, createPonLoadMap, renderPonExtras, initPonViewTabs } from './pon-section.js?v=24';
 import { syncIdentity } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
-import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
+import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved, syncForwardArrow, shiftDelta } from './chart-window.js?v=4';
+import { yAxisLabels } from './chart-format.js?v=4';
+import { createEvenAxes } from './chart-even-axes.js?v=2';
 import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
@@ -63,7 +65,10 @@ const axisDate = createAxisDateCaption({ charts: chartEntries, window: effective
 // Every chart this tab stacks shares one group - see chart-sync.js.
 const SYNC_GROUP = 'ont';
 
-function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
+// The stacked plots share one left edge on a desktop: see chart-even-axes.js.
+const scheduleEvenAxes = createEvenAxes(() => document.getElementById(containerId));
+
+function baseOpts(height, yFormatter, extra, group = SYNC_GROUP) {
     const base = {
         chart: {
             type: 'area', height,
@@ -71,7 +76,7 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             background: 'transparent',
             toolbar: { show: false },
             zoom: { enabled: !matchMedia('(pointer:coarse)').matches, type: 'x', allowMouseWheelZoom: false },
-            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis) },
+            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis), mounted: scheduleEvenAxes, updated: scheduleEvenAxes },
             animations: { enabled: false },
         },
         stroke: { curve: 'smooth', width: 2 },
@@ -89,10 +94,9 @@ function baseOpts(height, yTitle, yFormatter, extra, group = SYNC_GROUP) {
             title: axisDate.option(),
         },
         yaxis: {
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: { minWidth: 20, style: { colors: '#9ca3af' }, formatter: yFormatter },
+            labels: yAxisLabels(yFormatter),
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0 } },
         legend: { show: false },
         tooltip: { theme: 'dark', shared: true, x: { formatter: noTime.chartTooltipFormatter() }, custom: valueSortedTooltip },
         noData: { text: 'No data in this time range', style: { color: '#64748b' } },
@@ -294,30 +298,30 @@ async function ensureErrorsChartMounted() {
     const container = document.getElementById(containerId);
     const errorsEl = container?.querySelector('.ont-errors-chart');
     if (!errorsEl) return;
-    errorsChart = new ApexCharts(errorsEl, { ...baseOpts(160, 'errors', fmtCount), series: [], colors: PALETTE });
+    errorsChart = new ApexCharts(errorsEl, { ...baseOpts(160, fmtCount), series: [], colors: PALETTE });
     chartEls.errors = errorsEl;
     const hostEl = container.querySelector('.ont-pon-host-chart');
     const gemEl = container.querySelector('.ont-pon-gem-chart');
-    if (hostEl) { ponHostChart = new ApexCharts(hostEl, { ...baseOpts(160, 'errors', fmtCount), series: [], colors: PALETTE }); chartEls.ponHost = hostEl; }
-    if (gemEl) ponGemChart = new ApexCharts(gemEl, { ...baseOpts(160, 'frames', fmtCount), series: [], colors: PALETTE });
+    if (hostEl) { ponHostChart = new ApexCharts(hostEl, { ...baseOpts(160, fmtCount), series: [], colors: PALETTE }); chartEls.ponHost = hostEl; }
+    if (gemEl) ponGemChart = new ApexCharts(gemEl, { ...baseOpts(160, fmtCount), series: [], colors: PALETTE });
     const utilEl = container.querySelector('.ont-pon-util-chart');
     if (utilEl) {
         // Rate on the axis; the tooltip adds the share of the PON's downstream payload.
-        const utilOpts = baseOpts(180, 'Mbps', v => v == null ? '' : v >= 10 ? v.toFixed(0) : v.toFixed(1), { yaxis: { min: 0 } });
+        const utilOpts = baseOpts(180, v => v == null ? '' : (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + ' Mbps', { yaxis: { min: 0 } });
         utilOpts.tooltip = { ...utilOpts.tooltip, custom: ctx => valueSortedTooltip(ctx, { format: v => fmtPonLoad(v, ponPayload) }) };
         ponUtilChart = new ApexCharts(utilEl, { ...utilOpts, series: [], colors: PALETTE });
     }
     const availEl = container.querySelector('.ont-pon-avail-chart');
-    if (availEl) ponAvailChart = new ApexCharts(availEl, { ...baseOpts(160, 'seconds', v => v == null ? '' : v >= 10 ? v.toFixed(0) : v.toFixed(1), { yaxis: { min: 0 } }), series: [], colors: PALETTE });
+    if (availEl) ponAvailChart = new ApexCharts(availEl, { ...baseOpts(160, v => v == null ? '' : (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + ' s', { yaxis: { min: 0 } }), series: [], colors: PALETTE });
     const grantEl = container.querySelector('.ont-pon-grant-chart');
-    if (grantEl) ponGrantChart = new ApexCharts(grantEl, { ...baseOpts(160, 'per second', fmtCount, { yaxis: { min: 0 } }), series: [], colors: PALETTE });
+    if (grantEl) ponGrantChart = new ApexCharts(grantEl, { ...baseOpts(160, v => v == null ? '' : fmtCount(v) + '/s', { yaxis: { min: 0 } }), series: [], colors: PALETTE });
     const biasEl = container.querySelector('.ont-pon-bias-chart');
-    if (biasEl) ponBiasChart = new ApexCharts(biasEl, { ...baseOpts(160, 'mA', v => v == null ? '' : v.toFixed(1) + ' mA', {
+    if (biasEl) ponBiasChart = new ApexCharts(biasEl, { ...baseOpts(160, v => v == null ? '' : v.toFixed(1) + ' mA', {
         yaxis: { min: v => Math.floor(v - 1), max: v => Math.ceil(v + 1) } }), series: [], colors: PALETTE });
     const cpuEl = container.querySelector('.ont-pon-cpu-chart');
-    if (cpuEl) ponCpuChart = new ApexCharts(cpuEl, { ...baseOpts(160, '%', v => v == null ? '' : v.toFixed(1) + '%', { yaxis: { min: 0, max: 100 } }), series: [], colors: PALETTE });
+    if (cpuEl) ponCpuChart = new ApexCharts(cpuEl, { ...baseOpts(160, v => v == null ? '' : v.toFixed(1) + '%', { yaxis: { min: 0, max: 100 } }), series: [], colors: PALETTE });
     const lossEl = container.querySelector('.ont-pon-loss-chart');
-    if (lossEl) ponLossChart = new ApexCharts(lossEl, { ...baseOpts(160, 'dB', v => v == null ? '' : v.toFixed(1) + ' dB', {
+    if (lossEl) ponLossChart = new ApexCharts(lossEl, { ...baseOpts(160, v => v == null ? '' : v.toFixed(1) + ' dB', {
         yaxis: { min: v => Math.floor(v - 1), max: v => Math.ceil(v + 1) } }), series: [], colors: PALETTE });
     await Promise.all([errorsChart.render(), ponHostChart?.render(), ponGemChart?.render(), ponUtilChart?.render(), ponLossChart?.render(), ponAvailChart?.render(), ponGrantChart?.render(), ponBiasChart?.render(), ponCpuChart?.render()].filter(Boolean));
     // It arrives after the first draw, so it starts with no marks on it.
@@ -460,6 +464,7 @@ function getEffectiveTo() {
 }
 
 function updateCustomLabel(container) {
+    syncForwardArrow(container, getEffectiveTo());
     const btn = container.querySelector('.custom-range-btn');
     if (!btn) return;
     let clearBtn = btn.querySelector('.custom-range-clear');
@@ -543,7 +548,7 @@ function shiftWindow(container, direction) {
         : RANGE_MS[currentRangeHours] || 3600000;
     const shiftMs = rangeMs * 0.5;
     if (isCustomRange && customFrom && customTo) {
-        const delta = direction === 'back' ? -shiftMs : shiftMs;
+        const delta = shiftDelta(customTo, direction, shiftMs);
         customFrom = new Date(customFrom.getTime() + delta);
         customTo = new Date(customTo.getTime() + delta);
     } else {
@@ -632,12 +637,12 @@ export async function mount(elId) {
     ponLoadMap.destroy();
 
     powerChart = new ApexCharts(powerEl, {
-        ...baseOpts(220, 'dBm', v => v != null ? v.toFixed(1) + ' dBm' : '', {
+        ...baseOpts(220, v => v != null ? v.toFixed(1) + ' dBm' : '', {
             yaxis: { min: v => Math.floor(v - 2), max: v => Math.ceil(v + 2) } }),
         series: [], colors: PALETTE,
     });
     tempChart = new ApexCharts(tempEl, {
-        ...baseOpts(160, '°C', v => v != null ? v.toFixed(1) + ' °C' : ''),
+        ...baseOpts(160, v => v != null ? v.toFixed(1) + ' °C' : ''),
         series: [], colors: PALETTE,
     });
 
@@ -658,6 +663,7 @@ export async function mount(elId) {
         });
     });
 
+    syncForwardArrow(container, getEffectiveTo());
     container.querySelectorAll('[data-shift]').forEach(btn => {
         btn.addEventListener('click', () => { notifyWindowMoved(); shiftWindow(container, btn.dataset.shift); });
     });
@@ -666,11 +672,17 @@ export async function mount(elId) {
     const fromInput = container.querySelector('[data-input="from"]');
     const toInput = container.querySelector('[data-input="to"]');
 
+    const checkRange = noTime.watchRange(fromInput, toInput, container.querySelector('[data-action="apply-custom"]'));
+
     container.querySelector('[data-action="custom-range"]')?.addEventListener('click', () => {
-        const now = new Date();
-        const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
-        if (!fromInput.value) fromInput.value = toLocalDatetimeString(new Date(now.getTime() - rangeMs));
-        if (!toInput.value) toInput.value = toLocalDatetimeString(now);
+        // Filled on every open, never only when empty: a canceled edit would come back as the range.
+        if (!popover?.classList.contains('open')) {
+            const now = Date.now();
+            const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
+            fromInput.value = toLocalDatetimeString(getEffectiveFrom() ?? new Date(now - rangeMs));
+            toInput.value = toLocalDatetimeString(getEffectiveTo() ?? new Date(now));
+            checkRange();
+        }
         popover?.classList.toggle('open');
     });
 
@@ -679,10 +691,10 @@ export async function mount(elId) {
     });
 
     container.querySelector('[data-action="apply-custom"]')?.addEventListener('click', () => {
-        notifyWindowMoved();
         const from = fromInput?.value ? noTime.fromInputValue(fromInput.value) : null;
         const to = toInput?.value ? noTime.fromInputValue(toInput.value) : null;
         if (!from || !to || isNaN(from) || isNaN(to) || from >= to) return;
+        notifyWindowMoved();
         customFrom = from;
         customTo = to;
         isCustomRange = true;
@@ -756,5 +768,4 @@ export function unmount() {
     customFrom = null;
     customTo = null;
     isInViewport = true;
-    axisDate.reset();
 }

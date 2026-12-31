@@ -5,16 +5,18 @@
 // device-health-charts, and future chart sets share one implementation.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=16';
 import { valueSortedTooltip, tooltipHeld } from './chart-tooltip.js?v=22';
 import { renderFilterReset, renderInactiveToggle, isFiltered } from './chart-filter.js?v=7';
 import { downloadColor, uploadColor } from './chart-colors.js?v=3';
-import { createAxisDateCaption } from './chart-axis-date.js?v=5';
+import { createAxisDateCaption } from './chart-axis-date.js?v=7';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
-import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
-import { formatBps, formatBpsAxis, formatMs } from './chart-format.js?v=3';
+import { loadWindowHours, saveWindowHours, markActiveRange, syncForwardArrow, shiftDelta } from './chart-window.js?v=4';
+import { formatBps, formatBpsAxis, formatMs, yAxisLabels } from './chart-format.js?v=4';
+import { createEvenAxes } from './chart-even-axes.js?v=2';
 import { createReveal } from './chart-reveal.js?v=1';
+import { createZoomReset } from './chart-zoom-reset.js?v=4';
 
 // Storage scope for this tab's remembered time window.
 const WINDOW_TAB = 'latency';
@@ -201,7 +203,10 @@ const axisDate = createAxisDateCaption({ charts: () => [rttChart, lossChart, wan
 // resolves by the hovered instant rather than by index, which is what keeps its rows honest.
 const SYNC_GROUP = 'latency';
 
-function baseChartOpts(type, yTitle, yFormatter, extraOpts, group = SYNC_GROUP) {
+// The stacked plots share one left edge on a desktop: see chart-even-axes.js.
+const scheduleEvenAxes = createEvenAxes(() => document.getElementById(containerId));
+
+function baseChartOpts(type, yFormatter, extraOpts, group = SYNC_GROUP) {
     return {
         chart: {
             type: type,
@@ -210,7 +215,7 @@ function baseChartOpts(type, yTitle, yFormatter, extraOpts, group = SYNC_GROUP) 
             background: 'transparent',
             toolbar: { show: false },
             zoom: { enabled: !matchMedia('(pointer:coarse)').matches, type: 'x', allowMouseWheelZoom: false },
-            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis) },
+            events: { beforeZoom: (ctx, opts) => applyDragZoom(opts?.xaxis), mounted: scheduleEvenAxes, updated: scheduleEvenAxes },
             animations: { enabled: false },
         },
         stroke: { curve: 'smooth', width: 2 },
@@ -225,14 +230,9 @@ function baseChartOpts(type, yTitle, yFormatter, extraOpts, group = SYNC_GROUP) 
         },
         yaxis: {
             min: 0,
-            title: { text: yTitle, style: { color: '#9ca3af' } },
-            labels: {
-                minWidth: 20,
-                style: { colors: '#9ca3af' },
-                formatter: yFormatter,
-            },
+            labels: yAxisLabels(yFormatter),
         },
-        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        grid: { borderColor: '#374151', strokeDashArray: 3, padding: { left: 0 } },
         legend: { show: false },
         tooltip: {
             theme: 'dark',
@@ -247,9 +247,9 @@ function baseChartOpts(type, yTitle, yFormatter, extraOpts, group = SYNC_GROUP) 
 
 
 function buildRttOpts() {
-    // The axis keeps one decimal; the tooltip names the unit and keeps two below 1 ms.
-    return baseChartOpts('line', 'ms',
-        v => v != null ? v.toFixed(1) : '',
+    // The axis keeps one decimal; the tooltip keeps two below 1 ms.
+    return baseChartOpts('line',
+        v => v != null ? v.toFixed(1) + ' ms' : '',
         {
             tooltip: {
                 theme: 'dark',
@@ -261,17 +261,12 @@ function buildRttOpts() {
 }
 
 function buildLossOpts() {
-    return baseChartOpts('area', '% loss',
+    return baseChartOpts('area',
         v => v != null ? v.toFixed(1) + '%' : '',
         {
             yaxis: {
                 min: 0, max: v => Math.max(v * 1.1, 5),
-                title: { text: '% loss', style: { color: '#9ca3af' } },
-                labels: {
-                    minWidth: 20,
-                    style: { colors: '#9ca3af' },
-                    formatter: v => v != null ? v.toFixed(1) + '%' : '',
-                },
+                labels: yAxisLabels(v => v != null ? v.toFixed(1) + '%' : ''),
             },
             fill: {
                 type: 'gradient',
@@ -281,7 +276,7 @@ function buildLossOpts() {
 }
 
 function buildWanRateOpts() {
-    return baseChartOpts('area', 'Throughput',
+    return baseChartOpts('area',
         v => v != null ? formatBpsAxis(v) : '',
         {
             colors: [downloadColor(), uploadColor()],
@@ -825,6 +820,7 @@ function stopPoll() {
 }
 
 function selectPresetRange(container, hours) {
+    zoomReset.clear();
     currentRangeHours = hours;
     windowOffset = 0;
     isCustomRange = false;
@@ -847,7 +843,7 @@ function shiftWindow(direction) {
     const shiftMs = rangeMs * 0.5;
 
     if (isCustomRange && customFrom && customTo) {
-        const delta = direction === 'back' ? -shiftMs : shiftMs;
+        const delta = shiftDelta(customTo, direction, shiftMs);
         customFrom = new Date(customFrom.getTime() + delta);
         customTo = new Date(customTo.getTime() + delta);
     } else {
@@ -888,6 +884,7 @@ function toLocalDatetimeString(d) {
 }
 
 function updateCustomLabel(container) {
+    syncForwardArrow(container, getEffectiveTo());
     const btn = container.querySelector('.custom-range-btn');
     if (!btn) return;
     const label = btn.querySelector('.custom-range-label');
@@ -922,11 +919,27 @@ function updateCustomLabel(container) {
     }
 }
 
+const zoomReset = createZoomReset(
+    () => ({ hours: currentRangeHours, offset: windowOffset, custom: isCustomRange, from: customFrom, to: customTo }),
+    (back, container) => {
+        currentRangeHours = back.hours;
+        windowOffset = back.offset;
+        isCustomRange = back.custom;
+        customFrom = back.from;
+        customTo = back.to;
+        syncPopoverInputs(container);
+        updateCustomLabel(container);
+        notifyTimelineMoved();
+        loadAndUpdate();
+        startPoll();
+    });
+
 // Grafana-style drag-select on a chart becomes a custom time window,
 // synced to the range selector (custom-range button + popover inputs).
 function applyDragZoom(xaxis) {
     const container = document.getElementById(containerId);
     if (container && xaxis && Number.isFinite(xaxis.min) && Number.isFinite(xaxis.max) && xaxis.min < xaxis.max) {
+        zoomReset.keep();
         notifyTimelineMoved();
         // The selection is in chart x (noTime.toChart); the window is real instants.
         customFrom = new Date(noTime.fromChart(xaxis.min));
@@ -985,6 +998,7 @@ export async function mount(elId, initialWanScope, initialCategory) {
     // A second mount while this one waited owns the tab now.
     if (containerId !== elId) return;
     reveal.attach(container);
+    zoomReset.mount(container);
 
     // The range buttons are page markup and outlive an unmount: a link's custom window left the custom
     // range button lit, with its clear, on the next mount. Both are set from this mount's state.
@@ -1074,6 +1088,7 @@ export async function mount(elId, initialWanScope, initialCategory) {
     });
 
     // Shift arrows
+    syncForwardArrow(container, getEffectiveTo());
     container.querySelectorAll('[data-shift]').forEach(btn => {
         btn.addEventListener('click', () => { notifyTimelineMoved(); shiftWindow(btn.dataset.shift); });
     });
@@ -1083,11 +1098,17 @@ export async function mount(elId, initialWanScope, initialCategory) {
     const fromInput = container.querySelector('[data-input="from"]');
     const toInput = container.querySelector('[data-input="to"]');
 
+    const checkRange = noTime.watchRange(fromInput, toInput, container.querySelector('[data-action="apply-custom"]'));
+
     container.querySelector('[data-action="custom-range"]')?.addEventListener('click', () => {
-        const now = new Date();
-        const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
-        if (!fromInput.value) fromInput.value = toLocalDatetimeString(new Date(now.getTime() - rangeMs));
-        if (!toInput.value) toInput.value = toLocalDatetimeString(now);
+        // Filled on every open, never only when empty: a canceled edit would come back as the range.
+        if (!popover?.classList.contains('open')) {
+            const now = Date.now();
+            const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
+            fromInput.value = toLocalDatetimeString(getEffectiveFrom() ?? new Date(now - rangeMs));
+            toInput.value = toLocalDatetimeString(getEffectiveTo() ?? new Date(now));
+            checkRange();
+        }
         popover?.classList.toggle('open');
     });
 
@@ -1110,6 +1131,7 @@ export async function mount(elId, initialWanScope, initialCategory) {
         const to = toInput?.value ? noTime.fromInputValue(toInput.value) : null;
         if (!from || !to || isNaN(from) || isNaN(to) || from >= to) return;
         notifyTimelineMoved();
+        zoomReset.clear();
         customFrom = from;
         customTo = to;
         isCustomRange = true;
@@ -1144,7 +1166,10 @@ function stashView() {
         customFrom, customTo, isCustomRange, windowOffset, visibility: { ...visibility } };
 }
 
-function frameCustomWindow(ts, category, halfWindowMs) {
+// asZoom: a framed moment is a zoom, so Reset zoom returns to the window before it. Not an Investigate jump, which
+// has its own way back.
+function frameCustomWindow(ts, category, halfWindowMs, asZoom = false) {
+    if (asZoom) zoomReset.keep(); else zoomReset.clear();
     customFrom = new Date(ts - halfWindowMs);
     customTo = new Date(ts + halfWindowMs);
     isCustomRange = true;
@@ -1190,7 +1215,7 @@ export function navigateToTime(isoTimestamp, category, label, loaded, eventStart
  */
 export function frameWindow(isoTimestamp, category, spanMs) {
     investigateMarker = null;
-    frameCustomWindow(new Date(isoTimestamp).getTime(), category, Math.max(60000, spanMs) / 2);
+    frameCustomWindow(new Date(isoTimestamp).getTime(), category, Math.max(60000, spanMs) / 2, true);
 }
 
 /**
@@ -1201,7 +1226,7 @@ export function frameWindow(isoTimestamp, category, spanMs) {
  */
 export function frameMoment(isoTimestamp, category) {
     investigateMarker = null;
-    frameCustomWindow(new Date(isoTimestamp).getTime(), category, 7.5 * 60000);
+    frameCustomWindow(new Date(isoTimestamp).getTime(), category, 7.5 * 60000, true);
 }
 
 /**
@@ -1330,6 +1355,7 @@ export function soloTarget(targetId) {
 }
 
 export function unmount() {
+    zoomReset.unmount();
     reveal.detach();
     stopPoll();
     if (outsideClickHandler) { document.removeEventListener('click', outsideClickHandler); outsideClickHandler = null; }
@@ -1359,5 +1385,4 @@ export function unmount() {
     isInViewport = true;
     wanScope = null;
     lastWanRateDash = null;
-    axisDate.reset();
 }

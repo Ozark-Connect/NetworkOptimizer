@@ -479,11 +479,11 @@ else
                         <div class="form-row" style="margin-top:0.75rem">
                             <div class="form-group">
                                 <label class="form-label">Date</label>
-                                <input type="date" class="form-control" @bind="_date" @bind:after="Changed" />
+                                <DateTimeInput Type="date" class="form-control" @bind-Value="_date" @bind-Value:after="Changed" />
                             </div>
                             <div class="form-group">
                                 <label class="form-label">Time (@DisplayTime.Abbreviation(DateTime.UtcNow))</label>
-                                <input type="time" class="form-control" @bind="_time" @bind:after="Changed" />
+                                <DateTimeInput Type="time" class="form-control" @bind-Value="_time" @bind-Value:after="Changed" />
                                 @if (_view.QuietestHourSuggestion != null)
                                 {
                                     <small class="form-help">Quietest hour at @_view.SiteName over the last 14 days</small>
@@ -728,8 +728,10 @@ else
     private bool _showDirect;
     private bool _schedule;
     // The schedule pickers are on the viewer's clock; seeded in OnInitializedAsync, where it is available.
-    private DateTime _date;
-    private TimeOnly _time = new(2, 0);
+    // Null while the field is incomplete.
+    private DateTime? _date;
+    private TimeOnly? _time = DefaultTime;
+    private static readonly TimeOnly DefaultTime = new(2, 0);
     private bool _busy;
     private bool _ok;
     private bool _neutral;
@@ -743,7 +745,7 @@ else
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
         // The next 2:00 AM, so the fallback is never already past; LoadAsync overrides it with a booking or suggestion.
         var now = DisplayTime.Now;
-        _date = now.TimeOfDay < _time.ToTimeSpan() ? now.Date : now.Date.AddDays(1);
+        _date = now.TimeOfDay < DefaultTime.ToTimeSpan() ? now.Date : now.Date.AddDays(1);
         await LoadAsync();
         // Disposed while the load awaited: a timer started now would never be stopped.
         if (_disposed) return;
@@ -879,11 +881,14 @@ else
     private void SetSchedule(bool on) => _schedule = on;
 
     private DateTime? ScheduledUtc() =>
-        _schedule ? DisplayTime.ToUtc(_date.Date + _time.ToTimeSpan()) : null;
+        _schedule && _date is { } date && _time is { } time ? DisplayTime.ToUtc(date.Date + time.ToTimeSpan()) : null;
+
+    // Checked before every save: without it an incomplete schedule saves as no schedule.
+    private string? IncompleteSchedule() => _schedule && ScheduledUtc() == null ? "Enter a full date and time." : null;
 
     // A past time books nothing: the apply would run at once, and an approved plan would apply on approval.
     private string? PastSchedule() =>
-        ScheduledUtc() is { } at && at <= DateTime.UtcNow ? PastScheduleMessage : null;
+        IncompleteSchedule() ?? (ScheduledUtc() is { } at && at <= DateTime.UtcNow ? PastScheduleMessage : null);
 
     private const string PastScheduleMessage = "That time has passed. Pick a later time, or Now.";
 
@@ -936,6 +941,7 @@ else
 
     private Task SaveDraftAsync() => RunAsync(async () =>
     {
+        if (IncompleteSchedule() is { } incomplete) return incomplete;
         await Site.SavePlanAsync(PlanId, _acks, ScheduledUtc(), applyOnApproval: !_schedule);
         return null;
     }, "Draft saved.");

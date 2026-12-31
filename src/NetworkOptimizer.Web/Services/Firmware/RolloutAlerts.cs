@@ -12,6 +12,19 @@ public static class RolloutAlerts
     /// <summary>Relative link to the Firmware Rollout page.</summary>
     public const string SourceUrl = "/firmware-rollout";
 
+    /// <summary>
+    /// Relative link to one rollout. Every alert carries it from the first, before a report exists: the page opens the
+    /// report once there is one, and until then shows the rollout as it stands (<see cref="LinkOpensReport"/>).
+    /// </summary>
+    public static string PlanUrl(int planId) => $"{SourceUrl}?report={planId}";
+
+    /// <summary>
+    /// Whether a link to a rollout opens its report card: when the report is built, or the rollout stopped and never
+    /// will have one, which the card says. Otherwise the page's own view of the running rollout answers the click.
+    /// </summary>
+    public static bool LinkOpensReport(bool reportReady, NetworkOptimizer.Storage.Models.FirmwareRolloutStatus status) =>
+        reportReady || status == NetworkOptimizer.Storage.Models.FirmwareRolloutStatus.Aborted;
+
     /// <summary>A scheduled rollout is coming up (heads-up before an unattended run).</summary>
     public const string Upcoming = "rollout.upcoming";
 

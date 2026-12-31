@@ -114,7 +114,7 @@ public class RadioHealthAlertEvaluator
             DeviceName = apName,
             MetricValue = window.BusyRatio,
             ThresholdValue = ApAgentRadioWedgeDetector.BusyRatioThreshold,
-            SourceUrl = MonitoringLinks.DeviceStats(apMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(apMac, MonitoringLinks.NowMs()),
             Tags = ["monitoring", "wifi", "radio"],
             Context = new Dictionary<string, string>
             {
@@ -147,7 +147,7 @@ public class RadioHealthAlertEvaluator
             DeviceId = apMac,
             DeviceName = apName,
             MetricValue = window.PdevResetDelta,
-            SourceUrl = MonitoringLinks.DeviceStats(apMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(apMac, MonitoringLinks.NowMs()),
             Tags = ["monitoring", "wifi", "radio"],
             Context = new Dictionary<string, string>
             {
@@ -183,7 +183,7 @@ public class RadioHealthAlertEvaluator
             DeviceId = apMac,
             DeviceName = apName,
             MetricValue = onset.TempC,
-            SourceUrl = MonitoringLinks.DeviceStats(apMac, MonitoringLinks.NowMs()),
+            SourceUrl = MonitoringLinks.Device(apMac, MonitoringLinks.NowMs()),
             Tags = ["monitoring", "wifi", "radio", "temperature"],
             Context = new Dictionary<string, string>
             {

@@ -499,10 +499,10 @@
                                         </SiteOperatorOnly>
                                     </label>
                                 </td>
-                                <td class="hide-mobile">@device.Name</td>
+                                <td class="hide-mobile"><DeviceNameLink Mac="@device.Mac" Name="@device.Name" IconSize="@null" /></td>
                                 <td class="hide-mobile"><code>@device.FriendlyModelName</code></td>
                                 <td class="show-mobile">
-                                    @device.Name<br />
+                                    <DeviceNameLink Mac="@device.Mac" Name="@device.Name" IconSize="@null" /><br />
                                     <code class="text-muted">@device.FriendlyModelName</code>
                                     <div class="device-cell-status"><span class="status-badge @badgeClass">@status.Label</span></div>
                                 </td>
@@ -1000,7 +1000,8 @@
                                     <ResultClientIcon Host="@result.DeviceHost" Mac="@result.ClientMac" Result="result" Tailnet="_tailnet" Icons="_clientIcons" />
                                     @if (SpeedTestClientSource.DisplayName(result, _tailnet) is { } deviceName)
                                     {
-                                        <span>@deviceName</span>
+                                        @if (result.Direction == SpeedTestDirection.ServerToDevice) {<DeviceNameLink Name="@deviceName" IconSize="@null" />}
+                                        else {<span>@deviceName</span>}
                                         <button class="device-filter-btn @(isDeviceFiltered ? "active" : "")" @onclick="() => ToggleDeviceFilter(result.DeviceHost, deviceName)" @onclick:stopPropagation data-tooltip="@(isDeviceFiltered ? "Clear device filter" : "Filter to this device")" data-tooltip-hover-only>
                                             <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
                                         </button>
@@ -1786,8 +1787,7 @@
         // Disposed while the load awaited: registering now would replace the callback of the page that is open.
         if (_disposed) return;
 
-        PtrState.RefreshCallback = () => LoadHistory();
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/speedtest", () => LoadHistory(), StateHasChanged);
 
         _tailnet = await Tailscale.GetPeersAsync();
         _sshKey = await LoadSiteSshKey();
@@ -1817,7 +1817,10 @@
             await CheckSshConfiguration();
             await LoadGatewayConfiguration();
             await LoadDevices();
+            ApplyLinkedHistory();
             await LoadHistory();
+            if (HistoryParam != null && _history.Items.FirstOrDefault() is { } linked)
+                deviceFilterName = SpeedTestClientSource.DisplayName(linked, _tailnet) ?? deviceFilter;
             await LoadDiscoveredDevices();
             await LoadApMarkers();
             ApplyLinkedDevice();
@@ -1852,8 +1855,7 @@
         // gateway, which is where the test then runs. The UniFi Device Speed Test
         // needs device SSH through the tunnel, so it keys on the devices-via-agent flag.
         _agentOnGateway = agentOnline
-            && await OnGatewayDetector.IsAgentOnGatewayAsync(SiteContext.Slug)
-            && await OnGatewayDetector.LanTestAgentAsync(SiteContext.Slug) == null;
+            && await OnGatewayDetector.GatewayTestIsSelfTestAsync(SiteContext.Slug);
         _devicesViaAgent = await TunnelRouting.IsViaAgentAsync(SiteContext.Slug);
     }
 
@@ -2167,6 +2169,19 @@
     /// <summary>A device a link wants tested (LAN Health's Speed Tests card): its IP, matched to a UniFi or saved device.</summary>
     [SupplyParameterFromQuery(Name = "device")]
     public string? DeviceParam { get; set; }
+
+    /// <summary>An address a link wants the history narrowed to (a device's Speed Tests card).</summary>
+    [SupplyParameterFromQuery(Name = "history")]
+    public string? HistoryParam { get; set; }
+
+    /// <summary>Narrows the history to the ?history= device before its first page is read, and lands on the card.</summary>
+    private void ApplyLinkedHistory()
+    {
+        if (string.IsNullOrWhiteSpace(HistoryParam)) return;
+        deviceFilter = HistoryParam.Trim();
+        deviceFilterName = deviceFilter;
+        _scrollToSection = "test-history";
+    }
 
     private string? _scrollToSection;
 
@@ -3027,7 +3042,6 @@
     }
 
     // Progress indicator helpers
-    // Phases: 0-3s = Starting (13%), 3-(3+duration)s = From device (43%), (3+duration)-(3+2*duration)s = To device (100%)
     private DateTime testStartTime;
     private int testDurationSeconds = 10; // Effective duration for progress calculation
 
@@ -3063,39 +3077,10 @@
         // Guard against race condition - timer callback may fire after Stop()
         if (progressTimer == null) return;
 
-        var elapsed = (DateTime.UtcNow - testStartTime).TotalSeconds;
-        var d = testDurationSeconds;
-        var phaseEnd1 = 3.0;         // End of starting phase
-        var phaseEnd2 = 3.0 + d;     // End of "from device" phase
-        var phaseEnd3 = 3.0 + d * 2; // End of "to device" phase
-
-        if (elapsed < phaseEnd1)
-        {
-            // Starting phase: 0-13%
-            testProgressPercent = (int)(elapsed / phaseEnd1 * 13);
-            testProgressPhase = "Starting";
-            testProgressPhaseVerbose = "Starting";
-        }
-        else if (elapsed < phaseEnd2)
-        {
-            // From device phase: 13-56%
-            testProgressPercent = 13 + (int)((elapsed - phaseEnd1) / d * 43);
-            testProgressPhase = "↓ Testing";
-            testProgressPhaseVerbose = "From device";
-        }
-        else if (elapsed < phaseEnd3)
-        {
-            // To device phase: 56-100%
-            testProgressPercent = 56 + (int)((elapsed - phaseEnd2) / d * 44);
-            testProgressPhase = "↑ Testing";
-            testProgressPhaseVerbose = "To device";
-        }
-        else
-        {
-            testProgressPercent = 100;
-            testProgressPhase = "Done";
-            testProgressPhaseVerbose = "Finishing";
-        }
+        var progress = LanSpeedTestProgress.At(DateTime.UtcNow - testStartTime, testDurationSeconds);
+        testProgressPercent = progress.Percent;
+        testProgressPhase = progress.Short;
+        testProgressPhaseVerbose = progress.Phase;
 
         InvokeAsync(StateHasChanged);
     }

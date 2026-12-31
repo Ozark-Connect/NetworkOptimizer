@@ -1,5 +1,7 @@
+using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Storage.Interfaces;
 using NetworkOptimizer.Storage.Models;
+using NetworkOptimizer.UniFi;
 
 namespace NetworkOptimizer.Web.Services.Firmware;
 
@@ -121,6 +123,7 @@ public static class RolloutPlanComposer
         // channel staging above, so the drift check (which previews without staging) kept the
         // console's offer of an older build and Re-plan opened the wizard on a downgrade.
         DropDowngrades(context, images);
+        DropCloudGatewayDeviceFirmware(context, images, logger);
 
         return new RolloutPlanInputs(
             context,
@@ -447,6 +450,29 @@ public static class RolloutPlanComposer
                 || IsPinnedTarget(images, device.Mac, device.ToVersion))
                 continue;
 
+            device.ToVersion = null;
+            device.Upgradable = false;
+        }
+    }
+
+    /// <summary>
+    /// Takes device firmware away from a Cloud Gateway: it updates only as UniFi OS. An Express (UX, UX7)
+    /// adopted as an AP takes device firmware under the same model code, so a build matched by model
+    /// (shared catalog, pasted link, picked model) reaches a gateway of that model too.
+    /// </summary>
+    private static void DropCloudGatewayDeviceFirmware(
+        RolloutPlanningContext context, List<PlanTargetImage> images, ILogger? logger)
+    {
+        // IsCloudGateway on purpose, never Classify: that calls an unrecognized gateway a Cloud Gateway,
+        // and a new UXG would lose the only update it has.
+        foreach (var device in context.Devices.Where(d => d.Upgradable
+            && d.Type == DeviceType.Gateway
+            && UniFiProductDatabase.IsCloudGateway(d.Model, d.DisplayModel)))
+        {
+            logger?.LogInformation(
+                "Not planning device firmware {Version} on {Model} ({Mac}): a Cloud Gateway updates as UniFi OS",
+                device.ToVersion, device.Model, device.Mac);
+            images.RemoveAll(i => string.Equals(i.Mac, device.Mac, StringComparison.OrdinalIgnoreCase));
             device.ToVersion = null;
             device.Upgradable = false;
         }

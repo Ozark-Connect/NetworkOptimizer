@@ -55,7 +55,7 @@ else
 {
     // Always live: these tiles have no parked instant to carry, unlike the Monitoring tab's own.
     var gwFabricUrl = FabricTarget(GetGatewayFabricTargetId(), LiveAtToken, LiveWan) + "&via=dashboard";
-    var gwDeviceUrl = DeviceStats(_gatewayMac, LiveAtToken);
+    var gwDeviceUrl = string.IsNullOrEmpty(_gatewayMac) ? NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.DeviceStats(null, LiveAtToken) : NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.Device(_gatewayMac, LiveAtToken);
     <div class="lv-panel">
         @if (ShowConsoleDownBanner)
         {
@@ -833,31 +833,15 @@ else
 
     private static string FormatRate(double? bps) => DisplayFormatters.FormatRate(bps);
 
-    /// <summary>
-    /// Splits a formatted rate into its numeric value and unit so the unit can be styled separately.
-    /// </summary>
-    private static (string Value, string? Unit) FormatRateParts(double? bps)
-    {
-        var text = FormatRate(bps);
-        var space = text.IndexOf(' ');
-        return space < 0 ? (text, null) : (text[..space], text[(space + 1)..]);
-    }
+    private static (string Value, string? Unit) FormatRateParts(double? bps) => DisplayFormatters.FormatRateParts(bps);
 
     private static string FormatRtt(double? ms) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Rtt(ms);
 
     private static string FormatLoss(double? percent) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(percent);
 
-    private static string FormatPercent(double? val)
-    {
-        if (!val.HasValue) return "-";
-        return $"{val.Value:0.#}%";
-    }
+    private static string FormatPercent(double? val) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Percent(val);
 
-    private static string FormatTemp(double? val)
-    {
-        if (!val.HasValue) return "-";
-        return $"{val.Value:0.#} °C";
-    }
+    private static string FormatTemp(double? val) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Temp(val);
 
     private string VersionedJs(string path) => FileVersionProvider.AddFileVersionToPath("", path);
 

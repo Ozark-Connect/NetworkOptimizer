@@ -1,0 +1,310 @@
+@using NetworkOptimizer.Web.Services.Licensing
+@inject IPerfTweaksAccessPointService ApService
+@inject LicenseStateService LicenseState
+@inject SiteContextService SiteContext
+@inject ILogger<PerfTweaksAccessPoints> Logger
+@implements IDisposable
+
+<div class="pt-ap-section">
+    <div class="pt-ap-title">Access Points</div>
+    @if (!string.IsNullOrEmpty(Description))
+    {
+        <p class="pt-tweak-description">@Description</p>
+    }
+    @foreach (var ap in AccessPoints)
+    {
+        var status = _status.GetValueOrDefault(ap.Mac);
+        var state = StateOf(ap, status);
+        var busy = _busyMac == ap.Mac;
+        var checking = _checking.Contains(ap.Mac);
+        <div class="pt-ap-row" @key="ap.Mac">
+            <div class="pt-ap-main">
+                <span class="pt-ap-name">@ap.Name</span>
+                @if (state == ApState.Checking)
+                {
+                    <span class="spinner spinner-sm"></span>
+                }
+                else
+                {
+                    <span class="pt-status-badge @BadgeClass(state)">@BadgeText(state)</span>
+                }
+                @if (state == ApState.NoSsh)
+                {
+                    <div class="pt-ap-facts">@status!.Error <a href="/settings?tab=connection#device-ssh">Set up Device SSH</a></div>
+                }
+                else if (status is { Error: null })
+                {
+                    <div class="pt-ap-facts">@Facts(status)</div>
+                    @if (state == ApState.Issue)
+                    {
+                        @if (status.Fan.IssueDescription is { } issue)
+                        {
+                            <div class="pt-ap-facts">@issue</div>
+                        }
+                        @foreach (var check in status.Fan.HealthChecks.Where(h => h.Status == HealthCheckStatus.Error))
+                        {
+                            <div class="pt-ap-facts">@check.Label: @check.Value</div>
+                        }
+                    }
+                }
+            </div>
+            @if (state is not (ApState.Checking or ApState.Offline))
+            {
+                <div class="pt-ap-actions">
+                    @if (DeployLabel(state, status) is { } label)
+                    {
+                        var unsupported = state == ApState.NotDeployed && !status!.FirmwareSupported;
+                        <SiteAdminOnly>
+                            <button class="btn btn-sm btn-primary" @onclick="() => AskDeploy(ap)" disabled="@(_busyMac != null || unsupported || IsLicenseRestricted)" data-tooltip="@(unsupported ? "Unsupported firmware" : null)">
+                                @if (busy && !_removing)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Deploying...</span>
+                                }
+                                else
+                                {
+                                    <span>@label</span>
+                                }
+                            </button>
+                        </SiteAdminOnly>
+                    }
+                    <button class="btn btn-sm btn-secondary" @onclick="() => CheckAsync(ap.Mac)" disabled="@(_busyMac != null || checking)">
+                        @if (checking)
+                        {
+                            <span class="spinner spinner-sm"></span>
+                            <span>Checking...</span>
+                        }
+                        else
+                        {
+                            <span>Check Status</span>
+                        }
+                    </button>
+                    @if (state is ApState.Active or ApState.Issue)
+                    {
+                        <SiteAdminOnly>
+                            <button class="btn btn-sm btn-danger" @onclick="() => AskRemove(ap)" disabled="@(_busyMac != null)">
+                                @if (busy && _removing)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Removing...</span>
+                                }
+                                else
+                                {
+                                    <span>Remove</span>
+                                }
+                            </button>
+                        </SiteAdminOnly>
+                    }
+                </div>
+            }
+            @if (_messageMac == ap.Mac && _message != null)
+            {
+                <div class="pt-ap-message @(_messageIsError ? "alert alert-danger" : "alert alert-info") pt-multiline">@_message</div>
+            }
+        </div>
+    }
+</div>
+
+@if (_pendingDeploy != null)
+{
+    <div class="pt-modal-overlay" @onclick="ClosePending">
+        <div class="pt-modal" @onclick:stopPropagation="true">
+            <div class="pt-modal-header"><h3>Confirm Deployment</h3></div>
+            <div class="pt-modal-body">
+                <p>Before deploying to <strong>@_pendingDeploy.Name</strong>, please confirm the following:</p>
+                <label class="pt-confirm-item">
+                    <input type="checkbox" @bind="_confirmWarranty" />
+                    <span>I understand these are <strong>community-developed tweaks</strong>, not supported by Ubiquiti, and may affect my warranty or support eligibility</span>
+                </label>
+                <label class="pt-confirm-item">
+                    <input type="checkbox" @bind="_confirmRisk" />
+                    <span>I understand that while these tweaks have been tested across multiple gateways and sites, <strong>some risk remains</strong>, particularly with newer firmware versions</span>
+                </label>
+            </div>
+            <div class="pt-modal-footer">
+                <button class="btn btn-secondary btn-sm" @onclick="ClosePending">Cancel</button>
+                <button class="btn btn-primary btn-sm" @onclick="DeployAsync" disabled="@(!_confirmWarranty || !_confirmRisk || IsLicenseRestricted)">Confirm Deploy</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_pendingRemove != null)
+{
+    <div class="pt-modal-overlay" @onclick="ClosePending">
+        <div class="pt-modal" @onclick:stopPropagation="true">
+            <div class="pt-modal-header"><h3>Confirm Removal</h3></div>
+            <div class="pt-modal-body">
+                <p>Are you sure you want to remove <strong>Fan Control Tuning</strong> from <strong>@_pendingRemove.Name</strong>? This will delete the boot script and restore the stock fan settings.</p>
+            </div>
+            <div class="pt-modal-footer">
+                <button class="btn btn-secondary btn-sm" @onclick="ClosePending">Cancel</button>
+                <button class="btn btn-danger btn-sm" @onclick="RemoveAsync">Confirm Remove</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>The site's UX7 Access Points. A new list instance checks them all again.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<PerfTweaksAccessPoint> AccessPoints { get; set; } = [];
+
+    /// <summary>What the tweak does on a UX7, for a card whose own text describes another gateway.</summary>
+    [Parameter] public string? Description { get; set; }
+
+    /// <summary>Raised around a deploy or remove, so the page does not reload and drop this component meanwhile.</summary>
+    [Parameter] public EventCallback<bool> OnBusyChanged { get; set; }
+
+    private readonly Dictionary<string, PerfTweaksAccessPointStatus> _status = new();
+    private readonly HashSet<string> _checking = new();
+    // One SSH session per Access Point; the cap keeps a large site from opening them all together.
+    private readonly SemaphoreSlim _checkSlots = new(4);
+    private IReadOnlyList<PerfTweaksAccessPoint>? _checkedList;
+    private PerfTweaksAccessPoint? _pendingDeploy;
+    private PerfTweaksAccessPoint? _pendingRemove;
+    private bool _confirmWarranty;
+    private bool _confirmRisk;
+    private string? _busyMac;
+    private bool _removing;
+    private string? _messageMac;
+    private string? _message;
+    private bool _messageIsError;
+    private bool _disposed;
+
+    private bool IsLicenseRestricted => !LicenseState.IsSiteOperational(SiteContext.Slug);
+
+    private enum ApState { Checking, Offline, NoSsh, NotDeployed, Active, Issue }
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_checkedList, AccessPoints)) return;
+        _checkedList = AccessPoints;
+        // Not awaited on purpose: an unreachable Access Point must not hold up the page or the other rows.
+        foreach (var ap in AccessPoints.Where(a => a.Online)) _ = CheckAsync(ap.Mac);
+    }
+
+    private async Task CheckAsync(string mac)
+    {
+        if (!_checking.Add(mac)) return;
+        try
+        {
+            await _checkSlots.WaitAsync();
+            try { if (!_disposed) _status[mac] = await ApService.CheckStatusAsync(mac); }
+            finally { _checkSlots.Release(); }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Checking fan control on Access Point {Mac} failed", mac);
+            _status[mac] = new() { Error = ex.Message };
+        }
+        finally
+        {
+            _checking.Remove(mac);
+            if (!_disposed) await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void AskDeploy(PerfTweaksAccessPoint ap)
+    {
+        _confirmWarranty = _confirmRisk = false;
+        _pendingDeploy = ap;
+    }
+
+    private void AskRemove(PerfTweaksAccessPoint ap) => _pendingRemove = ap;
+
+    private void ClosePending() => _pendingDeploy = _pendingRemove = null;
+
+    private Task DeployAsync()
+    {
+        if (_pendingDeploy is not { } ap || !_confirmWarranty || !_confirmRisk) return Task.CompletedTask;
+        var progress = new Progress<string>(step =>
+        {
+            if (_busyMac != ap.Mac) return;
+            ShowMessage(ap.Mac, step, isError: false);
+            _ = InvokeAsync(StateHasChanged);
+        });
+        return RunAsync(ap, removing: false, () => ApService.DeployFanControlAsync(ap.Mac, progress), "Deployed successfully");
+    }
+
+    private Task RemoveAsync() => _pendingRemove is { } ap
+        ? RunAsync(ap, removing: true, () => ApService.RemoveFanControlAsync(ap.Mac), "Removed")
+        : Task.CompletedTask;
+
+    private async Task RunAsync(PerfTweaksAccessPoint ap, bool removing, Func<Task<(bool success, string message)>> action, string plainResult)
+    {
+        ClosePending();
+        if (_busyMac != null) return;
+        _busyMac = ap.Mac;
+        _removing = removing;
+        _message = null;
+        await OnBusyChanged.InvokeAsync(true);
+        try
+        {
+            var (success, message) = await action();
+            // The badge already shows a plain success.
+            ShowMessage(ap.Mac, success && message == plainResult ? null : message, !success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Fan control change on Access Point {Mac} failed", ap.Mac);
+            ShowMessage(ap.Mac, ex.Message, isError: true);
+        }
+        finally
+        {
+            // A failed run can leave the script in place, so the row is read again either way.
+            await CheckAsync(ap.Mac);
+            _busyMac = null;
+            await OnBusyChanged.InvokeAsync(false);
+        }
+    }
+
+    private void ShowMessage(string mac, string? message, bool isError)
+    {
+        _messageMac = mac;
+        _message = message;
+        _messageIsError = isError;
+    }
+
+    private static ApState StateOf(PerfTweaksAccessPoint ap, PerfTweaksAccessPointStatus? status) => status switch
+    {
+        _ when !ap.Online => ApState.Offline,
+        null => ApState.Checking,
+        { Error: not null } => ApState.NoSsh,
+        { Fan.BootScriptDeployed: false } => ApState.NotDeployed,
+        { Fan: { IsActive: true, IssueDescription: null } } => ApState.Active,
+        _ => ApState.Issue
+    };
+
+    private static string? DeployLabel(ApState state, PerfTweaksAccessPointStatus? status) => state switch
+    {
+        ApState.NotDeployed => "Deploy",
+        ApState.Issue => "Redeploy",
+        ApState.Active when status!.Fan.ScriptOutdated => "Update",
+        _ => null
+    };
+
+    private static string BadgeText(ApState state) => state switch
+    {
+        ApState.Active => "Active",
+        ApState.Issue => "Issue",
+        ApState.Offline => "Offline",
+        ApState.NoSsh => "No SSH Access",
+        _ => "Not Deployed"
+    };
+
+    private static string BadgeClass(ApState state) => state switch
+    {
+        ApState.Active => "pt-status-active",
+        ApState.Issue => "pt-status-issue",
+        _ => "pt-status-inactive"
+    };
+
+    private static string Facts(PerfTweaksAccessPointStatus status) => string.Join(" · ", new[]
+    {
+        status.FanSpeed,
+        status.CpuTemp is { } cpu ? $"CPU {cpu}" : null,
+        string.IsNullOrEmpty(status.FirmwareVersion) ? null : $"UniFi OS {status.FirmwareVersion}"
+    }.Where(f => f != null));
+
+    public void Dispose() => _disposed = true;
+}

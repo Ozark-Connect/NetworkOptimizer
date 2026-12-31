@@ -298,9 +298,8 @@
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
         _siteSlug = SiteContext.Slug;
         SpeedTestResults.ResultSaved += OnSpeedTestResultSaved;
-        PtrState.RefreshCallback = () => Task.WhenAll(
-            LoadDashboardData(), LoadSpeedTestData(), LoadWanTestData(), LoadThreatData());
-        PtrState.NotifyStateChanged = StateHasChanged;
+        PtrState.Register("/", () => Task.WhenAll(
+            LoadDashboardData(), LoadSpeedTestData(), LoadWanTestData(), LoadThreatData()), StateHasChanged);
 
         // Show the current site's name next to the header when multi-site is enabled
         // (including the main site) so each per-site tab is identifiable.
@@ -492,7 +491,7 @@
 
     private RenderFragment RenderStatActiveAlerts => __builder =>
     {
-        <a href="#recent-alerts" class="stat-card stat-card-link stat-warning">
+        <a href="/audit#issues-found" class="stat-card stat-card-link stat-warning">
             <img src="/icons/warning-v2.png" alt="" class="stat-icon-img stat-icon-sm" />
             <div class="stat-content">
                 <div class="stat-value">
@@ -842,7 +841,7 @@
     {
         var shown = VisibleDevices;
         var attentionCount = _loading ? 0 : AttentionCount;
-        <div class="card" id="device-status">
+        <div class="card" id="device-status" data-tour="device-status">
             <div class="card-header device-status-header">
                 <div class="device-status-title">
                     <h2 class="card-title">Device Status</h2>

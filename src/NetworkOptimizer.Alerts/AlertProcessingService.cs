@@ -146,6 +146,7 @@ public class AlertProcessingService : BackgroundService
         // Close whatever this event supersedes before any rule is consulted, so an install with
         // no rule for the recovery event still gets its open alerts closed.
         await ResolveSupersededAlertsAsync(alertEvent, repository, cancellationToken);
+        if (alertEvent.ResolveOnly) return;
 
         var siteKey = alertEvent.SiteSlug ?? "";
         var rules = await GetRulesAsync(repository, siteKey, cancellationToken);

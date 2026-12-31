@@ -493,7 +493,11 @@ public static class LanHealthReportBuilder
         tests == null ? [] : tests.Select(t => t with { MarkedBy = incidents.FirstOrDefault(i => MarksSpeedTest(i, t)) })
             .Where(t => t.MarkedBy != null).OrderBy(t => t.At).ToList();
 
-    /// <summary>The report over [from, to).</summary>
+    /// <summary>Per-link findings judged on the link's speed or MAC table as it is now, so never raised over a past window.</summary>
+    private static readonly HashSet<int> ReadsNow =
+        [Detectors.SpeedDownshift, Detectors.BelowCapability, Detectors.AccessDegraded, Detectors.HiddenSwitch];
+
+    /// <summary>The report over [from, to); <paramref name="past"/> when that ended before now.</summary>
     public static LanHealthReport Build(
         IReadOnlyList<LinkRecord> links,
         IReadOnlyDictionary<string, List<LanHealthLinkHour>> rows,
@@ -510,7 +514,8 @@ public static class LanHealthReportBuilder
         IReadOnlyDictionary<string, List<LinkChange>>? changes = null,
         IReadOnlyList<RadioRateFinding>? radioRate = null,
         IReadOnlyDictionary<string, List<LinkSpeedTest>>? wanTests = null,
-        IReadOnlyDictionary<string, List<LinkRepair>>? repairs = null)
+        IReadOnlyDictionary<string, List<LinkRepair>>? repairs = null,
+        bool past = false)
     {
         var report = new LanHealthReport { From = from, To = to, Ready = rows.Count > 0 };
         var evidence = new Dictionary<string, LinkEvidence>();
@@ -538,6 +543,7 @@ public static class LanHealthReportBuilder
                 }));
             evidence[link.Id] = ev;
             var findings = LanHealthDetectors.Run(ev, incidents, text);
+            if (past) findings.RemoveAll(f => ReadsNow.Contains(f.Detector));
             var health = new LinkHealth
             {
                 Link = link,
@@ -561,7 +567,7 @@ public static class LanHealthReportBuilder
                 UpLinkDownCount = linkRows.LastOrDefault(r => r.UpLinkDownCount != null)?.UpLinkDownCount,
                 DownLinkDownCount = linkRows.LastOrDefault(r => r.DownLinkDownCount != null)?.DownLinkDownCount,
                 DownCarrierChanges = linkRows.LastOrDefault(r => r.DownCarrierChanges != null)?.DownCarrierChanges,
-                PoeWatts = link.UpstreamPort.PoePowerW ?? linkRows.LastOrDefault(r => r.PoeWattsMax != null)?.PoeWattsMax,
+                PoeWatts = (past ? null : link.UpstreamPort.PoePowerW) ?? linkRows.LastOrDefault(r => r.PoeWattsMax != null)?.PoeWattsMax,
                 PoePeakWatts = linkRows.LastOrDefault(r => r.PoeWattsMax != null)?.PoeWattsMax,
                 MeshRetryPct = ev.MeshRetryPct,
                 MeshChildRetryPct = ev.MeshChildRetryPct,

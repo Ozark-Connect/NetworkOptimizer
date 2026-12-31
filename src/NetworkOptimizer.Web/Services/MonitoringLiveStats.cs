@@ -184,6 +184,15 @@ public class MonitoringLiveStats
             });
     }
 
+    /// <summary>A device's directly connected clients, from each pass over the console's client list.</summary>
+    public void RecordClientCount(string deviceMac, int count, DateTime timestamp)
+    {
+        if (string.IsNullOrEmpty(deviceMac)) return;
+        _stats.AddOrUpdate(Normalize(deviceMac),
+            _ => new DeviceLiveStats { ClientCount = count, LastClientCountUpdate = timestamp },
+            (_, existing) => existing with { ClientCount = count, LastClientCountUpdate = timestamp });
+    }
+
     private readonly ConcurrentDictionary<(string DeviceMac, string PortName), SfpLiveStats> _sfpStats = new();
     private readonly ConcurrentDictionary<string, TargetLiveStats> _targetStats = new();
     private readonly ConcurrentDictionary<string, WifiClientLiveSnapshot> _wifiClients = new();
@@ -1473,6 +1482,10 @@ public record DeviceLiveStats
     public double? TemperatureC { get; init; }
     public long? UptimeSeconds { get; init; }
     public DateTime? LastHealthUpdate { get; init; }
+
+    /// <summary>Directly connected clients (an AP's wireless, a switch's or gateway's wired), from the client list.</summary>
+    public int? ClientCount { get; init; }
+    public DateTime? LastClientCountUpdate { get; init; }
 
     /// <summary>True if any data has landed for this device, within the freshness window.</summary>
     public bool HasFreshData(TimeSpan maxAge)

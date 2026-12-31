@@ -106,7 +106,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Restart and alert markers on chart time axes
 - Saved history stays viewable while the UniFi Console is unreachable
 - Devices without SNMP get health from the UniFi API
-- Restarts a device's SNMP (SNMP Location off, then back on) when it still answers but stops serving interface counters; alerts when a restart works, fails, or is refused for permission
+- Restarts a device's SNMP (SNMP Location off, then back on) when it still answers but stops serving most of its interface counters; alerts when a restart works, fails, or is refused for permission
 - Wired clients the console drops stay online while their switch port carries traffic (SNMP)
 
 ### Live View
@@ -142,7 +142,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - **High detail** in **Overlays** switches between full and lighter rendering; phones fall back to the lighter one when full detail fails; any device drops to it on its own when frames stay under 30 fps, and tries full detail again next view when the lighter one runs at its 60 fps cap; a paused map redraws only when something changes
   - **Mode** switch (**Map** / **Orbit**) in **Controls** (atop **Overlays** on a phone), remembered per user on every site: Orbit restores drag-to-rotate; Map turns the view round a point 2 m ahead of the camera (a room's walls from its middle) and has no zoom
   - **Reposition Device** and **Reset Position** (back to automatic placement; not for APs, whose position is their Signal Map place); **Hide Device** takes a client out of your own view of the map, and **Hide Group** removes a multi-client port's group node so its members draw from the device upstream, with **Hidden Devices** in Overlays to bring either back; run Upstream Discovery from a WAN globe, or move it with **Reposition ISP** (saved per WAN and ISP: a new ISP starts from the automatic spot) and **Reset Position**
-  - Double-click a client for Client Performance, an access point for its clients in Wi-Fi Optimizer's Client Stats, a UniFi cellular modem monitored in Cellular Stats for its series there, a switch or gateway for Port Statistics, or a WAN globe for its ISP Health
+  - Double-click a client for Client Performance, a UniFi cellular modem monitored in Cellular Stats for its series there, any other UniFi device for its [Network Device Details](#network-device-details) page, or a WAN globe for its ISP Health
 - **LAN Topology Flow Map** (2D) - the same live data as a pan-and-zoom flow diagram
   - Each client shows its UniFi Network icon, including custom icons
   - Per-client Wi-Fi LAN traffic, including LAN-only transfers ([AP Telemetry](#ap-telemetry))
@@ -254,6 +254,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **LAN Health Score** for the site, weighted by the clients behind each link; **Score History** hourly
   - A link that stops dropping or erroring recovers within a day: its finding keeps full weight for 12 hours after the last incident, falls to a tenth at 24, and its alert recovers once nothing is left
 - Scores every fabric link (wired uplinks and mesh backhauls) and every wired access port
+- **24h** / **48h** / **7d** / **30d**, arrows that shift the window, or a **Custom Range** of up to 30 days anywhere in the last 90; the link page keeps the window, and one that ended before now leaves out what is read live (optics, radio rate, link speed now, configuration checks)
 - One incident per event, merged across every source that saw it, with **What Each Source Saw**
 - Sources: UniFi port tables, SNMP, fabric probes, the AP Agent's kernel link log ([AP Telemetry](#ap-telemetry)), the gateway's switch chip ([On-Site Agent](#on-site-agent))
 - **Findings**: Link Flapping, Link Speed Degraded, Link Errors (which end receives them), Broadcast Storm, Network Loop, Discards Under Load, Below Capability, Optics, PoE Power Cycling, Link Speed Keeps Dropping (Config Optimizer's WAN link check, on every wired fabric link)
@@ -281,7 +282,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 - **Latency & Packet Loss** - RTT, loss, and WAN throughput charts with a stats table
   - Categories: Fabric, ISP, Transit, Internet, Custom; LAN or per-WAN scope
-  - Ranges from 15 minutes to 30 days, custom ranges, synced hover, jump to Live View
+  - Ranges from 15 minutes to 30 days, custom ranges, synced hover, jump to Live View; drag to zoom, **Reset zoom** returns to the window before it
   - Hover a host's chip, a Latency Targets address, or an Upstream Path Discovery address for its card: copy, and **Trace**
   - Opened from Live View, ISP Health, or the Dashboard, a chip beside the title names where from, with the way back and **×** for your own filters; your own WAN or LAN scope or time preset ends it
 - **Path Map** - every ISP, Transit, Internet, and Custom target's route on one map, merged where routes share hops
@@ -304,6 +305,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - A transit target that leaves your path while its network stays on it is paused after three automatic runs, and the same router's interface on your path takes its place; it resumes when it is back on the path
   - Automatic runs never pause on one run's verdict: off the path and customer premises are counted over three runs too, on every WAN; they never pause a hand-added target, and only resume what they paused themselves
   - Detects hops that left the path and asks whether the ISP changed
+  - When none of your ISP's routers answer, monitors the nearest of the ISP's own speed test hosts instead (Deutsche Telekom, EWE TEL, Orange France, T-Mobile Polska, T-Mobile Czech Republic, Intrepid Fiber, Spectrum, Verizon), by ICMP or TCP; a host the ISP retires is paused and replaced
   - Metered WANs get fewer targets and a slower cadence
   - Proposes ISP gateways (passthrough or router mode) and far-slower transit routers unchecked
   - Leaves out a transit router reached by a different route than your traffic takes, checked by ping and a direct traceroute
@@ -323,13 +325,31 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 ### Device Stats
 
-- **Device Health** charts - temperature, CPU, memory, and fan speed for every device on one screen
+- **Device Health** charts - temperature, CPU, memory, and fan speed for every device on one screen; Temperature and Fan show only with readings
+  - Drag across a chart to zoom; **Reset zoom** returns to the window before it
   - Type tabs and a search (name, type, IP, model, or firmware) beside the time controls, as on the Dashboard **Device Status** card; the search alone on mobile
 - **WAN Throughput** chart - total download and upload across every WAN, when the gateway is the only device selected
 - **Radio Temperatures** chart - each Wi-Fi radio's temperature by band, when only access points or a gateway with built-in Wi-Fi are selected (AP Telemetry); a mark where a radio throttled its transmit to shed heat
 - Custom OID and Health Check charts
 - UniFi power appliances (UPS) shown as Smart Power
 - **Temperature Alert Thresholds** for switches, gateways, and access points
+- A device's name, or the link on its filter chip, opens its **Network Device Details** page
+
+### Network Device Details
+
+- Four tabs, in the address: **Health** (Live Processes, Device Health, Device Events), **Wi-Fi** (access points and gateways with Wi-Fi, and meshed bridges), **Ports**, and **Speed** (models with iperf3); at the bottom of the screen on a phone, and there too on a desktop once the page's own are scrolled past. A tile, an event, or a link opens the tab its target is on
+- One page per UniFi device (`/monitoring/device/{mac}`), with a device switcher (each device's image, model, and IP; search by name, MAC, or IP; grouped gateways, switches, APs, each in IP order) that opens another device on the same window; switching sites opens the new site's gateway on that window and tab (Device Stats on a site with no UniFi gateway); opened from Device Stats, Port Statistics, the 2D and 3D maps (double-click), Dashboard **Device Status**, LAN Health link ends, Live Traffic, Site Health, health checks, and alerts
+- Tiles with the last hour behind each reading, as on Live View, in the charts' order: Temp, CPU, Memory, Ingress and Egress (switches and gateways, a Wi-Fi gateway's own Wi-Fi included) or Download and Upload (APs, from the uplink as the maps read it; a mesh AP's are its backhaul's), RTT and Loss to the device, Clients (a gateway counts the whole site), Uptime (with the last restart's reason), and the uplink's LAN Health score over a day; hover a line to read it, click it to frame the charts on that moment
+- **Live Processes** (Site Admin, Gateway SSH or Device SSH) - a card that streams while open: CPU history for the session, overall and per core (hover for a sample's time and reading), memory and swap, where the CPU time goes (apps, kernel, network, interrupts) with the core carrying the most network load, each shaped WAN's rate against its Smart Queues (SQM) limit with drops and backlog (gateways; links to Adaptive SQM where it manages the WAN), load, and a sortable, filterable process table (top 10, more on request; a name or command copies from its card, and a name filters the table from it, and the table holds still while you point at one), the core count with its clock speed where the device reports one, every 2 s over SSH; not offered on models with no SSH (Flex, Ultra, and LR switches); closing the card ends the session; stops after two minutes with the tab in the background or the computer asleep, and says **Reconnecting** until samples return, one shared session per device, four per site
+- **Device Health** charts for the device, with its reboot, health check, and alert marks, plus **Total Throughput**, **Latency**, and **Clients**; **All Device Stats** opens every device on the same window; tabs narrow the charts and their statistics to **Resources**, **Thermal**, **Network**, or **Custom** (custom OIDs and health checks), remembered per user in each browser
+- **Wi-Fi Metrics** from the UniFi Console on the same window, one line per band: **Airtime**, **Interference**, **TX Retries**, and **Clients**, with **Radio Temperatures**; a band's chip on any of them filters them all. Linked both ways with Wi-Fi Optimizer - Metrics
+- **Mesh Uplink** and **Mesh Link** rows - one for the device's mesh parent and one per device meshed to it: each band's signal, link speed both ways, and channel now, with the LAN Health score opening the link; under **Wi-Fi Metrics**, each link's speed and signal charts per band and direction, on the page's time range
+- **Port Statistics** (gateways, switches, and APs), live with a timeline of its own to scrub and play back like Live View's, by mouse or keys, with each port's LAN Health link: a **Score** column, expandable rows with the link's status, drops, and findings, **View in LAN Health**, and the device at the other end with its page; search by port, interface, name, or client (name, IP, any part of a MAC), and tabs for **Trunk** / **Access** (switches), **WAN** / **VPN** / **LAN** (gateways, plus **Mesh** and the bands on a gateway with Wi-Fi), or **Uplink** / **LAN** (an AP's other ports) / **Mesh** / each Wi-Fi band (APs; a mesh uplink shows under both **Uplink** and **Mesh**, with its LAN Health link), remembered per user in each browser
+- **Device Events** - reboots, health checks, and alerts in the window, filterable by kind, with the Device Health time selector in lock step; each opens what it names (the link in LAN Health, the Latency Target in Network Performance, the firmware rollout) or its chart at that time
+- **Run LAN Speed Test** beside the device's name (Operator, Gateway SSH or Device SSH) - runs on the server while you use other pages, with its phase and progress under the name and a notice that opens the result
+  - **Speed Tests** card with the latest result and the last 40, ten a page, each opening to its path analysis; **View All** opens LAN Speed Test's history filtered to the device, where a device's name opens this page; not offered on models without iperf3
+- The Restart button and the CyberSecure upgrade notice from **Device Status**
+- UniFi device names open it, with the device's icon, across Wi-Fi Optimizer, Client Performance, Security Audit, Config Optimizer, LAN Speed Test, and Settings
 
 ### SFP Stats
 
@@ -349,7 +369,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 ### Cable Modem Stats
 
 - **Cable Modem Signal History** - downstream power and SNR, upstream power, FEC errors per channel
-- **Channel Spectrum** - downstream and upstream channels by frequency, colored by SNR (downstream) and power (upstream)
+- **Channel Spectrum** - downstream and upstream channels by frequency, colored by SNR (downstream) and SC-QAM power (upstream), with OFDMA in its own color
 - Modem details (DOCSIS state, locked channels, firmware, uptime, last reinit) and event log
 - **Cable Modem Alert Thresholds** - the downstream power alert range
 
@@ -464,18 +484,18 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Hardware acceleration, jumbo frames, and flow control settings
   - Known firmware issues on your gateway's version, such as an SQM performance regression
   - Upgrades UniFi leaves to you, such as a newer CyberSecure (Suricata) IDS/IPS engine (shown on the Dashboard)
-  - Smart Queues not shaping a WAN
+  - Smart Queues not shaping a WAN, including a limit far above the configured rate
   - Fast Roaming (802.11r) blocked between APs on opposite sides of the gateway's built-in switch
 - **WAN Link Speed Keeps Dropping** - a WAN port that keeps renegotiating below its usual speed; a short drop that a gateway or SFP reboot explains is not counted
 - **Cellular Data Savings** - streaming, cloud sync, and game downloads not rate-limited on a cellular WAN
 
 ## Performance Tweaks
 
-Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
+Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, UXG-Max, and UX7 (Gateway SSH).
 
-- **Fan Control Tuning** - lower fan-temperature setpoints
+- **Fan Control Tuning** - lower fan-temperature setpoints; on the UX7 (UniFi OS 5.2.17 to 6.2.7), also keeps the fan on, which stock turns off below 85 C CPU. The only tweak for the UX7, and it works on a UX7 used as an Access Point too (Device SSH)
 - **MongoDB on SSD** and **PostgreSQL on SSD** - move the database to NVMe (UCG-Fiber, UCG-Max); PostgreSQL on SSD copies the data back to eMMC at each clean shutdown, so a firmware upgrade starts from current data
-- **Logging Offload** - journald to RAM, fewer eMMC writes
+- **Logging Offload** - journald to RAM, fewer eMMC writes (UCG and UXG models)
 - **SFP+ 2.5 Gig SGMII+ Patch** for port 6, port 7, or both (Fiber models) - 2.5 Gig links for GPON ONT sticks and MoCA adapters; live Update to the v5 module; module version, hold mode, and PPPoE WAN in the health checks
 - Deploy, update, redeploy, remove, or mark as manually deployed; health checks per tweak
 - Mutes standard alerts while a deploy step restarts UniFi Network
@@ -750,7 +770,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - **DNS Security** - DoH setup, DNS leak prevention, DoT, DoQ, and DoH bypass, WAN DNS provider (any of your enabled DoH providers) and order, DNAT coverage
   - Third-party DNS detection (Pi-hole, AdGuard Home, Technitium, NextDNS, ControlD), IPv6 DNS bypass
   - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included, over IPv4 and IPv6
-  - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it; a block missing a required provider is named with what it misses
+  - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it; a block missing a required provider is named with what it misses, and a list whose URL cannot be read is named with that URL
   - **Fix it for me** extends your DNAT and DNS block rules to uncovered networks, or adds a block where none exists, as a [Change Control](#change-control) plan (zone-based firewall)
   - Per-network exclusions for each check (port 53 and DNAT, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Security Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
 - **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards
@@ -979,7 +999,7 @@ Requires Gateway SSH.
 - Alerts cover:
   - Security Audit score drops and new findings; threat attack chains and patterns; Web Application Firewall events
   - A device reaching, or trying to reach, an address on a public block list
-  - WAN port below its usual link speed or at half duplex, and its recovery
+  - WAN port below its usual link speed or at half duplex, and its recovery once the port itself gets faster or returns to full duplex
   - ONT management unresponsive while its SFP still reads light; ONT rebooted; downstream AES encryption enabled or disabled (Network Optimizer Custom PON endpoints); path loss near the ODN class limit, or above its usual level (odi-oss)
   - WAN, LAN, and client speed test regressions
   - UniFi Console and On-Site Agent connection loss; an On-Site Agent tunnel that keeps reconnecting
@@ -1116,7 +1136,7 @@ Requires Gateway SSH.
 - Home Assistant add-ons
 - HTTPS through [NetworkOptimizer-Proxy](https://github.com/Ozark-Connect/NetworkOptimizer-Proxy) (Traefik and Let's Encrypt), including the On-Site Agent tunnel route (`add-agent-tunnel.sh`)
 - External WAN speed test server for a VPS
-- Installable as an app (PWA) on iPhone, iPad, and Android, with pull-to-refresh and a Back button
+- Installable as an app (PWA) on iPhone, iPad, and Android, with pull-to-refresh and a Back button; it reopens on the page and scroll position you left when the system closed it in the background (12 hours)
 - Guided tours of what's new in each release
 - **On this page** - an index of the cards on long pages, to jump between them
 - Encrypted credential storage, with an optional external key file

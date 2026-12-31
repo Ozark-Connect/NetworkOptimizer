@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, cabinetEndsBlocked, DOOR_FRAME_M, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=41';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, cabinetEndsBlocked, DOOR_FRAME_M, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings, shellSegments } from './lan-flow-openings.js?v=42';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -2401,17 +2401,10 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     // direction, so the building's one winding put the siding inside on some floors.
     const shell = [];
     for (const wall of floor.walls) {
-        // By segment: a wall's own material can be stale while per-segment materials differ.
         const pts = wall.points || [];
-        let exterior = false;
-        for (let i = 0; i < pts.length - 1 && !exterior; i++) exterior = EXTERIOR_SHELL.has(_segMat(wall, i));
-        if (!exterior) continue;
         // Its doors and windows are shell too; its railing or Open (Posts) pieces never are (a deck's railing drawn on
         // into a shed's walls put the railing in the shell and turned the shed's siding inside out).
-        for (let i = 0; i < pts.length - 1; i++) {
-            const k = _kindOf(_segMat(wall, i));
-            if (k !== 'guardrail' && k !== 'open') shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
-        }
+        for (const i of shellSegments(wall, _kindOf)) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
     }
     // The floor's outline loop (closed, four or more points, the largest area among its structural walls): a brick,
     // concrete, or log outline is no FINISHED_EXTERIOR shell, but its doors still need an outside.

@@ -3228,7 +3228,7 @@
                         }
                         <div class="form-group">
                             <label class="form-label">Time (@_displayTzAbbrev)</label>
-                            <input type="time" class="form-control" @bind="channelDigestTime" />
+                            <DateTimeInput Type="time" class="form-control" @bind-Value="channelDigestTime" />
                         </div>
                     }
 
@@ -3728,7 +3728,7 @@
                             }
                             <div class="form-group">
                                 <label class="form-label">Time</label>
-                                <input type="time" class="form-control" @bind="SbTime" />
+                                <DateTimeInput Type="time" class="form-control" @bind-Value="SbTime" />
                             </div>
                             <div class="form-group">
                                 <label class="form-label">Keep <span class="tooltip-icon tooltip-icon-sm" data-tooltip="After each backup, older scheduled backups at the destination are deleted so this many remain. Other files are never touched.">?</span></label>
@@ -4424,6 +4424,14 @@
                                                                         {
                                                                             <p class="form-help">On the UniFi gateway - enrollment is preserved, only the binary updates:</p>
                                                                             <CopyableCommand Text="@GatewayUpgradeCommand()" Tooltip="Copy the gateway upgrade command" />
+                                                                            @if (string.IsNullOrWhiteSpace(AgentServerUrl.Url))
+                                                                            {
+                                                                                <div class="form-hint form-hint-warning">
+                                                                                    <span class="warning-icon"><AppIcon Name="warning" /></span>
+                                                                                    <span>This server's reverse-proxied HTTPS address isn't set (<code>REVERSE_PROXIED_HOST_NAME</code>), so the
+                                                                                    command above shows a placeholder and <strong>Run It for Me</strong> is not available. Set it to upgrade from here.</span>
+                                                                                </div>
+                                                                            }
                                                                             <GatewayAgentRunPanel SiteSlug="@site.Slug" IsUpgrade="true" />
                                                                         }
                                                                         else
@@ -9229,15 +9237,14 @@
     private bool _sbBusy => _sbAction != null;
 
     /// <summary>The time field, read and written in the viewer's display zone.</summary>
-    /// <remarks>Mobile pickers send an empty value mid-pick; a non-nullable bind read that as midnight, so empty is ignored.</remarks>
-    private TimeOnly? SbTime
+    private TimeOnly SbTime
     {
         get => new TimeOnly(_sbForm?.Hour ?? 3, _sbForm?.Minute ?? 0);
         set
         {
-            if (_sbForm == null || value is not { } t) return;
-            _sbForm.Hour = t.Hour;
-            _sbForm.Minute = t.Minute;
+            if (_sbForm == null) return;
+            _sbForm.Hour = value.Hour;
+            _sbForm.Minute = value.Minute;
         }
     }
 

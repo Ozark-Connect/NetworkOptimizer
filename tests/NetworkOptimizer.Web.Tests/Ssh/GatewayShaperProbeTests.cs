@@ -86,6 +86,43 @@ public class GatewayShaperProbeTests
     }
 
     [Fact]
+    public void Parse_WifiQosTreeOnTheWan_LimitsFarAboveTheUploadRate()
+    {
+        // A gateway with built-in Wi-Fi after a Wi-Fi change: its QoS tree replaced the 6 Mbps upload root.
+        const string output = """
+            ###TC eth1
+            class htb 1:1000 parent 1:1 leaf 1000: prio 0 rate 2500Mbit ceil 2500Mbit burst 127500b cburst 127500b
+            class htb 1:10 parent 1:1 leaf 10: prio 0 rate 512Kbit ceil 2500Mbit burst 125Kb cburst 127500b
+            class htb 1:1 root rate 2500Mbit ceil 2500Mbit burst 127500b cburst 127500b
+            class htb 1000:1 root rate 2500Mbit ceil 2500Mbit burst 127500b cburst 127500b
+            ###TC ifbeth1
+            class htb 1:1 root rate 53Mbit ceil 53Mbit burst 1490b cburst 1490b
+            class htb 1:2 parent 1:1 leaf 2: prio 7 rate 64bit ceil 53Mbit burst 1500b cburst 1490b
+            """;
+        var target = new ShaperProbeTarget("Fiber", "eth1", "ifbeth1", 53, 6);
+
+        var state = GatewayShaperProbe.Parse(output, new[] { target }).Should().ContainSingle().Subject;
+
+        state.Egress.RootHtbLimitMbps.Should().Be(2500);
+        state.Egress.LimitsFarAbove(state.UpRateMbps).Should().BeTrue();
+        state.Ingress.RootHtbLimitMbps.Should().Be(53);
+        state.Ingress.LimitsFarAbove(state.DownRateMbps).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("class htb 1:1 root rate 6Mbit ceil 6Mbit burst 1b", 6.0)]
+    [InlineData("class htb 1:1 root rate 1500Kbit ceil 1500Kbit burst 1b", 1.5)]
+    [InlineData("class htb 1:1 root rate 10Gbit ceil 10Gbit burst 1b", 10_000.0)]
+    [InlineData("class htb 1000:1 root rate 2500Mbit ceil 2500Mbit\nclass htb 1:1 root rate 6Mbit ceil 6Mbit", 6.0)]
+    [InlineData("class mq :1 root", null)]
+    public void Parse_ReadsTheRootLimitInMbps(string lines, double? expected)
+    {
+        var state = GatewayShaperProbe.Parse($"###TC ppp0\n{lines}\n###TC ifbppp0\n", new[] { PppoeWan }).Single();
+
+        state.Egress.RootHtbLimitMbps.Should().Be(expected);
+    }
+
+    [Fact]
     public void Parse_MultiqueueOnly_IsNotShaped()
     {
         // A physical WAN port left unshaped: the kernel's own mq classes and nothing else.

@@ -14,6 +14,9 @@ public static class SpeedTestLinks
     /// <summary>LAN Speed Test with the result open.</summary>
     public static string LanResult(int resultId) => $"/speedtest?result={resultId}";
 
+    /// <summary>LAN Speed Test's history, narrowed to one device by the address its tests are stored under.</summary>
+    public static string LanHistory(string host) => $"/speedtest?history={Uri.EscapeDataString(host)}";
+
     /// <summary>Client Speed Test with the result open.</summary>
     public static string ClientResult(int resultId) => $"/client-speedtest?result={resultId}";
 

@@ -22,7 +22,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     private Func<DateTime, string>? FormatTime =>
         _displayTime is { } dt ? at => TimeFormatHelper.FormatLocalDateTime(at, dt.Zone, dt.Format) : null;
 
-    private const string OnBootDir = "/data/on_boot.d";
+    internal const string OnBootDir = "/data/on_boot.d";
     private const string PerfTweaksDir = "/data/perf-tweaks";
     private const string SfpModuleDir = "/data/sfp-sgmiiplus";
     // Highest UniFi OS version the perf tweaks + SGMII+ module are verified against, one
@@ -35,13 +35,28 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // 6.1.13 verified on the UXG-Fiber and UXG-Max images (static); 6.1.11 was live-verified on a
     // production UXG-Fiber (unifi-perf-tweaks docs/compat-6.1.13.md, compat-6.1.11.md).
     private static readonly Version MaxSupportedFirmwareUxg = new(6, 1, 13);
+    // The UX7 has its own range, with a floor. Bench tested on UniFi OS 5.2.17, 5.2.18, and 6.2.7: each UX7 image's
+    // own fan code, run against simulated sensors (unifi-perf-tweaks docs/fan-control-tuning.md). Never fold it
+    // into the UCG ceiling: a UCG check says nothing about the UX7's fan code.
+    private static readonly Version MinSupportedFirmwareUx7 = new(5, 2, 17);
+    private static readonly Version MaxSupportedFirmwareUx7 = new(6, 2, 7);
+
+    // A UX7 fan takes about 2 minutes to respond after its daemon restarts, which the boot script does. The extra
+    // minute is deliberate: a stopped fan inside this time is a warning, never a failure.
+    private const int Ux7FanStartSeconds = 180;
+    internal const string FanStartingText = "Starting, up to 2 minutes";
 
     /// <summary>The verified firmware ceiling for a gateway: the UXG line gets UniFi OS releases on its own schedule.</summary>
     internal static Version MaxSupportedFirmwareFor(PerfTweaksGateway? gateway) => gateway switch
     {
         PerfTweaksGateway.UxgFiber or PerfTweaksGateway.UxgMax => MaxSupportedFirmwareUxg,
+        PerfTweaksGateway.Ux7 => MaxSupportedFirmwareUx7,
         _ => MaxSupportedFirmware
     };
+
+    /// <summary>The oldest verified firmware for a gateway, or null when its line has no floor.</summary>
+    internal static Version? MinSupportedFirmwareFor(PerfTweaksGateway? gateway) =>
+        gateway == PerfTweaksGateway.Ux7 ? MinSupportedFirmwareUx7 : null;
 
     /// <summary>
     /// The supported gateway a firmware image code names (the first field of /usr/lib/version, as in UCGF-6.1.11.bin),
@@ -55,6 +70,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         "UCGMAX" => PerfTweaksGateway.UcgMax,
         "UXGA6AA" => PerfTweaksGateway.UxgFiber,
         "UXGB" => PerfTweaksGateway.UxgMax,
+        // The UX7 firmware file is named UDMA69B, but /usr/lib/version inside it starts with UXMAX.
+        "UXMAX" => PerfTweaksGateway.Ux7,
         _ => null,
     };
 
@@ -65,7 +82,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         return string.IsNullOrEmpty(code) ? null : code;
     }
 
-    private static readonly Dictionary<string, string> BootScriptFiles = new()
+    internal static readonly Dictionary<string, string> BootScriptFiles = new()
     {
         ["fan-control"] = "15-fan-control-tuning.sh",
         ["mongodb-ssd"] = "06-mongodb-ssd-offload.sh",
@@ -76,6 +93,14 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         ["sfp-sgmiiplus-port6"] = "19-sfp-sgmiiplus-eth5.sh",
         ["sfp-sgmiiplus"] = "20-sfp-sgmiiplus.sh"
     };
+
+    // Deliberate: this fan script update changes only the UX7, so other gateways keep the deployed one with no prompt.
+    // Both hashes are matched, never the old one alone: the next script version has to prompt every gateway again.
+    private const string FanScriptBeforeUx7 = "4c0476b4f9e3e854e96dfd395765af83";
+    private const string FanScriptWithUx7 = "eca4f6762523fc05a2108cc153890696";
+
+    private static bool IsFanUpdateOnlyForUx7(string deployedHash, string expectedHash, PerfTweaksGateway? gateway) =>
+        gateway != PerfTweaksGateway.Ux7 && deployedHash == FanScriptBeforeUx7 && expectedHash == FanScriptWithUx7;
 
     /// <summary>One SFP+ cage the SGMII+ patch can switch. <paramref name="Prefix"/> keys its status sections.</summary>
     internal sealed record SfpPort(string TweakId, string Iface, string ModuleName, string Uniphy, string LogName, string Prefix)
@@ -344,6 +369,33 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     private Task<(bool success, string output)> RunCommandAsync(string command, TimeSpan? timeout = null)
         => _gatewaySsh.RunCommandAsync(command, timeout);
 
+    /// <summary>Reads the firmware image, model, version, and boot script hashes. The Access Point check runs it too.</summary>
+    internal const string IdentityProbe =
+        // Gateway model and firmware. Identify the gateway from its own firmware, never from UniFi Network's
+        // device record: these tweaks patch kernel modules and registers, so a wrong model must read as
+        // unsupported. The firmware image code decides support; the model label is only shown.
+        "echo '---FIRMWARE_IMAGE---'; head -1 /usr/lib/version 2>/dev/null; echo; " +
+        "echo '---GATEWAY_MODEL---'; ubnt-device-info model_short 2>/dev/null || (grep -i '^shortname=' /proc/ubnthal/system.info 2>/dev/null | cut -d= -f2-) || echo 'unknown'; echo; " +
+        "echo '---FIRMWARE_VERSION---'; ubnt-device-info firmware 2>/dev/null || (grep -i '^version=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '\"') || echo 'unknown'; echo; " +
+        // Boot script hashes (for version checking)
+        $"echo '---SCRIPT_HASHES---'; for s in 15-fan-control-tuning.sh 06-mongodb-ssd-offload.sh 07-mongodb-ssd-backup.sh 08-postgresql-ssd-offload.sh 09-postgresql-ssd-backup.sh 10-journald-volatile.sh 19-sfp-sgmiiplus-eth5.sh 20-sfp-sgmiiplus.sh; do [ -f {OnBootDir}/$s ] && echo \"$s:$(md5sum {OnBootDir}/$s | cut -d' ' -f1)\"; done; ";
+
+    /// <summary>Reads the fan script and fan controller state. The Access Point check runs it too.</summary>
+    internal const string FanProbe =
+        // Fan control
+        $"echo '---FAN_BOOT_SCRIPT---'; test -f {OnBootDir}/15-fan-control-tuning.sh && echo 'exists' || echo 'missing'; " +
+        "echo '---FAN_PWM---'; cat /sys/class/hwmon/hwmon0/pwm1 2>/dev/null || echo 'N/A'; " +
+        "echo '---FAN_RPM---'; cat /sys/class/hwmon/hwmon0/fan1_input 2>/dev/null || echo 'N/A'; " +
+        "echo '---FAN_TEMPS---'; for f in /sys/class/hwmon/hwmon0/temp*_input; do [ -f \"$f\" ] && echo \"$(basename $f .input):$(($(cat $f)/1000))\"; done; " +
+        "echo '---CPU_DIE_TEMP---'; cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -1 | awk '{printf \"%d\", $1/1000}'; echo; " +
+        "echo '---FAN_LOG---'; tail -3 /var/log/fan-control-tuning.log 2>/dev/null || echo 'no log'; " +
+        // UniFi OS 6.0 moved the fan PID loop out of uhwd into a dedicated daemon,
+        // ufcd, which exists in no 5.1.x image. Report whichever one owns the loop.
+        "echo '---FAN_DAEMON---'; systemctl cat ufcd.service >/dev/null 2>&1 && echo 'ufcd' || echo 'uhwd'; " +
+        "echo '---FAN_DAEMON_STATUS---'; systemctl is-active \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null || echo 'inactive'; " +
+        // Seconds since that daemon started, both from the monotonic clock
+        "echo '---FAN_DAEMON_AGE---'; m=$(systemctl show -p ActiveEnterTimestampMonotonic \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null | cut -d= -f2); awk -v m=\"${m:-0}\" '{ if (m > 0) printf \"%d\", $1 - m / 1000000 }' /proc/uptime; echo; ";
+
     public async Task<PerfTweaksStatus> CheckAllStatusAsync()
     {
         var status = new PerfTweaksStatus();
@@ -356,25 +408,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 // (shared gateway boot infrastructure - NetworkOptimizer.Web.Services.Ssh.UdmBootService).
                 "echo '---UDM_BOOT_CHECK---'; test -f /etc/systemd/system/udm-boot.service && echo 'installed' || echo 'missing'; " +
                 "echo '---UDM_BOOT_ENABLED---'; systemctl is-enabled udm-boot 2>/dev/null || echo 'disabled'; " +
-                // Gateway model and firmware. Identify the gateway from its own firmware, never from UniFi Network's
-                // device record: these tweaks patch kernel modules and registers, so a wrong model must read as
-                // unsupported. The firmware image code decides support; the model label is only shown.
-                "echo '---FIRMWARE_IMAGE---'; head -1 /usr/lib/version 2>/dev/null; echo; " +
-                "echo '---GATEWAY_MODEL---'; ubnt-device-info model_short 2>/dev/null || (grep -i '^shortname=' /proc/ubnthal/system.info 2>/dev/null | cut -d= -f2-) || echo 'unknown'; echo; " +
-                "echo '---FIRMWARE_VERSION---'; ubnt-device-info firmware 2>/dev/null || (grep -i '^version=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '\"') || echo 'unknown'; echo; " +
-                // Boot script hashes (for version checking)
-                $"echo '---SCRIPT_HASHES---'; for s in 15-fan-control-tuning.sh 06-mongodb-ssd-offload.sh 07-mongodb-ssd-backup.sh 08-postgresql-ssd-offload.sh 09-postgresql-ssd-backup.sh 10-journald-volatile.sh 19-sfp-sgmiiplus-eth5.sh 20-sfp-sgmiiplus.sh; do [ -f {OnBootDir}/$s ] && echo \"$s:$(md5sum {OnBootDir}/$s | cut -d' ' -f1)\"; done; " +
-                // Fan control
-                $"echo '---FAN_BOOT_SCRIPT---'; test -f {OnBootDir}/15-fan-control-tuning.sh && echo 'exists' || echo 'missing'; " +
-                "echo '---FAN_PWM---'; cat /sys/class/hwmon/hwmon0/pwm1 2>/dev/null || echo 'N/A'; " +
-                "echo '---FAN_RPM---'; cat /sys/class/hwmon/hwmon0/fan1_input 2>/dev/null || echo 'N/A'; " +
-                "echo '---FAN_TEMPS---'; for f in /sys/class/hwmon/hwmon0/temp*_input; do [ -f \"$f\" ] && echo \"$(basename $f .input):$(($(cat $f)/1000))\"; done; " +
-                "echo '---CPU_DIE_TEMP---'; cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -1 | awk '{printf \"%d\", $1/1000}'; echo; " +
-                "echo '---FAN_LOG---'; tail -3 /var/log/fan-control-tuning.log 2>/dev/null || echo 'no log'; " +
-                // UniFi OS 6.0 moved the fan PID loop out of uhwd into a dedicated daemon,
-                // ufcd, which exists in no 5.1.x image. Report whichever one owns the loop.
-                "echo '---FAN_DAEMON---'; systemctl cat ufcd.service >/dev/null 2>&1 && echo 'ufcd' || echo 'uhwd'; " +
-                "echo '---FAN_DAEMON_STATUS---'; systemctl is-active \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null || echo 'inactive'; " +
+                IdentityProbe +
+                FanProbe +
                 // SSD availability (for MongoDB SSD tweak gating)
                 "echo '---SSD_VOLUME---'; (mountpoint -q /volume1 2>/dev/null && echo '/volume1') || (for d in /volume/*/; do [ -d \"$d\" ] && mountpoint -q \"${d%/}\" 2>/dev/null && echo \"${d%/}\" && break; done) || echo 'none'; " +
                 // MongoDB SSD
@@ -652,10 +687,17 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         status.FirmwareVersion = fwRaw;
         var maxFirmware = MaxSupportedFirmwareFor(status.Gateway);
         status.MaxSupportedFirmware = maxFirmware.ToString();
+        var minFirmware = MinSupportedFirmwareFor(status.Gateway);
         if (Version.TryParse(fwRaw, out var fwVersion))
-            status.FirmwareSupported = fwVersion <= maxFirmware;
+        {
+            var belowMinimum = minFirmware != null && fwVersion < minFirmware;
+            status.RequiredFirmware = belowMinimum ? minFirmware!.ToString() : null;
+            status.FirmwareSupported = !belowMinimum && fwVersion <= maxFirmware;
+        }
         else
+        {
             status.FirmwareSupported = false;
+        }
 
         // SSD availability
         var ssdVolume = GetSection(sections, "SSD_VOLUME").Trim();
@@ -669,13 +711,21 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         fanStatus.RuntimeDetected = fanLogExists;
         if (fanStatus.BootScriptDeployed || fanLogExists)
         {
-            fanStatus.IsActive = fanStatus.BootScriptDeployed;
             var pwm = GetSection(sections, "FAN_PWM").Trim();
             var rpm = GetSection(sections, "FAN_RPM").Trim();
             var fanDaemon = GetSection(sections, "FAN_DAEMON").Trim();
             if (string.IsNullOrEmpty(fanDaemon)) fanDaemon = "uhwd";
             var fanDaemonActive = GetSection(sections, "FAN_DAEMON_STATUS").Trim() == "active";
-            fanStatus.HealthChecks.Add(new("Fan Speed", rpm != "N/A" ? $"{rpm} RPM (PWM {pwm})" : "N/A", fanDaemonActive ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
+            // The stock UX7 keeps its fan off while the fan daemon runs, so the daemon alone proves nothing there.
+            var fanStopped = status.Gateway == PerfTweaksGateway.Ux7 && !IsFanTurning(rpm, pwm);
+            var fanStarting = fanStopped && int.TryParse(GetSection(sections, "FAN_DAEMON_AGE").Trim(), out var daemonAge)
+                && daemonAge < Ux7FanStartSeconds;
+            fanStatus.IsActive = fanStatus.BootScriptDeployed && (!fanStopped || fanStarting);
+            var fanSpeedStatus = !fanDaemonActive ? HealthCheckStatus.Error
+                : fanStarting ? HealthCheckStatus.Warning
+                : fanStopped ? HealthCheckStatus.Error : HealthCheckStatus.Ok;
+            fanStatus.HealthChecks.Add(new("Fan Speed",
+                fanStarting && fanDaemonActive ? FanStartingText : rpm != "N/A" ? $"{rpm} RPM (PWM {pwm})" : "N/A", fanSpeedStatus));
 
             var cpuDieTemp = GetSection(sections, "CPU_DIE_TEMP").Trim();
             if (int.TryParse(cpuDieTemp, out var cpuDie))
@@ -920,7 +970,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             {
                 if (remoteHashes.TryGetValue(scriptName, out var remoteHash) &&
                     ExpectedHashes.Value.TryGetValue(scriptName, out var expectedHash) &&
-                    remoteHash != expectedHash)
+                    remoteHash != expectedHash && !IsFanUpdateOnlyForUx7(remoteHash, expectedHash, status.Gateway))
                 {
                     tweak.ScriptOutdated = true;
                     tweak.HealthChecks.Add(new("Boot Script", "Update available", HealthCheckStatus.Warning));
@@ -928,6 +978,51 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// True when the fan reports a speed, or has no readable speed but is commanded on. A commanded fan that
+    /// reads 0 RPM is stalled, and one with neither value readable is not shown as turning.
+    /// </summary>
+    internal static bool IsFanTurning(string rpm, string pwm) =>
+        int.TryParse(rpm, out var speed) ? speed > 0 : int.TryParse(pwm, out var duty) && duty > 0;
+
+    /// <summary>
+    /// Removes Fan Control Tuning from a UX7 and restores its own stock fan settings, live. Prints
+    /// removed_needs_reboot when any step fails: a reboot restores all of them.
+    /// </summary>
+    internal static string Ux7FanRemoveCommand()
+    {
+        // Reads the values back, so a write that did not land asks for the reboot.
+        const string resetScript = """
+            import threading, time
+            from ustd.statusdb.sdb_client import SDBClient
+            c = SDBClient()
+            t = threading.Thread(target=c.run, daemon=True)
+            t.start()
+            time.sleep(1)
+            fan = c.get("config.fan")
+            pid = fan["PID"]
+            stock = {"cpu": 97, "sensor-1": 95, "sensor-2": 95, "wifi-1": 97, "wifi-2": 97}
+            for k, v in stock.items():
+                if k in pid:
+                    pid[k][0] = v
+            fan["standby"] = 11
+            fan["calc_type"] = "table"
+            c.update("config.fan", fan)
+            time.sleep(1)
+            after = c.get("config.fan")
+            assert after["calc_type"] == "table" and after["PID"]["cpu"][0] == 97
+            """;
+        // The boot script masks UniFi's fan mode switch. Stop it first, since it saves its state on exit, and delete
+        // that state before the start: one saved while the CPU was hot selects PID mode, where a boot starts in table mode.
+        return $"rm -f {OnBootDir}/{BootScriptFiles["fan-control"]} /var/log/fan-control-tuning.log; " +
+            "systemctl stop ustd-fan-switch.service 2>/dev/null; " +
+            $"echo '{GatewayFile.ToBase64(resetScript)}' | base64 -d | python3 2>/dev/null; reset=$?; " +
+            "systemctl restart \"$(systemctl cat ufcd.service >/dev/null 2>&1 && echo ufcd || echo uhwd)\" 2>/dev/null; restart=$?; " +
+            "systemctl unmask --runtime ustd-fan-switch.service >/dev/null 2>&1; rm -f /tmp/ustd-switch-state; " +
+            "systemctl start ustd-fan-switch.service 2>/dev/null; start=$?; " +
+            "[ $reset -eq 0 ] && [ $restart -eq 0 ] && [ $start -eq 0 ] && echo 'removed' || echo 'removed_needs_reboot'";
     }
 
     /// <summary>Applies the site's stored PerfTweakSettings (manual deploys, decommission record).</summary>
@@ -1403,7 +1498,11 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 // "successful" removal would silently fail to revert anything.
                 var canResetSdb = status?.Gateway is PerfTweaksGateway.UcgFiber or PerfTweaksGateway.UxgFiber;
 
-                if (canResetSdb)
+                if (status?.Gateway == PerfTweaksGateway.Ux7)
+                {
+                    removeCmd = Ux7FanRemoveCommand();
+                }
+                else if (canResetSdb)
                 {
                     var resetScript = """
                         import threading, time
@@ -1547,7 +1646,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         return await _sqmDeployment.InstallUdmBootAsync();
     }
 
-    private static string? ReadEmbeddedResource(string fileName)
+    internal static string? ReadEmbeddedResource(string fileName)
     {
         var assembly = Assembly.GetExecutingAssembly();
         var resourceName = assembly.GetManifestResourceNames()
@@ -1578,7 +1677,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         return ms.ToArray();
     }
 
-    private static Dictionary<string, string> ParseDelimitedOutput(string output)
+    internal static Dictionary<string, string> ParseDelimitedOutput(string output)
     {
         var sections = new Dictionary<string, string>();
         var lines = output.Split('\n');
@@ -1607,7 +1706,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         return sections;
     }
 
-    private static string GetSection(Dictionary<string, string> sections, string key)
+    internal static string GetSection(Dictionary<string, string> sections, string key)
         => sections.TryGetValue(key, out var value) ? value : "";
 
     private static string FormatHexRegister(string raw)
@@ -1714,7 +1813,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
 }
 
 /// <summary>The gateways Performance Tweaks supports, each identified by its firmware image.</summary>
-public enum PerfTweaksGateway { UcgFiber, UcgMax, UxgFiber, UxgMax }
+public enum PerfTweaksGateway { UcgFiber, UcgMax, UxgFiber, UxgMax, Ux7 }
 
 public class PerfTweaksStatus
 {
@@ -1729,6 +1828,9 @@ public class PerfTweaksStatus
 
     /// <summary>Verified firmware ceiling for this gateway's model, for the unsupported-firmware notice.</summary>
     public string? MaxSupportedFirmware { get; set; }
+
+    /// <summary>The oldest verified firmware, set only when the gateway runs something older.</summary>
+    public string? RequiredFirmware { get; set; }
     public bool SsdAvailable { get; set; }
     public string? SsdMountPath { get; set; }
     public bool SfpModuleAlreadyLoaded { get; set; }
