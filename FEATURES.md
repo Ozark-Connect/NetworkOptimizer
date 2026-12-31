@@ -1136,7 +1136,7 @@ Requires Gateway SSH.
 - Home Assistant add-ons
 - HTTPS through [NetworkOptimizer-Proxy](https://github.com/Ozark-Connect/NetworkOptimizer-Proxy) (Traefik and Let's Encrypt), including the On-Site Agent tunnel route (`add-agent-tunnel.sh`)
 - External WAN speed test server for a VPS
-- Installable as an app (PWA) on iPhone, iPad, and Android, with pull-to-refresh and a Back button
+- Installable as an app (PWA) on iPhone, iPad, and Android, with pull-to-refresh and a Back button; it reopens on the page and scroll position you left when the system closed it in the background (12 hours)
 - Guided tours of what's new in each release
 - **On this page** - an index of the cards on long pages, to jump between them
 - Encrypted credential storage, with an optional external key file
