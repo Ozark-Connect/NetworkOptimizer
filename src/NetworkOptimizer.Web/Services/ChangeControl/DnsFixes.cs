@@ -80,6 +80,13 @@ public static class DnsFixes
         var scope = Scope(live, kind, notes, allowGuestPublicDns, exclusions);
         var coverage = ZonePaths.DnsCoverage(live, allowGuestPublicDns, exclusions);
         var uncovered = scope.Where(n => !Covered(coverage, kind, ConfigState.IdOf(n))).ToList();
+        // A block whose Network List could not be read may already cover the network: a second block beside it is no fix.
+        foreach (var n in kind == Kind.Doh ? uncovered.ToList() : [])
+        {
+            if (!coverage.DohUnreadBlocks.TryGetValue(Str(n["name"]) ?? "", out var unread)) continue;
+            uncovered.Remove(n);
+            notes.Add($"{Str(n["name"])}: {unread[0].RuleName} uses the Network List {unread[0].List.Name}, which could not be read, so it is left alone.");
+        }
         if (uncovered.Count == 0) return null;
 
         var changed = kind == Kind.Dnat

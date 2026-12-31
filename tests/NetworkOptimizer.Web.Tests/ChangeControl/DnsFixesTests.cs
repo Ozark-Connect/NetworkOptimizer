@@ -344,7 +344,7 @@ public class DnsFixesTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Doh_ABlockOnADynamicNetworkList_CoversItsZone_OnceTheListIsResolved(bool resolved)
+    public void Doh_ABlockOnADynamicNetworkList_IsLeftAlone_WhetherOrNotTheListWasRead(bool resolved)
     {
         const string url = "https://example.com/lists/doh.txt";
         var site = PerZoneSite();
@@ -367,8 +367,9 @@ public class DnsFixesTests
 
         var zones = fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
             .Select(p => p["source"]!["zone_id"]!.ToString()).ToList();
-        if (resolved) zones.Should().NotContain("z-untr", "the dynamic list already blocks DoH for IoT");
-        else zones.Should().Contain("z-untr");
+        zones.Should().Contain("z-int").And.NotContain("z-untr", resolved
+            ? "the dynamic list already blocks DoH for IoT" : "an unread list may already block DoH for IoT");
+        fix.Notes.Any(n => n.StartsWith("IoT: [DNS] Block DoH from IoT uses the Network List DoH List")).Should().Be(!resolved);
         fix.Desired.Get("firewallgroup").Single()["group_members"].Should().BeNull("resolved members are never written back");
     }
 

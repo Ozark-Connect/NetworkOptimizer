@@ -91,6 +91,7 @@ public static class IssueTypes
     public const string Dns53PartialCoverage = "DNS_53_PARTIAL_COVERAGE";
     public const string DnsNoDotBlock = "DNS_NO_DOT_BLOCK";
     public const string DnsNoDohBlock = "DNS_NO_DOH_BLOCK";
+    public const string DnsDohListUnread = "DNS_DOH_LIST_UNREAD";
     public const string DnsNoDoqBlock = "DNS_NO_DOQ_BLOCK";
     public const string DnsIsp = "DNS_ISP";
     public const string DnsWanMismatch = "DNS_WAN_MISMATCH";

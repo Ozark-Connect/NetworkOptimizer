@@ -2511,7 +2511,7 @@ public partial class AuditService : IAuditScanService
 
         // DNS security issues
         Audit.IssueTypes.DnsLeakage or Audit.IssueTypes.DnsSharedServers or Audit.IssueTypes.DnsNoDoh or Audit.IssueTypes.DnsDohAuto or Audit.IssueTypes.DnsNo53Block or
-        Audit.IssueTypes.DnsNoDotBlock or Audit.IssueTypes.DnsNoDohBlock or Audit.IssueTypes.DnsIsp or
+        Audit.IssueTypes.DnsNoDotBlock or Audit.IssueTypes.DnsNoDohBlock or Audit.IssueTypes.DnsDohListUnread or Audit.IssueTypes.DnsIsp or
         Audit.IssueTypes.DnsWanMismatch or Audit.IssueTypes.DnsWanOrder or Audit.IssueTypes.DnsWanNoStatic or Audit.IssueTypes.DnsDeviceMisconfigured => "DNS Security",
 
         // UPnP security issues
@@ -2622,6 +2622,7 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.DnsNo53Block => "DNS: No Leak Prevention",
             Audit.IssueTypes.DnsNoDotBlock => "DNS: DoT Not Blocked",
             Audit.IssueTypes.DnsNoDohBlock => "DNS: DoH Bypass Not Blocked",
+            Audit.IssueTypes.DnsDohListUnread => "DNS: DoH Network List Not Read",
             Audit.IssueTypes.DnsNoDoqBlock => "DNS: DoQ Not Blocked",
             Audit.IssueTypes.DnsIsp => "DNS: Using ISP Servers",
             Audit.IssueTypes.DnsWanMismatch => "DNS: WAN Mismatch",
@@ -2812,6 +2813,7 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.DnsNo53Block => "Create a firewall rule to block outbound UDP port 53 to Internet for all VLANs.",
         Audit.IssueTypes.DnsNoDotBlock => "Create a firewall rule to block outbound TCP port 853 to Internet.",
         Audit.IssueTypes.DnsNoDohBlock => "Create a firewall rule to block HTTPS to known DoH provider domains.",
+        Audit.IssueTypes.DnsDohListUnread => "Check that the Network List's URL still works, and correct it in UniFi Network.",
         Audit.IssueTypes.DnsIsp => "Configure custom DNS servers or enable DoH with a privacy-focused provider.",
         Audit.IssueTypes.DnsWanMismatch => "Set WAN DNS servers to match your DoH provider.",
         Audit.IssueTypes.DnsWanNoStatic => "Configure static DNS on the WAN interface to use your DoH provider's servers.",

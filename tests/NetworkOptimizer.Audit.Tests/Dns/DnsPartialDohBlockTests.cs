@@ -245,6 +245,116 @@ public class DnsPartialDohBlockTests : IDisposable
         }
     }
 
+    private const string ListUrl = "https://example.com/lists/doh.txt";
+    private static readonly UnreadNetworkList UnreadIpv4 = new("Provider List", ListUrl, IsIpv6: false);
+    private static readonly UnreadNetworkList UnreadIpv6 = new("Provider List v6", "https://example.com/lists/doh6.txt", IsIpv6: true);
+
+    [Fact]
+    public async Task AnUnreadList_IsNamedWithItsUrl_AndItsNetworksAreNotCalledUncovered()
+    {
+        var result = await Analyze([ListBlock("Block DoH", UnreadIpv4)], [Home(), IoT()]);
+
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsNoDohBlock);
+        var issue = result.Issues.Where(i => i.Type == IssueTypes.DnsDohListUnread).Should().ContainSingle().Subject;
+        issue.Message.Should().Be($"The Network List Provider List could not be read from {ListUrl}, so Block DoH may not block DoH. Affected networks: Home, IoT");
+        issue.RecommendedAction.Should().Contain("UniFi Network");
+        result.HasDohBlockRule.Should().BeFalse("an unread list is never credited");
+        var table = ConfigAuditEngine.BuildDnsSecurityInfo(result)!;
+        table.DohProvidesFullCoverage.Should().BeFalse();
+        table.DohGap.Should().Be("Provider List not read");
+        table.FullyProtected.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ANetworkNoRuleCovers_IsStillUncovered_BesideAnUnreadList()
+    {
+        var result = await Analyze([ListBlock("Block DoH", UnreadIpv4, "zone-internal")], [Home(), IoT()]);
+
+        result.Issues.Single(i => i.Type == IssueTypes.DnsDohListUnread).Message.Should().EndWith("Affected networks: Home");
+        Finding(result).Message.Should().EndWith("Uncovered networks: IoT");
+        Finding(result).Metadata!["uncovered_networks"].Should().BeEquivalentTo(new[] { "IoT" });
+    }
+
+    [Fact]
+    public async Task AnUnreadList_SaysNothing_WhereAnotherRuleBlocksEveryProvider()
+    {
+        var result = await Analyze([ListBlock("Block DoH", UnreadIpv4), DomainBlock("all", AllDomains)], [Home(), IoT()]);
+
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsDohListUnread || i.Type == IssueTypes.DnsNoDohBlock);
+        ConfigAuditEngine.BuildDnsSecurityInfo(result)!.DohGap.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AnUnreadList_ReplacesTheMissingProviders_OfAPartialBlock()
+    {
+        var result = await Analyze([ListBlock("Block DoH", UnreadIpv4), DomainBlock("some", AllDomains[..3])], [Home()]);
+
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsNoDohBlock);
+        result.Issues.Should().ContainSingle(i => i.Type == IssueTypes.DnsDohListUnread);
+    }
+
+    [Fact]
+    public async Task ANetworkExcludedFromDoh_IsNotNamedForAnUnreadList()
+    {
+        var result = await Analyze([ListBlock("Block DoH", UnreadIpv4)], [Home(), IoT()], dohExcluded: [20]);
+        result.Issues.Single(i => i.Type == IssueTypes.DnsDohListUnread).Message.Should().EndWith("Affected networks: Home");
+
+        var all = await Analyze([ListBlock("Block DoH", UnreadIpv4)], [Home(), IoT()], dohExcluded: [10, 20]);
+        all.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsDohListUnread || i.Type == IssueTypes.DnsNoDohBlock);
+    }
+
+    [Theory]
+    [InlineData("allow")]
+    [InlineData("disabled")]
+    [InlineData("all-except")]
+    [InlineData("threat-feed")]
+    [InlineData("ipv6-list")]
+    public async Task AnUnreadList_ThatCannotBeTheIpv4DohBlock_LeavesTheUsualFinding(string variant)
+    {
+        var rule = variant switch
+        {
+            "allow" => ListBlock("Allow DoH", UnreadIpv4, action: "ALLOW"),
+            "disabled" => ListBlock("Block DoH", UnreadIpv4, enabled: false),
+            "all-except" => ListBlock("Block DoH", UnreadIpv4, opposite: true),
+            "threat-feed" => ListBlock("Block Threats", new("Threat Feed", "https://example.com/dns-blocklists/threats.txt", false), port: null),
+            _ => ListBlock("Block DoH", UnreadIpv6),
+        };
+
+        var result = await Analyze([rule], [Home()]);
+
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsDohListUnread);
+        Finding(result).Message.Should().StartWith(NoRule);
+    }
+
+    [Fact]
+    public async Task AnUnreadIpv6List_IsAnIpv6Finding_WhenIpv4IsBlocked()
+    {
+        var result = await Analyze([IpBlock("v4", Ipv4), ListBlock("Block DoH v6", UnreadIpv6)], [Home(v6: true)]);
+
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsNoDohBlock);
+        var issue = result.Issues.Where(i => i.Type == IssueTypes.DnsDohListUnread).Should().ContainSingle().Subject;
+        issue.Message.Should().Contain("may not block DoH over IPv6");
+        IpFamilyText.IsIpv6Only(issue.Metadata).Should().BeTrue();
+        var table = ConfigAuditEngine.BuildDnsSecurityInfo(result)!;
+        table.DohProvidesFullCoverage.Should().BeFalse();
+        table.DohGap.Should().Be("Provider List v6 not read");
+    }
+
+    [Theory]
+    [InlineData("https://user:secret@example.com/doh.txt?key=secret", "https://example.com/doh.txt")]
+    [InlineData("https://example.com:8443/doh.txt", "https://example.com:8443/doh.txt")]
+    [InlineData("not a url", "not a url")]
+    public void AnUnreadListsUrl_IsShownWithoutSignInOrQuery(string url, string shown) =>
+        new UnreadNetworkList("List", url, false).DisplayUrl.Should().Be(shown);
+
+    private static FirewallRule ListBlock(string name, UnreadNetworkList list, string? zone = null, string? port = "443",
+        string action = "BLOCK", bool enabled = true, bool opposite = false) => new()
+    {
+        Id = name, Name = name, Action = action, Enabled = enabled, Index = 1, Protocol = "all", DestinationPort = port,
+        SourceZoneId = zone, SourceMatchingTarget = "ANY", DestinationZoneId = External, DestinationMatchingTarget = "IP",
+        DestinationMatchOppositeIps = opposite, UnreadDestinationLists = [list]
+    };
+
     private static AuditIssue Finding(DnsSecurityResult result) =>
         result.Issues.Where(i => i.Type == IssueTypes.DnsNoDohBlock).Should().ContainSingle().Subject;
 

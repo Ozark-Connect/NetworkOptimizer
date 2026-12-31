@@ -280,6 +280,11 @@ public class FirewallRule
     /// </summary>
     public bool HasUnresolvedSourcePortGroup { get; init; }
 
+    /// <summary>
+    /// Dynamic Network Lists the destination uses whose addresses could not be read, so what the rule matches is unknown.
+    /// </summary>
+    public IReadOnlyList<UnreadNetworkList> UnreadDestinationLists { get; init; } = [];
+
     // === Connection State Matching ===
 
     /// <summary>

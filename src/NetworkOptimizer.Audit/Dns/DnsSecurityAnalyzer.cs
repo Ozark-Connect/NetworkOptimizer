@@ -125,7 +125,11 @@ public class DnsSecurityAnalyzer
         result.DohExcludedEverywhere = Exclude(dohExcludedVlanIds, result.DohUncoveredNetworks, result.DohExcludedNetworks);
         result.DotExcludedEverywhere = Exclude(dotDoqExcludedVlanIds, result.DotUncoveredNetworks, result.DotExcludedNetworks);
         result.DoqExcludedEverywhere = Exclude(dotDoqExcludedVlanIds, result.DoqUncoveredNetworks, result.DoqExcludedNetworks);
-        foreach (var name in result.DohExcludedNetworks) result.DohMissingProviders.Remove(name);
+        foreach (var name in result.DohExcludedNetworks)
+        {
+            result.DohMissingProviders.Remove(name);
+            result.DohUnreadBlocks.Remove(name);
+        }
         if (result.HasDohBlockRule) result.DohProvidesFullCoverage = result.DohUncoveredNetworks.Count == 0;
         if (result.HasDotBlockRule) result.DotProvidesFullCoverage = result.DotUncoveredNetworks.Count == 0;
         if (result.HasDoqBlockRule) result.DoqProvidesFullCoverage = result.DoqUncoveredNetworks.Count == 0;
@@ -695,6 +699,16 @@ public class DnsSecurityAnalyzer
                 }
             }
 
+            if (networks != null && blocks.UnreadDohLists.Count > 0)
+            {
+                foreach (var network in networks.Where(n => !string.IsNullOrEmpty(n.Name) && rule.AppliesToSourceNetwork(n, family)))
+                {
+                    if (!result.DohUnreadBlocks.TryGetValue(network.Name, out var unread))
+                        result.DohUnreadBlocks[network.Name] = unread = [];
+                    unread.AddRange(blocks.UnreadDohLists.Select(l => new UnreadDohBlock(string.IsNullOrWhiteSpace(name) ? "(unnamed rule)" : name, l)));
+                }
+            }
+
             // Port-based detection: rule must target ALL destinations in the zone.
             // Rules with specific destination IPs/networks/domains/apps don't block all DNS.
             // WEB and APP rules are evaluated in their own sections below.
@@ -910,18 +924,22 @@ public class DnsSecurityAnalyzer
                     result.HasDohBlockRule = true;
                     result.DohRuleName ??= blocked.Rules[0];
                 }
-                else if (blocked.Doh.Count >= MinPartialDohProviders && !string.IsNullOrEmpty(network.Name))
+                else if (blocked.Doh.Count >= MinPartialDohProviders && !string.IsNullOrEmpty(network.Name)
+                         && !result.DohUnreadBlocks.ContainsKey(network.Name)) // the unread list may hold the missing ones
                 {
                     result.DohMissingProviders[network.Name] = RequiredDohProviders.Where(p => !blocked.Doh.Contains(p)).ToList();
                 }
             }
+            // Another rule that blocks every provider covers the network, whatever the unread list holds.
+            foreach (var network in networks.Where(n => result.DohCoveredNetworkIds.Contains(n.Id)))
+                result.DohUnreadBlocks.Remove(network.Name);
             if (result.HasDns53BlockRule)
                 result.Dns53ProvidesFullCoverage = CalculateCoverage(networks, result.Dns53CoveredNetworkIds, result.Dns53CoveredNetworks, result.Dns53UncoveredNetworks, "DNS53");
             if (result.HasDotBlockRule)
                 result.DotProvidesFullCoverage = CalculateCoverage(networks, result.DotCoveredNetworkIds, result.DotCoveredNetworks, result.DotUncoveredNetworks, "DoT");
             if (result.HasDoqBlockRule)
                 result.DoqProvidesFullCoverage = CalculateCoverage(networks, result.DoqCoveredNetworkIds, result.DoqCoveredNetworks, result.DoqUncoveredNetworks, "DoQ");
-            if (result.HasDohBlockRule || result.DohMissingProviders.Count > 0)
+            if (result.HasDohBlockRule || result.DohMissingProviders.Count > 0 || result.DohUnreadBlocks.Count > 0)
                 result.DohProvidesFullCoverage = CalculateCoverage(networks, result.DohCoveredNetworkIds, result.DohCoveredNetworks, result.DohUncoveredNetworks, "DoH");
         }
     }
@@ -1045,6 +1063,8 @@ public class DnsSecurityAnalyzer
         public IReadOnlySet<string> DohProviders { get; init; } = new HashSet<string>();
         /// <summary>The same for DoH3 (UDP 443).</summary>
         public IReadOnlySet<string> Doh3Providers { get; init; } = new HashSet<string>();
+        /// <summary>Lists that would block DoH here but could not be read. Never credited: the block may hold nothing.</summary>
+        public IReadOnlyList<UnreadNetworkList> UnreadDohLists { get; init; } = [];
     }
 
     /// <summary>
@@ -1111,6 +1131,10 @@ public class DnsSecurityAnalyzer
             }
         }
 
+        var unreadDohLists = outward && target == "IP" && !rule.DestinationMatchOppositeIps && rule.UnreadDestinationLists.Count > 0 && Blocks("443", "tcp")
+            ? rule.UnreadDestinationLists.Where(l => l.IsIpv6 == (family == IpFamily.IPv6) && LooksLikeDohList(rule, l)).ToList()
+            : [];
+
         // DNS apps are port-based under the hood. Legacy rules (combined-traffic API) carry no protocol: all of them.
         bool dns53App = false, dotApp = false, doqApp = false, dohApp = false, doh3App = false;
         if (external && target == "APP" && rule.AppIds is { Count: > 0 } apps)
@@ -1129,8 +1153,44 @@ public class DnsSecurityAnalyzer
         {
             DohProviders = dohProviders,
             Doh3Providers = doh3Providers,
+            UnreadDohLists = unreadDohLists,
         };
     }
+
+    /// <summary>
+    /// Whether an unread list is meant to block DoH, by the rule's port and the names: a threat feed that is down
+    /// says nothing about DoH. "dns" counts in a name only, since blocklist repositories carry it in every URL.
+    /// </summary>
+    private static bool LooksLikeDohList(FirewallRule rule, UnreadNetworkList list)
+    {
+        static bool Has(string? text, string word) => text?.Contains(word, StringComparison.OrdinalIgnoreCase) == true;
+        return rule is { DestinationPort: "443", DestinationMatchOppositePorts: false }
+            || Has(list.Url, "doh") || Has(list.Name, "doh") || Has(list.Name, "dns") || Has(rule.Name, "doh") || Has(rule.Name, "dns");
+    }
+
+    /// <summary>One finding per unread list. Its own type on purpose: Fix it for me would add a second block beside the one that exists.</summary>
+    private static IEnumerable<AuditIssue> UnreadDohListIssues(DnsSecurityResult result, Dictionary<string, List<UnreadDohBlock>> unread, bool ipv6) =>
+        unread.SelectMany(n => n.Value.Select(b => (Network: n.Key, Block: b)))
+            .GroupBy(x => x.Block.List)
+            .Select(list =>
+            {
+                var rules = list.Select(x => x.Block.RuleName).Distinct().ToList();
+                return new AuditIssue
+                {
+                    Type = IssueTypes.DnsDohListUnread,
+                    Severity = AuditSeverity.Recommended,
+                    DeviceName = result.GatewayName,
+                    Message = $"The Network List {list.Key.Name} could not be read from {list.Key.DisplayUrl}, so {string.Join(", ", rules)} may not block DoH{(ipv6 ? IpFamilyText.OverIpv6 : "")}. " +
+                              $"Affected networks: {string.Join(", ", list.Select(x => x.Network).Distinct())}",
+                    RecommendedAction = "Check that the URL still works. If the list moved, set the new URL on the Network List in UniFi Network.",
+                    RuleId = "DNS-LEAK-003",
+                    ScoreImpact = 3,
+                    Metadata = IpFamilyText.Tag(new Dictionary<string, object>
+                    {
+                        { "affected_networks", list.Select(x => x.Network).Distinct().ToList() }
+                    }, ipv6Only: ipv6)
+                };
+            });
 
     /// <summary>
     /// What a partial DoH block leaves open: the providers it misses when that is the whole gap, else each uncovered
@@ -2007,7 +2067,10 @@ public class DnsSecurityAnalyzer
         }
 
         // Issue: No DoH bypass blocking
-        var someDohBlocked = result.HasDohBlockRule || result.DohMissingProviders.Count > 0;
+        var someDohBlocked = result.HasDohBlockRule || result.DohMissingProviders.Count > 0 || result.DohUnreadBlocks.Count > 0;
+        var dohUncovered = result.DohUncoveredNetworks.Where(n => !result.DohUnreadBlocks.ContainsKey(n)).ToList();
+        if (result.DohConfigured)
+            result.Issues.AddRange(UnreadDohListIssues(result, result.DohUnreadBlocks, ipv6: false));
         if (!someDohBlocked && result.DohConfigured && !result.DohExcludedEverywhere)
         {
             result.Issues.Add(new AuditIssue
@@ -2025,22 +2088,22 @@ public class DnsSecurityAnalyzer
                 }
             });
         }
-        else if (someDohBlocked && !result.DohProvidesFullCoverage && result.DohUncoveredNetworks.Count > 0 && result.DohConfigured)
+        else if (someDohBlocked && !result.DohProvidesFullCoverage && dohUncovered.Count > 0 && result.DohConfigured)
         {
             result.Issues.Add(new AuditIssue
             {
                 Type = IssueTypes.DnsNoDohBlock,
                 Severity = AuditSeverity.Recommended,
                 DeviceName = result.GatewayName,
-                Message = DohGapMessage(result.HasDohBlockRule, result.DohUncoveredNetworks, result.DohMissingProviders, ""),
-                RecommendedAction = DohGapStep(result.DohUncoveredNetworks, result.DohMissingProviders, IpFamily.IPv4,
+                Message = DohGapMessage(result.HasDohBlockRule, dohUncovered, result.DohMissingProviders, ""),
+                RecommendedAction = DohGapStep(dohUncovered, result.DohMissingProviders, IpFamily.IPv4,
                     "Extend the DoH blocking rule to cover all networks, or create additional rules for uncovered networks."),
                 RuleId = "DNS-LEAK-003",
                 ScoreImpact = 3,
                 CoveringRules = BuildCoveringRules(result.DohRuleCoverage),
                 Metadata = new Dictionary<string, object>
                 {
-                    { "uncovered_networks", result.DohUncoveredNetworks.ToList() },
+                    { "uncovered_networks", dohUncovered },
                     { "configurable_setting", ExcludeDohHint }
                 }
             });
@@ -3432,8 +3495,11 @@ public class DnsSecurityAnalyzer
         foreach (var network in dohChecked)
             if (result.DohCoveredNetworkIds.Contains(network.Id) && ipv6.DohMissingProviders.TryGetValue(network.Name, out var missing))
                 result.Ipv6DohMissingProviders[network.Name] = missing;
+        foreach (var network in dohChecked)
+            if (result.DohCoveredNetworkIds.Contains(network.Id) && ipv6.DohUnreadBlocks.TryGetValue(network.Name, out var unread))
+                result.Ipv6DohUnreadBlocks[network.Name] = unread;
         result.Ipv6DohBlockedSomewhere = ipv6.HasDohBlockRule;
-        result.Ipv6DohUnblocked = result.HasDohBlockRule && !ipv6.HasDohBlockRule && result.Ipv6DohMissingProviders.Count == 0 && dohChecked.Count > 0;
+        result.Ipv6DohUnblocked = result.HasDohBlockRule && !ipv6.HasDohBlockRule && result.Ipv6DohMissingProviders.Count == 0 && result.Ipv6DohUnreadBlocks.Count == 0 && dohChecked.Count > 0;
         // With no IPv6 DoH block at all, the site-wide finding says it; otherwise name the networks it misses.
         if (!result.Ipv6DohUnblocked)
             foreach (var network in dohChecked)
@@ -3686,21 +3752,24 @@ public class DnsSecurityAnalyzer
             });
         }
 
-        if (result.Ipv6DohUncoveredNetworks.Count > 0 && result.DohConfigured)
+        var dohUncovered = result.Ipv6DohUncoveredNetworks.Where(n => !result.Ipv6DohUnreadBlocks.ContainsKey(n)).ToList();
+        if (result.DohConfigured)
+            result.Issues.AddRange(UnreadDohListIssues(result, result.Ipv6DohUnreadBlocks, ipv6: true));
+        if (dohUncovered.Count > 0 && result.DohConfigured)
         {
             result.Issues.Add(new AuditIssue
             {
                 Type = IssueTypes.DnsNoDohBlock,
                 Severity = AuditSeverity.Recommended,
                 DeviceName = result.GatewayName,
-                Message = DohGapMessage(result.Ipv6DohBlockedSomewhere, result.Ipv6DohUncoveredNetworks, result.Ipv6DohMissingProviders, IpFamilyText.OverIpv6),
-                RecommendedAction = DohGapStep(result.Ipv6DohUncoveredNetworks, result.Ipv6DohMissingProviders, IpFamily.IPv6,
+                Message = DohGapMessage(result.Ipv6DohBlockedSomewhere, dohUncovered, result.Ipv6DohMissingProviders, IpFamilyText.OverIpv6),
+                RecommendedAction = DohGapStep(dohUncovered, result.Ipv6DohMissingProviders, IpFamily.IPv6,
                     "Extend DoH blocking to IPv6 for the uncovered networks."),
                 RuleId = "DNS-LEAK-003",
                 ScoreImpact = 3,
                 Metadata = IpFamilyText.Tag(new Dictionary<string, object>
                 {
-                    { "uncovered_networks", result.Ipv6DohUncoveredNetworks.ToList() }
+                    { "uncovered_networks", dohUncovered }
                 }, ipv6Only: true)
             });
         }
@@ -4076,6 +4145,8 @@ public class DnsSecurityResult
     public List<string> DohUncoveredNetworks { get; } = new();
     /// <summary>The required DoH providers a network's rules miss, by network name, when they block some of them</summary>
     public Dictionary<string, List<string>> DohMissingProviders { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>DoH blocks whose Network List could not be read, by the network name they apply to; none for a network covered another way</summary>
+    public Dictionary<string, List<UnreadDohBlock>> DohUnreadBlocks { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Maps each contributing DoH blocking rule name to the network names it covers</summary>
     public Dictionary<string, List<string>> DohRuleCoverage { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -4093,6 +4164,8 @@ public class DnsSecurityResult
     public bool Ipv6DohBlockedSomewhere { get; set; }
     /// <summary>The required DoH providers a network's IPv6 rules miss, by network name, when they block some of them</summary>
     public Dictionary<string, List<string>> Ipv6DohMissingProviders { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The same as <see cref="DohUnreadBlocks"/> over IPv6, for networks with DoH blocked over IPv4</summary>
+    public Dictionary<string, List<UnreadDohBlock>> Ipv6DohUnreadBlocks { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Network names with DoH blocked over IPv4 but not over IPv6, when some IPv6 DoH block exists</summary>
     public List<string> Ipv6DohUncoveredNetworks { get; } = new();
     /// <summary>Third-party LAN resolvers handed out over DHCPv6/RDNSS (IPv4 ones are in <see cref="ThirdPartyDnsServers"/>)</summary>

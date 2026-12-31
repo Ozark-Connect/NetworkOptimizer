@@ -5610,6 +5610,7 @@ input.form-control::-webkit-date-and-time-value {
     font-size: 0.875rem;
     color: var(--text-secondary);
     line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 
 .issue-recommendation {

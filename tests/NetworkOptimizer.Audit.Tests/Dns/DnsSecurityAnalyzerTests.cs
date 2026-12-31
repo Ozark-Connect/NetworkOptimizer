@@ -809,6 +809,8 @@ public class DnsSecurityAnalyzerTests : IDisposable
 
         var unresolved = await _analyzer.AnalyzeAsync(null, ParseFirewallRules(firewall, [list]), null, null, null, null, null);
         unresolved.HasDohBlockRule.Should().BeFalse("a list with no known members cannot be credited");
+        ParseFirewallRules(firewall, [list])!.Single().UnreadDestinationLists.Should().ContainSingle()
+            .Which.Should().Be(new UnreadNetworkList("DoH List", "https://example.com/lists/doh.txt", false));
 
         await new NetworkOptimizer.UniFi.DynamicFirewallGroups((_, _, _) => Task.FromResult<IReadOnlyList<string>?>(
             ["1.0.0.1", "1.1.1.1", "3.33.139.32", "8.8.4.4", "8.8.8.8", "9.9.9.9", "149.112.112.112",
@@ -818,6 +820,7 @@ public class DnsSecurityAnalyzerTests : IDisposable
         result.HasDohBlockRule.Should().BeTrue();
         result.HasDoh3BlockRule.Should().BeTrue();
         result.DohRuleName.Should().Be("Block DoH (Dynamic List)");
+        ParseFirewallRules(firewall, [list])!.Single().UnreadDestinationLists.Should().BeEmpty();
     }
 
     [Fact]
