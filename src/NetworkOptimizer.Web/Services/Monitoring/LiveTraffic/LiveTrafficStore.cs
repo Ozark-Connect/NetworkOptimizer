@@ -560,7 +560,30 @@ public sealed class LiveTrafficStore
     private static readonly TimeSpan BackfillStep = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan BackfillLimit = TimeSpan.FromHours(24);
 
-    /// <summary>Has the next window end at <paramref name="oldest"/>: a read that failed or stopped at its page limit got no further back.</summary>
+    /// <summary>The first read is running. It can take a slow console longer than the time to the next refresh.</summary>
+    private bool _firstReading;
+
+    /// <summary>Claims the first read, one at a time. No older window is handed out until <see cref="EndFirstRead"/>.</summary>
+    public bool BeginFirstRead()
+    {
+        lock (_gate)
+        {
+            if (_firstReading || _uniFiNewest != null) return false;
+            return _firstReading = true;
+        }
+    }
+
+    /// <summary>The first read ended, having read back to <paramref name="oldest"/>: older windows go on from there.</summary>
+    public void EndFirstRead(DateTime oldest)
+    {
+        lock (_gate)
+        {
+            _firstReading = false;
+            _backfilledTo = oldest;
+        }
+    }
+
+    /// <summary>Has the next window end at <paramref name="oldest"/>: a read that stopped at its page limit got no further back.</summary>
     public void ContinueBackfillFrom(DateTime oldest)
     {
         lock (_gate) _backfilledTo = oldest;
@@ -576,7 +599,7 @@ public sealed class LiveTrafficStore
     {
         lock (_gate)
         {
-            if (_uniFiNewest == null) return null;
+            if (_uniFiNewest == null || _firstReading) return null;
             _backfilledTo ??= now - UniFiBackfill;
             var limit = now - BackfillLimit;
             DateTime? target = null;

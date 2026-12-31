@@ -11,6 +11,7 @@ using NetworkOptimizer.Threats.Analysis;
 using NetworkOptimizer.Threats.Blocking;
 using NetworkOptimizer.Threats.Enrichment;
 using NetworkOptimizer.Threats.Interfaces;
+using NetworkOptimizer.Threats.Models;
 using NetworkOptimizer.UniFi;
 using Xunit;
 
@@ -29,6 +30,8 @@ public class FilteredFlowReadTests : IDisposable
     private HttpStatusCode? _refusesFilters;
     private bool _devicesFail;
     private bool _secondGateway;
+    private string _gatewayExtra = "";
+    private Func<JsonNode, string>? _flows;
 
     public FilteredFlowReadTests()
     {
@@ -44,28 +47,31 @@ public class FilteredFlowReadTests : IDisposable
     private HttpResponseMessage Answer(HttpRequestMessage request, string? body)
     {
         if (!request.RequestUri!.AbsolutePath.EndsWith("/traffic-flows"))
-            return _devicesFail ? throw new TaskCanceledException("timed out") : Json($$"""{"meta":{"rc":"ok"},"data":[{"mac":"{{GatewayMac}}","type":"{{_deviceType}}"}{{(_secondGateway ? """,{"mac":"02:00:00:00:00:02","type":"udm"}""" : "")}}]}""");
+            return _devicesFail ? throw new TaskCanceledException("timed out") : Json($$"""{"meta":{"rc":"ok"},"data":[{"mac":"{{GatewayMac}}","type":"{{_deviceType}}"{{_gatewayExtra}}}{{(_secondGateway ? """,{"mac":"02:00:00:00:00:02","type":"udm"}""" : "")}}]}""");
         var read = JsonNode.Parse(body!)!;
         _reads.Add(read);
-        return _refusesFilters is { } refused && Filtered(read) ? new HttpResponseMessage(refused) { Content = new StringContent("{}") } : Json("""{"data":[]}""");
+        return _refusesFilters is { } refused && Filtered(read) ? new HttpResponseMessage(refused) { Content = new StringContent("{}") } : Json(_flows?.Invoke(read) ?? """{"data":[]}""");
     }
 
     private static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK) { Content = new StringContent(json) };
 
     private static string[] Part(JsonNode read, string name) => read[name].Deserialize<string[]>()!;
 
-    private static bool Filtered(JsonNode read) => Part(read, "risk").Length + Part(read, "destination_port").Length > 0;
+    private static bool Filtered(JsonNode read) => Part(read, "risk").Length + Part(read, "destination_port").Length + Part(read, "destination_ip").Length + Part(read, "source_ip").Length > 0;
 
     private static bool Unfiltered(JsonNode read) => !Filtered(read) && Part(read, "action").Length + Part(read, "source_mac").Length == 0;
 
-    private async Task<bool> CollectAsync(PublicListMatcher lists, bool everyFlow)
+    private async Task<bool> CollectAsync(PublicListMatcher lists, bool everyFlow) =>
+        (await CollectAsync(lists, everyFlow ? null : [])).Read;
+
+    private async Task<(List<ThreatEvent> Events, bool Read)> CollectAsync(PublicListMatcher lists, IReadOnlyList<FlowInterestFilter.FlowReadFilter>? contactReads)
     {
         var geo = new GeoEnrichmentService(NullLogger<GeoEnrichmentService>.Instance);
         var service = new ThreatCollectionService(Mock.Of<IServiceScopeFactory>(), NullLogger<ThreatCollectionService>.Instance,
             new ThreatEventNormalizer(NullLogger<ThreatEventNormalizer>.Instance), geo, new KillChainClassifier(),
             new ThreatPatternAnalyzer(NullLogger<ThreatPatternAnalyzer>.Instance), Mock.Of<IAlertEventBus>(), Mock.Of<IHttpClientFactory>(),
             Mock.Of<IUniFiClientAccessor>());
-        return (await service.CollectTrafficFlowsAsync(_client, lists, everyFlow, Start, Start.AddMinutes(30), int.MaxValue, default)).Read;
+        return await service.CollectTrafficFlowsAsync(_client, null, lists, contactReads, Start, Start.AddMinutes(30), int.MaxValue, default);
     }
 
     [Fact]
@@ -121,5 +127,97 @@ public class FilteredFlowReadTests : IDisposable
         _reads.Clear();
         (await CollectAsync(PublicListMatcher.Empty, everyFlow: false)).Should().BeTrue();
         _reads.Should().HaveCount(2).And.NotContain(r => Filtered(r));
+    }
+
+    [Fact]
+    public async Task GatewaysOwnIPv6_IsReadByItsAddresses_InBothWritings()
+    {
+        _gatewayExtra = ""","wan1":{"ipv6":["2a00:1450::5","fe80::1"]},"network_table":[{"ipv6_subnets":["2a00:1450:1::1/64","fd00::1/64"]}]""";
+
+        await CollectAsync(Lists, everyFlow: false);
+
+        _reads.Should().Contain(r => Part(r, "source_mac").Length > 0);
+        Part(_reads.Single(r => Part(r, "source_ip").Length > 0), "source_ip").Should().BeEquivalentTo(
+            "2a00:1450::5", "2a00:1450:0:0:0:0:0:5", "2a00:1450:1::1", "2a00:1450:1:0:0:0:0:1");
+    }
+
+    /// <summary>Without the fallback a refused address read would hold the sync point, poll after poll, until it gave up.</summary>
+    [Fact]
+    public async Task AddressFilterRefused_ReadsEveryFlow()
+    {
+        _flows = null;
+        _refusesFilters = HttpStatusCode.BadRequest;
+
+        (await CollectAsync(Lists, [new(Direction: ["outgoing"], DestinationIps: ["203.0.113.5"])])).Read.Should().BeTrue();
+
+        _client.TrafficFlowFiltersRejected.Should().BeTrue();
+        _reads.Should().ContainSingle(r => Unfiltered(r));
+    }
+
+    [Fact]
+    public async Task FiltersIgnored_ReadsEveryFlowOnce_AndDoesNotAskAgain()
+    {
+        _flows = _ => """{"data":[{"id":"1","action":"allowed","risk":"low","direction":"outgoing","time":1767268900000,"source":{"ip":"192.0.2.10","port":50000},"destination":{"ip":"203.0.113.5","port":443}}]}""";
+
+        var (events, read) = await CollectAsync(Lists, []);
+
+        read.Should().BeTrue();
+        events.Should().ContainSingle("the device reached a listed address, and only the full read could show it");
+        _reads.Should().HaveCount(3, "one filtered read, then the full one and the blocked one");
+        _reads.Clear();
+        await CollectAsync(Lists, []);
+        _reads.Should().HaveCount(2).And.NotContain(r => Filtered(r));
+    }
+
+    /// <summary>
+    /// A console holding every kind of flow, with the listed address of each excepted or newly added. What the
+    /// filtered reads keep must be what the full read keeps, except flows the agent blocked, which cannot exist.
+    /// </summary>
+    [Fact]
+    public async Task FilteredReads_KeepWhatTheFullReadKeeps()
+    {
+        var listed = new[] { "203.0.113.5", "203.0.113.6", "203.0.113.7", "203.0.113.8" };
+        var lists = new PublicListMatcher(listed.Select(a => (a, PublicBlockLists.All[0])));
+        var start = Start.UtcDateTime;
+        var exceptions = new[]
+        {
+            new BlockingException { Direction = ExceptionDirection.Outbound, Protocol = ExceptionProtocol.Tcp, PortFrom = 22067, PortTo = 22067 },
+            new BlockingException { Direction = ExceptionDirection.Outbound, Device = "192.0.2.77" },
+        };
+        var before = OutboundListCoverage.Next(null, lists, listed[..3], exceptions, start.AddHours(-1), start.AddHours(-1));
+        var coverage = OutboundListCoverage.Next(before, lists, listed, exceptions, start.AddMinutes(3), start.AddMinutes(5));
+
+        var flows = new List<JsonNode>();
+        var id = 0;
+        foreach (var action in new[] { "allowed", "blocked" })
+        foreach (var risk in new[] { "low", "medium", "high" })
+        foreach (var direction in new[] { "incoming", "outgoing", "local" })
+        foreach (var port in new[] { 22, 443, 4444, 22067 })
+        foreach (var zone in new[] { "", "External" })
+        foreach (var source in new[] { "192.0.2.10", "192.0.2.77", "gateway" })
+        foreach (var destination in listed.Append("198.51.100.20"))
+        {
+            // The agent let an allowed flow to a listed address out only through an exception, before it held a new
+            // entry, or from the gateway itself.
+            if (action == "allowed" && listed[..3].Contains(destination)
+                && source == "192.0.2.10" && port != 22067) continue;
+            flows.Add(JsonNode.Parse($$"""{"id":"{{++id}}","action":"{{action}}","risk":"{{risk}}","direction":"{{direction}}","time":1767268900000,"source":{"ip":"{{(source == "gateway" ? "192.0.2.1" : source)}}","mac":"{{(source == "gateway" ? GatewayMac : "02:00:00:00:00:99")}}","port":50000},"destination":{"ip":"{{destination}}","port":{{port}},"zone_name":"{{zone}}"} }""")!);
+        }
+        bool Has(JsonNode read, string name, string? value) => Part(read, name) is not { Length: > 0 } wanted || wanted.Contains(value);
+        _flows = read => new JsonObject
+        {
+            ["data"] = new JsonArray(flows.Where(f => Has(read, "action", (string?)f["action"]) && Has(read, "risk", (string?)f["risk"])
+                && Has(read, "direction", (string?)f["direction"]) && Has(read, "destination_port", f["destination"]!["port"]!.ToString())
+                && Has(read, "destination_ip", (string?)f["destination"]!["ip"]) && Has(read, "source_ip", (string?)f["source"]!["ip"])
+                && Has(read, "source_mac", (string?)f["source"]!["mac"])).Skip((int)read["pageNumber"]! * 500).Take(500).Select(f => f.DeepClone()).ToArray()),
+        }.ToJsonString();
+
+        var full = await CollectAsync(lists, null);
+        _reads.Clear();
+        var filtered = await CollectAsync(lists, coverage.Reads(start));
+
+        _reads.Should().NotContain(r => Unfiltered(r));
+        full.Events.Should().NotBeEmpty();
+        filtered.Events.Select(e => e.InnerAlertId).Should().BeEquivalentTo(full.Events.Select(e => e.InnerAlertId));
     }
 }

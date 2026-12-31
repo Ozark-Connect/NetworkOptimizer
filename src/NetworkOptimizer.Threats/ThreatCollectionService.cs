@@ -186,17 +186,16 @@ public class ThreatCollectionService : BackgroundService
     }
 
     /// <summary>
-    /// Whether a range must be read unfiltered to find devices that reached the site's public lists. The console
-    /// cannot filter on that many addresses, but where the gateway agent blocked them all, there are none to find. A
-    /// lapse the agent has not reported yet falls in the next range, which overlaps this one.
+    /// The reads that find devices which reached <paramref name="lists"/> since <paramref name="start"/>, or null when
+    /// every flow must be read: the console cannot filter on that many addresses, but where the gateway agent blocked
+    /// them, few or none are left to look for. A lapse the agent has not reported yet falls in the next range, which
+    /// overlaps this one.
     /// </summary>
-    internal static bool NeedsEveryFlow(int listEntries, DateTime? blockedOutboundSince, DateTimeOffset start) =>
-        listEntries > 0 && !(blockedOutboundSince <= start.UtcDateTime);
-
-    private bool NeedsEveryFlow(string? siteKey, DateTimeOffset start)
+    private IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? ContactReads(string? siteKey, Blocking.PublicListMatcher lists, DateTimeOffset start)
     {
+        if (lists.Count == 0) return [];
         var site = NormalizeSite(siteKey);
-        return NeedsEveryFlow(ListsFor(siteKey).Count, _publicLists?.BlockedOutboundSince(site.Length == 0 ? null : site), start);
+        return _publicLists?.ContactReads(site.Length == 0 ? null : site, lists, start.UtcDateTime);
     }
 
     /// <summary>
@@ -516,7 +515,8 @@ public class ThreatCollectionService : BackgroundService
     {
         var allEvents = new List<ThreatEvent>();
 
-        var (flowEvents, flowsRead) = await CollectTrafficFlowsAsync(apiClient, ListsFor(siteKey), NeedsEveryFlow(siteKey, start), start, end, maxPages, cancellationToken);
+        var lists = ListsFor(siteKey);
+        var (flowEvents, flowsRead) = await CollectTrafficFlowsAsync(apiClient, siteKey, lists, ContactReads(siteKey, lists, start), start, end, maxPages, cancellationToken);
         allEvents.AddRange(flowEvents);
 
         // A failed flow read ends the range here, saving nothing: the held window is read again, IPS included, and
@@ -999,9 +999,9 @@ public class ThreatCollectionService : BackgroundService
     /// <summary>
     /// Flow collection in passes:
     /// Allowed flows: one pass per <see cref="Analysis.FlowInterestFilter.AllowedReads"/>, where the console returns
-    ///   only medium/high risk flows and sensitive port probes, and one for the gateway's own connections, which its
-    ///   agent does not block from the public lists. With <paramref name="everyFlow"/>, a single
-    ///   unfiltered pass that also finds connections to the site's public block lists. It may miss some
+    ///   only medium/high risk flows and sensitive port probes, one per <paramref name="contactReads"/>, and those
+    ///   for the gateway's own connections, which its agent does not block from the public lists. When
+    ///   <paramref name="contactReads"/> is null, a single unfiltered pass finds all of them. It may miss some
     ///   blocked flows buried deep in pagination (allowed flows fill up pages first).
     /// Blocked-only: Gets ALL blocked flows reliably since the API only returns blocked,
     ///   so pagination works through them efficiently.
@@ -1009,8 +1009,9 @@ public class ThreatCollectionService : BackgroundService
     /// </summary>
     internal async Task<(List<ThreatEvent> Events, bool Read)> CollectTrafficFlowsAsync(
         UniFi.UniFiApiClient apiClient,
+        string? siteKey,
         Blocking.PublicListMatcher lists,
-        bool everyFlow,
+        IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? contactReads,
         DateTimeOffset start,
         DateTimeOffset end,
         int maxPages,
@@ -1020,34 +1021,39 @@ public class ThreatCollectionService : BackgroundService
 
         // A flow can match more than one read.
         var ids = new HashSet<string>();
-        List<Analysis.FlowInterestFilter.FlowReadFilter?> allowedReads = [.. Analysis.FlowInterestFilter.AllowedReads];
-        if (!everyFlow && lists.Count > 0)
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var tally = new FlowReadTally();
+        // A null filter reads every flow.
+        List<Analysis.FlowInterestFilter.FlowReadFilter?> allowedReads = [null];
+        if (contactReads != null && !apiClient.TrafficFlowFiltersRejected)
         {
-            string[] gateways = [];
-            try
+            IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? gatewayReads = [];
+            if (lists.Count > 0)
             {
-                gateways = (await apiClient.GetDevicesAsync(cancellationToken))
-                    .Where(d => d.HardwareType.IsGateway() && !string.IsNullOrEmpty(d.Mac)).Select(d => d.Mac.ToLowerInvariant()).ToArray();
+                try
+                {
+                    gatewayReads = GatewayReads(await apiClient.GetDevicesAsync(cancellationToken), _gatewayIPv6.GetValueOrDefault(NormalizeSite(siteKey)));
+                    _gatewayIPv6[NormalizeSite(siteKey)] = gatewayReads?.FirstOrDefault(r => r.SourceIps != null)?.SourceIps?.TakeLast(MaxGatewayIPv6).ToArray() ?? [];
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    gatewayReads = null;
+                    _logger.LogDebug(ex, "The gateway could not be looked up; reading every traffic flow");
+                }
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                _logger.LogDebug(ex, "The gateway could not be looked up; reading every traffic flow");
-            }
-            // With two gateways, the one passing traffic may be the one whose agent is offline.
-            everyFlow = gateways.Length != 1;
-            allowedReads.Add(new(SourceMacs: gateways));
+            if (gatewayReads != null)
+                allowedReads = [.. Analysis.FlowInterestFilter.AllowedReads, .. contactReads, .. gatewayReads];
         }
-        if (everyFlow || apiClient.TrafficFlowFiltersRejected)
-            allowedReads = [null];
+        var everyFlow = allowedReads is [null];
         foreach (var filter in allowedReads)
         {
             var (allowed, allowedRead) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
-                filter, applyInterestFilter: true, cancellationToken, lists);
+                filter, applyInterestFilter: true, tally, cancellationToken, lists);
             // A failed pass returns nothing: its partial events never went through the late-reply lookup, and the
             // window is read again.
             if (!allowedRead)
                 return filter != null && apiClient.TrafficFlowFiltersRejected
-                    ? await CollectTrafficFlowsAsync(apiClient, lists, everyFlow: true, start, end, maxPages, cancellationToken)
+                    ? await CollectTrafficFlowsAsync(apiClient, siteKey, lists, contactReads: null, start, end, maxPages, cancellationToken)
                     : ([], false);
             events.AddRange(allowed.Where(e => ids.Add(e.InnerAlertId)));
         }
@@ -1055,15 +1061,50 @@ public class ThreatCollectionService : BackgroundService
 
         // Blocked-only - ensures ALL blocked flows are captured regardless of pagination
         var (blocked, blockedRead) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
-            Analysis.FlowInterestFilter.BlockedRead, applyInterestFilter: false, cancellationToken);
+            Analysis.FlowInterestFilter.BlockedRead, applyInterestFilter: false, tally, cancellationToken);
         events.AddRange(blocked.Where(e => ids.Add(e.InnerAlertId)));
         events = await DropLateRepliesAsync(apiClient, events, start, end, maxPages, cancellationToken);
 
-        if (events.Count > 0)
-            _logger.LogDebug("Collected {Count} flow events (every flow read={EveryFlow}, first passes={Allowed}, blocked={Blocked})",
-                events.Count, everyFlow, allowedCount, blocked.Count);
+        // Logged with nothing kept too: it is how a site shows what its collection costs the console.
+        _logger.LogDebug("Traffic flows for site {Site}: {Read}, {Requests} requests, {Records} records, {Elapsed} ms; kept {Count} (allowed={Allowed}, blocked={Blocked})",
+            siteKey ?? SiteSlugs.Default, everyFlow ? "every flow" : $"filtered ({contactReads!.Count} for the public lists)",
+            tally.Requests, tally.Records, clock.ElapsedMilliseconds, events.Count, allowedCount, blocked.Count);
 
         return (events, blockedRead);
+    }
+
+    // Per site, the gateway's IPv6 addresses its last reads asked for.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> _gatewayIPv6 = new();
+    private const int MaxGatewayIPv6 = 64;
+
+    private sealed class FlowReadTally
+    {
+        public int Requests;
+        public int Records;
+    }
+
+    /// <summary>
+    /// The reads that return the gateway's own connections, or null when the site has no single known gateway: with
+    /// two, the one passing traffic may be the one whose agent is offline. UniFi Network records the gateway's IPv6
+    /// connections without its MAC, so those are read by its addresses, <paramref name="earlier"/> ones too: an ISP
+    /// can change them inside the range.
+    /// </summary>
+    internal static IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? GatewayReads(
+        IEnumerable<UniFi.Models.UniFiDeviceResponse> devices, IEnumerable<string>? earlier = null)
+    {
+        var gateways = devices.Where(d => d.HardwareType.IsGateway() && !string.IsNullOrEmpty(d.Mac)).ToList();
+        if (gateways is not [var gateway]) return null;
+        // LAN addresses too: a WAN that only gets a delegated prefix has no public address of its own.
+        var now = gateway.GetWanInterfaces().SelectMany(w => w.Ipv6 ?? [])
+            .Concat((gateway.NetworkTable ?? []).SelectMany(n => (n.Ipv6Subnet ?? []).Concat(n.Ipv6Subnets ?? [])))
+            .Select(a => a.Split('/')[0].Trim())
+            .Where(a => a.Contains(':') && Core.Helpers.NetworkUtilities.IsPublicIpAddress(a))
+            .SelectMany(Blocking.OutboundListCoverage.ConsoleForms).ToList();
+        // Newest last, so the oldest are the ones forgotten.
+        var own = (earlier ?? []).Except(now, StringComparer.OrdinalIgnoreCase).Concat(now).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        List<Analysis.FlowInterestFilter.FlowReadFilter> reads = [new(SourceMacs: [gateway.Mac.ToLowerInvariant()])];
+        if (own.Length > 0) reads.Add(new(SourceIps: own));
+        return reads;
     }
 
     // How far back a reply's connection may have been opened. Long-lived connections (push, sync) send
@@ -1148,6 +1189,7 @@ public class ThreatCollectionService : BackgroundService
         int maxPages,
         Analysis.FlowInterestFilter.FlowReadFilter? filter,
         bool applyInterestFilter,
+        FlowReadTally tally,
         CancellationToken cancellationToken,
         Blocking.PublicListMatcher? lists = null)
     {
@@ -1157,13 +1199,25 @@ public class ThreatCollectionService : BackgroundService
         var forCache = filter == null ? new List<UniFi.Models.UniFiTrafficFlow>() : null;
 
         var outcome = await ReadFlowPagesAsync(
-            page => apiClient.GetTrafficFlowsAsync(start, end, page, FlowPageSize,
-                riskFilter: filter?.Risk, actionFilter: filter?.Action, directionFilter: filter?.Direction,
-                cancellationToken: cancellationToken, sourceMacFilter: filter?.SourceMacs, destinationPortFilter: filter?.DestinationPorts),
+            page =>
+            {
+                tally.Requests++;
+                return apiClient.GetTrafficFlowsAsync(start, end, page, FlowPageSize,
+                    riskFilter: filter?.Risk, actionFilter: filter?.Action, directionFilter: filter?.Direction,
+                    destinationIpFilter: filter?.DestinationIps, cancellationToken: cancellationToken, sourceMacFilter: filter?.SourceMacs,
+                    destinationPortFilter: filter?.DestinationPorts, sourceIpFilter: filter?.SourceIps);
+            },
             () => apiClient.TrafficFlowsUnsupported,
             maxPages,
             data =>
             {
+                tally.Records += data.GetArrayLength();
+                // Every read of a console that ignores filters would return every flow. Failing here reads them once instead.
+                if (applyInterestFilter && filter != null && data.EnumerateArray().Any(f => !filter.Allows(f)))
+                {
+                    apiClient.NoteTrafficFlowFiltersIgnored();
+                    throw new InvalidDataException("The console returned traffic flows its filter leaves out");
+                }
                 if (forCache != null && data.Deserialize<List<UniFi.Models.UniFiTrafficFlow>>() is { } typed)
                     forCache.AddRange(typed);
 

@@ -4923,7 +4923,8 @@ public partial class UniFiApiClient : IDisposable
         CancellationToken cancellationToken = default,
         string[]? sourceMacFilter = null,
         string[]? destinationMacFilter = null,
-        string[]? destinationPortFilter = null)
+        string[]? destinationPortFilter = null,
+        string[]? sourceIpFilter = null)
     {
         _logger.LogTrace("Fetching traffic flows from {Start} to {End}, page {Page}", start, end, pageNumber);
 
@@ -4948,7 +4949,7 @@ public partial class UniFiApiClient : IDisposable
             ["service"] = Array.Empty<string>(),
             ["source_host"] = Array.Empty<string>(),
             ["source_mac"] = sourceMacFilter ?? Array.Empty<string>(),
-            ["source_ip"] = Array.Empty<string>(),
+            ["source_ip"] = sourceIpFilter ?? Array.Empty<string>(),
             ["source_port"] = Array.Empty<string>(),
             ["source_network_id"] = Array.Empty<string>(),
             ["source_domain"] = Array.Empty<string>(),
@@ -5000,8 +5001,8 @@ public partial class UniFiApiClient : IDisposable
                 else
                 {
                     if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity or HttpStatusCode.InternalServerError
-                        && (riskFilter != null || destinationPortFilter != null || sourceMacFilter != null))
-                        Interlocked.Exchange(ref _trafficFlowFiltersRejectedUntilTicks, (DateTime.UtcNow + UnsupportedEndpointBackoff).Ticks);
+                        && (riskFilter != null || destinationPortFilter != null || sourceMacFilter != null || sourceIpFilter != null || destinationIpFilter != null))
+                        NoteTrafficFlowFiltersIgnored();
                     _logger.LogWarning("Traffic flows request failed: {StatusCode} - {Error}",
                         response.StatusCode, error);
                 }
@@ -5016,14 +5017,21 @@ public partial class UniFiApiClient : IDisposable
 
     private long _trafficFlowFiltersRejectedUntilTicks;
 
-    /// <summary>True for an hour after the console refused a traffic-flows read filtered by risk, port, or source (400, 422, 500).</summary>
+    /// <summary>
+    /// True for an hour after the console refused a traffic-flows read filtered by risk, port, or address (400, 422,
+    /// 500), or answered one with flows the filter leaves out.
+    /// </summary>
     public bool TrafficFlowFiltersRejected => DateTime.UtcNow.Ticks < Interlocked.Read(ref _trafficFlowFiltersRejectedUntilTicks);
+
+    /// <summary>Starts the hour of <see cref="TrafficFlowFiltersRejected"/>.</summary>
+    public void NoteTrafficFlowFiltersIgnored() =>
+        Interlocked.Exchange(ref _trafficFlowFiltersRejectedUntilTicks, (DateTime.UtcNow + UnsupportedEndpointBackoff).Ticks);
 
     /// <summary>The console's recent traffic-flows records, shared by every reader of this client.</summary>
     public TrafficFlowCache FlowCache { get; } = new();
 
     /// <summary>
-    /// One page of <see cref="GetTrafficFlowsAsync(DateTimeOffset, DateTimeOffset, int, int, string[], string[], string[], string[], CancellationToken, string[], string[], string[])"/>
+    /// One page of <see cref="GetTrafficFlowsAsync(DateTimeOffset, DateTimeOffset, int, int, string[], string[], string[], string[], CancellationToken, string[], string[], string[], string[])"/>
     /// as typed records, newest first. Null when the console cannot answer. Page until a short page:
     /// past page 0 the request skips the count, and the console then reports <c>has_next</c> false.
     /// <paramref name="sourceMac"/> or <paramref name="destinationMac"/> narrows the read to one

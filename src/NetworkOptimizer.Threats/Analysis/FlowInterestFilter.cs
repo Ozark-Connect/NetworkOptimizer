@@ -33,7 +33,30 @@ public static class FlowInterestFilter
 
     /// <summary>What one traffic-flows read asks the console for; a null part is not filtered on.</summary>
     public sealed record FlowReadFilter(string[]? Risk = null, string[]? Action = null, string[]? Direction = null,
-        string[]? DestinationPorts = null, string[]? SourceMacs = null);
+        string[]? DestinationPorts = null, string[]? SourceMacs = null, string[]? SourceIps = null, string[]? DestinationIps = null)
+    {
+        /// <summary>
+        /// False when a returned flow plainly breaks the filter, so the console did not apply it. A field the flow
+        /// leaves out breaks nothing.
+        /// </summary>
+        [NetworkOptimizer.Core.VendorSpecific("UniFi", "traffic-flows record fields each filter matches")]
+        public bool Allows(JsonElement flow)
+        {
+            var source = flow.TryGetProperty("source", out var s) ? s : default;
+            var destination = flow.TryGetProperty("destination", out var d) ? d : default;
+            return Holds(Risk, Text(flow, "risk")) && Holds(Action, Text(flow, "action")) && Holds(Direction, Text(flow, "direction"))
+                && Holds(DestinationPorts, Text(destination, "port")) && Holds(SourceMacs, Text(source, "mac")?.Replace('-', ':'))
+                && Holds(SourceIps, Text(source, "ip")) && Holds(DestinationIps, Text(destination, "ip"));
+        }
+
+        private static bool Holds(string[]? wanted, string? value) =>
+            wanted == null || string.IsNullOrEmpty(value) || wanted.Contains(value, StringComparer.OrdinalIgnoreCase)
+            || (System.Net.IPAddress.TryParse(value, out var ip) && wanted.Any(w => System.Net.IPAddress.TryParse(w, out var other) && other.Equals(ip)));
+
+        private static string? Text(JsonElement owner, string name) =>
+            owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty(name, out var value)
+                && value.ValueKind is JsonValueKind.String or JsonValueKind.Number ? value.ToString() : null;
+    }
 
     /// <summary>Every blocked flow.</summary>
     public static readonly FlowReadFilter BlockedRead = new(Action: ["blocked"]);

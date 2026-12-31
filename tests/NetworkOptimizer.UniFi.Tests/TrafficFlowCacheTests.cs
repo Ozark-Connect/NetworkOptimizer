@@ -65,4 +65,18 @@ public class TrafficFlowCacheTests
 
         cache.Since(T0).Should().ContainSingle();
     }
+
+    [Fact]
+    public void AShortReadAfterAGapKeepsALongerSpan()
+    {
+        var cache = new TrafficFlowCache();
+        cache.Record(T0, T0.AddMinutes(60), [], T0.AddMinutes(60));
+        cache.Record(T0.AddMinutes(63), T0.AddMinutes(70), [Record("a", T0.AddMinutes(65))], T0.AddMinutes(70));
+
+        cache.Covered.Should().Be((T0.AddMinutes(5), T0.AddMinutes(60)), "a view reads the ten minutes since, not the hour");
+        cache.Since(T0).Should().ContainSingle();
+
+        for (var m = 70; m < 95; m += 5) cache.Record(T0.AddMinutes(m), T0.AddMinutes(m + 5), [], T0.AddMinutes(m + 5));
+        cache.Covered.Should().Be((T0.AddMinutes(63), T0.AddMinutes(95)), "the reads since the gap now cover more than is left of the older span");
+    }
 }

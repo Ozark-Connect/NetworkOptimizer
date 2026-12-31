@@ -229,17 +229,4 @@ public class FlowInterestFilterTests
         }
         Assert.True(kept > 0);
     }
-
-    [Fact]
-    public void EveryFlowIsRead_OnlyWhileAListedAddressCouldBeReached()
-    {
-        var start = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
-        var before = start.UtcDateTime.AddMinutes(-1);
-
-        Assert.False(ThreatCollectionService.NeedsEveryFlow(0, null, start));
-        Assert.True(ThreatCollectionService.NeedsEveryFlow(10, null, start));
-        Assert.False(ThreatCollectionService.NeedsEveryFlow(10, before, start));
-        // Blocking began inside the range: something may have got through before it.
-        Assert.True(ThreatCollectionService.NeedsEveryFlow(10, before.AddMinutes(2), start));
-    }
 }

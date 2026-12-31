@@ -179,7 +179,7 @@ public class GatewayAgentBlockingTests
     }
 
     [Fact]
-    public async Task ListsBlockedOutbound_StartsOver_WhenAnEntryIsAdded_ButNotWhenOneGoes()
+    public async Task ListsBlockedOutbound_LooksUpAnAddedEntry_AndNothingWhenOneGoes()
     {
         var urls = PublicBlockLists.All.First(l => l.Id == PublicBlockLists.SpamhausDrop).Urls;
         var url = urls[0];
@@ -193,15 +193,19 @@ public class GatewayAgentBlockingTests
         h.Service.BlockedOutboundSince(null, T0.AddMinutes(1)).Should().BeCloseTo(T0.AddMinutes(2), TimeSpan.FromSeconds(30));
 
         bodies[url] = SpamhausBody("203.0.112.0/24", "198.51.99.0/24");
-        for (var m = 2; m <= 120; m++) await h.Cycle(T0.AddMinutes(m));
+        var grown = 2;
+        for (; h.Service.For(null).Count == 2 && grown <= 120; grown++) await h.Cycle(T0.AddMinutes(grown));
         h.Service.For(null).Count.Should().Be(3);
-        var grown = h.Service.BlockedOutboundSince(null, T0.AddMinutes(120));
-        grown.Should().BeAfter(T0.AddMinutes(2));
+        var added = T0.AddMinutes(grown - 1);
+        h.Service.ContactReads(null, h.Service.For(null), added.AddMinutes(-5), added)!.SelectMany(r => r.DestinationIps!)
+            .Should().HaveCount(256).And.OnlyContain(a => a.StartsWith("198.51.99."));
+        h.Service.ContactReads(null, h.Service.For(null), added.AddMinutes(5), added).Should().BeEmpty();
+        for (var m = grown; m <= 120; m++) await h.Cycle(T0.AddMinutes(m));
 
         bodies[url] = SpamhausBody("203.0.112.0/24");
         for (var m = 121; m <= 240; m++) await h.Cycle(T0.AddMinutes(m));
         h.Service.For(null).Count.Should().Be(2);
-        h.Service.BlockedOutboundSince(null, T0.AddMinutes(240)).Should().Be(grown);
+        h.Service.ContactReads(null, h.Service.For(null), T0.AddMinutes(200), T0.AddMinutes(240)).Should().BeEmpty();
     }
 
     private static string SpamhausBody(params string[] ranges) =>
@@ -251,16 +255,36 @@ public class GatewayAgentBlockingTests
     }
 
     [Theory]
-    [InlineData(ExceptionDirection.Outbound, false)]
-    [InlineData(ExceptionDirection.Inbound, true)]
-    public async Task ListsBlockedOutbound_NotWhileAnExceptionLetsDevicesOut(ExceptionDirection direction, bool blocked)
+    [InlineData(ExceptionDirection.Outbound, 1)]
+    [InlineData(ExceptionDirection.Inbound, 0)]
+    public async Task ListsBlockedOutbound_LooksUpWhatAnExceptionLetsOut(ExceptionDirection direction, int reads)
     {
         var h = new Harness();
         h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = "true";
         await BlockingExceptions.SaveAsync(h.Settings, null, [new BlockingException { Direction = direction, Address = "203.0.113.9" }], default);
         await h.Cycle(T0);
 
-        h.Service.BlockedOutboundSince(null, T0).HasValue.Should().Be(blocked);
+        h.Service.ContactReads(null, h.Service.For(null), T0.AddMinutes(5), T0).Should().HaveCount(reads);
+    }
+
+    [Fact]
+    public async Task ContactReads_ReadEverything_BeforeBlockingBegan_AndForListsTheCycleReplaced()
+    {
+        var h = new Harness();
+        h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = "true";
+        await h.Cycle(T0);
+        var lists = h.Service.For(null);
+
+        h.Service.ContactReads(null, lists, T0.AddMinutes(-1), T0).Should().BeNull("blocking began inside the range");
+        h.Service.ContactReads(null, lists, T0.AddMinutes(5), T0).Should().BeEmpty();
+        h.Agents.Since = T0.AddMinutes(6);
+        h.Service.ContactReads(null, lists, T0.AddMinutes(5), T0).Should().BeNull("the agent's rules lapsed inside the range");
+        h.Agents.Since = T0.AddDays(-1);
+
+        await h.Cycle(T0.AddMinutes(1));
+
+        h.Service.ContactReads(null, new PublicListMatcher([]), T0.AddMinutes(5), T0.AddMinutes(1)).Should().BeNull("those are not the lists blocked");
+        h.Service.ContactReads(null, h.Service.For(null), T0.AddMinutes(5), T0.AddMinutes(1)).Should().BeEmpty();
     }
 
     [Fact]

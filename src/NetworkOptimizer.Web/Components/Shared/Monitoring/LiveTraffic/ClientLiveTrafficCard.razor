@@ -350,7 +350,7 @@
                 }
             </div>
             <ClientFilterChips Feed="Feed" />
-            @if (h == null || (h.State == LiveHistoryState.Loading && h.TotalFlows == 0))
+            @if (h == null || (h.State == LiveHistoryState.Loading && h.Flows.Count == 0))
             {
                 <div class="loading-container lt-client-state"><div class="spinner"></div><p>Reading UniFi Network's flow records</p></div>
             }

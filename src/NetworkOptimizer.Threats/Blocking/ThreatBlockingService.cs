@@ -586,18 +586,18 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             if (pushed)
                 PushToGatewayAgent(site, settings, desired, feeds, feedsOut, exceptions, now);
         }
-        if (pushed && settings is { Mode: BlockingMode.Enforce, TargetGateway: true, FeedsOutbound: true }
-            && exceptions.All(e => e.Direction != ExceptionDirection.Outbound))
+        if (pushed && settings is { Mode: BlockingMode.Enforce, TargetGateway: true, FeedsOutbound: true })
         {
-            // Starts over after a missed cycle, a lapse, or an entry the agent did not hold before.
-            var kept = _listsBlockedOutbound.TryGetValue(Key(site), out var last) && now - last.At <= BlockedOutboundStale
-                && AgentsEnforcingSince(site) != null && feedsOut.All(last.Entries.Contains);
-            // From when the set went out, which other sites and list downloads can hold back.
-            _listsBlockedOutbound[Key(site)] = (kept ? last.Since : now + _cycleClock.Elapsed + AgentConfirmsWithin, now, feedsOut.ToHashSet(StringComparer.OrdinalIgnoreCase));
+            // Starts over after a missed cycle or a lapse.
+            var last = _outboundCoverage.TryGetValue(Key(site), out var previous) && now - previous.At <= BlockedOutboundStale
+                && AgentsEnforcingSince(site) != null ? previous : null;
+            // Blocked from when the set went out, which other sites and list downloads can hold back.
+            _outboundCoverage[Key(site)] = OutboundListCoverage.Next(last, For(site), feedsOut, exceptions, now,
+                now + _cycleClock.Elapsed + AgentConfirmsWithin);
         }
         else
         {
-            _listsBlockedOutbound.TryRemove(Key(site), out _);
+            _outboundCoverage.TryRemove(Key(site), out _);
         }
         if (_gatewayResyncRequested.TryRemove(Key(site), out _))
             ForgetGatewayWrites(site);
@@ -1164,8 +1164,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
 
     private readonly System.Diagnostics.Stopwatch _cycleClock = new();
 
-    // Per site, since when its outbound lists are blocked as of its last cycle, and the entries that cycle sent.
-    private readonly ConcurrentDictionary<string, (DateTime Since, DateTime At, HashSet<string> Entries)> _listsBlockedOutbound = new();
+    // Per site, what its outbound lists have let through as of its last cycle.
+    private readonly ConcurrentDictionary<string, OutboundListCoverage> _outboundCoverage = new();
     // The set each site's gateway agents were last sent.
     private readonly ConcurrentDictionary<string, string> _agentFingerprint = new();
 
@@ -1173,11 +1173,18 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         _agentFingerprint.TryGetValue(Key(site), out var fingerprint) ? _agents?.EnforcingSince(site, fingerprint) : null;
 
     /// <inheritdoc />
-    public DateTime? BlockedOutboundSince(string? site) => BlockedOutboundSince(site, DateTime.UtcNow);
+    public IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? ContactReads(string? site, PublicListMatcher lists, DateTime start) =>
+        ContactReads(site, lists, start, DateTime.UtcNow);
 
+    internal IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? ContactReads(string? site, PublicListMatcher lists, DateTime start, DateTime now) =>
+        // The lists are replaced a moment before their coverage is: a caller holding one without the other reads everything.
+        _outboundCoverage.TryGetValue(Key(site), out var coverage) && ReferenceEquals(coverage.Lists, lists)
+            && BlockedOutboundSince(site, now) <= start ? coverage.Reads(start) : null;
+
+    // Since when the site's outbound lists are blocked but for what the coverage itself looks up; null while they are not.
     internal DateTime? BlockedOutboundSince(string? site, DateTime now)
     {
-        if (!_listsBlockedOutbound.TryGetValue(Key(site), out var blocked) || now - blocked.At > BlockedOutboundStale
+        if (!_outboundCoverage.TryGetValue(Key(site), out var blocked) || now - blocked.At > BlockedOutboundStale
             || AgentsEnforcingSince(site) is not { } agents)
             return null;
         return agents > blocked.Since ? agents : blocked.Since;

@@ -68,9 +68,10 @@ public interface IPublicListLookup
     PublicListMatcher For(string? site);
 
     /// <summary>
-    /// Since when the site's gateway agent has blocked its devices from every address in <see cref="For"/>, with no
-    /// exceptions: from then until now no device's flow to one was allowed, and the agent reports the attempts. Null
-    /// while it does not. The gateway's own connections are never blocked.
+    /// The traffic-flows reads that find every allowed flow from a device to an address in <paramref name="lists"/>
+    /// (what <see cref="For"/> returned) since <paramref name="start"/>: none while the site's gateway agent blocked
+    /// them all, and otherwise what could have got through. Null when only a read of every flow finds them. The
+    /// gateway's own connections are never blocked, and are not covered.
     /// </summary>
-    DateTime? BlockedOutboundSince(string? site);
+    IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? ContactReads(string? site, PublicListMatcher lists, DateTime start);
 }
