@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using NetworkOptimizer.Storage.Interfaces;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.Ssh;
@@ -17,9 +18,12 @@ public class GatewayShaperProbeServiceTests
 {
     private readonly Mock<ISqmService> _sqm = new();
     private readonly Mock<IGatewaySshService> _ssh = new();
+    private readonly Mock<ISpeedTestRepository> _sqmConfigs = new();
+
+    public GatewayShaperProbeServiceTests() => SetAdaptive();
 
     private GatewayShaperProbeService CreateService() =>
-        new(_sqm.Object, _ssh.Object, NullLogger<GatewayShaperProbeService>.Instance);
+        new(_sqm.Object, _ssh.Object, _sqmConfigs.Object, NullLogger<GatewayShaperProbeService>.Instance);
 
     [Fact]
     public async Task RunAsync_NoWanWithSmartQueues_NeverTouchesSsh()
@@ -129,6 +133,25 @@ public class GatewayShaperProbeServiceTests
         states.Should().BeEmpty();
         _ssh.Verify(s => s.RunCommandAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Theory]
+    [InlineData(false, 900, 500)]
+    [InlineData(true, null, 800)] // Adaptive SQM runs above UniFi's rates on purpose
+    public async Task RunAsync_ExpectsAdaptiveSqmsOwnRatesWhereItIsEnabled(bool enabled, int? down, int? up)
+    {
+        SetWans(CreateWan("Fiber", "eth6"));
+        SetSshSettings();
+        SetAdaptive(new SqmWanConfiguration { Enabled = enabled, Interface = "eth6", NominalUploadMbps = 800 });
+        SetCommandResult(true, "###TC eth6\n###TC ifbeth6\n");
+
+        var state = (await CreateService().RunAsync()).Should().ContainSingle().Subject;
+
+        state.DownRateMbps.Should().Be(down);
+        state.UpRateMbps.Should().Be(up);
+    }
+
+    private void SetAdaptive(params SqmWanConfiguration[] configs) =>
+        _sqmConfigs.Setup(r => r.GetAllSqmWanConfigsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(configs.ToList());
 
     private void SetWans(params WanInterfaceInfo[] wans) =>
         _sqm.Setup(s => s.GetWanInterfacesFromControllerAsync()).ReturnsAsync(wans.ToList());

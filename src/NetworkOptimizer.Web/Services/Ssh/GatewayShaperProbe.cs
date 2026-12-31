@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using NetworkOptimizer.Diagnostics.Models;
@@ -12,8 +13,8 @@ namespace NetworkOptimizer.Web.Services.Ssh;
 /// <param name="WanName">The WAN's display name in UniFi Network.</param>
 /// <param name="Interface">Data-path interface - "eth6", "eth6.100", "ppp0".</param>
 /// <param name="IfbInterface">The ingress companion - "ifb" plus the data-path name.</param>
-/// <param name="DownRateMbps">Configured Smart Queue download rate, if any.</param>
-/// <param name="UpRateMbps">Configured Smart Queue upload rate, if any.</param>
+/// <param name="DownRateMbps">Download rate to expect. 0 when UniFi was told not to shape it, null when no rate can be compared.</param>
+/// <param name="UpRateMbps">Upload rate to expect, on the same terms.</param>
 public record ShaperProbeTarget(
     string WanName,
     string Interface,
@@ -105,8 +106,18 @@ public static partial class GatewayShaperProbe
         {
             DeviceFound = true,
             HasRootHtb = RootHtbPattern().IsMatch(section),
+            RootHtbLimitMbps = ReadRootLimitMbps(section),
             HasRootCake = RootCakePattern().IsMatch(section)
         };
+    }
+
+    // The device's own root is 1:1. A nested htb lists a second "root" class (1000:1), which limits only its share.
+    private static double? ReadRootLimitMbps(string section)
+    {
+        var match = RootHtbLimitPattern().Match(section);
+        if (!match.Success) return null;
+        var value = double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+        return match.Groups[2].Value switch { "K" => value / 1e3, "M" => value, "G" => value * 1e3, "T" => value * 1e6, _ => value / 1e6 };
     }
 
     private static Dictionary<string, string> SplitSections(string output)
@@ -144,6 +155,10 @@ public static partial class GatewayShaperProbe
     /// </summary>
     [GeneratedRegex(@"^\s*class\s+htb\s+\S+\s+root\b", RegexOptions.Multiline)]
     private static partial Regex RootHtbPattern();
+
+    /// <summary>The 1:1 root class's ceiling: "ceil 6Mbit", "ceil 2500Mbit", "ceil 10Gbit".</summary>
+    [GeneratedRegex(@"^\s*class\s+htb\s+1:1\s+root\b.*\bceil\s+(\d+(?:\.\d+)?)([KMGT]?)bit\b", RegexOptions.Multiline)]
+    private static partial Regex RootHtbLimitPattern();
 
     /// <summary>
     /// Adaptive SQM's opt-in download shaper: "qdisc cake ca4e: root refcnt 2 bandwidth 900Mbit ...".

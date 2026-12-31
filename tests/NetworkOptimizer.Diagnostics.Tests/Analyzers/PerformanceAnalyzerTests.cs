@@ -2124,6 +2124,52 @@ public class PerformanceAnalyzerTests
         result.Should().ContainSingle().Which.Title.Should().Be("Smart Queues Not Shaping on Cable");
     }
 
+    [Fact]
+    public void CheckSqmNotShaping_UploadLimitFarAboveTheRate_ReportsUploadUnshaped()
+    {
+        var states = new List<WanShaperState>
+        {
+            CreateShaperState(egressHtb: true, ingressHtb: true, upRateMbps: 6, egressLimitMbps: 2500, ingressLimitMbps: 900)
+        };
+
+        var issue = _analyzer.CheckSqmNotShaping(new List<UniFiDeviceResponse> { CreateGateway() }, states)
+            .Should().ContainSingle().Subject;
+
+        issue.Description.Should().EndWith(
+            "but the gateway limits upload on ppp0 to 2,500 Mbps, not 6 Mbps, so upload traffic is running unshaped.");
+        issue.Recommendation.Should().Contain("turn Smart Queues off").And.NotContain("QoS rule");
+    }
+
+    [Fact]
+    public void CheckSqmNotShaping_UploadReplacedAndDownloadMissing_ReportsBoth()
+    {
+        var states = new List<WanShaperState>
+        {
+            CreateShaperState(egressHtb: true, ingressFound: false, upRateMbps: 6, egressLimitMbps: 2500)
+        };
+
+        var issue = _analyzer.CheckSqmNotShaping(new List<UniFiDeviceResponse> { CreateGateway() }, states)
+            .Should().ContainSingle().Subject;
+
+        issue.Description.Should().Contain("so upload traffic is running unshaped. It has no shaper on ifbppp0, so download traffic");
+    }
+
+    [Theory]
+    [InlineData(500, 750.0)]  // a calibration lift
+    [InlineData(500, 480.0)]
+    [InlineData(null, 2500.0)] // no rate to compare
+    [InlineData(0, 2500.0)]    // UniFi was told not to shape it
+    [InlineData(500, null)]    // unreadable limit
+    public void CheckSqmNotShaping_LimitNotFarAboveTheRate_ReturnsEmpty(int? upRateMbps, double? egressLimitMbps)
+    {
+        var states = new List<WanShaperState>
+        {
+            CreateShaperState(egressHtb: true, ingressHtb: true, upRateMbps: upRateMbps, egressLimitMbps: egressLimitMbps)
+        };
+
+        _analyzer.CheckSqmNotShaping(new List<UniFiDeviceResponse> { CreateGateway() }, states).Should().BeEmpty();
+    }
+
     private static WanShaperState CreateShaperState(
         bool egressHtb = false,
         bool ingressHtb = false,
@@ -2133,7 +2179,9 @@ public class PerformanceAnalyzerTests
         int? downRateMbps = 900,
         int? upRateMbps = 500,
         string wanName = "Fiber",
-        string ifName = "ppp0")
+        string ifName = "ppp0",
+        double? egressLimitMbps = null,
+        double? ingressLimitMbps = null)
     {
         return new WanShaperState
         {
@@ -2142,8 +2190,8 @@ public class PerformanceAnalyzerTests
             IfbInterface = $"ifb{ifName}",
             DownRateMbps = downRateMbps,
             UpRateMbps = upRateMbps,
-            Egress = new TcDeviceState { DeviceFound = egressFound, HasRootHtb = egressHtb },
-            Ingress = new TcDeviceState { DeviceFound = ingressFound, HasRootHtb = ingressHtb, HasRootCake = ingressCake }
+            Egress = new TcDeviceState { DeviceFound = egressFound, HasRootHtb = egressHtb, RootHtbLimitMbps = egressLimitMbps },
+            Ingress = new TcDeviceState { DeviceFound = ingressFound, HasRootHtb = ingressHtb, HasRootCake = ingressCake, RootHtbLimitMbps = ingressLimitMbps }
         };
     }
 

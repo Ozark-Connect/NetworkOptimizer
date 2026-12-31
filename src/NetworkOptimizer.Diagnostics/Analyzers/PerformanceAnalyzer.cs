@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -522,7 +523,8 @@ public class PerformanceAnalyzer
     ///
     /// Egress rides the WAN's data-path interface (upload), ingress rides its "ifb" companion
     /// (download), and a direction UniFi was explicitly told to shape at 0 is not expected to
-    /// have a shaper at all.
+    /// have a shaper at all. An htb root limiting far above the expected rate is not the Smart
+    /// Queues shaper either, so its direction counts as unshaped.
     /// </summary>
     [VendorSpecific("UniFi", "UniFi Network's Smart Queues provisioning and its ifb ingress device naming")]
     internal List<PerformanceIssue> CheckSqmNotShaping(
@@ -551,8 +553,11 @@ public class PerformanceAnalyzer
             var uploadExpected = state.UpRateMbps != 0;
             var downloadExpected = state.DownRateMbps != 0;
 
-            var uploadShaped = state.Egress.IsShaped;
-            var downloadShaped = state.Ingress.DeviceFound && state.Ingress.IsShaped;
+            var uploadReplaced = state.Egress.LimitsFarAbove(state.UpRateMbps);
+            var downloadReplaced = state.Ingress.LimitsFarAbove(state.DownRateMbps);
+
+            var uploadShaped = state.Egress.IsShaped && !uploadReplaced;
+            var downloadShaped = state.Ingress.DeviceFound && state.Ingress.IsShaped && !downloadReplaced;
 
             var uploadMissing = uploadExpected && !uploadShaped;
             var downloadMissing = downloadExpected && !downloadShaped;
@@ -563,7 +568,16 @@ public class PerformanceAnalyzer
             var preamble = $"Smart Queues is enabled for {state.WanName} in UniFi Network, but the gateway ";
             string description;
 
-            if (uploadMissing && downloadMissing)
+            if (uploadReplaced || downloadReplaced)
+            {
+                var parts = new List<string>();
+                if (uploadMissing)
+                    parts.Add(UnshapedDirection("upload", state.Interface, uploadReplaced ? state.Egress : null, state.UpRateMbps));
+                if (downloadMissing)
+                    parts.Add(UnshapedDirection("download", state.IfbInterface, downloadReplaced ? state.Ingress : null, state.DownRateMbps));
+                description = preamble + string.Join(" It ", parts);
+            }
+            else if (uploadMissing && downloadMissing)
             {
                 description = preamble +
                     $"has no shaper on {state.Interface} or {state.IfbInterface}. UniFi Network took the setting " +
@@ -586,7 +600,12 @@ public class PerformanceAnalyzer
             {
                 Title = $"Smart Queues Not Shaping on {state.WanName}",
                 Description = description,
-                Recommendation = "Add any QoS rule in UniFi Network under Settings > Policy Engine > Policy Table > QoS Rules. " +
+                // A replaced shaper needs a different fix: the queues were provisioned, then deleted.
+                Recommendation = uploadReplaced || downloadReplaced
+                    ? $"In UniFi Network, go to Settings > Internet > {state.WanName} > Advanced, turn Smart Queues off and apply, " +
+                      "then turn it back on. On a gateway with built-in Wi-Fi, a later Wi-Fi change can remove the limit again. " +
+                      "Give it about 45 seconds, then run Analyze again."
+                    : "Add any QoS rule in UniFi Network under Settings > Policy Engine > Policy Table > QoS Rules. " +
                     "It does not matter what the rule targets - creating one makes UniFi Network provision the queues. " +
                     "Give it about 45 seconds, then run Analyze again.",
                 Severity = PerformanceSeverity.Recommendation,
@@ -597,6 +616,12 @@ public class PerformanceAnalyzer
 
         return issues;
     }
+
+    private static string UnshapedDirection(string direction, string device, TcDeviceState? replaced, int? expectedMbps) =>
+        (replaced == null
+            ? $"has no shaper on {device}"
+            : $"limits {direction} on {device} to {replaced.RootHtbLimitMbps!.Value.ToString("N0", CultureInfo.InvariantCulture)} Mbps, not {expectedMbps} Mbps") +
+        $", so {direction} traffic is running unshaped.";
 
     /// <summary>
     /// Check if cellular WAN is present and QoS rules cover bandwidth-heavy app categories.

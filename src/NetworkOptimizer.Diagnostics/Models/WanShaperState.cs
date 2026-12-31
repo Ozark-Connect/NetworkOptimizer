@@ -26,10 +26,10 @@ public class WanShaperState
     /// </summary>
     public string IfbInterface { get; init; } = string.Empty;
 
-    /// <summary>Configured Smart Queue download rate in Mbps, null or 0 when UniFi has none.</summary>
+    /// <summary>The download rate to expect in Mbps. 0 when UniFi was told not to shape it, null when no rate can be compared.</summary>
     public int? DownRateMbps { get; init; }
 
-    /// <summary>Configured Smart Queue upload rate in Mbps, null or 0 when UniFi has none.</summary>
+    /// <summary>The upload rate to expect in Mbps. 0 when UniFi was told not to shape it, null when no rate can be compared.</summary>
     public int? UpRateMbps { get; init; }
 
     /// <summary>What tc reported for <see cref="Interface"/>.</summary>
@@ -62,6 +62,17 @@ public class TcDeviceState
     /// download shaper, which replaces UniFi's htb tree on the ifb companion.
     /// </summary>
     public bool HasRootCake { get; init; }
+
+    /// <summary>The htb root class's ceiling in Mbps. Null with no htb root or an unreadable rate.</summary>
+    public double? RootHtbLimitMbps { get; init; }
+
+    /// <summary>
+    /// True when the htb root limits to far more than <paramref name="expectedMbps"/>, so it is not the Smart Queues
+    /// shaper. A gateway with its own Wi-Fi puts an htb at the port's link rate on the WAN for Wi-Fi QoS, and applying
+    /// a Wi-Fi change deletes the Smart Queues root to do it. The factor leaves room for Adaptive SQM's calibration lift.
+    /// </summary>
+    public bool LimitsFarAbove(int? expectedMbps) =>
+        HasRootHtb && expectedMbps is > 0 && RootHtbLimitMbps > expectedMbps * 2.0;
 
     /// <summary>True when either shaper is running on the device.</summary>
     public bool IsShaped => HasRootHtb || HasRootCake;

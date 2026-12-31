@@ -484,7 +484,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Hardware acceleration, jumbo frames, and flow control settings
   - Known firmware issues on your gateway's version, such as an SQM performance regression
   - Upgrades UniFi leaves to you, such as a newer CyberSecure (Suricata) IDS/IPS engine (shown on the Dashboard)
-  - Smart Queues not shaping a WAN
+  - Smart Queues not shaping a WAN, including a limit far above the configured rate
   - Fast Roaming (802.11r) blocked between APs on opposite sides of the gateway's built-in switch
 - **WAN Link Speed Keeps Dropping** - a WAN port that keeps renegotiating below its usual speed; a short drop that a gateway or SFP reboot explains is not counted
 - **Cellular Data Savings** - streaming, cloud sync, and game downloads not rate-limited on a cellular WAN

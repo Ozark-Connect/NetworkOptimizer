@@ -1,4 +1,5 @@
 using NetworkOptimizer.Diagnostics.Models;
+using NetworkOptimizer.Storage.Interfaces;
 
 namespace NetworkOptimizer.Web.Services.Ssh;
 
@@ -17,15 +18,18 @@ public class GatewayShaperProbeService
 {
     private readonly ISqmService _sqmService;
     private readonly IGatewaySshService _gatewaySsh;
+    private readonly ISpeedTestRepository _sqmConfigs;
     private readonly ILogger<GatewayShaperProbeService> _logger;
 
     public GatewayShaperProbeService(
         ISqmService sqmService,
         IGatewaySshService gatewaySsh,
+        ISpeedTestRepository sqmConfigs,
         ILogger<GatewayShaperProbeService> logger)
     {
         _sqmService = sqmService;
         _gatewaySsh = gatewaySsh;
+        _sqmConfigs = sqmConfigs;
         _logger = logger;
     }
 
@@ -39,7 +43,7 @@ public class GatewayShaperProbeService
 
         try
         {
-            var targets = await BuildTargetsAsync();
+            var targets = await BuildTargetsAsync(ct);
             if (targets.Count == 0)
                 return empty;
 
@@ -88,12 +92,15 @@ public class GatewayShaperProbeService
     /// "eth6.100" VLAN-tagged, "ppp0" for PPPoE - so this check looks at exactly the devices
     /// Adaptive SQM and Monitoring do.
     /// </summary>
-    private async Task<List<ShaperProbeTarget>> BuildTargetsAsync()
+    private async Task<List<ShaperProbeTarget>> BuildTargetsAsync(CancellationToken ct)
     {
-        var wans = await _sqmService.GetWanInterfacesFromControllerAsync();
+        var wans = (await _sqmService.GetWanInterfacesFromControllerAsync()).Where(w => w.SmartqEnabled).ToList();
         var targets = new List<ShaperProbeTarget>();
+        if (wans.Count == 0) return targets;
 
-        foreach (var wan in wans.Where(w => w.SmartqEnabled))
+        var adaptive = (await _sqmConfigs.GetAllSqmWanConfigsAsync(ct)).Where(c => c.Enabled).ToList();
+
+        foreach (var wan in wans)
         {
             if (!GatewayShaperProbe.IsValidInterfaceName(wan.Interface) ||
                 !GatewayShaperProbe.IsValidInterfaceName(wan.TcInterface))
@@ -104,12 +111,16 @@ public class GatewayShaperProbeService
                 continue;
             }
 
-            targets.Add(new ShaperProbeTarget(
-                wan.Name,
-                wan.Interface,
-                wan.TcInterface,
-                wan.SmartqDownRateMbps,
-                wan.SmartqUpRateMbps));
+            // Adaptive SQM sets its own rates, which may sit far above UniFi's on purpose: its download is never
+            // compared, and its upload is compared with the higher of the two. A 0 stays 0, UniFi's "do not shape".
+            var (down, up) = (wan.SmartqDownRateMbps, wan.SmartqUpRateMbps);
+            if (adaptive.FirstOrDefault(c => string.Equals(c.Interface, wan.Interface, StringComparison.OrdinalIgnoreCase)) is { } sqm)
+            {
+                if (down != 0) down = null;
+                if (up is > 0) up = Math.Max(up.Value, sqm.NominalUploadMbps);
+            }
+
+            targets.Add(new ShaperProbeTarget(wan.Name, wan.Interface, wan.TcInterface, down, up));
         }
 
         return targets;
