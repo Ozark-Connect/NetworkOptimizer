@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using NetworkOptimizer.Sqm.Models;
 using NetworkOptimizer.Storage.Interfaces;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Web.Services;
@@ -19,11 +20,16 @@ public class GatewayShaperProbeServiceTests
     private readonly Mock<ISqmService> _sqm = new();
     private readonly Mock<IGatewaySshService> _ssh = new();
     private readonly Mock<ISpeedTestRepository> _sqmConfigs = new();
+    private readonly Mock<ISqmLearningRepository> _sqmLearning = new();
 
-    public GatewayShaperProbeServiceTests() => SetAdaptive();
+    public GatewayShaperProbeServiceTests()
+    {
+        SetAdaptive();
+        SetProfiles();
+    }
 
     private GatewayShaperProbeService CreateService() =>
-        new(_sqm.Object, _ssh.Object, _sqmConfigs.Object, NullLogger<GatewayShaperProbeService>.Instance);
+        new(_sqm.Object, _ssh.Object, _sqmConfigs.Object, _sqmLearning.Object, NullLogger<GatewayShaperProbeService>.Instance);
 
     [Fact]
     public async Task RunAsync_NoWanWithSmartQueues_NeverTouchesSsh()
@@ -149,6 +155,66 @@ public class GatewayShaperProbeServiceTests
         state.DownRateMbps.Should().Be(down);
         state.UpRateMbps.Should().Be(up);
     }
+
+    [Theory]
+    [InlineData(true, false, 1236)] // the learned peak, 1200, as a GPON shaper rate
+    [InlineData(false, false, 800)] // learned but not in use
+    [InlineData(false, true, 1100)] // the lift a running sample has climbed to
+    [InlineData(true, true, 1236)]
+    public async Task RunAsync_ExpectsWhatALearnedProfileOrASampleMaySet(bool useLearned, bool learning, int up)
+    {
+        SetWans(CreateWan("Fiber", "eth6"));
+        SetSshSettings();
+        // The disabled row comes first on purpose: the enabled one has to win.
+        SetAdaptive(new SqmWanConfiguration { WanNumber = 2, Interface = "eth6", NominalUploadMbps = 50 }, new SqmWanConfiguration
+        {
+            Enabled = true, WanNumber = 1, Interface = "eth6", NominalUploadMbps = 800,
+            ConnectionType = (int)ConnectionType.Gpon, UseLearnedProfile = useLearned
+        });
+        SetProfiles(CreateProfile(1, learning), CreateProfile(2, learning: true, peakUp: 5000, liftUp: 5000));
+        SetCommandResult(true, "###TC eth6\n###TC ifbeth6\n");
+
+        var state = (await CreateService().RunAsync()).Should().ContainSingle().Subject;
+
+        state.DownRateMbps.Should().BeNull();
+        state.UpRateMbps.Should().Be(up);
+    }
+
+    [Theory]
+    [InlineData(true, true, null, 1100)] // a sample lifts the shaper with Adaptive SQM off too
+    [InlineData(true, false, 900, 500)]
+    [InlineData(false, true, null, null)] // nothing saved to size the lift from
+    [InlineData(false, false, 900, 500)]
+    public async Task RunAsync_LearningCountsWhereAdaptiveSqmIsNotEnabled(bool saved, bool learning, int? down, int? up)
+    {
+        SetWans(CreateWan("Fiber", "eth6"));
+        SetSshSettings();
+        if (saved)
+            SetAdaptive(new SqmWanConfiguration { Enabled = false, WanNumber = 1, Interface = "eth6", NominalUploadMbps = 800 });
+        SetProfiles(CreateProfile(1, learning));
+        SetCommandResult(true, "###TC eth6\n###TC ifbeth6\n");
+
+        var state = (await CreateService().RunAsync()).Should().ContainSingle().Subject;
+
+        state.DownRateMbps.Should().Be(down);
+        state.UpRateMbps.Should().Be(up);
+    }
+
+    private static SqmCongestionProfile CreateProfile(int wan, bool learning, double peakUp = 1200, int liftUp = 1100) =>
+        new()
+        {
+            WanNumber = wan,
+            Interface = wan == 1 ? "eth6" : "eth7",
+            LearningStartedAt = DateTime.UtcNow.AddDays(-3),
+            LearningCompletedAt = learning ? null : DateTime.UtcNow,
+            DownloadMultipliersJson = "[1]",
+            ValidSampleCount = 100,
+            PeakUploadMbps = peakUp,
+            LiftUploadMbps = liftUp
+        };
+
+    private void SetProfiles(params SqmCongestionProfile[] profiles) =>
+        _sqmLearning.Setup(r => r.GetAllProfilesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(profiles.ToList());
 
     private void SetAdaptive(params SqmWanConfiguration[] configs) =>
         _sqmConfigs.Setup(r => r.GetAllSqmWanConfigsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(configs.ToList());

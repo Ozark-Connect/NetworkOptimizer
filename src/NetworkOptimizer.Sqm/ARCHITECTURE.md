@@ -49,7 +49,7 @@ gateway shapes on its own, with no dependency on the app being up.
 | `SqmLearningService`, `SqmLearningExecutor` | Web | Starts and stops learning, and takes one sample per scheduled run. |
 | `WanIdleGate`, `GatewayInterfaceRateProbe` | Web | Decide whether the WAN is quiet enough to sample. |
 | `GatewayWanSpeedTestService` | Web | Runs the gateway WAN speed test, wrapped in the shaper lift when a sample asks for it. |
-| `GatewayShaperProbeService` | Web | Config Optimizer check that Smart Queues is actually provisioned on the gateway, not only enabled in UniFi Network. An htb root class or a CAKE root qdisc counts, unless the htb limits to more than twice the expected rate. |
+| `GatewayShaperProbeService` | Web | Config Optimizer check that Smart Queues is actually provisioned on the gateway, not only enabled in UniFi Network. An htb root class or a CAKE root qdisc counts, unless the htb limits to more than twice the expected rate. With Adaptive SQM or learning on the WAN, that is the highest upload either may set (nominal, the learned peak in use, a running sample's lift), and download is not compared. |
 | `SqmWanConfiguration`, `SqmCongestionProfile`, `SqmLearningSample` | Storage | Saved WAN settings, the learned profile per WAN, and the raw samples. |
 
 `SqmManager`, `BaselineCalculator`, `LatencyMonitor` and `SpeedtestIntegration` are C# counterparts

@@ -1,5 +1,7 @@
 using NetworkOptimizer.Diagnostics.Models;
+using NetworkOptimizer.Sqm.Models;
 using NetworkOptimizer.Storage.Interfaces;
+using NetworkOptimizer.Storage.Models;
 
 namespace NetworkOptimizer.Web.Services.Ssh;
 
@@ -19,17 +21,20 @@ public class GatewayShaperProbeService
     private readonly ISqmService _sqmService;
     private readonly IGatewaySshService _gatewaySsh;
     private readonly ISpeedTestRepository _sqmConfigs;
+    private readonly ISqmLearningRepository _sqmLearning;
     private readonly ILogger<GatewayShaperProbeService> _logger;
 
     public GatewayShaperProbeService(
         ISqmService sqmService,
         IGatewaySshService gatewaySsh,
         ISpeedTestRepository sqmConfigs,
+        ISqmLearningRepository sqmLearning,
         ILogger<GatewayShaperProbeService> logger)
     {
         _sqmService = sqmService;
         _gatewaySsh = gatewaySsh;
         _sqmConfigs = sqmConfigs;
+        _sqmLearning = sqmLearning;
         _logger = logger;
     }
 
@@ -98,7 +103,9 @@ public class GatewayShaperProbeService
         var targets = new List<ShaperProbeTarget>();
         if (wans.Count == 0) return targets;
 
-        var adaptive = (await _sqmConfigs.GetAllSqmWanConfigsAsync(ct)).Where(c => c.Enabled).ToList();
+        // Enabled first: a disabled row left on the same interface must not hide the one in use.
+        var configs = (await _sqmConfigs.GetAllSqmWanConfigsAsync(ct)).OrderByDescending(c => c.Enabled).ToList();
+        var profiles = await _sqmLearning.GetAllProfilesAsync(ct);
 
         foreach (var wan in wans)
         {
@@ -112,17 +119,42 @@ public class GatewayShaperProbeService
             }
 
             // Adaptive SQM sets its own rates, which may sit far above UniFi's on purpose: its download is never
-            // compared, and its upload is compared with the higher of the two. A 0 stays 0, UniFi's "do not shape".
+            // compared, and its upload is compared with the highest it may set. A 0 stays 0, UniFi's "do not shape".
             var (down, up) = (wan.SmartqDownRateMbps, wan.SmartqUpRateMbps);
-            if (adaptive.FirstOrDefault(c => string.Equals(c.Interface, wan.Interface, StringComparison.OrdinalIgnoreCase)) is { } sqm)
+            var config = configs.FirstOrDefault(c => IsOn(c.Interface, wan));
+            var profile = profiles.FirstOrDefault(p => config != null ? p.WanNumber == config.WanNumber : IsOn(p.Interface, wan));
+            // Learning lifts the shaper for each sample, with or without Adaptive SQM enabled on the WAN.
+            var learning = profile is { LearningStartedAt: not null, LearningCompletedAt: null };
+            if (config is { Enabled: true } || learning)
             {
                 if (down != 0) down = null;
-                if (up is > 0) up = Math.Max(up.Value, sqm.NominalUploadMbps);
+                if (up is > 0) up = HighestAdaptiveUploadMbps(up.Value, config, profile, learning);
             }
 
             targets.Add(new ShaperProbeTarget(wan.Name, wan.Interface, wan.TcInterface, down, up));
         }
 
         return targets;
+    }
+
+    private static bool IsOn(string iface, WanInterfaceInfo wan) =>
+        string.Equals(iface, wan.Interface, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The highest upload rate Adaptive SQM may set on a WAN: nominal, a learned profile's measured peak, or the lift
+    /// a learning sample has climbed to. Null when learning runs without a saved configuration to size it from.
+    /// </summary>
+    private static int? HighestAdaptiveUploadMbps(
+        int unifiMbps, SqmWanConfiguration? config, SqmCongestionProfile? profile, bool learning)
+    {
+        if (config == null) return null;
+
+        var highest = Math.Max(unifiMbps, config.NominalUploadMbps);
+        if (config.UseLearnedProfile && profile is { HasProfile: true })
+            highest = Math.Max(highest,
+                LearnedCongestionProfile.ShapingCeiling(profile.PeakUploadMbps, (ConnectionType)config.ConnectionType));
+        if (learning)
+            highest = Math.Max(highest, profile?.LiftUploadMbps ?? 0);
+        return highest;
     }
 }
