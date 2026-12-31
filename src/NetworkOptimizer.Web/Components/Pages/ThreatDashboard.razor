@@ -165,15 +165,15 @@
                     <div class="custom-range-title">Custom Range</div>
                     <div class="custom-range-field">
                         <label class="noise-filter-label">From</label>
-                        <input type="datetime-local" value="@_customFromLocal" @onchange="e => SetCustomFrom(e.Value?.ToString())" class="custom-range-input" />
+                        <DateTimeInput class="custom-range-input" @bind-Value="_pickFrom" />
                     </div>
                     <div class="custom-range-field">
                         <label class="noise-filter-label">To</label>
-                        <input type="datetime-local" value="@_customToLocal" @onchange="e => SetCustomTo(e.Value?.ToString())" class="custom-range-input" />
+                        <DateTimeInput class="custom-range-input" @bind-Value="_pickTo" />
                     </div>
                     <div class="custom-range-actions">
                         <button class="btn btn-sm btn-secondary" @onclick="CancelCustomRange">Cancel</button>
-                        <button class="btn btn-sm btn-primary" @onclick="ApplyCustomRange">Apply</button>
+                        <button class="btn btn-sm btn-primary" @onclick="ApplyCustomRange" disabled="@(!(_pickFrom < _pickTo))">Apply</button>
                     </div>
                 </div>
             </div>
@@ -3525,8 +3525,9 @@ else
     private bool _showCustomRange;
     private DateTime? _customFrom;
     private DateTime? _customTo;
-    private string _customFromLocal => _customFrom?.ToLocalTime(DisplayTime).ToString("yyyy-MM-ddTHH:mm") ?? "";
-    private string _customToLocal => _customTo?.ToLocalTime(DisplayTime).ToString("yyyy-MM-ddTHH:mm") ?? "";
+    // The popover's edits, on the viewer's clock, until Apply copies them to the range in force.
+    private DateTime? _pickFrom;
+    private DateTime? _pickTo;
 
     private (DateTime from, DateTime to) GetTimeRange()
     {
@@ -3583,12 +3584,12 @@ else
     private async Task ToggleCustomRange()
     {
         _showCustomRange = !_showCustomRange;
-        if (_showCustomRange && _timeRange != "custom")
+        if (_showCustomRange)
         {
             // Seed the picker with the current time window so users can adjust from there
             var (from, to) = GetTimeRange();
-            _customFrom = from;
-            _customTo = to;
+            _pickFrom = from.ToLocalTime(DisplayTime);
+            _pickTo = to.ToLocalTime(DisplayTime);
         }
         await SetupClickOutsideHandler();
     }
@@ -3635,18 +3636,6 @@ else
         catch { /* JS interop can fail during dispose/prerender */ }
     }
 
-    private void SetCustomFrom(string? value)
-    {
-        if (DateTime.TryParse(value, out var dt))
-            _customFrom = DisplayTime.ToUtc(dt);
-    }
-
-    private void SetCustomTo(string? value)
-    {
-        if (DateTime.TryParse(value, out var dt))
-            _customTo = DisplayTime.ToUtc(dt);
-    }
-
     private async Task CancelCustomRange()
     {
         _showCustomRange = false;
@@ -3655,6 +3644,9 @@ else
 
     private async Task ApplyCustomRange()
     {
+        if (_pickFrom is not { } from || _pickTo is not { } to || from >= to) return;
+        _customFrom = DisplayTime.ToUtc(from);
+        _customTo = DisplayTime.ToUtc(to);
         _rangeBeforeDrag = null;
         _timeRange = "custom";
         _showCustomRange = false;

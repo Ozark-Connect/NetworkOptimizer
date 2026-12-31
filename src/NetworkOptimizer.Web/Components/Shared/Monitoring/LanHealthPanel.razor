@@ -549,15 +549,15 @@ else
                         <div class="custom-range-title">Custom Range</div>
                         <div class="custom-range-field">
                             <label>From</label>
-                            <input type="datetime-local" class="custom-range-input" @bind="_pickFrom" />
+                            <DateTimeInput class="custom-range-input" @bind-Value="_pickFrom" />
                         </div>
                         <div class="custom-range-field">
                             <label>To</label>
-                            <input type="datetime-local" class="custom-range-input" @bind="_pickTo" />
+                            <DateTimeInput class="custom-range-input" @bind-Value="_pickTo" />
                         </div>
                         <div class="custom-range-actions">
                             <button class="btn btn-sm btn-secondary" @onclick="() => _pickRange = false">Cancel</button>
-                            <button class="btn btn-sm btn-primary" @onclick="ApplyPickedAsync">Apply</button>
+                            <button class="btn btn-sm btn-primary" @onclick="ApplyPickedAsync" disabled="@(!(_pickFrom < _pickTo))">Apply</button>
                         </div>
                     </div>
                 </div>

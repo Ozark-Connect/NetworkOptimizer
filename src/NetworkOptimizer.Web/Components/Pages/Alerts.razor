@@ -2424,7 +2424,7 @@
                     </div>
                     <div class="form-group schedule-field">
                         <label>Start Time (@_displayTzAbbrev)</label>
-                        <input type="time" class="form-control" @bind="_newWanStartTime" />
+                        <DateTimeInput Type="time" class="form-control" @bind-Value="_newWanStartTime" />
                     </div>
                     <div class="schedule-inline-controls">
                         <label class="toggle-switch schedule-toggle" data-tooltip="Normal: 4 servers, 16 streams. Max Load: more servers and streams for saturating multi-gig links.">
@@ -2495,7 +2495,7 @@
                     </div>
                     <div class="form-group schedule-field">
                         <label>Start Time (@_displayTzAbbrev)</label>
-                        <input type="time" class="form-control" @bind="_newLanStartTime" />
+                        <DateTimeInput Type="time" class="form-control" @bind-Value="_newLanStartTime" />
                     </div>
                     <div class="schedule-inline-controls">
                         @if (_editingLanScheduleId.HasValue)

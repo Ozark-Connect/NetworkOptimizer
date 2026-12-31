@@ -541,10 +541,13 @@ export async function mount(elId) {
     const toInput = container.querySelector('[data-input="to"]');
 
     container.querySelector('[data-action="custom-range"]')?.addEventListener('click', () => {
-        const now = new Date();
-        const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
-        if (!fromInput.value) fromInput.value = toLocalDatetimeString(new Date(now.getTime() - rangeMs));
-        if (!toInput.value) toInput.value = toLocalDatetimeString(now);
+        // Filled on every open, never only when empty: a canceled edit would come back as the range.
+        if (!popover?.classList.contains('open')) {
+            const now = Date.now();
+            const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
+            fromInput.value = toLocalDatetimeString(getEffectiveFrom() ?? new Date(now - rangeMs));
+            toInput.value = toLocalDatetimeString(getEffectiveTo() ?? new Date(now));
+        }
         popover?.classList.toggle('open');
     });
 
@@ -553,10 +556,10 @@ export async function mount(elId) {
     });
 
     container.querySelector('[data-action="apply-custom"]')?.addEventListener('click', () => {
-        notifyWindowMoved();
         const from = fromInput?.value ? noTime.fromInputValue(fromInput.value) : null;
         const to = toInput?.value ? noTime.fromInputValue(toInput.value) : null;
         if (!from || !to || isNaN(from) || isNaN(to) || from >= to) return;
+        notifyWindowMoved();
         customFrom = from;
         customTo = to;
         isCustomRange = true;

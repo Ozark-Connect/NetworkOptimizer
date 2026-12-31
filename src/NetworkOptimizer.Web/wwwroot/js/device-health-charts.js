@@ -1710,10 +1710,13 @@ export async function mount(elId, dotNetRef, opts) {
     const toInput = container.querySelector('[data-input="to"]');
 
     container.querySelector('[data-action="custom-range"]')?.addEventListener('click', () => {
-        const now = new Date();
-        const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
-        if (!fromInput.value) fromInput.value = toLocalDatetimeString(new Date(now.getTime() - rangeMs));
-        if (!toInput.value) toInput.value = toLocalDatetimeString(now);
+        // Filled on every open, never only when empty: a canceled edit would come back as the range.
+        if (!popover?.classList.contains('open')) {
+            const now = Date.now();
+            const rangeMs = RANGE_MS[currentRangeHours] || 3600000;
+            fromInput.value = toLocalDatetimeString(getEffectiveFrom() ?? new Date(now - rangeMs));
+            toInput.value = toLocalDatetimeString(getEffectiveTo() ?? new Date(now));
+        }
         popover?.classList.toggle('open');
     });
 

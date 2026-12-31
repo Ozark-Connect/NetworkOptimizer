@@ -84,7 +84,7 @@ else if (_active != null && !_wizardOpen)
                                     <div class="custom-range-title">Start Time</div>
                                     <div class="custom-range-field">
                                         <label>Start</label>
-                                        <input type="datetime-local" class="custom-range-input" min="@MinSetTime" @bind="_setTimeLocal" @bind:event="oninput" />
+                                        <DateTimeInput class="custom-range-input" min="@_minSetTime" @bind-Value="_setTimeLocal" />
                                         @if (SetTimeValid && SiteAside(PickedSetTimeUtc) is { Length: > 0 } pickedAside)
                                         {
                                             <small class="form-help">@LocalTime(PickedSetTimeUtc)@pickedAside</small>
@@ -2341,17 +2341,19 @@ else
     private bool _showSetTime;
 
     /// <summary>The picked start, in this server's clock like every time shown on the page.</summary>
-    private DateTime _setTimeLocal;
+    private DateTime? _setTimeLocal;
 
-    private string MinSetTime => DisplayTime.Now.ToString("yyyy-MM-ddTHH:mm");
+    // Set when the popover opens, never per render: a changed min makes the browser redraw a half-typed field.
+    private string _minSetTime = "";
 
     private bool SetTimeValid => _setTimeLocal > DisplayTime.Now;
 
-    private DateTime PickedSetTimeUtc => DisplayTime.ToUtc(_setTimeLocal);
+    private DateTime PickedSetTimeUtc => DisplayTime.ToUtc(_setTimeLocal.GetValueOrDefault());
 
     private void ToggleSetTime()
     {
         _showSetTime = !_showSetTime;
+        _minSetTime = DisplayTime.Now.ToString("yyyy-MM-ddTHH:mm");
         if (_showSetTime && _active?.ScheduledStartAt is { } at)
             _setTimeLocal = DateTime.SpecifyKind(at, DateTimeKind.Utc).ToLocalTime(DisplayTime);
     }

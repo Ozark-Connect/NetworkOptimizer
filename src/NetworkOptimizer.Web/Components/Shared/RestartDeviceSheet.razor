@@ -85,8 +85,7 @@
             @if (_mode == DeviceRestartMode.At)
             {
                 <div class="form-group">
-                    <input type="datetime-local" class="form-control" aria-label="Restart time" min="@MinTime"
-                           @bind="_atLocal" @bind:event="oninput" />
+                    <DateTimeInput class="form-control" aria-label="Restart time" min="@_minTime" @bind-Value="_atLocal" />
                     @if (AtValid && SiteAside(PickedUtc) is { Length: > 0 } aside)
                     {
                         <small class="form-help">@When(PickedUtc)@aside</small>
@@ -167,16 +166,17 @@
     private DeviceRestartQuietHour? _quiet;
     private bool _quietLoading;
     private DeviceRestartMode _mode = DeviceRestartMode.Now;
-    private DateTime _atLocal;
+    private DateTime? _atLocal;
+    // Set once, never per render: a changed min makes the browser redraw a half-typed field.
+    private string _minTime = "";
     private bool _powerCycle;
     private bool _changing;
     private bool _busy;
     private string? _error;
 
     private bool NowAllowed => _state is { Lockout: null } s && (s.IsOnline || s.PoePort != null);
-    private string MinTime => DisplayTime.Now.ToString("yyyy-MM-ddTHH:mm");
     private bool AtValid => _atLocal > DisplayTime.Now;
-    private DateTime PickedUtc => DisplayTime.ToUtc(_atLocal);
+    private DateTime PickedUtc => DisplayTime.ToUtc(_atLocal.GetValueOrDefault());
 
     private bool CanCommit => !_busy && _state != null && _mode switch
     {
@@ -187,6 +187,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _minTime = DisplayTime.Now.ToString("yyyy-MM-ddTHH:mm");
         _atLocal = DisplayTime.Now.AddHours(1).Date.AddHours(DisplayTime.Now.AddHours(1).Hour);
         try
         {

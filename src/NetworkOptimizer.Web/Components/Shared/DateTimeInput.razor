@@ -1,0 +1,72 @@
+@typeparam TValue
+@using System.Globalization
+@using System.Diagnostics.CodeAnalysis
+
+@* Never @bind a date or time input: the browser reports an empty value while a part is half typed, and @bind writes
+   that back, which blanks the other parts. This one never writes to the field while the user edits it. *@
+<input type="@Type" @key="_redraw" value="@_shown" @oninput="OnInputAsync" @onblur="OnBlur" @attributes="Attributes" />
+
+@code {
+    /// <summary>The value, on the viewer's clock. A nullable one is null while the field is incomplete.</summary>
+    [Parameter] public TValue? Value { get; set; }
+
+    /// <summary>
+    /// Called with each complete value, and with null when a nullable one becomes incomplete. A value that cannot be
+    /// null keeps the last complete one, and the field goes back to it when the user leaves it incomplete.
+    /// </summary>
+    [Parameter] public EventCallback<TValue?> ValueChanged { get; set; }
+
+    /// <summary>The input's type: <c>datetime-local</c>, <c>date</c>, or <c>time</c>.</summary>
+    [Parameter] public string Type { get; set; } = "datetime-local";
+
+    /// <summary>The input's other attributes (class, min, aria-label).</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IDictionary<string, object>? Attributes { get; set; }
+
+    private static readonly bool CanBeEmpty = default(TValue) is null;
+
+    private string _shown = "";
+    private TValue? _last;
+    private bool _initialized;
+    private bool _edited;
+    private bool _incomplete;
+    private int _redraw;
+
+    // To the minute: a value with seconds adds a seconds part to the field.
+    private string Format => Type switch { "date" => "yyyy-MM-dd", "time" => "HH:mm", _ => "yyyy-MM-ddTHH:mm" };
+
+    protected override void OnParametersSet()
+    {
+        if (_initialized && EqualityComparer<TValue?>.Default.Equals(Value, _last)) return;
+        _initialized = true;
+        _last = Value;
+        Draw();
+    }
+
+    private async Task OnInputAsync(ChangeEventArgs e)
+    {
+        _edited = true;
+        var text = e.Value?.ToString();
+        TValue? value = default;
+        _incomplete = string.IsNullOrEmpty(text) || !TryParse(text, out value);
+        if (_incomplete && !CanBeEmpty) return;
+        _last = value;
+        await ValueChanged.InvokeAsync(value);
+    }
+
+    private void OnBlur()
+    {
+        if (_incomplete && !CanBeEmpty) Draw();
+    }
+
+    /// <summary>Shows <see cref="_last"/>. The same text as last drawn is no change to Blazor, so an edited field is replaced.</summary>
+    private void Draw()
+    {
+        var text = _last is IFormattable f ? f.ToString(Format, CultureInfo.InvariantCulture) : "";
+        if (_edited && text == _shown) _redraw++;
+        _shown = text;
+        _edited = _incomplete = false;
+    }
+
+    private static bool TryParse(string text, [MaybeNullWhen(false)] out TValue value) =>
+        BindConverter.TryConvertTo(text, CultureInfo.InvariantCulture, out value);
+}
