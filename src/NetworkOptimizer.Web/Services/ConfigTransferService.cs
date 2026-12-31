@@ -377,14 +377,9 @@ public class ConfigTransferService : IConfigTransferService
                 ? ClearTwoFactor(importedDbPath)
                 : [];
 
-            // If settings-only import: preserve existing history by copying it into the imported DB
+            // Every site before any database is replaced: a failure here leaves the install as it was.
             if (_pendingPreview.ExportType == "SettingsOnly")
-            {
-                _logger.LogDebug("Settings-only import: preserving existing history tables");
-                await PreserveHistoryAsync(importedDbPath, Path.Combine(_dataDirectory, "network_optimizer.db"));
-                var afterHistorySize = new FileInfo(importedDbPath).Length;
-                _logger.LogDebug("DB after history preservation: {Size} bytes (was {OriginalSize})", afterHistorySize, importedDbSize);
-            }
+                await KeepHistoryAsync(stagingDir);
 
             var targetDbPath = Path.Combine(_dataDirectory, "network_optimizer.db");
             _logger.LogDebug("Replacing DB: {Target}", targetDbPath);
@@ -395,7 +390,7 @@ public class ConfigTransferService : IConfigTransferService
             // Restore per-site databases from the archive (multi-site installs). Sites
             // present on this machine but absent from the archive are left untouched;
             // the archive is additive, never destructive.
-            await RestoreSiteDatabasesAsync(stagingDir);
+            RestoreSiteDatabases(stagingDir);
             RestoreChangeControl(stagingDir);
 
             await RestoreCredentialKeyAsync(stagingDir, suppliedKey, keepInstallKey);
@@ -570,10 +565,10 @@ public class ConfigTransferService : IConfigTransferService
 
     /// <summary>
     /// Restores per-site databases from the staging directory. For settings-only imports,
-    /// existing per-site history is preserved (attach + copy) exactly as for the main DB.
+    /// <see cref="KeepHistoryAsync"/> has already put each site's existing history in its staged copy.
     /// Sites absent from the archive are left untouched.
     /// </summary>
-    private async Task RestoreSiteDatabasesAsync(string stagingDir)
+    private void RestoreSiteDatabases(string stagingDir)
     {
         var stagedSitesRoot = Path.Combine(stagingDir, "sites");
         if (!Directory.Exists(stagedSitesRoot)) return;
@@ -586,11 +581,6 @@ public class ConfigTransferService : IConfigTransferService
 
             var targetDir = Path.Combine(SitesRoot, slug);
             var targetDbPath = Path.Combine(targetDir, "network_optimizer.db");
-
-            // Settings-only: fold this machine's existing per-site history back into the
-            // imported DB before it replaces the live file. Skip when the site is new here.
-            if (_pendingPreview?.ExportType == "SettingsOnly" && File.Exists(targetDbPath))
-                await PreserveHistoryAsync(importedDbPath, targetDbPath);
 
             Directory.CreateDirectory(targetDir);
             ReplaceDatabaseFile(importedDbPath, targetDbPath);
@@ -638,6 +628,39 @@ public class ConfigTransferService : IConfigTransferService
         await cmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>
+    /// Settings-only restore: copies this install's history into each staged database, the main one and every
+    /// managed site's. A site that is new here has none. Throws when any history cannot be copied.
+    /// </summary>
+    internal async Task KeepHistoryAsync(string stagingDir)
+    {
+        foreach (var stagedDbPath in StagedDatabases(stagingDir))
+        {
+            var liveDbPath = Path.Combine(_dataDirectory, Path.GetRelativePath(stagingDir, stagedDbPath));
+            if (!File.Exists(liveDbPath)) continue;
+
+            // Migrated before the copy, never left to the restart: an older backup lacks the newer history
+            // columns, and data migrations would run a second time over rows this version already converted.
+            MigrateStagedDatabase(stagedDbPath);
+            await PreserveHistoryAsync(stagedDbPath, liveDbPath);
+        }
+    }
+
+    private void MigrateStagedDatabase(string stagedDbPath)
+    {
+        _logger.LogDebug("Migrating staged DB {Path} to this version's schema", stagedDbPath);
+        var options = new DbContextOptionsBuilder<NetworkOptimizerDbContext>()
+            .UseSqlite(UnpooledConnectionString(stagedDbPath))
+            .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning))
+            .Options;
+        using var db = new NetworkOptimizerDbContext(options);
+        NetworkOptimizer.Storage.MigrationSafety.MigrateWithFriendlyErrors(db);
+    }
+
+    /// <summary>
+    /// Copies the history tables of <paramref name="currentDbPath"/> into the imported database, whose own are
+    /// empty in a settings-only export. Throws when a table cannot be copied.
+    /// </summary>
     internal async Task PreserveHistoryAsync(string importedDbPath, string currentDbPath)
     {
         _logger.LogDebug("Preserving history: attaching current DB {CurrentDb} to imported DB {ImportedDb}",
@@ -658,17 +681,24 @@ public class ConfigTransferService : IConfigTransferService
         // Copy history tables from current DB into the imported DB
         foreach (var table in HistoryTables)
         {
+            var currentColumns = await ColumnNamesAsync(conn, "current_db", table);
+            if (currentColumns.Count == 0)
+            {
+                _logger.LogDebug("No {Table} table in the current DB: nothing to preserve", table);
+                continue;
+            }
+
+            // By name, never SELECT *: that copies by position, and column order can differ between databases.
+            // Only a backup from a newer version has columns this one lacks; those take their defaults.
+            var importedColumns = await ColumnNamesAsync(conn, "main", table);
+            var columns = string.Join(", ", currentColumns.Where(importedColumns.Contains).Select(c => $"[{c}]"));
+
+            // Never catch a failure or use OR IGNORE here: either one drops history the restore promises to
+            // keep. Throwing stops the restore before it replaces anything.
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"INSERT OR IGNORE INTO main.[{table}] SELECT * FROM current_db.[{table}]";
-            try
-            {
-                var inserted = await cmd.ExecuteNonQueryAsync();
-                _logger.LogDebug("Preserved {Table}: {Count} rows copied from current DB", table, inserted);
-            }
-            catch (SqliteException ex)
-            {
-                _logger.LogDebug("Skipping history table {Table} during import: {Error}", table, ex.Message);
-            }
+            cmd.CommandText = $"INSERT INTO main.[{table}] ({columns}) SELECT {columns} FROM current_db.[{table}]";
+            var inserted = await cmd.ExecuteNonQueryAsync();
+            _logger.LogDebug("Preserved {Table}: {Count} rows copied from current DB", table, inserted);
         }
 
         await using (var detachCmd = conn.CreateCommand())
@@ -677,6 +707,20 @@ public class ConfigTransferService : IConfigTransferService
             await detachCmd.ExecuteNonQueryAsync();
         }
         _logger.LogDebug("History preservation complete, current DB detached");
+    }
+
+    /// <summary>A table's columns in one attached database, empty when it has no such table.</summary>
+    private static async Task<HashSet<string>> ColumnNamesAsync(SqliteConnection conn, string schema, string table)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT name FROM pragma_table_info(@table, @schema)";
+        cmd.Parameters.AddWithValue("@table", table);
+        cmd.Parameters.AddWithValue("@schema", schema);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            names.Add(reader.GetString(0));
+        return names;
     }
 
     /// <summary>The key this install reads, or null when there is none yet.</summary>

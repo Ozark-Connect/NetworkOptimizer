@@ -61,6 +61,8 @@ public class ConfigTransferServiceFileLockTests : IDisposable
         var current = CreateDb("current.db", "Iperf3Results");
         var target = Path.Combine(_dir, "target.db");
 
+        // A settings-only export empties its history tables.
+        await CreateService().PruneTablesAsync(imported, ["Iperf3Results"]);
         await CreateService().PreserveHistoryAsync(imported, current);
 
         // The restore copies the staged DB into place, then deletes the staging directory.
