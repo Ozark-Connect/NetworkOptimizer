@@ -142,7 +142,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - **High detail** in **Overlays** switches between full and lighter rendering; phones fall back to the lighter one when full detail fails; any device drops to it on its own when frames stay under 30 fps, and tries full detail again next view when the lighter one runs at its 60 fps cap; a paused map redraws only when something changes
   - **Mode** switch (**Map** / **Orbit**) in **Controls** (atop **Overlays** on a phone), remembered per user on every site: Orbit restores drag-to-rotate; Map turns the view round a point 2 m ahead of the camera (a room's walls from its middle) and has no zoom
   - **Reposition Device** and **Reset Position** (back to automatic placement; not for APs, whose position is their Signal Map place); **Hide Device** takes a client out of your own view of the map, and **Hide Group** removes a multi-client port's group node so its members draw from the device upstream, with **Hidden Devices** in Overlays to bring either back; run Upstream Discovery from a WAN globe, or move it with **Reposition ISP** (saved per WAN and ISP: a new ISP starts from the automatic spot) and **Reset Position**
-  - Double-click a client for Client Performance, a UniFi cellular modem monitored in Cellular Stats for its series there, any other UniFi device for its [Device Details](#device-details) page, or a WAN globe for its ISP Health
+  - Double-click a client for Client Performance, a UniFi cellular modem monitored in Cellular Stats for its series there, any other UniFi device for its [Network Device Details](#network-device-details) page, or a WAN globe for its ISP Health
 - **LAN Topology Flow Map** (2D) - the same live data as a pan-and-zoom flow diagram
   - Each client shows its UniFi Network icon, including custom icons
   - Per-client Wi-Fi LAN traffic, including LAN-only transfers ([AP Telemetry](#ap-telemetry))
@@ -333,9 +333,9 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Custom OID and Health Check charts
 - UniFi power appliances (UPS) shown as Smart Power
 - **Temperature Alert Thresholds** for switches, gateways, and access points
-- A device's name, or the link on its filter chip, opens its **Device Details** page
+- A device's name, or the link on its filter chip, opens its **Network Device Details** page
 
-### Device Details
+### Network Device Details
 
 - Four tabs, in the address: **Health** (Live Processes, Device Health, Device Events), **Wi-Fi** (access points and gateways with Wi-Fi, and meshed bridges), **Ports**, and **Speed** (models with iperf3); at the bottom of the screen on a phone, and there too on a desktop once the page's own are scrolled past. A tile, an event, or a link opens the tab its target is on
 - One page per UniFi device (`/monitoring/device/{mac}`), with a device switcher (each device's image, model, and IP; search by name, MAC, or IP; grouped gateways, switches, APs, each in IP order) that opens another device on the same window; switching sites opens the new site's gateway on that window and tab (Device Stats on a site with no UniFi gateway); opened from Device Stats, Port Statistics, the 2D and 3D maps (double-click), Dashboard **Device Status**, LAN Health link ends, Live Traffic, Site Health, health checks, and alerts
