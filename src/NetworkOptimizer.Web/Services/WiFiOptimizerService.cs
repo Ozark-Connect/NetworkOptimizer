@@ -417,12 +417,15 @@ public class WiFiOptimizerService : IWiFiScanService
     private async Task AddTopRetryClientsAsync(
         List<AccessPointSnapshot> aps, Dictionary<(string Mac, RadioBand Band), RadioHour> hours, DateTime end)
     {
+        // Radios with no live agent reading are read too, on purpose: right after a start none has one yet, and
+        // the hour is kept for minutes. Those with one go first, so the limit is never spent on the others.
         var high = aps.SelectMany(ap => ap.Radios.Select(r => (Mac: ap.Mac.ToLowerInvariant(), Radio: r)))
-            .Where(x => x.Radio.MeasuredAt.HasValue && hours.TryGetValue((x.Mac, x.Radio.Band), out var h)
+            .Where(x => hours.TryGetValue((x.Mac, x.Radio.Band), out var h)
                 && h.TxRetryPct > HighTxRetryRule.Thresholds(x.Radio.Band).Warning)
+            .OrderByDescending(x => x.Radio.MeasuredAt.HasValue)
+            .ThenByDescending(x => hours[(x.Mac, x.Radio.Band)].TxRetryPct)
             .Select(x => (x.Mac, x.Radio.Band))
             .Distinct()
-            .OrderByDescending(r => hours[r].TxRetryPct)
             .Take(MaxRetryRadiosRead).ToList();
         if (high.Count == 0) return;
         try

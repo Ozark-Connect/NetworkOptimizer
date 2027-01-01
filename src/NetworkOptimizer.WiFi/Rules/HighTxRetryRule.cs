@@ -173,6 +173,6 @@ public class HighTxRetryRule : IWiFiOptimizerRule
             return $"Check the weak-signal clients on {radios} first. If their signal is fine, add an AP closer to them.";
         if (air.All(a => a == Air.Busy))
             return $"Move {radios} to {(air.Count == 1 ? "a quieter channel" : "quieter channels")}: run the Channel Recommendation on Channels.";
-        return "Check these radios for interference and overlapping channels, and address clients with weak signal.";
+        return $"Check {radios} for interference and overlapping channels, and address clients with weak signal.";
     }
 }
