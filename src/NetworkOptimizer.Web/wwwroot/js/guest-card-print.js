@@ -2,10 +2,11 @@
 // the card's dialog is open: an @page size left in app.css would apply to every other page the app prints.
 
 const WIDTH = 480, HEIGHT = 672;    // 5 x 7 in, in CSS pixels
+const IMAGE_SCALE = 3;
 
-// The iPhone or iPad Home Screen app. Never print the app's own page there: once the print sheet closes, iOS can leave the
-// app on a blank screen with no way back. The card is printed from a frame that holds nothing else.
-const printsFrame = navigator.standalone === true;
+// The iPhone or iPad Home Screen app. Never window.print() there, from the page or from a frame of its own: once the
+// print sheet closes, iOS leaves the app on a blank screen with no way back. The card goes to the share sheet as an image instead, and Print is one of its actions.
+const sharesCard = navigator.standalone === true;
 
 let open = null;
 
@@ -26,14 +27,14 @@ export function watch(card, button) {
     const host = document.createElement('div');
     host.className = 'guest-card-print-host';
     document.body.appendChild(host);
-    const current = { card, button, host, style, html: null, frame: null };
+    const current = { card, button, host, style, html: null, image: null, file: null };
     open = current;
     current.changes = new MutationObserver(() => update(current));
     // A logo has no height until it loads, and load events do not bubble.
     current.onLoad = () => update(current);
     card.addEventListener('load', current.onLoad, true);
     update(current);
-    if (printsFrame) button.addEventListener('click', onPrintClick);
+    if (sharesCard) button.addEventListener('click', onShareClick);
     window.addEventListener('beforeprint', onBeforePrint);
 }
 
@@ -62,27 +63,29 @@ function place() {
     if (html === open.html) return;
     open.html = html;
     open.host.replaceChildren(open.card.cloneNode(true));
-    if (printsFrame) prepare(open);
+    if (sharesCard) prepare(open);
 }
 
-// Built ahead of the press: iOS asks before a print that does not directly follow a tap.
+// Drawn ahead of the press: iOS opens the share sheet only right after a tap, and drawing can outlast that.
 function prepare(current) {
-    current.frame?.element.remove();
-    const frame = current.frame = { element: document.createElement('iframe'), ready: false, loading: null };
-    frame.element.setAttribute('aria-hidden', 'true');
-    frame.element.tabIndex = -1;
-    // Off the screen, never display:none: a frame with no layout prints blank.
-    frame.element.style.cssText = `position:fixed;top:0;left:-10000px;width:${WIDTH}px;height:${HEIGHT}px;border:0;`;
-    document.body.appendChild(frame.element);
-    frame.loading = fill(current.card, frame.element).then(() => { frame.ready = true; });
-    frame.loading.catch(() => { });
+    current.file = null;
+    const image = current.image = drawCard(current.card);
+    image.then(file => { if (current.image === image) current.file = file; }, () => { });
 }
 
-// Handled here while the frame is ready. Otherwise the press goes on to the dialog, which calls printCard.
-function onPrintClick(e) {
-    if (!open?.frame?.ready) return;
+// Handled here while the image is ready. Otherwise the press goes on to the dialog, which calls printCard.
+function onShareClick(e) {
+    if (!open?.file) return;
     e.stopPropagation();
-    open.frame.element.contentWindow.print();
+    share(open.file).catch(() => { });
+}
+
+async function share(file) {
+    try {
+        await navigator.share({ files: [file] });
+    } catch (e) {
+        if (e.name !== 'AbortError') throw e;    // AbortError: the sheet was closed
+    }
 }
 
 async function asDataUrl(url) {
@@ -112,8 +115,8 @@ function cardCss(copy) {
     }).join('\n');
 }
 
-// Writes the card into the frame: its own markup, with its CSS and images in it.
-async function fill(card, frame) {
+// The card as a PNG: its own markup, with its CSS and images written into it, drawn through an SVG.
+async function drawCard(card) {
     const copy = card.cloneNode(true);
     copy.style.width = `${WIDTH}px`;
     copy.style.height = `${HEIGHT}px`;
@@ -142,10 +145,24 @@ async function fill(card, frame) {
         const css = document.createElement('style');
         css.textContent = cardCss(copy);
         copy.prepend(css);
-        const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
-        frame.srcdoc = '<!DOCTYPE html><style>@page { size: 5in 7in; margin: 0; } html, body { margin: 0; }</style>' + copy.outerHTML;
-        await loaded;
-        await Promise.all(Array.from(frame.contentDocument.images, image => image.decode().catch(() => { })));
+        const markup = new XMLSerializer().serializeToString(copy);
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH * IMAGE_SCALE}" height="${HEIGHT * IMAGE_SCALE}" viewBox="0 0 ${WIDTH} ${HEIGHT}">`
+            + `<foreignObject width="${WIDTH}" height="${HEIGHT}">${markup}</foreignObject></svg>`;
+        const picture = new Image();
+        picture.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+        await picture.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = WIDTH * IMAGE_SCALE;
+        canvas.height = HEIGHT * IMAGE_SCALE;
+        const context = canvas.getContext('2d');
+        // Drawn more than once on purpose: Safari leaves the images inside an SVG out of the first draws.
+        for (let i = 0; i < 4; i++) {
+            context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('The card could not be drawn');
+        return new File([blob], 'Guest Wi-Fi.png', { type: 'image/png' });
     } finally {
         stage.remove();
     }
@@ -156,8 +173,7 @@ async function fill(card, frame) {
 export function clear() {
     if (!open) return;
     window.removeEventListener('beforeprint', onBeforePrint);
-    open.button?.removeEventListener('click', onPrintClick);
-    open.frame?.element.remove();
+    open.button?.removeEventListener('click', onShareClick);
     open.card.removeEventListener('load', open.onLoad, true);
     open.changes.disconnect();
     open.host.remove();
@@ -169,10 +185,11 @@ export async function printCard() {
     if (!open) return;
     place();
     const current = open;
-    if (printsFrame) {
-        try { await current.frame.loading; }
-        catch { prepare(current); await current.frame.loading; }
-        if (open === current) current.frame.element.contentWindow.print();
+    if (sharesCard) {
+        let file;
+        try { file = await current.image; }
+        catch { prepare(current); file = await current.image; }
+        if (open === current) await share(file);
         return;
     }
     // A print started before an image is decoded leaves it out. One that cannot load prints without it.

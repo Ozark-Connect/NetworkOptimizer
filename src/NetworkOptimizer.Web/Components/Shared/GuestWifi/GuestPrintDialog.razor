@@ -137,7 +137,7 @@
 
         async Task<IJSObjectReference> LoadAsync()
         {
-            var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/guest-card-print.js?v=4");
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/guest-card-print.js?v=5");
             await module.InvokeVoidAsync("watch", _card, _print);
             return module;
         }

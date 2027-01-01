@@ -36588,7 +36588,7 @@ tr:hover .hop-loc-edit,
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 4;
-    /* The same four lines again: Safari loses the clamp in the copy that guest-card-print.js makes. */
+    /* The same four lines again: Safari ignores the clamp in the image of the card. */
     max-height: 5.6em;
     white-space: pre-line;
 }
