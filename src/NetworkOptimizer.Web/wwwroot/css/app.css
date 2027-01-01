@@ -36598,8 +36598,9 @@ tr:hover .hop-loc-edit,
     text-align: left;
 }
 
+/* As wide as its text, and on its own row when both do not fit: a password broken over two lines gets typed wrong. */
 .guest-card-info > div {
-    flex: 1 1 28cqw;
+    flex: 1 1 auto;
     min-width: 0;
     padding: 2cqw 2.5cqw;
     border: 2px solid var(--card-accent);
