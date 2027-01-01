@@ -25210,6 +25210,13 @@ a.device-proc-wan-name:hover {
     display: flex;
     flex-direction: column;
 }
+/* With no core graphs under it, the CPU graph takes the height. */
+.device-proc-cpu > .load-history-total {
+    flex: none;
+}
+.device-proc-cpu > .load-history-total:last-child {
+    flex: 1 0 96px;
+}
 /* A few cores grow to the height of the column beside them; a gateway with many keeps the smallest rows. */
 .device-proc-cores {
     flex: 1;

@@ -340,17 +340,21 @@
                             <div class="device-proc-block device-proc-cpu" data-load-times="@SampleTimes()">
                                 <div class="device-proc-head"><span>CPU</span><strong style="color: @LoadColor(snap.TotalCpuPercent)">@Percent(snap.TotalCpuPercent)</strong></div>
                                 <LoadHistoryGraph Values="_cpuHistory" Capacity="HistorySlots" Class="load-history-total" Hover="true" />
-                                <div class="device-proc-cores">
-                                    @for (var i = 0; i < snap.CoreCpuPercent.Count; i++)
-                                    {
-                                        var core = snap.CoreCpuPercent[i];
-                                        <div class="device-proc-core">
-                                            <span class="device-proc-core-label">@($"C{i}")</span>
-                                            <LoadHistoryGraph Values="CoreHistory(i)" Capacity="CoreSlots" Class="load-history-core" Hover="true" />
-                                            <span class="device-proc-core-value" style="color: @LoadColor(core)">@Percent(core)</span>
-                                        </div>
-                                    }
-                                </div>
+                                @* One core is the whole device: its graph would repeat the one above. *@
+                                @if (snap.CoreCpuPercent.Count > 1)
+                                {
+                                    <div class="device-proc-cores">
+                                        @for (var i = 0; i < snap.CoreCpuPercent.Count; i++)
+                                        {
+                                            var core = snap.CoreCpuPercent[i];
+                                            <div class="device-proc-core">
+                                                <span class="device-proc-core-label">@($"C{i}")</span>
+                                                <LoadHistoryGraph Values="CoreHistory(i)" Capacity="CoreSlots" Class="load-history-core" Hover="true" />
+                                                <span class="device-proc-core-value" style="color: @LoadColor(core)">@Percent(core)</span>
+                                            </div>
+                                        }
+                                    </div>
+                                }
                             </div>
                             <div class="device-proc-block">
                                 <div class="device-proc-head"><span>Memory</span><strong><span class="device-proc-size">@Kb(snap.MemUsedKb) / @Kb(snap.MemTotalKb)</span>@Percent(Share(snap.MemUsedKb, snap.MemTotalKb))</strong></div>
