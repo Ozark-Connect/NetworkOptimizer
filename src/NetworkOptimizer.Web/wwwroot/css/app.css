@@ -25037,6 +25037,11 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
     --cpu-kernel: #a78bfa;
     --cpu-network: #2ba89a;
     --cpu-interrupts: #f59e0b;
+    /* The Memory bar's parts beside --info-color. */
+    --mem-buffers: #2ba89a;
+    --mem-shared: #a78bfa;
+    --mem-cache: var(--text-muted);
+    --mem-free: var(--border-strong);
 }
 .load-history {
     display: block;
@@ -25077,6 +25082,11 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
     font-size: 0.75rem;
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
+}
+/* Six values: three by two at every width, in equal columns so a longer number moves nothing. */
+.device-proc-parts.device-proc-parts-memory {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .device-proc-parts i {
     display: inline-block;

@@ -23,6 +23,9 @@ public sealed record DeviceProcess(
 /// <param name="Interrupts">Hardware interrupt time.</param>
 public sealed record DeviceCpuParts(double Apps, double Kernel, double Network, double Interrupts);
 
+/// <summary>Where the memory is, in KB. Used and Buffers together are <see cref="DeviceProcessSnapshot.MemUsedKb"/>.</summary>
+public sealed record DeviceMemoryParts(long Used, long Buffers, long Shared, long Cache, long Free);
+
 /// <summary>One interface's root shaper, as tc reports it.</summary>
 /// <param name="Queue">The queue under the limit: "CAKE", "FQ-CoDel".</param>
 /// <param name="RateBps">Bits per second sent since the last tick. Null with nothing to diff against.</param>
@@ -43,7 +46,9 @@ public sealed record DeviceProcessSnapshot(
     long MemTotalKb,
     long MemAvailableKb,
     long MemFreeKb,
-    long BuffersCacheKb,
+    long BuffersKb,
+    long CachedKb,
+    long SharedKb,
     long SwapTotalKb,
     long SwapFreeKb,
     double UptimeSeconds,
@@ -69,7 +74,22 @@ public sealed record DeviceProcessSnapshot(
     /// <summary>Interfaces with a bandwidth limit. Empty unless the script was asked for them.</summary>
     public IReadOnlyList<DeviceShaper> Shapers { get; init; } = [];
 
-    public long MemUsedKb => Math.Max(0, MemTotalKb - MemAvailableKb);
+    /// <summary>
+    /// Memory in use with the cache left out. Never total minus <see cref="MemAvailableKb"/>: SnmpPoller counts it this way,
+    /// and the tile and Device Stats on the same page would show a lower number.
+    /// </summary>
+    public long MemUsedKb => Math.Max(0, MemTotalKb - MemFreeKb - CachedKb);
+
+    /// <summary>The five parts of the memory, adding up to the total. Shared memory is inside the kernel's cached count.</summary>
+    public DeviceMemoryParts MemoryParts
+    {
+        get
+        {
+            var buffers = Math.Min(BuffersKb, MemUsedKb);
+            var shared = Math.Min(SharedKb, CachedKb);
+            return new DeviceMemoryParts(MemUsedKb - buffers, buffers, shared, CachedKb - shared, MemFreeKb);
+        }
+    }
 }
 
 /// <summary>
@@ -270,9 +290,10 @@ public sealed partial class DeviceProcessSampleParser
 
         var memTotal = mem["MemTotal"];
         var memFree = mem.GetValueOrDefault("MemFree");
-        var buffersCache = mem.GetValueOrDefault("Buffers") + mem.GetValueOrDefault("Cached") + mem.GetValueOrDefault("SReclaimable");
+        var buffers = mem.GetValueOrDefault("Buffers");
+        var cached = mem.GetValueOrDefault("Cached") + mem.GetValueOrDefault("SReclaimable");
         // Kernels before 3.14 have no MemAvailable: free plus reclaimable cache is what it reports.
-        var available = mem.TryGetValue("MemAvailable", out var av) ? av : memFree + buffersCache;
+        var available = mem.TryGetValue("MemAvailable", out var av) ? av : memFree + buffers + cached;
 
         var now2 = new Dictionary<int, long>(procs.Count);
         var list = new List<DeviceProcess>(procs.Count);
@@ -300,7 +321,7 @@ public sealed partial class DeviceProcessSampleParser
         _havePrev = true;
 
         return new DeviceProcessSnapshot(now, cores, totalPct, corePct, l1, l5, l15, procs.Count, running,
-            memTotal, available, memFree, buffersCache, mem.GetValueOrDefault("SwapTotal"), mem.GetValueOrDefault("SwapFree"),
+            memTotal, available, memFree, buffers, cached, mem.GetValueOrDefault("Shmem"), mem.GetValueOrDefault("SwapTotal"), mem.GetValueOrDefault("SwapFree"),
             uptime, list)
         {
             ClockMhz = clockKhz > 0 ? clockKhz / 1000.0 : null,

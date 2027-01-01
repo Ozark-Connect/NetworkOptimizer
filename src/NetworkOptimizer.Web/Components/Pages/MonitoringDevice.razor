@@ -354,9 +354,16 @@
                             </div>
                             <div class="device-proc-block">
                                 <div class="device-proc-head"><span>Memory</span><strong><span class="device-proc-size">@Kb(snap.MemUsedKb) / @Kb(snap.MemTotalKb)</span>@Percent(Share(snap.MemUsedKb, snap.MemTotalKb))</strong></div>
-                                <div class="lt-meter" data-tooltip="@($"Used {Kb(snap.MemUsedKb)} · Buffers and cache {Kb(snap.BuffersCacheKb)} · Free {Kb(snap.MemFreeKb)}")">
-                                    <span style="width: @Width(Share(snap.MemUsedKb, snap.MemTotalKb)); background: var(--info-color);"></span>
-                                    <span style="width: @Width(Share(Math.Min(snap.BuffersCacheKb, snap.MemTotalKb - snap.MemUsedKb), snap.MemTotalKb)); background: var(--text-muted);"></span>
+                                <div class="lt-meter" data-tooltip="@string.Join(" · ", MemoryParts(snap).Select(p => $"{p.Label} {Kb(p.Kb)}"))">
+                                    @foreach (var part in MemoryParts(snap)) { <span style="width: @Width(Share(part.Kb, snap.MemTotalKb)); background: @part.Color;"></span> }
+                                </div>
+                                <div class="device-proc-parts device-proc-parts-memory">
+                                    @foreach (var part in MemoryParts(snap))
+                                    {
+                                        <span data-tooltip="@part.Tooltip"><i style="background: @part.Color;"></i>@part.Label <b>@Percent(Share(part.Kb, snap.MemTotalKb))</b></span>
+                                    }
+                                    @* Not a segment: it overlaps Cache and Free, so it has no color. *@
+                                    <span data-tooltip="The kernel's own estimate of what programs can still take without swapping">Available <b>@Percent(Share(snap.MemAvailableKb, snap.MemTotalKb))</b></span>
                                 </div>
                                 @if (snap.SwapTotalKb > 0)
                                 {
@@ -1398,6 +1405,15 @@
 
     /// <summary>Past this share of its limit a direction is at it: tc's own pacing keeps it a little under.</summary>
     private const double AtLimitPercent = 95;
+
+    private static (string Label, long Kb, string Color, string Tooltip)[] MemoryParts(DeviceProcessSnapshot snap) =>
+    [
+        ("Used", snap.MemoryParts.Used, "var(--info-color)", "Held by programs and the kernel"),
+        ("Buffers", snap.MemoryParts.Buffers, "var(--mem-buffers)", "File system data the kernel keeps. Counted in Memory above, as in Device Stats."),
+        ("Shared", snap.MemoryParts.Shared, "var(--mem-shared)", "Files that exist only in memory (tmpfs) and memory programs share. Counted as cache, as in Device Stats."),
+        ("Cache", snap.MemoryParts.Cache, "var(--mem-cache)", "Files kept in memory. The kernel takes most of it back when a program needs room."),
+        ("Free", snap.MemoryParts.Free, "var(--mem-free)", "Not in use"),
+    ];
 
     private static (string Label, double? Percent, string Color, string Tooltip)[] CpuParts(DeviceProcessSnapshot snap) =>
     [

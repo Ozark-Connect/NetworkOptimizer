@@ -38,8 +38,9 @@ public class DeviceProcessSampleParserTests
         s.Cores.Should().Be(2);
         s.MemTotalKb.Should().Be(1_000_000);
         s.MemAvailableKb.Should().Be(400_000);
-        s.MemUsedKb.Should().Be(600_000);
-        s.BuffersCacheKb.Should().Be(160_000);
+        s.MemUsedKb.Should().Be(1_000_000 - 200_000 - 150_000);
+        s.BuffersKb.Should().Be(10_000);
+        s.CachedKb.Should().Be(150_000);
         s.SwapTotalKb.Should().Be(500_000);
         s.Load1.Should().Be(0.5);
         s.Load15.Should().Be(0.3);
@@ -135,6 +136,22 @@ public class DeviceProcessSampleParserTests
         s.Processes.Select(p => p.Pid).Should().Equal(1, 10);
         s.Processes.Single(p => p.Pid == 1).CpuPercent.Should().Be(0);
         s.Processes.Single(p => p.Pid == 10).CpuPercent.Should().BeApproximately(20, 0.01);
+    }
+
+    [Fact]
+    public void Memory_IsCountedAsSnmpCountsIt_AndItsPartsAddUpToTheTotal()
+    {
+        var parser = new DeviceProcessSampleParser();
+        var tick = Tick(10, 90, [10], [90]).Replace("SwapTotal:", "SReclaimable:      40000 kB\nShmem:             30000 kB\nSwapTotal:");
+
+        var s = parser.Feed("@@P 4096 1\n" + tick, T0).Single();
+
+        // Total minus free minus cached (reclaimable slab included), buffers counted as used: never total minus MemAvailable.
+        s.MemUsedKb.Should().Be(1_000_000 - 200_000 - 190_000);
+        s.MemoryParts.Should().Be(new DeviceMemoryParts(Used: 600_000, Buffers: 10_000, Shared: 30_000, Cache: 160_000, Free: 200_000));
+        var m = s.MemoryParts;
+        (m.Used + m.Buffers).Should().Be(s.MemUsedKb);
+        (m.Used + m.Buffers + m.Shared + m.Cache + m.Free).Should().Be(s.MemTotalKb);
     }
 
     [Fact]
