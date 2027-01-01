@@ -68,8 +68,8 @@ public static class RadioRateDetector
     public const double LowShare = 0.6;
 
     /// <summary>
-    /// Different low clients that confirm a radio with no help from its uplink, and the compared days they can spread over.
-    /// One client confirms it only as <see cref="LoneClientConfirms"/> allows.
+    /// Different low clients that confirm a radio with no help from its uplink, and the compared days they can spread over,
+    /// none of them older than <see cref="ClientQuiet"/>. One client confirms it only as <see cref="LoneClientConfirms"/> allows.
     /// </summary>
     public const int MinLowClients = 2;
     public const int ConfirmDays = 3;
@@ -182,8 +182,10 @@ public static class RadioRateDetector
                 var clearedBefore = clearedAt <= firstLow;
                 if (clearedBefore) over = clearedAt;
                 // Each client by its latest compared day, so one that came back to its rate is not evidence. Nothing from
-                // before the last finding cleared: that drop's clients would confirm a new one they had no part in.
-                var window = i < 0 ? new List<RadioDay>() : compared.Skip(Math.Max(0, i - (ConfirmDays - 1))).Take(Math.Min(ConfirmDays, i + 1)).ToList();
+                // before the last finding cleared: that drop's clients would confirm a new one they had no part in. Nor a day
+                // past the quiet period: a finding would have cleared by then, and two clients weeks apart are not one drop.
+                var window = i < 0 ? new List<RadioDay>() : compared.Skip(Math.Max(0, i - (ConfirmDays - 1))).Take(Math.Min(ConfirmDays, i + 1))
+                    .Where(d => day - d.Day <= ClientQuiet).ToList();
                 var latest = window.SelectMany(d => d.Compared).GroupBy(c => c.ClientMac).Select(g => g.Last()).ToList();
                 var lowClients = latest.Where(c => c.Share <= LowShare && (over == null || c.FirstHour >= over)).ToList();
                 var clientsLow = clientDay is { Low.Count: > 0 } && (lowClients.Count >= MinLowClients

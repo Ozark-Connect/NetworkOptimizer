@@ -697,4 +697,29 @@ public class RadioRateDetectorTests
         var clients = PhoneAlone(2_400_000, 3, 2, 0).Append(Hour(back, Ap, Phone, 2_350_000)).ToList();
         RadioRateDetector.Detect(clients, [], [], Now).Single().ClearedAt.Should().Be(back);
     }
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public void TwoClientsLow_AreOneDrop_OnlyInsideTheQuietPeriod(int daysApart, bool raised)
+    {
+        // Nobody else was compared between them, so both are in the last three compared days either way.
+        var clients = Reference(Phone, 24).Concat(Reference(Laptop, 24))
+            .Append(Hour(Now.Date.AddDays(-daysApart).AddHours(9), Ap, Phone, 1_200_000))
+            .Append(Hour(Now.Date.AddHours(9), Ap, Laptop, 1_000_000)).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Any().Should().Be(raised);
+    }
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public void OneClientsTwoLowDays_AreOneDrop_OnlyInsideTheQuietPeriod(int daysApart, bool raised) =>
+        RadioRateDetector.Detect(PhoneAlone(2_400_000, daysApart, 0), [], [], Now).Any().Should().Be(raised);
+
+    [Fact]
+    public void AClientAtItsNormalPastTheQuietPeriod_NoLongerClearsTheRadio()
+    {
+        var clients = PhoneAlone(2_400_000, 1, 0).Concat(Reference(Laptop, 24)).Append(Hour(Now.Date.AddDays(-4).AddHours(9), Ap, Laptop, 2_350_000)).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Single().Clients.Should().ContainSingle().Which.ClientMac.Should().Be(Phone);
+    }
 }
