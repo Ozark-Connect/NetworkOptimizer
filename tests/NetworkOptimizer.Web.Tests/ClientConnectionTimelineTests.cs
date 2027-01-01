@@ -332,4 +332,15 @@ public class ClientConnectionTimelineTests
         r.Segments.Select(s => s with { AvgTxKbps = null, AvgRxKbps = null }).Should().Equal(day.Segments);
         (r.Disconnects, r.Roams, r.LongestOffline).Should().Be((day.Disconnects, day.Roams, day.LongestOffline));
     }
+
+    [Fact]
+    public void An_hourly_rate_weighs_an_hour_and_a_five_minute_one_five_minutes()
+    {
+        var day = ClientConnectionTimeline.Build([Connected(2, "Office")], Start, End, connectedNow: true);
+        var band = day.Segments[0].Band!;
+
+        ClientConnectionTimeline.WithPhyRates(day,
+            [new(Start.AddHours(3), null, band, 1_300_000, null, 60), new(Start.AddHours(5), null, band, 650_000, null)])
+            .Segments[0].AvgTxKbps.Should().Be(1_250_000);
+    }
 }

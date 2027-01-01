@@ -1303,16 +1303,30 @@ public class ClientDashboardService
 
         try
         {
-            // Never a daily point: it names the day's band, not the one at its timestamp.
-            foreach (var m in await GetControllerClientMetricsAsync(mac, from, to))
-                if (!m.IsDailyFill && RadioCode(m.Band) is { } band)
-                    samples.Add(new ClientConnectionTimeline.BandSample(m.Timestamp.UtcDateTime, m.ApMac, band, m.TxRateKbps, m.RxRateKbps));
+            // Two reads past 48 hours, on purpose: an hourly point is stamped at the top of its hour, so a stay
+            // that began inside the hour would have no reading, and the newest stays are the ones looked at.
+            var fineFrom = to - FineMetricsSpan;
+            if (from < fineFrom)
+            {
+                var hourly = GetControllerClientMetricsAsync(mac, from, to);
+                var fine = GetControllerClientMetricsAsync(mac, fineFrom, to);
+                await Task.WhenAll(hourly, fine);
+                Add(hourly.Result.Where(m => m.Timestamp.UtcDateTime.AddHours(1) <= fineFrom), 60);
+                Add(fine.Result, 5);
+            }
+            else Add(await GetControllerClientMetricsAsync(mac, from, to), 5);
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Band history has only the local log for {Mac}", mac);
         }
         return samples;
+
+        // Never a daily point: it names the day's band, not the one at its timestamp.
+        void Add(IEnumerable<ClientWiFiMetrics> metrics, int minutes) => samples.AddRange(metrics
+            .Where(m => !m.IsDailyFill && RadioCode(m.Band) != null)
+            .Select(m => new ClientConnectionTimeline.BandSample(
+                m.Timestamp.UtcDateTime, m.ApMac, RadioCode(m.Band)!, m.TxRateKbps, m.RxRateKbps, minutes)));
     }
 
     /// <summary>Most switch ports one client's link speed is read for, so a client that moves a lot stays cheap.</summary>
@@ -1363,6 +1377,9 @@ public class ClientDashboardService
         }
     }
 
+    /// <summary>The longest range the console's metrics are read in 5-minute points.</summary>
+    private static readonly TimeSpan FineMetricsSpan = TimeSpan.FromHours(48);
+
     /// <summary>The console's per-client metrics: 5-minute points, or hourly past 48 hours with daily ones before the first hour.</summary>
     private async Task<List<ClientWiFiMetrics>> GetControllerClientMetricsAsync(string mac, DateTime from, DateTime to)
     {
@@ -1372,7 +1389,7 @@ public class ClientDashboardService
         scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_siteContext.Slug);
         var wifiService = scope.ServiceProvider.GetRequiredService<WiFiOptimizerService>();
 
-        var granularity = (to - from).TotalHours > 48
+        var granularity = to - from > FineMetricsSpan
             ? MetricGranularity.Hourly
             : MetricGranularity.FiveMinutes;
 

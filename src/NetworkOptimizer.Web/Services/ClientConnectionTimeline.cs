@@ -34,9 +34,10 @@ public static class ClientConnectionTimeline
 
     /// <summary>
     /// A reading of the band a client was on: at <paramref name="At"/> (UTC), on the AP <paramref name="ApMac"/>.
-    /// The PHY rates are set only on evenly spaced readings, so a plain mean of them is an average over time.
+    /// A PHY rate is the average over the <paramref name="Minutes"/> from <paramref name="At"/>, which weigh it.
     /// </summary>
-    public sealed record BandSample(DateTime At, string? ApMac, string Band, long? TxKbps = null, long? RxKbps = null);
+    public sealed record BandSample(
+        DateTime At, string? ApMac, string Band, long? TxKbps = null, long? RxKbps = null, int Minutes = 5);
 
     /// <summary>A stay of a wired client on one switch port, from <paramref name="From"/> until the next one.</summary>
     public sealed record PortStay(DateTime From, string SwitchMac, int Port);
@@ -258,15 +259,19 @@ public static class ClientConnectionTimeline
     /// </summary>
     public static Result WithPhyRates(Result result, IReadOnlyList<BandSample> readings)
     {
-        static long? Mean(IEnumerable<long?> rates) =>
-            rates.Where(r => r > 0).Select(r => (double)r!.Value).DefaultIfEmpty(0).Average() is > 0 and var mean ? (long)Math.Round(mean) : null;
+        static long? Mean(List<BandSample> own, Func<BandSample, long?> rate)
+        {
+            var rated = own.Where(r => rate(r) > 0).ToList();
+            return rated.Count == 0 ? null
+                : (long)Math.Round(rated.Sum(r => (double)rate(r)!.Value * r.Minutes) / rated.Sum(r => r.Minutes));
+        }
 
         return result with
         {
             Segments = result.Segments.Select(seg =>
             {
                 var own = readings.Where(r => r.At >= seg.Start && r.At <= seg.End && SameAp(r.ApMac, seg.ApMac) && r.Band == seg.Band).ToList();
-                return seg with { AvgTxKbps = Mean(own.Select(r => r.TxKbps)), AvgRxKbps = Mean(own.Select(r => r.RxKbps)) };
+                return seg with { AvgTxKbps = Mean(own, r => r.TxKbps), AvgRxKbps = Mean(own, r => r.RxKbps) };
             }).ToList()
         };
     }
