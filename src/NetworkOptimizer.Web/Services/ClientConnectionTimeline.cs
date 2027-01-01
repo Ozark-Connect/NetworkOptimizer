@@ -43,7 +43,13 @@ public static class ClientConnectionTimeline
         string? ApName = null);
 
     /// <summary>A stay of a wired client on one switch port, from <paramref name="From"/> until the next one.</summary>
-    public sealed record PortStay(DateTime From, string SwitchMac, int Port);
+    public sealed record PortStay(DateTime From, string SwitchMac, int Port, string? SwitchName = null);
+
+    /// <summary>What Monitoring knows of a wired client's ports: its stays, its link speed, and the devices its traffic only passes through.</summary>
+    public sealed record WiredHistory(IReadOnlyList<PortStay> Stays, IReadOnlyList<LinkStep> Links, IReadOnlySet<string> PassThrough)
+    {
+        public static readonly WiredHistory None = new([], [], new HashSet<string>());
+    }
 
     /// <summary>
     /// A wired client's link speed from <paramref name="At"/> on. <paramref name="OtherPort"/> marks the first
@@ -154,7 +160,7 @@ public static class ClientConnectionTimeline
     /// </summary>
     public static IReadOnlyList<PortStay> PortStays(
         IEnumerable<(DateTime WindowStart, string SwitchMac, int Port, long Rows)> placements, DateTime rangeStart,
-        TimeSpan window, IEnumerable<DateTime> connects)
+        TimeSpan window, IEnumerable<(DateTime At, string? SwitchMac)> connects)
     {
         var stays = new List<PortStay>();
         var moves = connects.ToList();
@@ -165,12 +171,82 @@ public static class ClientConnectionTimeline
             var from = stays.Count == 0 ? rangeStart : group.Key;
             if (stays.Count > 0)
             {
-                var near = moves.Where(c => (c - group.Key).Duration() <= window && c > stays[^1].From).ToList();
+                var near = moves.Where(c => SameAp(c.SwitchMac, at.SwitchMac)).Select(c => c.At)
+                    .Where(c => (c - group.Key).Duration() <= window && c > stays[^1].From).ToList();
                 if (near.Count > 0) from = near.MinBy(c => (c - group.Key).Duration());
             }
             stays.Add(new PortStay(from, at.SwitchMac, at.Port));
         }
         return stays;
+    }
+
+    // Longest the console takes to list a client again when it moves it between its switch and a device upstream.
+    private static readonly TimeSpan HandOff = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// A wired client's events without the console's moves to a device its traffic only passes through. The
+    /// console can list a client on the gateway port its switch hangs from, then back on the switch, many
+    /// times a day; the client never moved. Such an event is put on the client's own switch, and a disconnect
+    /// and connect that were only the move are left out. A client that really left still shows as gone.
+    /// </summary>
+    public static List<ClientConnectionEvent> WithoutPassThrough(IEnumerable<ClientConnectionEvent> events, WiredHistory wired)
+    {
+        var ordered = events.OrderBy(e => e.Timestamp).ToList();
+        if (wired.PassThrough.Count == 0 || wired.Stays.Count == 0) return ordered;
+
+        bool Passes(ClientConnectionEvent e) => e.ApMac != null && wired.PassThrough.Contains(e.ApMac.ToLowerInvariant());
+        var kept = new List<ClientConnectionEvent>();
+        ClientConnectionEvent? leaving = null, last = null;
+        foreach (var e in ordered)
+        {
+            if (e.Type is not (ClientConnectionEventType.Connected or ClientConnectionEventType.Disconnected))
+            {
+                kept.Add(e);
+                continue;
+            }
+            // Either side of the pair on the upstream device makes it the console's move, not the client's.
+            var moved = last != null && (Passes(last) || Passes(e));
+            if (e.Type == ClientConnectionEventType.Connected)
+            {
+                var online = last?.Type == ClientConnectionEventType.Connected;
+                var handedOver = leaving != null && e.Timestamp - leaving.Timestamp <= HandOff;
+                if (moved && (online || handedOver)) leaving = null;
+                else
+                {
+                    Flush();
+                    kept.Add(AtHome(e));
+                }
+            }
+            else
+            {
+                // Dropped from the device it had already been moved off.
+                if (last?.Type == ClientConnectionEventType.Connected && Passes(last) != Passes(e)) continue;
+                if (moved && leaving != null) continue;
+                Flush();
+                leaving = e;
+            }
+            last = e;
+        }
+        Flush();
+        return kept;
+
+        void Flush()
+        {
+            if (leaving != null) kept.Add(AtHome(leaving));
+            leaving = null;
+        }
+
+        ClientConnectionEvent AtHome(ClientConnectionEvent e)
+        {
+            if (!Passes(e)) return e;
+            var home = wired.Stays.LastOrDefault(s => s.From <= e.Timestamp.UtcDateTime) ?? wired.Stays[0];
+            return new ClientConnectionEvent
+            {
+                Id = e.Id, Key = e.Key, Type = e.Type, Timestamp = e.Timestamp, ClientMac = e.ClientMac, ClientName = e.ClientName,
+                IpAddress = e.IpAddress, Duration = e.Duration, ApMac = home.SwitchMac,
+                ApName = ordered.LastOrDefault(o => SameAp(o.ApMac ?? "", home.SwitchMac) && o.ApName != null)?.ApName ?? home.SwitchName,
+            };
+        }
     }
 
     /// <summary>

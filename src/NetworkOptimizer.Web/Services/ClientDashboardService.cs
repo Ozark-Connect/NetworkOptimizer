@@ -1340,14 +1340,15 @@ public class ClientDashboardService
     private static readonly TimeSpan LinkSpeedTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// A wired client's negotiated link speed over a range, following it across switch ports. Empty where
-    /// Monitoring does not collect its switch.
+    /// A wired client's switch ports and negotiated link speed over a range. Empty where Monitoring does not
+    /// collect its switch. The ports are read for a week at least, as long as the console keeps the events
+    /// they correct: in a short range the console may have listed the client only upstream.
     /// </summary>
-    /// <param name="connects">The client's connect times (UTC), which date a move to another port.</param>
-    public async Task<IReadOnlyList<ClientConnectionTimeline.LinkStep>> GetLinkSpeedHistoryAsync(
-        ClientIdentity client, DateTime from, DateTime to, IReadOnlyCollection<DateTime> connects)
+    /// <param name="connects">The client's connects (UTC), which date a move to another port.</param>
+    public async Task<ClientConnectionTimeline.WiredHistory> GetWiredHistoryAsync(
+        ClientIdentity client, DateTime from, DateTime to, IReadOnlyCollection<(DateTime At, string? SwitchMac)> connects)
     {
-        if (!client.IsWired || string.IsNullOrEmpty(client.Mac)) return [];
+        if (!client.IsWired || string.IsNullOrEmpty(client.Mac)) return ClientConnectionTimeline.WiredHistory.None;
         try
         {
             if (to - from > LinkSpeedReach) from = to - LinkSpeedReach;
@@ -1355,27 +1356,40 @@ public class ClientDashboardService
             scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_siteContext.Slug);
             var influx = scope.ServiceProvider.GetRequiredService<NetworkOptimizer.Storage.Services.MonitoringInfluxClient>();
 
+            // Without the devices there is no telling a client's own port from one it only passes through.
+            if (_connectionService.Client is not { } console || await console.GetDevicesAsync() is not { Count: > 0 } devices)
+                return ClientConnectionTimeline.WiredHistory.None;
+
             using var timeout = new CancellationTokenSource(LinkSpeedTimeout);
-            var span = to - from;
-            var window = span <= TimeSpan.FromDays(2) ? TimeSpan.FromMinutes(15) : span <= TimeSpan.FromDays(14) ? TimeSpan.FromHours(1) : TimeSpan.FromHours(6);
+            var portsFrom = to.AddDays(-7) is var week && week < from ? week : from;
+            var window = to - portsFrom <= TimeSpan.FromDays(14) ? TimeSpan.FromHours(1) : TimeSpan.FromHours(6);
+            var placed = await influx.QueryWiredClientPlacementsAsync(client.Mac, portsFrom, to, window, timeout.Token);
+            var notClients = WiredPortPresence.WiredPortPresenceService.NonClientPorts(devices);
+            var own = placed.Where(p => !notClients.Contains((p.SwitchMac, p.Port))).ToList();
+            var ownMacs = own.Select(p => p.SwitchMac).ToHashSet();
+            var passThrough = placed.Select(p => p.SwitchMac).Where(m => !ownMacs.Contains(m)).ToHashSet();
+
+            var names = await CurrentDeviceNamesAsync();
             var stays = ClientConnectionTimeline.PortStays(
-                (await influx.QueryWiredClientPlacementsAsync(client.Mac, from, to, window, timeout.Token)).Select(p => (p.WindowStart, p.SwitchMac, p.Port, p.Rows)),
-                from, window, connects);
-            if (stays.Count == 0 && !string.IsNullOrEmpty(client.SwitchMac) && client.SwitchPort is int current)
-                stays = [new ClientConnectionTimeline.PortStay(from, client.SwitchMac.ToLowerInvariant(), current)];
+                    own.Select(p => (p.WindowStart, p.SwitchMac, p.Port, p.Rows)), portsFrom, window, connects)
+                .Select(s => s with { SwitchName = CurrentName(names, s.SwitchMac) }).ToList();
+            if (stays.Count == 0 && !string.IsNullOrEmpty(client.SwitchMac) && client.SwitchPort is int current
+                && !notClients.Contains((client.SwitchMac.ToLowerInvariant(), current)))
+                stays = [new ClientConnectionTimeline.PortStay(portsFrom, client.SwitchMac.ToLowerInvariant(), current, client.SwitchName)];
 
             // The newest ports first: those are the ones the client is most likely asked about.
-            var ports = stays.Reverse().Select(s => (s.SwitchMac, s.Port)).Distinct().Take(MaxLinkSpeedPorts).ToList();
+            var ports = stays.AsEnumerable().Reverse().Select(s => (s.SwitchMac, s.Port)).Distinct().Take(MaxLinkSpeedPorts).ToList();
             var speeds = new Dictionary<(string, int), IReadOnlyList<(DateTime, int)>>();
             foreach (var (mac, port) in ports)
                 speeds[(mac, port)] = (await influx.QueryPortLinkSpeedStepsAsync(mac, port, await PortIfNamesAsync(mac, port), from, to, timeout.Token))
                     .Select(s => (s.At, s.Mbps)).ToList();
-            return ClientConnectionTimeline.LinkSteps(stays, s => speeds.GetValueOrDefault((s.SwitchMac, s.Port)) ?? []);
+            return new ClientConnectionTimeline.WiredHistory(stays,
+                ClientConnectionTimeline.LinkSteps(stays, s => speeds.GetValueOrDefault((s.SwitchMac, s.Port)) ?? []), passThrough);
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Link speed history unavailable for {Mac}", client.Mac);
-            return [];
+            return ClientConnectionTimeline.WiredHistory.None;
         }
     }
 

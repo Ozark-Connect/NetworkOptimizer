@@ -3657,9 +3657,10 @@
         _connectionEvents = ClientConnectionTimeline.Listed(eventsTask.Result, from, to, connectedNow: _client?.IsOffline != true);
 
         await LoadBandHistoryAsync(from, to);
-        if (_linkSteps.Count > 0)
-            _connectionEvents = _connectionEvents
-                .Concat(ClientConnectionTimeline.LinkSpeedEvents(_linkSteps, SwitchNameFor))
+        if (_client?.IsWired == true)
+            _connectionEvents = ClientConnectionTimeline.Listed(
+                    ClientConnectionTimeline.WithoutPassThrough(eventsTask.Result, _wired), from, to, connectedNow: !_client.IsOffline)
+                .Concat(ClientConnectionTimeline.LinkSpeedEvents(_wired.Links, SwitchNameFor))
                 .OrderByDescending(e => e.Timestamp).ToList();
 
         // Build connection history chart data
@@ -3669,9 +3670,10 @@
     // A change is listed on the switch the events name, or the one the client is on now.
     private string? SwitchNameFor(string mac) =>
         _connectionEvents.FirstOrDefault(e => string.Equals(e.ApMac, mac, StringComparison.OrdinalIgnoreCase) && e.ApName != null)?.ApName
+        ?? _wired.Stays.FirstOrDefault(s => s.SwitchMac == mac)?.SwitchName
         ?? (string.Equals(_client?.SwitchMac, mac, StringComparison.OrdinalIgnoreCase) ? _client?.SwitchName : null);
 
-    private IReadOnlyList<ClientConnectionTimeline.LinkStep> _linkSteps = [];
+    private ClientConnectionTimeline.WiredHistory _wired = ClientConnectionTimeline.WiredHistory.None;
     private List<ClientConnectionTimeline.BandSample> _bandHistory = new();
     private string? _bandHistoryKey;
     private DateTime _connectionEventsFrom;
@@ -3683,7 +3685,7 @@
     // Past a day each read covers days of the store, and a range change still reads at once.
     private async Task LoadBandHistoryAsync(DateTime from, DateTime to)
     {
-        if (_client is not { IsWired: true }) _linkSteps = [];
+        if (_client is not { IsWired: true }) _wired = ClientConnectionTimeline.WiredHistory.None;
         if (_client is not { IsWired: false }) _bandHistory = new();
         if (_client == null || _client.IsVpn) return;
         var key = $"{_client.Mac}|{_client.IsWired}|{_selectedTimeFilter}";
@@ -3697,8 +3699,8 @@
             var longest = to.AddHours(-_timeFilters.Max(f => f.hours));
             if (!_client.IsWired && from > longest) from = longest;
         }
-        if (_client.IsWired) _linkSteps = await DashboardService.GetLinkSpeedHistoryAsync(_client, from, to,
-            _connectionEvents.Where(e => e.Type == ClientConnectionEventType.Connected).Select(e => e.Timestamp.UtcDateTime).ToList());
+        if (_client.IsWired) _wired = await DashboardService.GetWiredHistoryAsync(_client, from, to,
+            _connectionEvents.Where(e => e.Type == ClientConnectionEventType.Connected).Select(e => (e.Timestamp.UtcDateTime, e.ApMac)).ToList());
         else _bandHistory = await DashboardService.GetBandHistoryAsync(_client.Mac, from, to);
         _bandHistoryKey = key;
         _bandHistoryAt = DateTime.UtcNow;
@@ -4769,7 +4771,7 @@
         _connectionTimeline = ClientConnectionTimeline.Build(
             _connectionEvents, from, to, connectedNow: _client?.IsOffline != true, bands: _bandHistory);
         _connectionTimeline = _client?.IsWired == true
-            ? ClientConnectionTimeline.WithLinkSpeeds(_connectionTimeline, _linkSteps)
+            ? ClientConnectionTimeline.WithLinkSpeeds(_connectionTimeline, _wired.Links)
             : ClientConnectionTimeline.WithPhyRates(
                 ClientConnectionTimeline.WithOlderStays(_connectionTimeline, _bandHistory, from, _connectionEventsFrom), _bandHistory);
         var segments = _connectionTimeline.Segments;

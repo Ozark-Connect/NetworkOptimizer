@@ -147,17 +147,10 @@ public class WiredPortPresenceService : IWiredPortPresenceService
 
             var listed = new HashSet<string>(clients.Select(c => c.ClientMac), StringComparer.OrdinalIgnoreCase);
             var occupied = new HashSet<(string, int)>(clients.Select(c => (c.SwitchMac, c.Port)));
-            // A port another device hangs off, by that device's own uplink record. Gateway WAN
-            // ports and LAG members are not client ports either.
-            var uplinks = new HashSet<(string, int)>(devices
-                .Where(d => d.Uplink != null && !string.IsNullOrEmpty(d.Uplink.UplinkMac) && d.Uplink.UplinkRemotePort > 0)
-                .Select(d => (NormalizeMac(d.Uplink!.UplinkMac), d.Uplink.UplinkRemotePort)));
+            var uplinks = NonClientPorts(devices);
             var portsByDevice = devices
                 .Where(d => !string.IsNullOrEmpty(d.Mac) && d.PortTable != null)
                 .ToDictionary(d => NormalizeMac(d.Mac), d => d.PortTable!, StringComparer.OrdinalIgnoreCase);
-            foreach (var (mac, ports) in portsByDevice)
-                foreach (var p in ports.Where(p => p.IsUplink || p.AggregatedBy is > 0))
-                    uplinks.Add((mac, p.PortIdx));
 
             // The switch's own link state from the last SNMP sample leads, since it is what the
             // unicast count is read against; the console's port table answers where SNMP has not.
@@ -259,4 +252,23 @@ public class WiredPortPresenceService : IWiredPortPresenceService
 
     private static string NormalizeMac(string? mac) =>
         string.IsNullOrEmpty(mac) ? string.Empty : mac.ToLowerInvariant().Replace("-", ":");
+
+    /// <summary>
+    /// Ports that never hold a client of their own: one another device hangs off, by that device's own uplink
+    /// record, a gateway's WAN ports, and LAG members. The console can list a client on one, because its
+    /// traffic passes through.
+    /// </summary>
+    public static HashSet<(string Mac, int Port)> NonClientPorts(IEnumerable<UniFiDeviceResponse> devices)
+    {
+        var ports = new HashSet<(string, int)>();
+        foreach (var d in devices)
+        {
+            if (d.Uplink != null && !string.IsNullOrEmpty(d.Uplink.UplinkMac) && d.Uplink.UplinkRemotePort > 0)
+                ports.Add((NormalizeMac(d.Uplink.UplinkMac), d.Uplink.UplinkRemotePort));
+            if (string.IsNullOrEmpty(d.Mac) || d.PortTable == null) continue;
+            foreach (var p in d.PortTable.Where(p => p.IsUplink || p.AggregatedBy is > 0))
+                ports.Add((NormalizeMac(d.Mac), p.PortIdx));
+        }
+        return ports;
+    }
 }

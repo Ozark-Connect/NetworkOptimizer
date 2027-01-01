@@ -299,9 +299,9 @@ public class ClientConnectionTimelineTests
     {
         (DateTime, string, int, long)[] seen = [(Start.AddHours(1), Switch, 3, 60), (Start.AddHours(5), Switch, 7, 40)];
 
-        ClientConnectionTimeline.PortStays(seen, Start, TimeSpan.FromHours(1), [Start.AddHours(1.5), Start.AddHours(5.3), Start.AddHours(9)])[1]
+        ClientConnectionTimeline.PortStays(seen, Start, TimeSpan.FromHours(1), [(Start.AddHours(1.5), Switch), (Start.AddHours(5.1), OtherSwitch), (Start.AddHours(5.3), Switch)])[1]
             .From.Should().Be(Start.AddHours(5.3));
-        ClientConnectionTimeline.PortStays(seen, Start, TimeSpan.FromHours(1), [Start.AddHours(9)])[1]
+        ClientConnectionTimeline.PortStays(seen, Start, TimeSpan.FromHours(1), [(Start.AddHours(9), Switch)])[1]
             .From.Should().Be(Start.AddHours(5));
     }
 
@@ -402,5 +402,54 @@ public class ClientConnectionTimelineTests
 
         (r.Disconnects, r.Roams, r.LongestOffline).Should().Be((day.Disconnects, day.Roams, day.LongestOffline));
         r.Segments[0].IsOpen.Should().BeFalse();
+    }
+
+    private const ClientConnectionEventType Up = ClientConnectionEventType.Connected;
+    private const ClientConnectionEventType Down = ClientConnectionEventType.Disconnected;
+
+    /// <summary>Events at minutes, each on the client's own switch or on the gateway upstream of it.</summary>
+    private static List<(double Minute, ClientConnectionEventType Type, string? Name)> Corrected(
+        params (double Minute, ClientConnectionEventType Type, bool Gateway)[] events)
+    {
+        var wired = new ClientConnectionTimeline.WiredHistory(
+            [new(Start, Switch, 2, "Rack")], [], new HashSet<string> { OtherSwitch });
+        return ClientConnectionTimeline.WithoutPassThrough(events.Select(e => new ClientConnectionEvent
+            {
+                Type = e.Type, Timestamp = Start.AddMinutes(e.Minute), ApMac = e.Gateway ? OtherSwitch.ToUpperInvariant() : Switch,
+                ApName = e.Gateway ? "Gateway" : "Rack",
+            }), wired)
+            .Select(e => ((e.Timestamp.UtcDateTime - Start).TotalMinutes, e.Type, e.ApName)).ToList();
+    }
+
+    [Fact]
+    public void The_consoles_moves_to_the_gateway_and_back_are_not_events()
+    {
+        // With a disconnect before each connect, after it, and with none logged.
+        Corrected((0, Up, false), (60, Down, false), (61, Up, true), (64, Down, true), (65, Up, false)).Should().Equal((0, Up, "Rack"));
+        Corrected((0, Up, false), (60, Up, true), (61, Down, false), (64, Up, false), (65, Down, true)).Should().Equal((0, Up, "Rack"));
+        Corrected((0, Up, false), (60, Up, true), (64, Up, false)).Should().Equal((0, Up, "Rack"));
+    }
+
+    [Fact]
+    public void A_client_that_left_while_listed_on_the_gateway_is_gone_from_its_own_switch()
+    {
+        Corrected((0, Up, false), (60, Down, false), (61, Up, true), (90, Down, true), (300, Up, false))
+            .Should().Equal((0, Up, "Rack"), (90, Down, "Rack"), (300, Up, "Rack"));
+        Corrected((0, Up, false), (60, Down, false), (200, Up, true))
+            .Should().Equal((0, Up, "Rack"), (60, Down, "Rack"), (200, Up, "Rack"));
+    }
+
+    [Fact]
+    public void Its_own_short_disconnects_stay()
+    {
+        Corrected((0, Up, false), (60, Down, false), (61, Up, false)).Should().Equal((0, Up, "Rack"), (60, Down, "Rack"), (61, Up, "Rack"));
+    }
+
+    [Fact]
+    public void Without_port_history_the_consoles_events_stand()
+    {
+        var events = new[] { Wired(Up, 1), Wired(Down, 2) };
+
+        ClientConnectionTimeline.WithoutPassThrough(events, ClientConnectionTimeline.WiredHistory.None).Should().Equal(events);
     }
 }
