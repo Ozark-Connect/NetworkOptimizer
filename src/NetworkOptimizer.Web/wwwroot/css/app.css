@@ -25062,8 +25062,10 @@ a.device-name-link:is(:hover, :focus-visible) .ap-name {
     pointer-events: none;
     z-index: 999;
 }
+/* As tall as its row: the percentage is a minimum, so the drawing's own shape never sets the row's height. */
 .load-history-core {
-    height: 18px;
+    height: 0;
+    min-height: 100%;
     border-radius: 2px;
     background: var(--bg-tertiary);
 }
@@ -25204,9 +25206,16 @@ a.device-proc-wan-name:hover {
 .device-proc-head-sub {
     margin-top: 0.75rem;
 }
+.device-proc-cpu {
+    display: flex;
+    flex-direction: column;
+}
+/* A few cores grow to the height of the column beside them; a gateway with many keeps the smallest rows. */
 .device-proc-cores {
+    flex: 1;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    grid-auto-rows: minmax(18px, 1fr);
     gap: 0.35rem 1rem;
     margin-top: 0.6rem;
 }
