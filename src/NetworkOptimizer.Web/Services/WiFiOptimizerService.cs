@@ -247,32 +247,35 @@ public class WiFiOptimizerService : IWiFiScanService
             }
 
             await RefreshDataAsync();
-            if (_cachedAps == null || _cachedClients == null)
+            // Scored from one copy on purpose, never the shared fields again below: a refresh from the page's
+            // other loads replaces them mid-way, with radios that lack the hour applied here.
+            var (aps, clients, roaming, wlans, networks) =
+                (_cachedAps, _cachedClients, _cachedRoamingData, _cachedWlanConfigs, _cachedNetworks);
+            if (aps == null || clients == null)
             {
                 return null;
             }
 
-            var scoredAps = _cachedAps.Where(ap => ap.IsOnline).ToList();
-            await ApplyRadioHourAsync(scoredAps);
-            await ApplyQuietestChannelsAsync(scoredAps);
+            // Only online APs are considered for the additional issue checks.
+            var onlineAps = aps.Where(ap => ap.IsOnline).ToList();
+            await ApplyRadioHourAsync(onlineAps);
+            await ApplyQuietestChannelsAsync(onlineAps);
 
             // Build into a local score and only publish it to the shared field once fully
             // assembled - never mutate _cachedHealthScore in place, or a caller could observe
             // (or a racing refresh could double up) a half-populated Issues list.
-            // Only consider online APs for additional issue checks
-            var onlineAps = _cachedAps.Where(ap => ap.IsOnline).ToList();
 
             // SSIDs on a network the Security Audit classes as IoT (directly or by PPSK) keep fast roaming off on
             // purpose, so the scorer never suggests turning it on there.
-            var iotSsidIds = _cachedWlanConfigs != null && _cachedNetworks != null
-                ? WiFiOptimizerContext.IoTSsidsOf(_cachedWlanConfigs, _cachedNetworks).Select(w => w.Id).ToHashSet()
+            var iotSsidIds = wlans != null && networks != null
+                ? WiFiOptimizerContext.IoTSsidsOf(wlans, networks).Select(w => w.Id).ToHashSet()
                 : null;
 
-            var score = _healthScorer.Calculate(_cachedAps, _cachedClients, _cachedRoamingData, _cachedWlanConfigs, iotSsidIds);
+            var score = _healthScorer.Calculate(aps, clients, roaming, wlans, iotSsidIds);
 
             // Add MLO issue if enabled on Wi-Fi 7 capable APs (affects airtime efficiency)
             var hasWifi7Aps = onlineAps.Any(ap => ap.Radios.Any(r => r.Is11Be));
-            var hasMloEnabledWlan = _cachedWlanConfigs?.Any(w => w.Enabled && w.MloEnabled) == true;
+            var hasMloEnabledWlan = wlans?.Any(w => w.Enabled && w.MloEnabled) == true;
             if (hasWifi7Aps && hasMloEnabledWlan)
             {
                 score.Issues.Add(new HealthIssue
@@ -290,7 +293,7 @@ public class WiFiOptimizerService : IWiFiScanService
 
             // Check for 6 GHz capable APs with 6 GHz disabled
             var hasAps6GHz = onlineAps.Any(ap => ap.Radios.Any(r => r.Band == RadioBand.Band6GHz));
-            var hasWlan6GHz = _cachedWlanConfigs?.Any(w => w.Enabled && w.EnabledBands.Contains(RadioBand.Band6GHz)) == true;
+            var hasWlan6GHz = wlans?.Any(w => w.Enabled && w.EnabledBands.Contains(RadioBand.Band6GHz)) == true;
             if (hasAps6GHz && !hasWlan6GHz)
             {
                 var aps6GHzCount = onlineAps.Count(ap => ap.Radios.Any(r => r.Band == RadioBand.Band6GHz));
@@ -308,9 +311,9 @@ public class WiFiOptimizerService : IWiFiScanService
             }
 
             // Run WiFi Optimizer rules for IoT SSID separation, band steering recommendations, etc.
-            if (_cachedWlanConfigs != null && _cachedNetworks != null)
+            if (wlans != null && networks != null)
             {
-                var context = await BuildOptimizerContextAsync(onlineAps, _cachedClients, _cachedWlanConfigs, _cachedNetworks);
+                var context = await BuildOptimizerContextAsync(onlineAps, clients, wlans, networks);
                 _optimizerEngine.EvaluateRules(score, context);
             }
 
