@@ -1,6 +1,6 @@
 namespace NetworkOptimizer.AgentProtocol;
 
-/// <summary>A kernel log line written by the gateway agent's outbound-drop LOG rule.</summary>
+/// <summary>A kernel log line written by one of the gateway agent's LOG rules: an outbound drop, or the gateway's own connection.</summary>
 public sealed record GatewayDropLog(string ClientIp, string DestIp, string Protocol, int DestPort)
 {
     /// <summary>

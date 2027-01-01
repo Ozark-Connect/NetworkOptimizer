@@ -719,6 +719,9 @@ message GatewayBlockException {
 // Live only: a summary lost with the tunnel is not replayed.
 message GatewayBlocklistHits {
   repeated GatewayBlocklistHit hits = 1;
+  // Connections the gateway itself opened to an outbound-blocked address (a speed test, an update): logged,
+  // never dropped. Apart from hits so a server that does not know them never records them as blocked.
+  repeated GatewayBlocklistHit own_hits = 2;
 }
 
 message GatewayBlocklistHit {

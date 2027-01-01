@@ -816,6 +816,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - **Geographic** - country breakdown (MaxMind GeoIP)
 - **Attack Sequences** - source IPs moving through two or more kill chain stages
   - **Public Block List Contacts** - devices that connected to, or tried to reach, a listed address
+    - The gateway's own connections too, reported by its [On-Site Agent](#on-site-agent)
 - **Search** - by IP, CIDR, country, or ASN
 - IP, port, and protocol drill-downs; **Block** and **Release** any public address from its details
   - Names the public block list an address is on, in its header and in **Destinations Accessed**

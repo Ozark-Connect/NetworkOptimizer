@@ -16,6 +16,15 @@ public static class PublicListContact
     /// <summary>The list name of an address Automatic Blocking itself blocks outbound: the card that shows it.</summary>
     public const string OwnBlocks = "Blocked Sources";
 
+    /// <summary>Id prefix of a connection the gateway itself opened, as its agent reported it.</summary>
+    public const string GatewayOwnIdPrefix = "gateway-own:";
+
+    /// <summary>Id prefix of a contact read from UniFi Network's flow records.</summary>
+    public const string FlowIdPrefix = "flow-";
+
+    /// <summary>How close a gateway agent's report and a flow record of the same connection are in time.</summary>
+    public static readonly TimeSpan SameConnectionWindow = TimeSpan.FromMinutes(2);
+
     /// <summary>How close in time a CyberSecure (Suricata) event on the same pair counts as the same contact.</summary>
     public static readonly TimeSpan DuplicateWindow = TimeSpan.FromMinutes(10);
 
