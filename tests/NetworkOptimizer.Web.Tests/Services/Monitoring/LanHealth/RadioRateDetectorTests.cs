@@ -12,6 +12,7 @@ public class RadioRateDetectorTests
     private const string Other = "aa:bb:cc:00:00:30";
     private const string Phone = "00:11:22:33:44:01";
     private const string Laptop = "00:11:22:33:44:02";
+    private const string Tablet = "00:11:22:33:44:03";
     private static readonly DateTime Now = new(2026, 12, 12, 21, 0, 0, DateTimeKind.Utc);
     private static readonly RadioBand Six = RadioBand.Band6GHz;
 
@@ -348,15 +349,114 @@ public class RadioRateDetectorTests
     }
 
     [Fact]
-    public void OneClientLowOnTwoOfThreeDays_IsAFinding_FromTheFirstLowDay()
+    public void OneClientLowEveryDay_NeverFlagsTheRadio()
+    {
+        var clients = Reference(Phone, 24).Concat(Reference(Laptop, 24))
+            .Concat(Enumerable.Range(0, 8).SelectMany(d => new[]
+            {
+                Hour(Now.Date.AddDays(-d).AddHours(9), Ap, Phone, 400_000),
+                Hour(Now.Date.AddDays(-d).AddHours(10), Ap, Laptop, 2_350_000),
+            })).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Should().BeEmpty("nothing separates a radio fault from that client's own");
+    }
+
+    [Fact]
+    public void TwoClientsLowOnDifferentDays_IsAFinding_FromTheFirstLowDay_NamingBoth()
     {
         var first = Now.Date.AddDays(-2).AddHours(9);
-        var clients = Reference(Phone)
+        var clients = Reference(Phone).Concat(Reference(Laptop))
             .Append(Hour(first, Ap, Phone, 1_200_000))
-            .Append(Hour(Now.Date.AddDays(-1).AddHours(9), Ap, Phone, 2_300_000))
-            .Append(Hour(Now.Date.AddHours(9), Ap, Phone, 1_200_000)).ToList();
+            .Append(Hour(Now.Date.AddHours(9), Ap, Laptop, 1_000_000)).ToList();
 
-        RadioRateDetector.Detect(clients, [], [], Now).Single().Start.Should().Be(first);
+        var f = RadioRateDetector.Detect(clients, [], [], Now).Single();
+        f.Start.Should().Be(first);
+        f.ClearedAt.Should().BeNull();
+        f.Clients.Select(c => c.ClientMac).Should().BeEquivalentTo([Phone, Laptop]);
+    }
+
+    [Fact]
+    public void AClientBackAtItsRateBeforeTheSecondWentLow_IsNotEvidence()
+    {
+        var clients = Reference(Phone).Concat(Reference(Laptop))
+            .Append(Hour(Now.Date.AddDays(-2).AddHours(9), Ap, Phone, 1_200_000))
+            .Append(Hour(Now.Date.AddDays(-1).AddHours(9), Ap, Phone, 2_350_000))
+            .Append(Hour(Now.Date.AddHours(9), Ap, Laptop, 1_000_000)).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Should().BeEmpty();
+    }
+
+    /// <summary>Both clients low on one day, <paramref name="daysAgo"/> days back, and neither seen on the radio since.</summary>
+    private static IEnumerable<RadioClientHour> BothLowThenGone(int daysAgo) => Reference(Phone, 24).Concat(Reference(Laptop, 24))
+        .Append(Hour(Now.Date.AddDays(-daysAgo).AddHours(15), Ap, Phone, 1_200_000))
+        .Append(Hour(Now.Date.AddDays(-daysAgo).AddHours(16), Ap, Laptop, 1_000_000));
+
+    [Fact]
+    public void ClientsThatLeftTheRadio_ClearTheFindingAfterTheQuietPeriod_AndItsTextEndsWhereTheyWereLastLow()
+    {
+        var lowUntil = Now.Date.AddDays(-4).AddHours(17);
+        var f = RadioRateDetector.Detect(BothLowThenGone(4).ToList(), [], [], Now).Single();
+        f.ClearedAt.Should().Be(lowUntil + RadioRateDetector.ClientQuiet);
+        f.DropEndedAt.Should().Be(lowUntil, "the days nobody measured the radio are not days it was low");
+        RadioRateText.Body(f, FindingText.Utc, Now).Should().StartWith(
+            $"Degraded: {FindingText.Utc.Time(lowUntil.AddHours(-2))} - {FindingText.Utc.Time(lowUntil)} (2 hours)");
+    }
+
+    [Fact]
+    public void ClientsThatLeftTheRadio_KeepTheFindingOpenInsideTheQuietPeriod() =>
+        RadioRateDetector.Detect(BothLowThenGone(2).ToList(), [], [], Now).Single().ClearedAt.Should().BeNull();
+
+    [Fact]
+    public void OneClientStillLow_DoesNotHoldTheFindingOpen()
+    {
+        var clients = BothLowThenGone(8).Concat(Enumerable.Range(0, 8).Select(d => Hour(Now.Date.AddDays(-d).AddHours(9), Ap, Phone, 1_000_000))).ToList();
+        var f = RadioRateDetector.Detect(clients, [], [], Now).Single();
+        f.ClearedAt.Should().NotBeNull();
+        f.ClearedAt.Should().BeBefore(Now.AddDays(-2));
+    }
+
+    [Fact]
+    public void AClientLowAgainAfterTheFindingCleared_NeverReopensItAlone()
+    {
+        var back = Now.Date.AddDays(-2).AddHours(9);
+        var clients = BothLowThenGone(3)
+            .Append(Hour(back, Ap, Phone, 2_350_000)).Append(Hour(back, Ap, Laptop, 2_350_000))
+            .Append(Hour(Now.Date.AddHours(9), Ap, Phone, 1_000_000)).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Single().ClearedAt.Should().Be(back);
+    }
+
+    [Fact]
+    public void ASecondClientDrop_StartsAfterTheFirstCleared()
+    {
+        var again = Now.Date.AddHours(9);
+        var clients = BothLowThenGone(4)
+            .Append(Hour(again, Ap, Phone, 1_000_000)).Append(Hour(again.AddHours(1), Ap, Laptop, 1_000_000)).ToList();
+        var f = RadioRateDetector.Detect(clients, [], [], Now).Single();
+        f.Start.Should().Be(again);
+        f.ClearedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public void AClientWithANarrowerLinkOfItsOwn_IsNotTheRadioChangingWidth()
+    {
+        var clients = Reference(Phone).Concat(Reference(Laptop))
+            .Concat(Enumerable.Range(1, 20).Select(d => Hour(Now.Date.AddDays(-d).AddHours(11), Other, Tablet, 300_000, width: 40)))
+            .Append(Hour(Now.Date.AddDays(-3).AddHours(9), Ap, Phone, 2_350_000))
+            .Append(Hour(Now.Date.AddHours(9), Ap, Phone, 1_000_000))
+            .Concat(Enumerable.Range(10, 5).Select(h => Hour(Now.Date.AddHours(h), Ap, Tablet, 60_000, width: 40))).ToList();
+        var f = RadioRateDetector.Detect(clients, [], [], Now).Single();
+        (f.WidthBefore, f.WidthDuring).Should().Be((160, 160), "the 40 MHz client was not there before, so it says nothing");
+    }
+
+    [Fact]
+    public void ARadioThatNarrowed_SaysSo_ThoughAClientWasAlreadyNarrower()
+    {
+        var narrow = Enumerable.Range(0, 5).Select(d => Hour(Now.Date.AddDays(-d).AddHours(8), Ap, Tablet, 300_000, width: 40));
+        var clients = Reference(Phone).Concat(Reference(Laptop)).Concat(narrow)
+            .Concat(new[] { Phone, Laptop }.SelectMany(c => Enumerable.Range(1, 20).Select(d => Hour(Now.Date.AddDays(-d).AddHours(12), Other, c, 1_200_000, width: 80))))
+            .Append(Hour(Now.Date.AddDays(-3).AddHours(9), Ap, Phone, 2_350_000))
+            .Append(Hour(Now.Date.AddHours(9), Ap, Phone, 500_000, width: 80))
+            .Append(Hour(Now.Date.AddHours(10), Ap, Laptop, 500_000, width: 80)).ToList();
+        var f = RadioRateDetector.Detect(clients, [], [], Now).Single();
+        (f.WidthBefore, f.WidthDuring).Should().Be((160, 80));
     }
 
     [Fact]
@@ -480,7 +580,7 @@ public class RadioRateDetectorTests
             "Degraded: Dec 10 20:00 UTC - Dec 12 11:00 UTC (1 day, 15 hours)",
             "6 GHz mesh: 1.9 Gbps, 44% of normal 4.3 Gbps",
             "5 GHz mesh: normal",
-            "6 GHz client: 49% of usual rate at same signal",
+            $"{Phone} (6 GHz): 49% of usual rate at same signal",
             "6 days after upgrade from 8.8.16 to 8.9.3 (Dec 4 20:00 UTC)");
     }
 
@@ -490,13 +590,23 @@ public class RadioRateDetectorTests
         var start = Now.AddDays(-2);
         var f = new RadioRateFinding(Ap, Six, start, null, null, null, null,
             [new RadioLowClient(Phone, 0.49, 1_185_000, 2_400_000, 38), new RadioLowClient(Laptop, 0.55, 1_300_000, 2_400_000, 40),
-             new RadioLowClient("00:11:22:33:44:03", 0.58, 1_400_000, 2_400_000, 31)],
+             new RadioLowClient(Tablet, 0.58, 1_400_000, 2_400_000, 31), new RadioLowClient("00:11:22:33:44:04", 0.59, 1_400_000, 2_400_000, 31)],
             new RadioFirmwareChange(Ap, start.AddMinutes(-20), "8.8.16.17202", "8.9.3.17834"), 160, 80, 37, 5);
         RadioRateText.Body(f, FindingText.Utc, Now).Split('\n').Should().Equal(
             $"Degraded since {FindingText.Utc.Time(start)} (2 days)",
-            "6 GHz clients (3): median 55% of usual rate at same signal",
+            "6 GHz clients (4): median 58% of usual rate at same signal",
             $"After upgrade from 8.8.16 to 8.9.3 ({FindingText.Utc.Time(start.AddMinutes(-20))})",
             "Width: 160 to 80 MHz",
             "Channel: 37 to 5");
+    }
+
+    [Fact]
+    public void Body_NamesUpToThreeClients_LowestFirst_AndFallsBackToTheMac()
+    {
+        var f = new RadioRateFinding(Ap, Six, Now.AddDays(-2), null, null, null, null,
+            [new RadioLowClient(Laptop, 0.55, 1_300_000, 2_400_000, 40), new RadioLowClient(Phone, 0.2, 480_000, 2_400_000, 38)], null, null, null, null, null);
+        RadioRateText.Body(f, FindingText.Utc with { ClientName = mac => mac == Phone ? "Phone" : null }, Now).Split('\n').Skip(1).Should().Equal(
+            "Phone (6 GHz): 20% of usual rate at same signal",
+            $"{Laptop} (6 GHz): 55% of usual rate at same signal");
     }
 }

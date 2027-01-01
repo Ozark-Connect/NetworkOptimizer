@@ -24,6 +24,9 @@ public static class RadioRateText
     /// <summary>The class names what confirmed it: the backhaul (one radio or one MLO link), else the AP's clients.</summary>
     public static string ClassFor(RadioRateFinding f, bool mlo) => !f.UplinkLow ? ApClass : mlo ? MloClass : MeshClass;
 
+    /// <summary>Clients named one per line; more than this read as a count and their median.</summary>
+    private const int MaxNamedClients = 3;
+
     /// <summary>
     /// What the radio's rate did, one point per line (the cards show a list): the span it lasted (an open finding's too,
     /// once its uplink holds near normal) or since when, the backhaul and its partner links, the clients, and what
@@ -47,13 +50,11 @@ public static class RadioRateText
             foreach (var held in f.UplinkPartnersAtNormal ?? [])
                 lines.Add($"{held.ToDisplayString()} mesh: normal");
         }
-        if (f.Clients.Count > 0)
-        {
-            var share = f.Clients.OrderBy(c => c.Share).ElementAt(f.Clients.Count / 2).Share;
-            lines.Add(f.Clients.Count == 1
-                ? $"{band} client: {Pct(share)} of usual rate at same signal"
-                : $"{band} clients ({f.Clients.Count}): median {Pct(share)} of usual rate at same signal");
-        }
+        var clients = f.Clients.OrderBy(c => c.Share).ToList();
+        if (clients.Count > MaxNamedClients)
+            lines.Add($"{band} clients ({clients.Count}): median {Pct(clients[clients.Count / 2].Share)} of usual rate at same signal");
+        else
+            lines.AddRange(clients.Select(c => $"{text.ClientName(c.ClientMac) ?? c.ClientMac} ({band}): {Pct(c.Share)} of usual rate at same signal"));
         if (f.FirmwareBefore is { } fw && FirmwareVersionFormat.ShortOrNull(fw.From) is { } from && FirmwareVersionFormat.ShortOrNull(fw.To) is { } to)
         {
             var gap = f.Start - fw.At;

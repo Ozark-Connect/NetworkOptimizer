@@ -35,13 +35,13 @@ public sealed record RadioRateFinding(
     IReadOnlyList<RadioLowClient> Clients, RadioFirmwareChange? FirmwareBefore,
     int? WidthBefore, int? WidthDuring, int? ChannelBefore, int? ChannelDuring,
     IReadOnlyList<RadioBand>? UplinkPartnersAtNormal = null, RadioUplinkHold? UplinkHold = null,
-    DateTime? UplinkRecoveredAt = null)
+    DateTime? UplinkRecoveredAt = null, DateTime? ClientsLowUntil = null)
 {
     /// <summary>
     /// When the drop itself ended, for the text: where the uplink came back near normal and stayed, which can be hours
-    /// before <see cref="ClearedAt"/>. The same hour before and after the finding clears. Null while it lasts.
+    /// before <see cref="ClearedAt"/>, or where clients no longer seen on the radio were last low. Null while it lasts.
     /// </summary>
-    public DateTime? DropEndedAt => UplinkHold?.From ?? UplinkRecoveredAt ?? ClearedAt;
+    public DateTime? DropEndedAt => UplinkHold?.From ?? UplinkRecoveredAt ?? ClientsLowUntil ?? ClearedAt;
 
     /// <summary>The mesh uplink on this band confirmed it, as opposed to the clients alone.</summary>
     public bool UplinkLow => UplinkShare != null;
@@ -67,11 +67,23 @@ public static class RadioRateDetector
     /// <summary>Share of its reference at or below which a client's rate is low.</summary>
     public const double LowShare = 0.6;
 
-    /// <summary>Compared days the persistence check looks across, and the low days it needs among them.</summary>
-    public const int PersistenceDays = 3;
-    public const int PersistenceLowDays = 2;
+    /// <summary>
+    /// Different low clients that confirm a radio with no help from its uplink, and the compared days they can spread over.
+    /// Never one client, however many days it stays low: nothing then tells a radio fault from that client's own.
+    /// </summary>
+    public const int MinLowClients = 2;
+    public const int ConfirmDays = 3;
 
-    /// <summary>Days clients are judged; covers the persistence window and the days a cleared finding stays listed.</summary>
+    /// <summary>
+    /// How long after its clients last confirmed it a finding clears when none of them is measured on the radio again. A
+    /// client that moved away never comes back to clear it.
+    /// </summary>
+    public static readonly TimeSpan ClientQuiet = TimeSpan.FromDays(3);
+
+    /// <summary>
+    /// Days clients are judged: <see cref="ClientQuiet"/>, then most of <see cref="ResolvedRetention"/>. Deliberately not
+    /// longer to round that out: every day added here is read and rolled up for every client on the site.
+    /// </summary>
     public const int EvaluatedDays = 10;
 
     /// <summary>How long a cleared finding stays listed.</summary>
@@ -154,24 +166,29 @@ public static class RadioRateDetector
             DateTime? start = null, lastBad = null;
             bool uplinkConfirmed = false, clientsConfirmed = false;
             RadioDay? lastClientDay = null, evidenceDay = null;
-            DateTime? lastUplinkDay = null;
+            DateTime? lastUplinkDay = null, over = null;
             for (var day = firstDay; day <= now.Date; day = day.AddDays(1))
             {
                 var upLow = shares.Where(s => s.Hour.Date == day && s.Share < UplinkLowShare).ToList();
                 var clientDay = day < firstClientDay ? null : days.GetValueOrDefault(day);
                 var i = clientDay == null ? -1 : compared.IndexOf(clientDay);
-                var window = i < 0 ? new List<RadioDay>() : compared.Skip(Math.Max(0, i - (PersistenceDays - 1))).Take(Math.Min(PersistenceDays, i + 1)).ToList();
-                var clientsLow = clientDay is { Low.Count: > 0 } && (clientDay.Low.Count >= 2 || window.Count(d => d.Low.Count > 0) >= PersistenceLowDays);
                 var uplinkLow = upLow.Count >= UplinkMinLowHours;
                 var firstLow = Min(upLow.Count > 0 ? upLow.Min(s => s.Hour) : null, clientDay?.Low.Select(c => (DateTime?)c.FirstHour).Min());
-                var clearedBefore = start != null && lastBad != null
-                    && ClearedAt(lastBad.Value, uplinkConfirmed ? shares : null, clientsConfirmed ? lastClientDay : null, compared) is DateTime over
-                    && over <= firstLow;
-                // A trip neither source confirms keeps an open finding open; on its own it raises nothing, and it never
-                // reopens one that already cleared.
+                var clearedAt = start == null || lastBad == null ? null
+                    : ClearedAt(lastBad.Value, uplinkConfirmed ? shares : null, clientsConfirmed ? lastClientDay : null, compared, now)?.At;
+                var clearedBefore = clearedAt <= firstLow;
+                if (clearedBefore) over = clearedAt;
+                // Each client by its latest compared day, so one that came back to its rate is not evidence. Nothing from
+                // before the last finding cleared: that drop's clients would confirm a new one they had no part in.
+                var window = i < 0 ? new List<RadioDay>() : compared.Skip(Math.Max(0, i - (ConfirmDays - 1))).Take(Math.Min(ConfirmDays, i + 1)).ToList();
+                var lowClients = window.SelectMany(d => d.Compared).GroupBy(c => c.ClientMac).Select(g => g.Last())
+                    .Where(c => c.Share <= LowShare && (over == null || c.FirstHour >= over)).ToList();
+                var clientsLow = clientDay is { Low.Count: > 0 } && lowClients.Count >= MinLowClients;
+                // A trip neither source confirms keeps an open uplink finding open; on its own it raises nothing, and it
+                // never reopens one that already cleared. One low client never holds a finding its clients raised.
                 if (!uplinkLow && !clientsLow)
                 {
-                    if (start != null && !clearedBefore && (upLow.Count > 0 || clientDay is { Low.Count: > 0 }))
+                    if (start != null && uplinkConfirmed && !clearedBefore && (upLow.Count > 0 || clientDay is { Low.Count: > 0 }))
                         lastBad = Max(lastBad, Max(upLow.Count > 0 ? upLow.Max(s => s.Hour) : null, clientDay?.Low.Select(c => (DateTime?)c.LastHour).Max()));
                     continue;
                 }
@@ -185,21 +202,23 @@ public static class RadioRateDetector
                 }
                 if (start == null)
                 {
-                    var clientStart = clientsLow ? ClientRunStart(compared, window.First(d => d.Low.Count > 0)) : (DateTime?)null;
+                    var clientStart = clientsLow ? ClientRunStart(compared, window.First(d => d.Low.Any(lowClients.Contains)), over) : (DateTime?)null;
                     // The uplink's low run usually began before the day it confirmed: start where the run did.
                     var uplinkStart = uplinkLow ? LowRunStart(shares, upLow.Min(s => s.Hour)) : (DateTime?)null;
                     start = Min(clientStart, uplinkStart);
                 }
                 if (uplinkLow) { uplinkConfirmed = true; lastUplinkDay = day; }
-                if (clientsLow) { clientsConfirmed = true; lastClientDay = clientDay; }
+                // Every client that confirmed it, whichever of the days it was low on: the finding names them all.
+                if (clientsLow) { clientsConfirmed = true; lastClientDay = evidenceDay = clientDay! with { Low = lowClients }; }
                 // A low client on a day the uplink confirmed is evidence, though the uplink alone decides when it clears.
-                if (clientDay is { Low.Count: > 0 }) evidenceDay = clientDay;
+                else if (clientDay is { Low.Count: > 0 }) evidenceDay = clientDay;
                 lastBad = Max(lastBad, Max(upLow.Count > 0 ? upLow.Max(s => s.Hour) : null,
                     clientDay?.Low.Select(c => (DateTime?)c.LastHour).Max()));
             }
             if (start == null || lastBad == null) continue;
 
-            var cleared = ClearedAt(lastBad.Value, uplinkConfirmed ? shares : null, clientsConfirmed ? lastClientDay : null, compared);
+            var end = ClearedAt(lastBad.Value, uplinkConfirmed ? shares : null, clientsConfirmed ? lastClientDay : null, compared, now);
+            var cleared = end?.At;
             if (cleared is DateTime c && now - c > ResolvedRetention) continue;
 
             var lowDay = lastUplinkDay ?? evidenceDay?.Day;
@@ -209,6 +228,7 @@ public static class RadioRateDetector
             var duringHours = radioHours.Where(h => h.Hour >= start && (lowDay == null || h.Hour.Date <= lowDay)).ToList();
             var fw = firmware.Where(f => Norm(f.ApMac) == ap && f.At <= start && start - f.At <= FirmwareWindow)
                 .OrderByDescending(f => f.At).FirstOrDefault();
+            var (widthBefore, widthDuring) = RadioWidths(priorHours, duringHours);
 
             var atNormal = typical == null ? new List<RadioBand>() : partners.Where(p => p.Value.TryGetValue(typical.Hour, out var s) && s.Share >= UplinkNormalShare)
                 .Select(p => p.Band).OrderBy(b => b).ToList();
@@ -216,28 +236,30 @@ public static class RadioRateDetector
                 typical?.Share, typical?.Kbps, typical?.NormalKbps,
                 (evidenceDay?.Low ?? []).Select(l => new RadioLowClient(l.ClientMac, l.Share, l.RateKbps, l.ReferenceKbps, l.Samples)).ToList(),
                 fw,
-                Mode(priorHours.Select(h => (int?)h.WidthMhz)), Mode(duringHours.Select(h => (int?)h.WidthMhz)),
+                widthBefore, widthDuring,
                 Mode(priorHours.Select(h => h.Channel)), Mode(duringHours.Select(h => h.Channel)),
                 atNormal,
                 // Clients that confirmed it clear by their own rates, so the uplink alone cannot say the drop ended.
                 cleared == null && uplinkConfirmed && !clientsConfirmed ? HoldAfter(lastBad.Value, shares, now) : null,
-                cleared is DateTime at && uplinkConfirmed && !clientsConfirmed ? NearNormalRun(lastBad.Value, shares, at)?.From : null));
+                cleared is DateTime at && uplinkConfirmed && !clientsConfirmed ? NearNormalRun(lastBad.Value, shares, at)?.From : null,
+                end is { } e && e.LowUntil < e.At ? e.LowUntil : null));
         }
         return findings;
     }
 
     /// <summary>
     /// The hour every source that confirmed the finding reads normal again after its last low hour: the uplink at
-    /// <see cref="UplinkNormalShare"/> of its normal, and each low client compared again above <see cref="LowShare"/>.
-    /// Null while one has not.
+    /// <see cref="UplinkNormalShare"/> of its normal, and each low client compared again above <see cref="LowShare"/>, or
+    /// <see cref="ClientQuiet"/> after they last confirmed it. Null while one has not. LowUntil is where the drop was last
+    /// seen: the same hour, except for clients that went quiet.
     /// </summary>
-    private static DateTime? ClearedAt(DateTime lastBad, List<UplinkShare>? uplink, RadioDay? lowClients, List<RadioDay> compared)
+    private static (DateTime At, DateTime LowUntil)? ClearedAt(DateTime lastBad, List<UplinkShare>? uplink, RadioDay? lowClients, List<RadioDay> compared, DateTime now)
     {
-        DateTime? cleared = null;
+        DateTime? cleared = null, lowUntil = null;
         if (uplink != null)
         {
             if (uplink.FirstOrDefault(s => s.Hour > lastBad && s.Share >= UplinkNormalShare) is not { } back) return null;
-            cleared = back.Hour;
+            cleared = lowUntil = back.Hour;
         }
         if (lowClients != null)
         {
@@ -248,10 +270,35 @@ public static class RadioRateDetector
                 var back = day.Compared.Where(c => low.Contains(c.ClientMac) && c.FirstHour > lastBad).ToList();
                 if (back.Count > 0 && back.All(c => c.Share > LowShare)) { backAt = back.Min(c => c.FirstHour); break; }
             }
-            if (backAt == null) return null;
-            cleared = Max(cleared, backAt);
+            var lastLow = lowClients.Low.Max(c => c.LastHour).AddHours(1);
+            var quietAt = lastLow + ClientQuiet;
+            if (backAt == null || backAt > quietAt)
+            {
+                if (quietAt > now) return null;
+                cleared = Max(cleared, quietAt);
+                lowUntil = Max(lowUntil, lastLow);
+            }
+            else
+            {
+                cleared = Max(cleared, backAt);
+                lowUntil = Max(lowUntil, backAt);
+            }
         }
-        return cleared;
+        return cleared is DateTime at ? (at, lowUntil!.Value) : null;
+    }
+
+    /// <summary>
+    /// The radio's width before and during, read from the clients seen in both: the widest any of them linked at. Never
+    /// from every client: a client links at its own width, so a 40 MHz one that joins reads as the radio narrowing.
+    /// </summary>
+    private static (int? Before, int? During) RadioWidths(List<RadioClientHour> prior, List<RadioClientHour> during)
+    {
+        static Dictionary<string, int> PerClient(List<RadioClientHour> hours) =>
+            hours.GroupBy(h => Norm(h.ClientMac)).ToDictionary(g => g.Key, g => Mode(g.Select(h => (int?)h.WidthMhz))!.Value);
+        var before = PerClient(prior);
+        var after = PerClient(during);
+        var both = before.Keys.Where(after.ContainsKey).ToList();
+        return both.Count == 0 ? (null, null) : (both.Max(c => before[c]), both.Max(c => after[c]));
     }
 
     /// <summary>
@@ -327,16 +374,18 @@ public static class RadioRateDetector
 
     /// <summary>
     /// The first low hour of the client run that reaches <paramref name="from"/>, walking back over compared days with
-    /// low clients and gaps of one day (the persistence rule's own spacing), past the evaluated days if it began there.
+    /// low clients and gaps of one day, past the evaluated days if it began there, but never back past
+    /// <paramref name="over"/>, where the radio's last finding cleared.
     /// </summary>
-    private static DateTime ClientRunStart(List<RadioDay> compared, RadioDay from)
+    private static DateTime ClientRunStart(List<RadioDay> compared, RadioDay from, DateTime? over)
     {
+        IEnumerable<ClientDay> LowOn(int i) => compared[i].Low.Where(c => over == null || c.FirstHour >= over);
         var first = compared.IndexOf(from);
         while (true)
         {
-            var prev = first >= 1 && compared[first - 1].Low.Count > 0 ? first - 1
-                : first >= 2 && compared[first - 2].Low.Count > 0 ? first - 2 : -1;
-            if (prev < 0) return compared[first].Low.Min(c => c.FirstHour);
+            var prev = first >= 1 && LowOn(first - 1).Any() ? first - 1
+                : first >= 2 && LowOn(first - 2).Any() ? first - 2 : -1;
+            if (prev < 0) return LowOn(first).Min(c => c.FirstHour);
             first = prev;
         }
     }

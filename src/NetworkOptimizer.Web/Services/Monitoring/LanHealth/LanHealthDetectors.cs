@@ -7,6 +7,9 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 /// <summary>How findings render times and ranges; the detectors stay pure.</summary>
 public sealed record FindingText(Func<DateTime, string> Time, string Range)
 {
+    /// <summary>A client's name by MAC, null when none is known.</summary>
+    public Func<string, string?> ClientName { get; init; } = _ => null;
+
     public static readonly FindingText Utc = new(t => t.ToString("MMM d HH:mm", CultureInfo.InvariantCulture) + " UTC", "48h");
 }
 

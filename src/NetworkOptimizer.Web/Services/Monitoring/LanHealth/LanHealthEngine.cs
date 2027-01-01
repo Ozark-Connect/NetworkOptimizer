@@ -73,6 +73,8 @@ public sealed class LanHealthEngine
     {
         public List<UniFiDeviceResponse> Devices { get; init; } = [];
         public List<UniFiClientResponse> Clients { get; init; } = [];
+        /// <summary>Client names by MAC, online or offline, for findings that name one.</summary>
+        public Dictionary<string, string> ClientNames { get; init; } = [];
         public List<LinkRecord> Links { get; init; } = [];
         public Dictionary<(string Mac, string IfName), int> NameMap { get; init; } = [];
         public Dictionary<string, string> TargetDevices { get; init; } = [];
@@ -260,6 +262,8 @@ public sealed class LanHealthEngine
             NetworkOptimizer.UniFi.ClientNames.Choose(displayNames.GetValueOrDefault(c.Mac.ToLowerInvariant()), c.Name, c.UnifiDeviceInfoFromUcore?.Name,
                 c.Hostname, c.IsUniFiDevice) ?? offlineNames.GetValueOrDefault(LanLinkBuilder.Mac(c.Mac)) ?? LanLinkBuilder.Mac(c.Mac),
             c.SwMac, c.SwPort, c.ApMac, c.IsWired)).ToList();
+        var clientNames = new Dictionary<string, string>(offlineNames);
+        foreach (var c in portClients) clientNames[c.Mac] = c.Name;
         var links = LanLinkBuilder.Build(devices, portClients, roles, offlineNames,
             profiles.Where(p => !string.IsNullOrEmpty(p.Id)).GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.First().Name ?? ""));
 
@@ -324,6 +328,7 @@ public sealed class LanHealthEngine
         {
             Devices = devices,
             Clients = clients,
+            ClientNames = clientNames,
             Links = links,
             NameMap = nameMap,
             TargetDevices = targets,
@@ -1014,7 +1019,7 @@ public sealed class LanHealthEngine
             if (!list.Any(x => x.HourStart == r.HourStart)) list.Add(r);
         }
         var baseline = await LoadRowsAsync(db, from.AddDays(-LanHealthReportBuilder.BaselineDays), from, ct);
-        var text = Text(zone, format, hours, labelZone);
+        var text = Text(zone, format, hours, labelZone) with { ClientName = mac => topology.ClientNames.GetValueOrDefault(LanLinkBuilder.Mac(mac)) };
         var tests = await SpeedTestsAsync(db, ct);
         var attributed = LanHealthSpeedTests.Attribute(tests, topology.Links, from, to);
         // WAN tests go through the same error check, then come out of the list the norms, scoring, and Speed Tests card read.
