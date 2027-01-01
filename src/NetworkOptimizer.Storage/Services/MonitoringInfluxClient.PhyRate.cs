@@ -10,11 +10,20 @@ namespace NetworkOptimizer.Storage.Services;
 /// </summary>
 public partial class MonitoringInfluxClient
 {
-    /// <summary>1: median TX rate and sample count per 3 dB signal bucket, the hour's width and channel.</summary>
+    /// <summary>
+    /// 1: median TX rate and sample count per 3 dB signal bucket, the hour's width and channel. Deliberately not raised
+    /// when a floor below moves: that rebuilds weeks of hours on every site, and a bucket an older hour lacks is never compared.
+    /// </summary>
     public const int PhyRollupVersion = 1;
 
-    /// <summary>Weakest signal that counts: below it the rate follows the signal, not the radio.</summary>
-    public const int PhySignalFloorDbm = -67;
+    /// <summary>
+    /// Weakest signal that counts on a band: where SignalClassification's "good" ends. Below it the rate follows the
+    /// signal and the interference around the client more than the radio.
+    /// </summary>
+    public static int PhySignalFloorDbm(string band) => band == "6ghz" ? -78 : -70;
+
+    /// <summary>Where the buckets are counted from. Never moves with the floors: stored hours name their buckets by it.</summary>
+    private const int PhyBucketAnchorDbm = -67;
 
     /// <summary>Width of a signal bucket.</summary>
     public const int PhySignalBucketDb = 3;
@@ -22,9 +31,13 @@ public partial class MonitoringInfluxClient
     /// <summary>Idle time, in seconds, above which a sample's rate is stale and left out.</summary>
     public const int PhyActiveIdleSeconds = 5;
 
-    /// <summary>The bucket a signal falls in, named by its weakest dBm: -67 covers -67 to -65.</summary>
+    /// <summary>The bucket a signal falls in, named by its weakest dBm: -67 covers -67 to -65. A floor can cut into the lowest one.</summary>
     public static int PhySignalBucket(double signalDbm) =>
-        PhySignalFloorDbm + PhySignalBucketDb * (int)Math.Floor((signalDbm - PhySignalFloorDbm) / PhySignalBucketDb);
+        PhyBucketAnchorDbm + PhySignalBucketDb * (int)Math.Floor((signalDbm - PhyBucketAnchorDbm) / PhySignalBucketDb);
+
+    /// <summary>Whether a client sample says something about the radio: a real rate, at a signal the band counts, and not stale.</summary>
+    public static bool PhySampleCounts(string band, double signalDbm, double txKbps, double? idleSeconds) =>
+        txKbps > 0 && signalDbm >= PhySignalFloorDbm(band) && !(idleSeconds > PhyActiveIdleSeconds);
 
     private const string PhyFieldPrefix = "phy_s";
 
@@ -38,7 +51,7 @@ public partial class MonitoringInfluxClient
 
     /// <summary>
     /// Rolls one hour of 5 and 6 GHz client samples into rate at signal. Full points only (they carry the
-    /// width), active clients only, signal at or above <see cref="PhySignalFloorDbm"/>. A client whose width
+    /// width), active clients only, signal at or above the band's <see cref="PhySignalFloorDbm"/>. A client whose width
     /// changed inside the hour keeps the samples at its most common width.
     /// </summary>
     public async Task<int> RollupWifiClientPhyHourAsync(RollupUnit unit, CancellationToken ct = default)
@@ -60,10 +73,10 @@ public partial class MonitoringInfluxClient
             if (record.GetValueByKey("client_mac") is not string client || client.Length == 0) continue;
             if (record.GetValueByKey("device_mac") is not string ap || ap.Length == 0) continue;
             if (record.GetValueByKey("band") is not string band || band.Length == 0) continue;
-            if (AsDoubleOrNull(record.GetValueByKey("signal_dbm")) is not double signal || signal < PhySignalFloorDbm) continue;
-            if (AsDoubleOrNull(record.GetValueByKey("tx_rate_kbps")) is not double tx || tx <= 0) continue;
+            if (AsDoubleOrNull(record.GetValueByKey("signal_dbm")) is not double signal) continue;
+            if (AsDoubleOrNull(record.GetValueByKey("tx_rate_kbps")) is not double tx) continue;
             if (AsDoubleOrNull(record.GetValueByKey("channel_width")) is not double width || width <= 0) continue;
-            if (AsDoubleOrNull(record.GetValueByKey("idle_seconds")) is double idle && idle > PhyActiveIdleSeconds) continue;
+            if (!PhySampleCounts(band, signal, tx, AsDoubleOrNull(record.GetValueByKey("idle_seconds")))) continue;
             var channel = AsDoubleOrNull(record.GetValueByKey("channel")) is double ch && ch > 0 ? (int?)(int)ch : null;
             var key = (NormalizeMac(ap), band, NormalizeMac(client));
             if (!samples.TryGetValue(key, out var list)) samples[key] = list = [];

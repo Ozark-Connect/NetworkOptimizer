@@ -69,10 +69,13 @@ public static class RadioRateDetector
 
     /// <summary>
     /// Different low clients that confirm a radio with no help from its uplink, and the compared days they can spread over.
-    /// Never one client, however many days it stays low: nothing then tells a radio fault from that client's own.
+    /// One client confirms it only as <see cref="LoneClientConfirms"/> allows.
     /// </summary>
     public const int MinLowClients = 2;
     public const int ConfirmDays = 3;
+
+    /// <summary>Of the last <see cref="ConfirmDays"/> compared days, those a client has to be low on to confirm a radio alone.</summary>
+    public const int LoneClientLowDays = 2;
 
     /// <summary>
     /// How long after its clients last confirmed it a finding clears when none of them is measured on the radio again. A
@@ -181,11 +184,12 @@ public static class RadioRateDetector
                 // Each client by its latest compared day, so one that came back to its rate is not evidence. Nothing from
                 // before the last finding cleared: that drop's clients would confirm a new one they had no part in.
                 var window = i < 0 ? new List<RadioDay>() : compared.Skip(Math.Max(0, i - (ConfirmDays - 1))).Take(Math.Min(ConfirmDays, i + 1)).ToList();
-                var lowClients = window.SelectMany(d => d.Compared).GroupBy(c => c.ClientMac).Select(g => g.Last())
-                    .Where(c => c.Share <= LowShare && (over == null || c.FirstHour >= over)).ToList();
-                var clientsLow = clientDay is { Low.Count: > 0 } && lowClients.Count >= MinLowClients;
+                var latest = window.SelectMany(d => d.Compared).GroupBy(c => c.ClientMac).Select(g => g.Last()).ToList();
+                var lowClients = latest.Where(c => c.Share <= LowShare && (over == null || c.FirstHour >= over)).ToList();
+                var clientsLow = clientDay is { Low.Count: > 0 } && (lowClients.Count >= MinLowClients
+                    || (lowClients.Count == 1 && latest.Count == 1 && LoneClientConfirms(lowClients[0].ClientMac, window, over, radioHours, reference)));
                 // A trip neither source confirms keeps an open uplink finding open; on its own it raises nothing, and it
-                // never reopens one that already cleared. One low client never holds a finding its clients raised.
+                // never reopens one that already cleared. A low client with no proof of its own never holds one its clients raised.
                 if (!uplinkLow && !clientsLow)
                 {
                     if (start != null && uplinkConfirmed && !clearedBefore && (upLow.Count > 0 || clientDay is { Low.Count: > 0 }))
@@ -245,6 +249,22 @@ public static class RadioRateDetector
                 end is { } e && e.LowUntil < e.At ? e.LowUntil : null));
         }
         return findings;
+    }
+
+    /// <summary>
+    /// Whether the only client compared on a radio is proof enough against it: low on <see cref="LoneClientLowDays"/> of
+    /// the window's days, and low on the last of them against its own rate on other radios since the first. Without a
+    /// reading elsewhere since then it is never enough: a client that turned slow itself looks the same from one radio.
+    /// The caller has already ruled out another client at its normal here, which would clear the radio.
+    /// </summary>
+    private static bool LoneClientConfirms(
+        string client, List<RadioDay> window, DateTime? over, List<RadioClientHour> radioHours, ReferenceIndex reference)
+    {
+        var low = window.SelectMany(d => d.Low).Where(c => c.ClientMac == client && (over == null || c.FirstHour >= over)).ToList();
+        if (low.Count < LoneClientLowDays) return false;
+        var day = window[^1].Day;
+        var hours = radioHours.Where(h => h.Hour.Date == day && Norm(h.ClientMac) == client);
+        return JudgeClient(client, day, hours, reference, since: low[0].FirstHour)?.Share <= LowShare;
     }
 
     /// <summary>
@@ -405,30 +425,34 @@ public static class RadioRateDetector
     /// <summary>A radio's day: each client's rate against its reference, and the ones at or below <see cref="LowShare"/>.</summary>
     private static RadioDay JudgeDay(DateTime day, List<RadioClientHour> hours, ReferenceIndex reference)
     {
-        var compared = new List<ClientDay>();
-        foreach (var client in hours.GroupBy(h => Norm(h.ClientMac)))
-        {
-            var rates = new List<(double Kbps, int Weight)>();
-            var refs = new List<(double Kbps, int Weight)>();
-            DateTime? first = null, last = null;
-            var samples = 0;
-            foreach (var h in client)
-                foreach (var (bucket, (kbps, n)) in h.Buckets)
-                {
-                    if (reference.For(client.Key, h.Band, h.WidthMhz, bucket, Norm(h.ApMac), day) is not double refKbps) continue;
-                    rates.Add((kbps, n));
-                    refs.Add((refKbps, n));
-                    samples += n;
-                    first = first == null || h.Hour < first ? h.Hour : first;
-                    last = last == null || h.Hour > last ? h.Hour : last;
-                }
-            if (samples < MinComparedSamples) continue;
-            var rate = WeightedMedian(rates);
-            var refRate = WeightedMedian(refs);
-            if (refRate <= 0) continue;
-            compared.Add(new ClientDay(client.Key, rate / refRate, (long)rate, (long)refRate, samples, first!.Value, last!.Value));
-        }
+        var compared = hours.GroupBy(h => Norm(h.ClientMac)).Select(c => JudgeClient(c.Key, day, c, reference)).OfType<ClientDay>().ToList();
         return new RadioDay(day, compared, compared.Where(c => c.Share <= LowShare).ToList());
+    }
+
+    /// <summary>
+    /// One client's day on a radio against its reference, or null with too little to compare. <paramref name="since"/>
+    /// leaves out what the other radios gave it up to that hour.
+    /// </summary>
+    private static ClientDay? JudgeClient(string client, DateTime day, IEnumerable<RadioClientHour> hours, ReferenceIndex reference, DateTime? since = null)
+    {
+        var rates = new List<(double Kbps, int Weight)>();
+        var refs = new List<(double Kbps, int Weight)>();
+        DateTime? first = null, last = null;
+        var samples = 0;
+        foreach (var h in hours)
+            foreach (var (bucket, (kbps, n)) in h.Buckets)
+            {
+                if (reference.For(client, h.Band, h.WidthMhz, bucket, Norm(h.ApMac), day, since) is not double refKbps) continue;
+                rates.Add((kbps, n));
+                refs.Add((refKbps, n));
+                samples += n;
+                first = Min(first, h.Hour);
+                last = Max(last, h.Hour);
+            }
+        if (samples < MinComparedSamples) return null;
+        var rate = WeightedMedian(rates);
+        var refRate = WeightedMedian(refs);
+        return refRate <= 0 ? null : new ClientDay(client, rate / refRate, (long)rate, (long)refRate, samples, first!.Value, last!.Value);
     }
 
     /// <summary>
@@ -437,8 +461,8 @@ public static class RadioRateDetector
     /// </summary>
     private sealed class ReferenceIndex
     {
-        private readonly Dictionary<(string Client, RadioBand Band, int Width, int Bucket), List<(DateTime Day, string Ap, long Kbps, int Samples)>> _byKey = [];
-        private readonly Dictionary<(string, RadioBand, int, int, string, DateTime), double?> _memo = [];
+        private readonly Dictionary<(string Client, RadioBand Band, int Width, int Bucket), List<(DateTime Hour, string Ap, long Kbps, int Samples)>> _byKey = [];
+        private readonly Dictionary<(string, RadioBand, int, int, string, DateTime, DateTime?), double?> _memo = [];
 
         public ReferenceIndex(IEnumerable<RadioClientHour> hours)
         {
@@ -447,18 +471,19 @@ public static class RadioRateDetector
                 {
                     var key = (Norm(h.ClientMac), h.Band, h.WidthMhz, bucket);
                     if (!_byKey.TryGetValue(key, out var list)) _byKey[key] = list = [];
-                    list.Add((h.Hour.Date, Norm(h.ApMac), kbps, n));
+                    list.Add((h.Hour, Norm(h.ApMac), kbps, n));
                 }
         }
 
-        public double? For(string client, RadioBand band, int width, int bucket, string excludeAp, DateTime day)
+        public double? For(string client, RadioBand band, int width, int bucket, string excludeAp, DateTime day, DateTime? since = null)
         {
-            var memoKey = (client, band, width, bucket, excludeAp, day);
+            var memoKey = (client, band, width, bucket, excludeAp, day, since);
             if (_memo.TryGetValue(memoKey, out var hit)) return hit;
             double? result = null;
             if (_byKey.TryGetValue((client, band, width, bucket), out var list))
             {
-                var match = list.Where(e => e.Ap != excludeAp && e.Day <= day && e.Day > day.AddDays(-ReferenceDays)).ToList();
+                var match = list.Where(e => e.Ap != excludeAp && e.Hour.Date <= day && e.Hour.Date > day.AddDays(-ReferenceDays)
+                    && (since == null || e.Hour > since)).ToList();
                 if (match.Sum(m => m.Samples) >= MinReferenceSamples)
                     result = WeightedMedian(match.Select(m => ((double)m.Kbps, m.Samples)));
             }

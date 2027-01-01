@@ -349,7 +349,7 @@ public class RadioRateDetectorTests
     }
 
     [Fact]
-    public void OneClientLowEveryDay_NeverFlagsTheRadio()
+    public void OneClientLowEveryDay_NeverFlagsARadioAnotherClientIsFineOn()
     {
         var clients = Reference(Phone, 24).Concat(Reference(Laptop, 24))
             .Concat(Enumerable.Range(0, 8).SelectMany(d => new[]
@@ -357,7 +357,7 @@ public class RadioRateDetectorTests
                 Hour(Now.Date.AddDays(-d).AddHours(9), Ap, Phone, 400_000),
                 Hour(Now.Date.AddDays(-d).AddHours(10), Ap, Laptop, 2_350_000),
             })).ToList();
-        RadioRateDetector.Detect(clients, [], [], Now).Should().BeEmpty("nothing separates a radio fault from that client's own");
+        RadioRateDetector.Detect(clients, [], [], Now).Should().BeEmpty("the laptop at its normal says the radio is fine");
     }
 
     [Fact]
@@ -407,7 +407,10 @@ public class RadioRateDetectorTests
     [Fact]
     public void OneClientStillLow_DoesNotHoldTheFindingOpen()
     {
-        var clients = BothLowThenGone(8).Concat(Enumerable.Range(0, 8).Select(d => Hour(Now.Date.AddDays(-d).AddHours(9), Ap, Phone, 1_000_000))).ToList();
+        // Never on another AP since: nothing says the phone itself is fine.
+        var drop = Now.Date.AddDays(-8).AddHours(15);
+        var clients = BothLowThenGone(8).Where(h => h.ClientMac != Phone || h.ApMac == Ap || h.Hour < drop)
+            .Concat(Enumerable.Range(0, 8).Select(d => Hour(Now.Date.AddDays(-d).AddHours(9), Ap, Phone, 1_000_000))).ToList();
         var f = RadioRateDetector.Detect(clients, [], [], Now).Single();
         f.ClearedAt.Should().NotBeNull();
         f.ClearedAt.Should().BeBefore(Now.AddDays(-2));
@@ -608,5 +611,90 @@ public class RadioRateDetectorTests
         RadioRateText.Body(f, FindingText.Utc with { ClientName = mac => mac == Phone ? "Phone" : null }, Now).Split('\n').Skip(1).Should().Equal(
             "Phone (6 GHz): 20% of usual rate at same signal",
             $"{Laptop} (6 GHz): 55% of usual rate at same signal");
+    }
+
+    /// <summary>
+    /// The phone alone on the radio, low on the days in <paramref name="lowDaysAgo"/> from 9 AM, with its rate on the other AP
+    /// two hours a day: 2400 Mbps before the first of them, <paramref name="elsewhere"/> after (null: never there again).
+    /// </summary>
+    private static List<RadioClientHour> PhoneAlone(long? elsewhere, params int[] lowDaysAgo)
+    {
+        var drop = Now.Date.AddDays(-lowDaysAgo.Max()).AddHours(9);
+        return Reference(Phone, 24).Append(Hour(Now.Date.AddHours(12), Other, Phone, 2_400_000, 20))
+            .Where(h => h.Hour < drop || elsewhere != null)
+            .Select(h => h.Hour < drop ? h : Hour(h.Hour, Other, Phone, elsewhere!.Value, 20))
+            .Concat(lowDaysAgo.Select(d => Hour(Now.Date.AddDays(-d).AddHours(9), Ap, Phone, 1_200_000))).ToList();
+    }
+
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 0)]
+    public void OneClientLowOnTwoDays_StillAtItsNormalOnAnotherAp_IsAFinding_NamingIt(int first, int second)
+    {
+        var f = RadioRateDetector.Detect(PhoneAlone(2_400_000, first, second), [], [], Now).Single();
+        f.Start.Should().Be(Now.Date.AddDays(-first).AddHours(9));
+        f.ClearedAt.Should().BeNull();
+        f.UplinkLow.Should().BeFalse();
+        f.Clients.Should().ContainSingle().Which.ClientMac.Should().Be(Phone);
+    }
+
+    [Fact]
+    public void OneClientLowOnTwoDays_AndJustAsSlowOnAnotherAp_IsItsOwnFault() =>
+        RadioRateDetector.Detect(PhoneAlone(1_200_000, 1, 0), [], [], Now).Should().BeEmpty();
+
+    [Fact]
+    public void OneClientLowOnTwoDays_NeverOnAnotherApSince_RaisesNothing() =>
+        RadioRateDetector.Detect(PhoneAlone(null, 1, 0), [], [], Now).Should().BeEmpty("its normal from before the drop cannot say it is still fine");
+
+    [Fact]
+    public void OneClientLowOnOneDay_ThoughAtItsNormalOnAnotherAp_RaisesNothing() =>
+        RadioRateDetector.Detect(PhoneAlone(2_400_000, 0), [], [], Now).Should().BeEmpty();
+
+    [Fact]
+    public void OneLowClient_IsNotEnough_WhileAnotherIsAtItsNormalOnTheRadio()
+    {
+        // The laptop was compared two days ago only, inside the same three days.
+        var clients = PhoneAlone(2_400_000, 1, 0).Concat(Reference(Laptop, 24)).Append(Hour(Now.Date.AddDays(-2).AddHours(9), Ap, Laptop, 2_350_000)).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AReadingElsewhereFromTheHourTheDropBegan_IsNotProof()
+    {
+        var drop = Now.Date.AddDays(-1).AddHours(9);
+        var clients = PhoneAlone(null, 1, 0).Append(Hour(drop, Other, Phone, 2_400_000, 40)).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Should().BeEmpty("it can be from before the drop");
+    }
+
+    [Fact]
+    public void TooFewReadingsElsewhereSinceTheDrop_AreNotProof()
+    {
+        var clients = PhoneAlone(null, 1, 0).Append(Hour(Now.Date.AddHours(12), Other, Phone, 2_400_000, RadioRateDetector.MinReferenceSamples - 1)).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AFindingOneClientRaised_ClearsWhenThatClientIsBackAtItsRate()
+    {
+        var back = Now.Date.AddHours(9);
+        var clients = PhoneAlone(2_400_000, 3, 2).Append(Hour(back, Ap, Phone, 2_350_000)).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Single().ClearedAt.Should().Be(back);
+    }
+
+    [Fact]
+    public void AFindingOneClientRaised_ClearsAfterTheQuietPeriod_WhenItLeaves()
+    {
+        var f = RadioRateDetector.Detect(PhoneAlone(2_400_000, 6, 5), [], [], Now).Single();
+        f.DropEndedAt.Should().Be(Now.Date.AddDays(-5).AddHours(10));
+        f.ClearedAt.Should().Be(f.DropEndedAt + RadioRateDetector.ClientQuiet);
+    }
+
+    [Fact]
+    public void TheLowDaysOfAClearedFinding_NeverCountTowardTheNextOne()
+    {
+        // Low twice, back to normal, then low once: one low day since it cleared.
+        var back = Now.Date.AddDays(-1).AddHours(9);
+        var clients = PhoneAlone(2_400_000, 3, 2, 0).Append(Hour(back, Ap, Phone, 2_350_000)).ToList();
+        RadioRateDetector.Detect(clients, [], [], Now).Single().ClearedAt.Should().Be(back);
     }
 }
