@@ -113,4 +113,19 @@ public class ThreatRepositorySequenceTests : IDisposable
 
         (await _repository.GetAttackSequencesAsync(_now.AddHours(-1), _now)).Should().ContainSingle();
     }
+
+    [Fact]
+    public async Task HasEvent_ByIdPrefix_FindsOnlyThatRecordKind()
+    {
+        _context.ThreatEvents.Add(new ThreatEvent
+        {
+            Timestamp = _now, SourceIp = "203.0.113.5", DestIp = "198.51.100.7", Protocol = "TCP", SignatureName = "", Category = "public-list",
+            InnerAlertId = "gateway-own:203.0.113.5:198.51.100.7:TCP:82:1",
+        });
+        await _context.SaveChangesAsync();
+
+        Task<bool> Has(string prefix) => _repository.HasEventAsync("203.0.113.5", "198.51.100.7", _now.AddMinutes(-1), _now.AddMinutes(1), idPrefix: prefix);
+        (await Has("gateway-own:")).Should().BeTrue();
+        (await Has("flow-")).Should().BeFalse();
+    }
 }

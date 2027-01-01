@@ -16,6 +16,12 @@ public static class GatewayBlocklistRules
     /// <summary>Kernel log prefix of an outbound drop.</summary>
     public const string OutLogPrefix = "NETOPT_OUT:";
     public const int OutLogPerMinute = 30;
+    /// <summary>The chain that logs the gateway's own connections to listed addresses, jumped to from OUTPUT.</summary>
+    public const string OwnChainName = "NETOPT_OWN";
+    /// <summary>Kernel log prefix of a connection the gateway itself opened.</summary>
+    public const string OwnLogPrefix = "NETOPT_OWN:";
+    /// <summary>Only new connections take the jump, so the gateway's own bulk traffic costs one match per packet.</summary>
+    public const string OwnJumpMatch = "-m state --state NEW";
 
     /// <summary>
     /// The chain as the agent installs it for one family, without the site's exceptions: what the Security
@@ -70,6 +76,21 @@ public static class GatewayBlocklistRules
     }
 
     /// <summary>
+    /// Logs (rate limited) each connection the gateway itself opens to an outbound-listed address, and never drops
+    /// one: these are often the gateway's own speed tests and updates. ICMP is left out on purpose, since latency
+    /// probes to a listed hop would report it every minute. The server's own addresses are exempt.
+    /// </summary>
+    public static string[] OwnChain(bool v6)
+    {
+        var (guardSet, outSet, icmp) = v6 ? (GuardV6, OutV6, "ipv6-icmp") : (GuardV4, OutV4, "icmp");
+        return
+        [
+            $"-A {OwnChainName} -m set --match-set {guardSet} dst -j RETURN",
+            $"-A {OwnChainName} ! -p {icmp} -m set --match-set {outSet} dst -m limit --limit {OutLogPerMinute}/min --limit-burst {OutLogPerMinute} -j LOG --log-prefix {OwnLogPrefix} --log-level 6",
+        ];
+    }
+
+    /// <summary>
     /// One RETURN per protocol, written as iptables -S prints it (addresses with their prefix, then -p,
     /// then the matches in order), so a steady chain compares equal and is never rewritten.
     /// </summary>
@@ -96,11 +117,11 @@ public static class GatewayBlocklistRules
 
     /// <summary>
     /// How many times <paramref name="builtin"/> jumps to <paramref name="chain"/> in an <c>iptables -S</c>
-    /// listing (unconditional jumps only, as the agent inserts them).
+    /// listing: unconditional jumps only, or only those with exactly <paramref name="match"/>.
     /// </summary>
-    public static int CountJumps(string listing, string builtin, string chain)
+    public static int CountJumps(string listing, string builtin, string chain, string? match = null)
     {
-        var jump = $"-A {builtin} -j {chain}";
+        var jump = match == null ? $"-A {builtin} -j {chain}" : $"-A {builtin} {match} -j {chain}";
         return listing.Split('\n', StringSplitOptions.TrimEntries).Count(line => line == jump);
     }
 
@@ -112,11 +133,14 @@ public static class GatewayBlocklistRules
 
     /// <summary>
     /// A POSIX shell script that removes the chain, every jump to it from FORWARD and INPUT (both
-    /// families), and the sets with their temporary twins. Safe to run when any of it is already gone.
+    /// families), the chain for the gateway's own connections, and the sets with their temporary twins.
+    /// Safe to run when any of it is already gone.
     /// </summary>
     public static string Teardown(string chain, IEnumerable<string> sets) =>
         "for t in iptables ip6tables; do "
         + $"for c in FORWARD INPUT; do while $t -D $c -j {chain} 2>/dev/null; do :; done; done; "
-        + $"$t -F {chain} 2>/dev/null; $t -X {chain} 2>/dev/null; done; "
+        + $"$t -F {chain} 2>/dev/null; $t -X {chain} 2>/dev/null; "
+        + $"while $t -D OUTPUT {OwnJumpMatch} -j {OwnChainName} 2>/dev/null; do :; done; "
+        + $"$t -F {OwnChainName} 2>/dev/null; $t -X {OwnChainName} 2>/dev/null; done; "
         + $"for s in {string.Join(' ', sets)}; do ipset destroy ${{s}}_tmp 2>/dev/null; ipset destroy $s 2>/dev/null; done; true";
 }

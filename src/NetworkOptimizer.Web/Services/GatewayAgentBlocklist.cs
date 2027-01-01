@@ -149,8 +149,9 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
     }
 
     /// <summary>
-    /// Hands the devices an agent saw trying to reach an outbound-blocked address to Threat Intelligence,
-    /// which tags, de-duplicates, and alerts on them with the site's next collection.
+    /// Hands the devices an agent saw trying to reach an outbound-blocked address, and the gateway's own
+    /// connections to one, to Threat Intelligence, which tags, de-duplicates, and alerts on them with the
+    /// site's next collection.
     /// </summary>
     public void OnHits(AgentTunnelConnection connection, GatewayBlocklistHits hits)
     {
@@ -162,27 +163,29 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
                 connection.AgentName, connection.SiteSlug);
             return;
         }
-        if (hits.Hits.Count == 0 || _services.GetService<NetworkOptimizer.Threats.ThreatCollectionService>() is not { } collection) return;
-        var drops = hits.Hits
-            .Where(h => !string.IsNullOrWhiteSpace(h.ClientIp) && !string.IsNullOrWhiteSpace(h.DestIp))
-            .Select(h => new NetworkOptimizer.Threats.Models.ThreatEvent
+        if (hits.Hits.Count + hits.OwnHits.Count == 0 || _services.GetService<NetworkOptimizer.Threats.ThreatCollectionService>() is not { } collection) return;
+        collection.QueueGatewayDrops(connection.SiteSlug, ToEvents(hits));
+    }
+
+    internal static List<NetworkOptimizer.Threats.Models.ThreatEvent> ToEvents(GatewayBlocklistHits hits) =>
+        hits.Hits.Select(h => (Hit: h, Own: false)).Concat(hits.OwnHits.Select(h => (Hit: h, Own: true)))
+            .Where(x => !string.IsNullOrWhiteSpace(x.Hit.ClientIp) && !string.IsNullOrWhiteSpace(x.Hit.DestIp))
+            .Select(x => new NetworkOptimizer.Threats.Models.ThreatEvent
             {
-                Timestamp = DateTimeOffset.FromUnixTimeMilliseconds(h.LastUnixMs).UtcDateTime,
-                SourceIp = h.ClientIp,
-                SourceMac = string.IsNullOrEmpty(h.ClientMac) ? null : h.ClientMac,
-                DestIp = h.DestIp,
-                DestPort = h.DestPort,
-                Protocol = h.Protocol,
-                Action = NetworkOptimizer.Threats.Models.ThreatAction.Blocked,
+                Timestamp = DateTimeOffset.FromUnixTimeMilliseconds(x.Hit.LastUnixMs).UtcDateTime,
+                SourceIp = x.Hit.ClientIp,
+                SourceMac = string.IsNullOrEmpty(x.Hit.ClientMac) ? null : x.Hit.ClientMac,
+                DestIp = x.Hit.DestIp,
+                DestPort = x.Hit.DestPort,
+                Protocol = x.Hit.Protocol,
+                Action = x.Own ? NetworkOptimizer.Threats.Models.ThreatAction.Detected : NetworkOptimizer.Threats.Models.ThreatAction.Blocked,
                 EventSource = NetworkOptimizer.Threats.Models.EventSource.TrafficFlow,
                 Direction = "outgoing",
                 Category = PublicListContact.Category,
                 SignatureName = "",
-                InnerAlertId = $"gateway-agent:{h.ClientIp}:{h.DestIp}:{h.Protocol}:{h.DestPort}:{h.FirstUnixMs}",
+                InnerAlertId = $"{(x.Own ? PublicListContact.GatewayOwnIdPrefix : "gateway-agent:")}{x.Hit.ClientIp}:{x.Hit.DestIp}:{x.Hit.Protocol}:{x.Hit.DestPort}:{x.Hit.FirstUnixMs}",
             })
             .ToList();
-        collection.QueueGatewayDrops(connection.SiteSlug, drops);
-    }
 
     /// <summary>
     /// Hands an outbound IPS alert from a site's gateway agent to Automatic Blocking, which decides on it at

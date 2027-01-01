@@ -345,11 +345,15 @@ if [ "$UNINSTALL" = true ]; then
         for c in FORWARD INPUT; do
             while "$t" -D "$c" -j NETOPT_BLOCK 2>/dev/null; do :; done
         done
+        # The log-only chain for the gateway's own connections; its sets cannot be destroyed while it stands.
+        while "$t" -D OUTPUT -m state --state NEW -j NETOPT_OWN 2>/dev/null; do :; done
+        "$t" -F NETOPT_OWN >/dev/null 2>&1 || true
+        "$t" -X NETOPT_OWN >/dev/null 2>&1 || true
         "$t" -F NETOPT_BLOCK 2>/dev/null || true
         "$t" -X NETOPT_BLOCK 2>/dev/null || true
     done
     if command -v ipset >/dev/null 2>&1; then
-        for s in netopt_block_v4 netopt_block_v6 netopt_guard_v4 netopt_guard_v6 netopt_out_v4 netopt_out_v6; do
+        for s in netopt_block_v4 netopt_block_v6 netopt_guard_v4 netopt_guard_v6 netopt_out_v4 netopt_out_v6 netopt_feed_v4 netopt_feed_v6; do
             ipset destroy "${s}_tmp" 2>/dev/null || true
             ipset destroy "$s" 2>/dev/null || true
         done

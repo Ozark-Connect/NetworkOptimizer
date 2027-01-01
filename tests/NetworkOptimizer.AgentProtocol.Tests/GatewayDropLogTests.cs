@@ -39,4 +39,13 @@ public class GatewayDropLogTests
         GatewayDropLog.Parse("sfe_ipv4_remove_connection: Connection has been removed already", "NETOPT_OUT:").Should().BeNull();
         GatewayDropLog.Parse("NETOPT_OUT:IN=br0 OUT=eth4 PROTO=ICMP", "NETOPT_OUT:").Should().BeNull();
     }
+
+    [Fact]
+    public void Parse_TellsTheGatewaysOwnConnectionFromADrop()
+    {
+        const string line = "NETOPT_OWN:IN= OUT=eth4 SRC=203.0.113.5 DST=198.51.100.7 LEN=60 PROTO=TCP SPT=40000 DPT=82 SYN";
+
+        GatewayDropLog.Parse(line, GatewayBlocklistRules.OwnLogPrefix).Should().Be(new GatewayDropLog("203.0.113.5", "198.51.100.7", "TCP", 82));
+        GatewayDropLog.Parse(line, GatewayBlocklistRules.OutLogPrefix).Should().BeNull();
+    }
 }

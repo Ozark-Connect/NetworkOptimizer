@@ -964,11 +964,12 @@ public class ThreatRepository : IThreatRepository
     #endregion
 
     public Task<bool> HasEventAsync(string sourceIp, string destIp, DateTime from, DateTime to, EventSource? eventSource = null,
-        string? category = null, CancellationToken cancellationToken = default) =>
+        string? category = null, string? idPrefix = null, CancellationToken cancellationToken = default) =>
         _context.ThreatEvents.AsNoTracking().AnyAsync(e => e.SourceIp == sourceIp && e.DestIp == destIp
             && e.Timestamp >= from && e.Timestamp <= to
             && (eventSource == null || e.EventSource == eventSource)
-            && (category == null || e.Category == category), cancellationToken);
+            && (category == null || e.Category == category)
+            && (idPrefix == null || e.InnerAlertId.StartsWith(idPrefix)), cancellationToken);
 
     public async Task<List<PublicListContactSummary>> GetPublicListContactsAsync(DateTime from, DateTime to, int limit = 50,
         CancellationToken cancellationToken = default)

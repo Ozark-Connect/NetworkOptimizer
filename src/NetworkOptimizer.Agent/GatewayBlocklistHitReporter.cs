@@ -7,7 +7,8 @@ namespace NetworkOptimizer.Agent;
 /// Reports devices that tried to reach an outbound-blocked address. The enforcer's LOG rule writes each
 /// drop (rate limited) to the kernel log; this reads it from the shared <see cref="KernelLogFollower"/> and
 /// sends one summary a minute, per device, address, and port. The drops happen ahead of UniFi Network's
-/// rules, so nothing else records them.
+/// rules, so nothing else records them. The gateway's own connections to those addresses are logged and not
+/// dropped, and go in the same summary: UniFi Network discards many of its flow records within minutes.
 /// </summary>
 public sealed class GatewayBlocklistHitReporter
 {
@@ -15,7 +16,7 @@ public sealed class GatewayBlocklistHitReporter
     private const int MaxKeys = 500;
 
     private readonly object _gate = new();
-    private Dictionary<(string Client, string Dest, string Proto, int Port), GatewayBlocklistHit> _window = new();
+    private Dictionary<(bool Own, string Client, string Dest, string Proto, int Port), GatewayBlocklistHit> _window = new();
 
     /// <summary>Live path: the current tunnel's TrySend. Null drops the summary.</summary>
     public volatile Func<AgentMessage, bool>? LiveSend;
@@ -24,7 +25,9 @@ public sealed class GatewayBlocklistHitReporter
         kernelLog.Subscribe(line =>
         {
             if (GatewayDropLog.Parse(line, GatewayBlocklistEnforcer.OutLogPrefix) is { } drop)
-                Record(drop);
+                Record(drop, own: false);
+            else if (GatewayDropLog.Parse(line, GatewayBlocklistRules.OwnLogPrefix) is { } contact)
+                Record(contact, own: true);
         });
 
     public Task RunAsync(CancellationToken ct) => FlushLoopAsync(ct);
@@ -47,10 +50,10 @@ public sealed class GatewayBlocklistHitReporter
         }
     }
 
-    private void Record(GatewayDropLog drop)
+    private void Record(GatewayDropLog drop, bool own)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var key = (drop.ClientIp, drop.DestIp, drop.Protocol, drop.DestPort);
+        var key = (own, drop.ClientIp, drop.DestIp, drop.Protocol, drop.DestPort);
         lock (_gate)
         {
             if (_window.TryGetValue(key, out var hit))
@@ -75,7 +78,7 @@ public sealed class GatewayBlocklistHitReporter
         {
             try { await Task.Delay(FlushEvery, ct); }
             catch (OperationCanceledException) { return; }
-            Dictionary<(string, string, string, int), GatewayBlocklistHit> window;
+            Dictionary<(bool Own, string, string, string, int), GatewayBlocklistHit> window;
             lock (_gate)
             {
                 if (_window.Count == 0) continue;
@@ -86,7 +89,8 @@ public sealed class GatewayBlocklistHitReporter
             foreach (var hit in window.Values)
                 hit.ClientMac = neighbors.GetValueOrDefault(hit.ClientIp, "");
             var message = new GatewayBlocklistHits();
-            message.Hits.AddRange(window.Values);
+            message.Hits.AddRange(window.Where(w => !w.Key.Own).Select(w => w.Value));
+            message.OwnHits.AddRange(window.Where(w => w.Key.Own).Select(w => w.Value));
             LiveSend?.Invoke(new AgentMessage { GatewayBlocklistHits = message });
         }
     }

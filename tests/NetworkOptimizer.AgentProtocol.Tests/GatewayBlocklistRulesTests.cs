@@ -73,4 +73,32 @@ public class GatewayBlocklistRulesTests
     {
         GatewayBlocklistRules.CountJumps("-A INPUT -j NETOPT_BLOCK\r\n", "INPUT", "NETOPT_BLOCK").Should().Be(1);
     }
+
+    [Theory]
+    [InlineData(false, "netopt_guard_v4", "netopt_out_v4", "icmp")]
+    [InlineData(true, "netopt_guard_v6", "netopt_out_v6", "ipv6-icmp")]
+    public void OwnChain_OnlyLogs_SkipsTheServerAndPings(bool v6, string guard, string outSet, string icmp)
+    {
+        GatewayBlocklistRules.OwnChain(v6).Should().Equal(
+            $"-A NETOPT_OWN -m set --match-set {guard} dst -j RETURN",
+            $"-A NETOPT_OWN ! -p {icmp} -m set --match-set {outSet} dst -m limit --limit 30/min --limit-burst 30 -j LOG --log-prefix NETOPT_OWN: --log-level 6");
+    }
+
+    [Fact]
+    public void CountJumps_WithAMatch_CountsOnlyThatJump()
+    {
+        const string listing = "-P OUTPUT ACCEPT\n-A OUTPUT -m state --state NEW -j NETOPT_OWN\n-A OUTPUT -j NETOPT_OWN\n-A OUTPUT -j OTHER\n";
+        GatewayBlocklistRules.CountJumps(listing, "OUTPUT", GatewayBlocklistRules.OwnChainName, GatewayBlocklistRules.OwnJumpMatch).Should().Be(1);
+    }
+
+    [Fact]
+    public void Teardown_RemovesTheOwnConnectionChain_BeforeTheSetsItMatches()
+    {
+        var script = GatewayBlocklistRules.Teardown("NETOPT_BLOCK", ["set_a"]);
+
+        var jump = script.IndexOf("-D OUTPUT -m state --state NEW -j NETOPT_OWN", StringComparison.Ordinal);
+        var chain = script.IndexOf("-X NETOPT_OWN", StringComparison.Ordinal);
+        jump.Should().BePositive().And.BeLessThan(chain);
+        chain.Should().BeLessThan(script.IndexOf("ipset destroy", StringComparison.Ordinal));
+    }
 }

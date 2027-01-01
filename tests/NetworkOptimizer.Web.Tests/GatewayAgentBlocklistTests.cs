@@ -286,4 +286,21 @@ public class GatewayAgentBlocklistTests
             LogLevel.Warning, It.IsAny<EventId>(),
             It.Is<It.IsAnyType>((value, _) => value.ToString()!.Contains(message)),
             It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), times);
+
+    [Fact]
+    public void ToEvents_TheGatewaysOwnConnection_IsAllowed_AndADeviceDropIsBlocked()
+    {
+        var hits = new GatewayBlocklistHits();
+        hits.Hits.Add(new GatewayBlocklistHit { ClientIp = "192.0.2.20", DestIp = "198.51.100.7", Protocol = "TCP", DestPort = 443, FirstUnixMs = 1, LastUnixMs = 2 });
+        hits.OwnHits.Add(new GatewayBlocklistHit { ClientIp = "203.0.113.5", DestIp = "198.51.100.7", Protocol = "TCP", DestPort = 82, FirstUnixMs = 1, LastUnixMs = 2 });
+        hits.OwnHits.Add(new GatewayBlocklistHit { ClientIp = "", DestIp = "198.51.100.7" });
+
+        var events = GatewayAgentBlocklist.ToEvents(hits);
+
+        events.Should().HaveCount(2).And.OnlyContain(e => e.Category == PublicListContact.Category && e.Direction == "outgoing");
+        events[0].Action.Should().Be(NetworkOptimizer.Threats.Models.ThreatAction.Blocked);
+        events[0].InnerAlertId.Should().Be("gateway-agent:192.0.2.20:198.51.100.7:TCP:443:1");
+        events[1].Action.Should().Be(NetworkOptimizer.Threats.Models.ThreatAction.Detected);
+        events[1].InnerAlertId.Should().Be("gateway-own:203.0.113.5:198.51.100.7:TCP:82:1");
+    }
 }

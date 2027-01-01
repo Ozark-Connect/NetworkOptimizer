@@ -13,7 +13,8 @@ namespace NetworkOptimizer.Agent;
 /// written as the entries that changed, or swapped in whole) that one chain
 /// matches on new connections, jumped to from the top of FORWARD and INPUT. UniFi's provisioning
 /// leaves foreign sets, chains, and jumps alone, so nothing here reprovisions the gateway; the jumps
-/// are still re-checked, since a reboot or firmware upgrade clears everything.
+/// are still re-checked, since a reboot or firmware upgrade clears everything. A second chain, from OUTPUT,
+/// only logs the gateway's own connections to the outbound addresses.
 /// </summary>
 public sealed class GatewayBlocklistEnforcer
 {
@@ -193,6 +194,7 @@ public sealed class GatewayBlocklistEnforcer
             if (_applied is not { Enabled: false })
             {
                 Teardown();
+                _ownLogCheckedAt = DateTime.MinValue;
                 DisarmCleanup();
                 _cleanupArmedAt = DateTime.MinValue;
                 if (_applied != null) Console.WriteLine("Gateway blocklist: off, removed the agent's sets and rules");
@@ -326,6 +328,7 @@ public sealed class GatewayBlocklistEnforcer
             errors.Add(ex.Message);
         }
         var hooked = EnsureHooks(out var inserted);
+        EnsureOwnContactLog();
 
         // Only a refill with the server's fresh 24 h expiries renews the list sets' clock.
         if (refreshDue && errors.Count == 0 && sets.Where(s => s.Kind == GatewayBlocklistSetKind.List).All(s => _state.ContainsKey(s.Name)))
@@ -423,11 +426,13 @@ public sealed class GatewayBlocklistEnforcer
         {
             Console.WriteLine("Gateway blocklist: sets or chain missing, re-applying");
             _applied = null;
+            _ownLogCheckedAt = DateTime.MinValue;
             ForgetState();
             Apply(applied, _appliedFromCache);
             return;
         }
         var hooked = EnsureHooks(out var inserted);
+        EnsureOwnContactLog();
         if (inserted > 0)
             Console.WriteLine($"Gateway blocklist: re-inserted {inserted} jump(s) to {Chain}");
         if (inserted > 0 || _lastStatus?.HookPresent != hooked)
@@ -523,19 +528,23 @@ public sealed class GatewayBlocklistEnforcer
     private static void EnsureChain(string tool, string guardSet, string blockSet, string outSet, string? feedSet,
         IReadOnlyList<GatewayBlockException>? exceptions, bool v6)
     {
-        var wanted = GatewayBlocklistRules.Chain(Chain, guardSet, blockSet, outSet, OutLogPrefix, OutLogPerMinute, feedSet, exceptions, v6);
-        var current = Run(tool, ["-w", LockWaitSeconds, "-S", Chain], null);
+        WriteChain(tool, Chain, GatewayBlocklistRules.Chain(Chain, guardSet, blockSet, outSet, OutLogPrefix, OutLogPerMinute, feedSet, exceptions, v6));
+    }
+
+    private static void WriteChain(string tool, string chain, string[] wanted)
+    {
+        var current = Run(tool, ["-w", LockWaitSeconds, "-S", chain], null);
         if (current.Exit == 0)
         {
             // iptables may quote the log prefix when it prints the rule.
             var rules = current.Stdout.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .Where(l => l.StartsWith("-A ", StringComparison.Ordinal)).Select(l => l.Replace("\"", "")).ToList();
             if (rules.SequenceEqual(wanted)) return;
-            Check(Run(tool, ["-w", LockWaitSeconds, "-F", Chain], null), $"{tool} -F {Chain}");
+            Check(Run(tool, ["-w", LockWaitSeconds, "-F", chain], null), $"{tool} -F {chain}");
         }
         else
         {
-            Check(Run(tool, ["-w", LockWaitSeconds, "-N", Chain], null), $"{tool} -N {Chain}");
+            Check(Run(tool, ["-w", LockWaitSeconds, "-N", chain], null), $"{tool} -N {chain}");
         }
         foreach (var rule in wanted)
             Check(Run(tool, ["-w", LockWaitSeconds, .. rule.Split(' ')], null), $"{tool} {rule}");
@@ -584,6 +593,42 @@ public sealed class GatewayBlocklistEnforcer
             }
         }
         return all;
+    }
+
+    private static readonly TimeSpan OwnLogCheckEvery = TimeSpan.FromMinutes(1);
+    private DateTime _ownLogCheckedAt = DateTime.MinValue;
+    private string? _ownLogProblem;
+
+    // Puts the log-only chain for the gateway's own connections in place, checked once a minute. A failure is
+    // logged and never reported to the server, on purpose: it stops no blocking, and a failed status would
+    // read as the blocklist being down.
+    private void EnsureOwnContactLog()
+    {
+        if (DateTime.UtcNow - _ownLogCheckedAt < OwnLogCheckEvery) return;
+        _ownLogCheckedAt = DateTime.UtcNow;
+        string? problem = null;
+        foreach (var (tool, v6) in new[] { ("iptables", false), ("ip6tables", true) })
+        {
+            try
+            {
+                WriteChain(tool, GatewayBlocklistRules.OwnChainName, GatewayBlocklistRules.OwnChain(v6));
+                var listing = Run(tool, ["-w", LockWaitSeconds, "-S", "OUTPUT"], null);
+                Check(listing, $"{tool} -S OUTPUT");
+                var jumps = GatewayBlocklistRules.CountJumps(listing.Stdout, "OUTPUT", GatewayBlocklistRules.OwnChainName, GatewayBlocklistRules.OwnJumpMatch);
+                string[] jump = [.. GatewayBlocklistRules.OwnJumpMatch.Split(' '), "-j", GatewayBlocklistRules.OwnChainName];
+                if (jumps == 0)
+                    Check(Run(tool, ["-w", LockWaitSeconds, "-I", "OUTPUT", "1", .. jump], null), $"{tool} -I OUTPUT");
+                for (var extra = jumps; extra > 1; extra--)
+                    Run(tool, ["-w", LockWaitSeconds, "-D", "OUTPUT", .. jump], null);
+            }
+            catch (CommandException ex)
+            {
+                problem = ex.Message;
+            }
+        }
+        if (problem != null && problem != _ownLogProblem)
+            Console.Error.WriteLine($"Gateway blocklist: the gateway's own connections to listed addresses are not reported: {problem}");
+        _ownLogProblem = problem;
     }
 
     private const string LockWaitSeconds = "5";

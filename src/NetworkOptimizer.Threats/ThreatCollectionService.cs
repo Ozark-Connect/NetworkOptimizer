@@ -545,6 +545,11 @@ public class ThreatCollectionService : BackgroundService
             Blocking.PublicListContact.Tag(evt, list, _ipsOutbound?.IsBlockedOutbound(alertSiteSlug, evt.DestIp) == true);
             contacts.Add(evt);
         }
+        foreach (var repeat in await RepeatedOwnContactsAsync(contacts, repository, cancellationToken))
+        {
+            contacts.Remove(repeat);
+            events.Remove(repeat);
+        }
 
         await repository.SaveEventsAsync(events, cancellationToken);
 
@@ -919,6 +924,31 @@ public class ThreatCollectionService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// The contacts already known from the other record of the same connection: the gateway's own connections are
+    /// reported by its agent, and UniFi Network may list them as flows too. Whichever arrives first is kept.
+    /// </summary>
+    private static async Task<List<ThreatEvent>> RepeatedOwnContactsAsync(List<ThreatEvent> contacts, IThreatRepository repository,
+        CancellationToken cancellationToken)
+    {
+        var window = Blocking.PublicListContact.SameConnectionWindow;
+        var repeats = new List<ThreatEvent>();
+        foreach (var contact in contacts.Where(c => c.Action != ThreatAction.Blocked))
+        {
+            var fromAgent = contact.InnerAlertId.StartsWith(Blocking.PublicListContact.GatewayOwnIdPrefix, StringComparison.Ordinal);
+            if (!fromAgent && !contact.InnerAlertId.StartsWith(Blocking.PublicListContact.FlowIdPrefix, StringComparison.Ordinal)) continue;
+            // A flow is dated at its end and the agent's report at its start, so a long flow reaches further back.
+            var from = contact.Timestamp - window - TimeSpan.FromMilliseconds(fromAgent ? 0 : contact.FlowDurationMs ?? 0);
+            // A flow already saved can end well after the agent saw it start.
+            var to = fromAgent ? DateTime.UtcNow + window : contact.Timestamp + window;
+            if (await repository.HasEventAsync(contact.SourceIp, contact.DestIp, from, to, category: Blocking.PublicListContact.Category,
+                    idPrefix: fromAgent ? Blocking.PublicListContact.FlowIdPrefix : Blocking.PublicListContact.GatewayOwnIdPrefix,
+                    cancellationToken: cancellationToken))
+                repeats.Add(contact);
+        }
+        return repeats;
+    }
+
     private bool FirstLeftOpenToday(string? site, ThreatEvent evt, DateTime now)
     {
         foreach (var old in _leftOpenAlerted.Where(kv => now - kv.Value >= LeftOpenAlertEvery).Select(kv => kv.Key).ToList())
@@ -956,7 +986,7 @@ public class ThreatCollectionService : BackgroundService
             Source = "threats",
             SiteSlug = alertSiteSlug,
             Severity = blocked ? AlertSeverity.Warning : AlertSeverity.Critical,
-            Title = listName == Blocking.PublicListContact.OwnBlocks ? $"Automatic Blocking: {device.Text} tried to reach a blocked address"
+            Title = listName == Blocking.PublicListContact.OwnBlocks ? $"Automatic Blocking: {device.Text} {(blocked ? "tried to reach" : "reached")} a blocked address"
                 : blocked ? $"Public Block List: {device.Text} tried to reach a listed address" : $"Public Block List: {device.Text} reached a listed address",
             Message = blocked
                 ? $"{device.Text} tried to connect to {contact.DestIp}:{contact.DestPort} ({transport}), an address on {listName}. The connection was blocked. An exception can be added from its details in Threat Intelligence."
