@@ -1,0 +1,6 @@
+@* From one value to the next: a channel, an AP, a link speed. Small sits in a table row's text. *@
+<span class="channel-change-arrow @(Small ? "is-small" : null)" role="img" aria-label="to"><svg width="20" height="14" viewBox="0 0 20 14" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 1L19 7L12 13M19 7H1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+
+@code {
+    [Parameter] public bool Small { get; set; }
+}

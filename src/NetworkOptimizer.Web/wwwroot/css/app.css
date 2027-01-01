@@ -16197,6 +16197,8 @@ select:is(.param-select, .lan-flow-map-scrubber-window) {
 .rec-changed { color: var(--accent-color); font-weight: 600; }
 .channel-change-arrow { color: var(--text-muted); display: inline-flex; align-items: center; }
 .channel-change-arrow svg { vertical-align: middle; }
+.channel-change-arrow.is-small { margin: 0 0.15rem; vertical-align: middle; }
+.channel-change-arrow.is-small svg { width: 14px; height: 10px; }
 .rec-no-change { color: var(--text-muted); font-style: italic; margin-left: 0.5rem; }
 
 /* DFS badge */

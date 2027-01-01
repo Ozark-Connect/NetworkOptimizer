@@ -1125,7 +1125,7 @@
                                                 <td>
                                                     @if (evt.Type == ClientConnectionEventType.Roamed)
                                                     {
-                                                        <span><DeviceNameLink Mac="@evt.FromApMac" Name="@(evt.FromApName ?? "?")" IconSize="sm" /> → <DeviceNameLink Mac="@(evt.ToApMac ?? evt.ApMac)" Name="@(evt.ToApName ?? evt.ApName ?? "?")" IconSize="sm" /></span>
+                                                        <span><DeviceNameLink Mac="@evt.FromApMac" Name="@(evt.FromApName ?? "?")" IconSize="sm" /> <ChangeArrow Small="true" /> <DeviceNameLink Mac="@(evt.ToApMac ?? evt.ApMac)" Name="@(evt.ToApName ?? evt.ApName ?? "?")" IconSize="sm" /></span>
                                                     }
                                                     else
                                                     {
@@ -1150,11 +1150,11 @@
                                                 <td class="event-details-cell">
                                                     @if (evt.Type == ClientConnectionEventType.Roamed && evt.PreviousSignal.HasValue)
                                                     {
-                                                        <span data-tooltip="Signal before roam">@evt.PreviousSignal dBm → @evt.Signal dBm</span>
+                                                        <span data-tooltip="Signal before roam">@evt.PreviousSignal dBm <ChangeArrow Small="true" /> @evt.Signal dBm</span>
                                                     }
                                                     else if (evt.Type == ClientConnectionEventType.LinkSpeedChanged)
                                                     {
-                                                        <span>@DisplayFormatters.FormatLinkSpeed(evt.PreviousLinkSpeedMbps ?? 0) → @DisplayFormatters.FormatLinkSpeed(evt.LinkSpeedMbps ?? 0)</span>
+                                                        <span>@DisplayFormatters.FormatLinkSpeed(evt.PreviousLinkSpeedMbps ?? 0) <ChangeArrow Small="true" /> @DisplayFormatters.FormatLinkSpeed(evt.LinkSpeedMbps ?? 0)</span>
                                                     }
                                                     else if (evt.Type == ClientConnectionEventType.Disconnected && evt.Duration != null)
                                                     {
@@ -5956,11 +5956,6 @@
     }
     .event-phy {
         white-space: nowrap;
-    }
-    @@media (max-width: 768px) {
-        .event-phy {
-            white-space: normal;
-        }
     }
 
     /* UniFi data source indicator */
