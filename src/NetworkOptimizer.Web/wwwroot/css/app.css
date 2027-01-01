@@ -36311,8 +36311,8 @@ tr:hover .hop-loc-edit,
 @container (max-width: 1080px) {
     .guests-table th,
     .guests-table td {
-        padding-left: 0.3rem;
-        padding-right: 0.3rem;
+        padding-left: 0.25rem;
+        padding-right: 0.25rem;
     }
 }
 
