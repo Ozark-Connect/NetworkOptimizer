@@ -316,4 +316,34 @@ public class WiFiAnalysisHelpersTests
             MeshUplinkChannel = uplinkChannel
         };
     }
+
+    public class HourByRadio
+    {
+        private const string Report = """
+            [
+              { "time": 1762500000000, "ap": "AA:BB:CC:DD:EE:01", "na-cu_total": 10, "na-tx_retries": 50, "na-wifi_tx_attempts": 100 },
+              { "time": 1762500300000, "ap": "AA:BB:CC:DD:EE:01", "na-cu_total": 20, "na-tx_retries": 900, "na-wifi_tx_attempts": 9900, "ng-cu_total": 40 },
+              { "time": 1762500300000, "ap": "AA:BB:CC:DD:EE:01", "6e-tx_retries": 0, "6e-wifi_tx_attempts": 0 }
+            ]
+            """;
+
+        [Fact]
+        public void Retries_are_weighed_by_attempts_so_an_idle_five_minutes_is_only_the_peak()
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(Report);
+            var hours = WiFiAnalysisHelpers.HourByRadio(Providers.UniFiLiveDataProvider.ParseApMetrics(doc.RootElement));
+
+            hours[("aa:bb:cc:dd:ee:01", RadioBand.Band5GHz)].Should().Be(new RadioHour(15, 20, 9.5, 50));
+        }
+
+        [Fact]
+        public void A_radio_with_no_attempts_has_no_retry_rate()
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(Report);
+            var hours = WiFiAnalysisHelpers.HourByRadio(Providers.UniFiLiveDataProvider.ParseApMetrics(doc.RootElement));
+
+            hours[("aa:bb:cc:dd:ee:01", RadioBand.Band2_4GHz)].Should().Be(new RadioHour(40, 40, null, null));
+            hours.Should().NotContainKey(("aa:bb:cc:dd:ee:01", RadioBand.Band6GHz));
+        }
+    }
 }

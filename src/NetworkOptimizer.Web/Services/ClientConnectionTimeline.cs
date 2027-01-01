@@ -18,13 +18,37 @@ public static class ClientConnectionTimeline
     /// <param name="EndedBy">How it ended: Roamed, Disconnected, or null when still open or ended by a band change.</param>
     /// <param name="ApMac">The AP's MAC, when the event named it.</param>
     /// <param name="BandChangedTo">The band the client moved to on the same AP, when that ended the stretch.</param>
+    /// <param name="AvgTxKbps">The AP's average TX PHY rate to a Wi-Fi client over the stretch, when read.</param>
+    /// <param name="AvgRxKbps">The AP's average RX PHY rate from it.</param>
+    /// <param name="LinkMbps">A wired client's negotiated link speed, when known.</param>
+    /// <param name="LinkChangedTo">The speed the link changed to, when that ended the stretch.</param>
     public sealed record Segment(
         string Ap, string? Band, DateTime Start, DateTime End,
         int? Signal, int? EndSignal, ClientConnectionEventType? EndedBy,
-        string? ApMac = null, string? BandChangedTo = null);
+        string? ApMac = null, string? BandChangedTo = null,
+        long? AvgTxKbps = null, long? AvgRxKbps = null, int? LinkMbps = null, int? LinkChangedTo = null)
+    {
+        /// <summary>Whether the stretch runs to the end of the range, with nothing that ended it.</summary>
+        public bool IsOpen => EndedBy == null && BandChangedTo == null && LinkChangedTo == null;
+    }
 
-    /// <summary>A reading of the band a client was on: at <paramref name="At"/> (UTC), on the AP <paramref name="ApMac"/>.</summary>
-    public sealed record BandSample(DateTime At, string? ApMac, string Band);
+    /// <summary>
+    /// A reading of the band a client was on: at <paramref name="At"/> (UTC), on the AP <paramref name="ApMac"/>.
+    /// The PHY rates are set only on evenly spaced readings, so a plain mean of them is an average over time.
+    /// </summary>
+    public sealed record BandSample(DateTime At, string? ApMac, string Band, long? TxKbps = null, long? RxKbps = null);
+
+    /// <summary>A stay of a wired client on one switch port, from <paramref name="From"/> until the next one.</summary>
+    public sealed record PortStay(DateTime From, string SwitchMac, int Port);
+
+    /// <summary>
+    /// A wired client's link speed from <paramref name="At"/> on. <paramref name="OtherPort"/> marks the first
+    /// speed on a port it moved to, which is a new link and not a change of speed.
+    /// </summary>
+    public sealed record LinkStep(DateTime At, string SwitchMac, int Mbps, bool OtherPort);
+
+    // The console reads a port about once a minute, so a new link's speed arrives up to this long after it.
+    private static readonly TimeSpan LinkReadingLag = TimeSpan.FromMinutes(2);
 
     /// <summary>The stretches, and what the range adds up to.</summary>
     public sealed record Result(
@@ -73,7 +97,7 @@ public static class ClientConnectionTimeline
         foreach (var e in events.OrderBy(e => e.Timestamp))
         {
             var at = e.Timestamp.UtcDateTime;
-            if (at > rangeEnd) continue;
+            if (at > rangeEnd || e.Type == ClientConnectionEventType.LinkSpeedChanged) continue;
             if (at < rangeStart)
             {
                 if (e.Type == ClientConnectionEventType.Unknown) continue;
@@ -117,6 +141,134 @@ public static class ClientConnectionTimeline
         if (offlineSince is { } stillOffline && !connectedNow) offline.Add(rangeEnd - stillOffline);
 
         return new Result(segments, disconnects, roams, offline.Count > 0 ? offline.Max() : null);
+    }
+
+    /// <summary>
+    /// The stays on switch ports behind <paramref name="placements"/> (any order): where two ports held the
+    /// client in one window, the one with more rows. The first stay reaches back to the range start. A later
+    /// one starts at the connect nearest its window, because a window is far coarser than the move.
+    /// </summary>
+    public static IReadOnlyList<PortStay> PortStays(
+        IEnumerable<(DateTime WindowStart, string SwitchMac, int Port, long Rows)> placements, DateTime rangeStart,
+        TimeSpan window, IEnumerable<DateTime> connects)
+    {
+        var stays = new List<PortStay>();
+        var moves = connects.ToList();
+        foreach (var group in placements.GroupBy(p => p.WindowStart).OrderBy(g => g.Key))
+        {
+            var at = group.MaxBy(p => p.Rows);
+            if (stays.Count > 0 && stays[^1].Port == at.Port && SameAp(stays[^1].SwitchMac, at.SwitchMac)) continue;
+            var from = stays.Count == 0 ? rangeStart : group.Key;
+            if (stays.Count > 0)
+            {
+                var near = moves.Where(c => (c - group.Key).Duration() <= window && c > stays[^1].From).ToList();
+                if (near.Count > 0) from = near.MinBy(c => (c - group.Key).Duration());
+            }
+            stays.Add(new PortStay(from, at.SwitchMac, at.Port));
+        }
+        return stays;
+    }
+
+    /// <summary>
+    /// The client's link speed over its <paramref name="stays"/>, from each port's own steps (oldest first).
+    /// A port's speed counts only while the client was on it.
+    /// </summary>
+    public static IReadOnlyList<LinkStep> LinkSteps(
+        IReadOnlyList<PortStay> stays, Func<PortStay, IReadOnlyList<(DateTime At, int Mbps)>> speedsOf)
+    {
+        var steps = new List<LinkStep>();
+        for (var i = 0; i < stays.Count; i++)
+        {
+            var stay = stays[i];
+            var until = i + 1 < stays.Count ? stays[i + 1].From : DateTime.MaxValue;
+            var speeds = speedsOf(stay);
+            var first = true;
+            if (speeds.LastOrDefault(s => s.At <= stay.From) is { Mbps: > 0 } held)
+            {
+                steps.Add(new LinkStep(stay.From, stay.SwitchMac, held.Mbps, OtherPort: i > 0));
+                first = false;
+            }
+            foreach (var s in speeds.Where(s => s.At > stay.From && s.At < until))
+            {
+                steps.Add(new LinkStep(s.At, stay.SwitchMac, s.Mbps, OtherPort: first && i > 0));
+                first = false;
+            }
+        }
+        return steps;
+    }
+
+    /// <summary>A link speed change as an event for the list, one per step to another speed on the same port.</summary>
+    public static IEnumerable<ClientConnectionEvent> LinkSpeedEvents(
+        IReadOnlyList<LinkStep> steps, Func<string, string?> switchName)
+    {
+        for (var i = 1; i < steps.Count; i++)
+        {
+            if (steps[i].OtherPort || steps[i].Mbps == steps[i - 1].Mbps) continue;
+            yield return new ClientConnectionEvent
+            {
+                Type = ClientConnectionEventType.LinkSpeedChanged,
+                Timestamp = new DateTimeOffset(DateTime.SpecifyKind(steps[i].At, DateTimeKind.Utc)),
+                ApMac = steps[i].SwitchMac,
+                ApName = switchName(steps[i].SwitchMac),
+                PreviousLinkSpeedMbps = steps[i - 1].Mbps,
+                LinkSpeedMbps = steps[i].Mbps,
+            };
+        }
+    }
+
+    /// <summary>
+    /// The stretches with a wired client's link speed on each, split where it changed. A stretch takes its first
+    /// speed from its start: that reading lags the link by up to <see cref="LinkReadingLag"/>. Time before the
+    /// first known speed keeps none.
+    /// </summary>
+    public static Result WithLinkSpeeds(Result result, IReadOnlyList<LinkStep> steps)
+    {
+        if (steps.Count == 0) return result;
+        return result with { Segments = result.Segments.SelectMany(Split).ToList() };
+
+        IEnumerable<Segment> Split(Segment seg)
+        {
+            var own = steps.Where(s => SameAp(s.SwitchMac, seg.ApMac)).ToList();
+            var marks = new List<(DateTime At, int? Mbps)>();
+            if (own.LastOrDefault(s => s.At <= seg.Start + LinkReadingLag) is { } held) marks.Add((seg.Start, held.Mbps));
+            foreach (var s in own.Where(s => s.At > seg.Start + LinkReadingLag && s.At < seg.End))
+            {
+                if (marks.Count == 0) marks.Add((seg.Start, null));
+                if (s.Mbps != marks[^1].Mbps) marks.Add((s.At, s.Mbps));
+            }
+            if (marks.Count == 0) { yield return seg; yield break; }
+            for (var i = 0; i < marks.Count; i++)
+            {
+                var last = i == marks.Count - 1;
+                yield return seg with
+                {
+                    Start = marks[i].At,
+                    End = last ? seg.End : marks[i + 1].At,
+                    LinkMbps = marks[i].Mbps,
+                    EndedBy = last ? seg.EndedBy : null,
+                    LinkChangedTo = last ? null : marks[i + 1].Mbps,
+                };
+            }
+        }
+    }
+
+    /// <summary>
+    /// The stretches with a Wi-Fi client's average PHY rates on each, from the readings on its own AP and band.
+    /// A stretch too short to hold a reading keeps none.
+    /// </summary>
+    public static Result WithPhyRates(Result result, IReadOnlyList<BandSample> readings)
+    {
+        static long? Mean(IEnumerable<long?> rates) =>
+            rates.Where(r => r > 0).Select(r => (double)r!.Value).DefaultIfEmpty(0).Average() is > 0 and var mean ? (long)Math.Round(mean) : null;
+
+        return result with
+        {
+            Segments = result.Segments.Select(seg =>
+            {
+                var own = readings.Where(r => r.At >= seg.Start && r.At <= seg.End && SameAp(r.ApMac, seg.ApMac) && r.Band == seg.Band).ToList();
+                return seg with { AvgTxKbps = Mean(own.Select(r => r.TxKbps)), AvgRxKbps = Mean(own.Select(r => r.RxKbps)) };
+            }).ToList()
+        };
     }
 
     /// <summary>

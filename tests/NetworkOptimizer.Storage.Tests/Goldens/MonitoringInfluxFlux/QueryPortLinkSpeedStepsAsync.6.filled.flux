@@ -1,0 +1,10 @@
+from(bucket: "network_monitoring")
+  |> range(start: 2026-01-15T10:00:00Z, stop: 2026-01-15T12:00:00Z)
+  |> filter(fn: (r) => r._measurement == "interface_counters" and r.device_mac == "aa:bb:cc:dd:ee:ff" and (r.port_id == "pt:7" or r.port_id == "eth0.10" or r.port_id == "eth8") and r._field == "link_speed_mbps")
+  |> difference()
+  |> filter(fn: (r) => r._value != 0)
+----
+from(bucket: "network_monitoring")
+  |> range(start: 2026-01-15T10:00:00Z, stop: 2026-01-15T12:00:00Z)
+  |> filter(fn: (r) => r._measurement == "interface_counters" and r.device_mac == "aa:bb:cc:dd:ee:ff" and (r.port_id == "pt:7" or r.port_id == "eth0.10" or r.port_id == "eth8") and r._field == "link_speed_mbps")
+  |> first()

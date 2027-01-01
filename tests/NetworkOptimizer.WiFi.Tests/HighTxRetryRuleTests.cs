@@ -124,4 +124,89 @@ public class HighTxRetryRuleTests
         issue.Description.Should().Contain("The usual causes are");
         issue.Recommendation.Should().StartWith("Check these radios for interference");
     }
+
+    private static AccessPointSnapshot HourAp(double live, double? hour, double? peak = null, int clients = 4, RadioTopRetryClient? top = null)
+    {
+        var ap = Ap(RadioBand.Band5GHz, live, clients);
+        ap.Radios[0].HourTxRetryPct = hour;
+        ap.Radios[0].HourTxRetryPeakPct = peak;
+        ap.Radios[0].HourTopRetryClient = top;
+        return ap;
+    }
+
+    private static RadioTopRetryClient Top(double radio, double? without, double share = 76) =>
+        new("aa:bb:cc:dd:ee:10", "Laptop", share, radio, without);
+
+    [Fact]
+    public void A_burst_in_a_quiet_hour_raises_nothing()
+    {
+        _rule.EvaluateAll(Context(HourAp(live: 47.3, hour: 8.9, peak: 47.3))).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_bad_hour_is_raised_whatever_the_latest_reading_says()
+    {
+        var issue = _rule.EvaluateAll(Context(HourAp(live: 4, hour: 18.24, peak: 47.3, clients: 5))).Should().ContainSingle().Which;
+
+        issue.Severity.Should().Be(HealthIssueSeverity.Warning);
+        issue.AffectedEntity.Should().Be("AP-1 (5 GHz 18.2% over the last hour, peak 47.3%, 5 clients, threshold 15%)");
+    }
+
+    [Fact]
+    public void The_hour_decides_critical_not_its_peak()
+    {
+        _rule.Evaluate(Context(HourAp(live: 60, hour: 20, peak: 60)))!.Severity.Should().Be(HealthIssueSeverity.Warning);
+        _rule.Evaluate(Context(HourAp(live: 5, hour: 31, peak: 60)))!.Severity.Should().Be(HealthIssueSeverity.Critical);
+    }
+
+    [Fact]
+    public void A_radio_normal_without_its_top_client_is_info_and_costs_nothing()
+    {
+        var ap = HourAp(live: 20, hour: 20, peak: 30, top: Top(radio: 21, without: 6.2));
+        ap.Radios[0].ClientCount = 20;
+
+        var issue = _rule.EvaluateAll(Context(ap)).Should().ContainSingle().Which;
+
+        issue.Severity.Should().Be(HealthIssueSeverity.Info);
+        issue.ScoreImpact.Should().Be(0);
+        issue.Description.Should().Be("Laptop causes 76% of the retries on AP-1 5 GHz. Without it, the radio is at 6.2%, which is normal for its band.");
+        issue.AffectedLinks[0].Url.Should().Be("./wifi-optimizer?tab=client&client=aa%3Abb%3Acc%3Add%3Aee%3A10");
+        HighTxRetryRule.ScoredRate(ap.Radios[0]).Should().Be(6.2);
+    }
+
+    [Theory]
+    [InlineData(21.0, 17.0)]   // the others are over the bar too
+    [InlineData(21.0, null)]   // the others sent too little to tell
+    [InlineData(12.0, 4.0)]    // the agent's own count is under the bar: another hour than the console's
+    public void A_radio_still_bad_without_it_stays_the_radios_issue(double radio, double? without)
+    {
+        var ap = HourAp(live: 20, hour: 20, peak: 30, top: Top(radio, without, share: 40));
+
+        var issue = _rule.EvaluateAll(Context(ap)).Should().ContainSingle().Which;
+
+        issue.Severity.Should().Be(HealthIssueSeverity.Warning);
+        issue.Description.Should().Contain("Laptop causes 40% of the retries on AP-1 5 GHz.");
+        HighTxRetryRule.ScoredRate(ap.Radios[0]).Should().Be(20);
+    }
+
+    [Fact]
+    public void A_client_with_a_small_share_is_not_named()
+    {
+        _rule.Evaluate(Context(HourAp(live: 20, hour: 20, top: Top(21, 20, share: 12))))!.Description.Should().NotContain("Laptop");
+    }
+
+    [Fact]
+    public void One_radio_of_each_kind_gives_one_issue_of_each_with_its_own_key()
+    {
+        var shared = HourAp(live: 20, hour: 20);
+        var lone = HourAp(live: 20, hour: 20, top: Top(21, 6));
+        lone.Mac = "aa:bb:cc:dd:ee:02";
+        lone.Name = "AP-2";
+
+        var issues = _rule.EvaluateAll(Context(shared, lone)).ToList();
+
+        issues.Select(i => i.Severity).Should().Equal(HealthIssueSeverity.Warning, HealthIssueSeverity.Info);
+        issues[0].AffectedEntity.Should().NotContain("AP-2");
+        issues.Select(i => i.Key).Should().OnlyHaveUniqueItems();
+    }
 }

@@ -6514,6 +6514,118 @@ union(tables: [
         return await ReadWifiClientSamplesAsync(flux, ct);
     }
 
+    /// <summary>One client's running TX retry and attempt counters on one radio, as the AP Agent read them.</summary>
+    public sealed record ClientRetryPoint(DateTime Time, string ApMac, string Band, string ClientMac, long Retries, long Attempts);
+
+    /// <summary>
+    /// Every client's running retry counters on the given radios (AP MAC and raw band tag). For a short range
+    /// on a few radios: every client on a radio shares one series, so each of its samples is read.
+    /// </summary>
+    public async Task<IReadOnlyList<ClientRetryPoint>> QueryRadioClientRetriesAsync(
+        IReadOnlyCollection<(string ApMac, string Band)> radios, DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (!IsConfigured || radios.Count == 0) return Array.Empty<ClientRetryPoint>();
+        var onRadio = string.Join(" or ", radios.Select(r =>
+            $@"(r.device_mac == {FluxLiteral.Quote(NormalizeMac(r.ApMac))} and r.band == {FluxLiteral.Quote(r.Band.ToLowerInvariant())})"));
+        var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""wifi_client"")
+  |> filter(fn: (r) => {onRadio})
+  |> filter(fn: (r) => r._field == ""client_mac"" or r._field == ""tx_retries"" or r._field == ""tx_attempts"")
+  |> pivot(rowKey: [""_time""], columnKey: [""_field""], valueColumn: ""_value"")
+  |> filter(fn: (r) => exists r.client_mac and exists r.tx_retries and exists r.tx_attempts)";
+        var results = new List<ClientRetryPoint>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+        {
+            if (record.GetTimeInDateTime() is not { } at) continue;
+            if (record.GetValueByKey("device_mac") is not string ap || record.GetValueByKey("band") is not string band) continue;
+            if (record.GetValueByKey("client_mac") is not string client || client.Length == 0) continue;
+            if (AsDoubleOrNull(record.GetValueByKey("tx_retries")) is not { } retries) continue;
+            if (AsDoubleOrNull(record.GetValueByKey("tx_attempts")) is not { } attempts) continue;
+            results.Add(new ClientRetryPoint(ToUtc(at), NormalizeMac(ap), band, NormalizeMac(client), (long)retries, (long)attempts));
+        }
+        return results;
+    }
+
+    /// <summary>A port's negotiated link speed from <paramref name="At"/> on, until the next one.</summary>
+    public sealed record LinkSpeedStep(DateTime At, int Mbps);
+
+    /// <summary>
+    /// One port's negotiated link speed over a range as steps: the first reading, then only the readings that
+    /// differ from the one before, so a week comes back as a handful of rows at their exact times. A switch
+    /// port is its console series (<c>pt:N</c>); a gateway's speeds are stored under its interface names.
+    /// </summary>
+    public async Task<IReadOnlyList<LinkSpeedStep>> QueryPortLinkSpeedStepsAsync(
+        string deviceMac, int port, IReadOnlyCollection<string> ifNames, DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (!IsConfigured) return Array.Empty<LinkSpeedStep>();
+        var onPort = string.Join(" or ", ifNames.Select(n => $"r.port_id == {FluxLiteral.Quote(n)}").Prepend($"r.port_id == {FluxLiteral.Quote($"pt:{port}")}"));
+        var source = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""interface_counters"" and r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))} and ({onPort}) and r._field == {FluxLiteral.Quote(InfluxFieldNames.LinkSpeedMbps)})";
+
+        async Task<List<(string Series, DateTime At, int Value)>> Read(string flux)
+        {
+            var rows = new List<(string, DateTime, int)>();
+            await foreach (var record in QueryFluxAsync(flux, ct))
+                if (record.GetTimeInDateTime() is { } at && AsIntOrNull(record.GetValue()) is { } v)
+                    rows.Add(($"{record.GetValueByKey("if_name")}|{record.GetValueByKey("port_id")}", ToUtc(at), v));
+            return rows;
+        }
+
+        var firsts = Read($"{source}\n  |> first()");
+        var changes = Read($"{source}\n  |> difference()\n  |> filter(fn: (r) => r._value != 0)");
+        await Task.WhenAll(firsts, changes);
+        return LinkSpeedSteps(firsts.Result, changes.Result);
+    }
+
+    /// <summary>
+    /// The steps behind each series' first reading and its rises: a rise is the change from one reading to
+    /// the next, so a series adds up from its first. A port with two series is one line, without repeats.
+    /// </summary>
+    internal static IReadOnlyList<LinkSpeedStep> LinkSpeedSteps(
+        IEnumerable<(string Series, DateTime At, int Value)> firsts, IReadOnlyCollection<(string Series, DateTime At, int Value)> changes)
+    {
+        var readings = new List<LinkSpeedStep>();
+        foreach (var (series, at, first) in firsts)
+        {
+            var mbps = first;
+            readings.Add(new LinkSpeedStep(at, mbps));
+            foreach (var change in changes.Where(c => c.Series == series).OrderBy(c => c.At))
+                readings.Add(new LinkSpeedStep(change.At, mbps += change.Value));
+        }
+
+        var steps = new List<LinkSpeedStep>();
+        foreach (var reading in readings.Where(r => r.Mbps > 0).OrderBy(r => r.At))
+            if (steps.Count == 0 || steps[^1].Mbps != reading.Mbps) steps.Add(reading);
+        return steps;
+    }
+
+    /// <summary>A switch port a wired client was seen on, in the window starting at <paramref name="WindowStart"/>.</summary>
+    public sealed record WiredClientPlacement(DateTime WindowStart, string SwitchMac, int Port, long Rows);
+
+    /// <summary>
+    /// Which switch ports held a wired client, and when. Matching the value of the one client_mac field runs
+    /// inside storage; do not add a field to the filter.
+    /// </summary>
+    public async Task<IReadOnlyList<WiredClientPlacement>> QueryWiredClientPlacementsAsync(
+        string clientMac, DateTime from, DateTime to, TimeSpan window, CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(clientMac)) return Array.Empty<WiredClientPlacement>();
+        var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""wired_client"" and r._field == ""client_mac"" and r._value == {FluxLiteral.Quote(NormalizeMac(clientMac))})
+  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: count, createEmpty: false, timeSrc: ""_start"")";
+        var results = new List<WiredClientPlacement>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+        {
+            if (record.GetTimeInDateTime() is not { } at || record.GetValueByKey("device_mac") is not string mac) continue;
+            if (!int.TryParse(record.GetValueByKey("port") as string, out var port)) continue;
+            results.Add(new WiredClientPlacement(ToUtc(at), NormalizeMac(mac), port, (long)(AsDoubleOrNull(record.GetValue()) ?? 0)));
+        }
+        return results;
+    }
+
     private async Task<IReadOnlyList<WifiClientSamplePoint>> ReadWifiClientSamplesAsync(string flux, CancellationToken ct)
     {
         var results = new List<WifiClientSamplePoint>();

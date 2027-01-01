@@ -203,4 +203,133 @@ public class ClientConnectionTimelineTests
             Enumerable.Range(0, ClientConnectionTimeline.EventLimit).Select(_ => Connected(29 * 24, "Office")).ToList(), now)
             .Should().Be(now.AddDays(-1));
     }
+
+    private const string Switch = "aa:bb:cc:dd:ee:01";
+    private const string OtherSwitch = "aa:bb:cc:dd:ee:02";
+
+    private static ClientConnectionEvent Wired(ClientConnectionEventType type, double hour) => new()
+    {
+        Type = type, Timestamp = Start.AddHours(hour), ApName = "Rack", ApMac = Switch,
+    };
+
+    private static ClientConnectionTimeline.LinkStep Step(double hour, int mbps, string mac = Switch, bool otherPort = false) =>
+        new(Start.AddHours(hour), mac, mbps, otherPort);
+
+    private static ClientConnectionTimeline.Result WiredDay(params ClientConnectionEvent[] events) =>
+        ClientConnectionTimeline.Build(events, Start, End, connectedNow: true);
+
+    [Fact]
+    public void A_link_speed_change_splits_the_stretch_and_keeps_how_it_ended()
+    {
+        var day = WiredDay(Wired(ClientConnectionEventType.Connected, 1), Wired(ClientConnectionEventType.Disconnected, 9));
+
+        var r = ClientConnectionTimeline.WithLinkSpeeds(day, [Step(0, 5000), Step(4, 100), Step(6, 5000)]);
+
+        r.Segments.Select(s => (s.Start, s.End, s.LinkMbps, s.LinkChangedTo, s.EndedBy)).Should().Equal(
+            (Start.AddHours(1), Start.AddHours(4), (int?)5000, (int?)100, (ClientConnectionEventType?)null),
+            (Start.AddHours(4), Start.AddHours(6), 100, 5000, null),
+            (Start.AddHours(6), Start.AddHours(9), 5000, null, ClientConnectionEventType.Disconnected));
+        r.Disconnects.Should().Be(1);
+    }
+
+    [Fact]
+    public void A_reading_just_after_a_connect_is_that_links_speed_from_its_start()
+    {
+        var day = WiredDay(Wired(ClientConnectionEventType.Connected, 2));
+
+        var r = ClientConnectionTimeline.WithLinkSpeeds(day, [Step(0, 1000), Step(2 + 1.0 / 60, 100)]);
+
+        r.Segments.Should().ContainSingle().Which.LinkMbps.Should().Be(100);
+    }
+
+    [Fact]
+    public void A_stretch_on_another_switch_takes_none_of_this_ones_speed()
+    {
+        var r = ClientConnectionTimeline.WithLinkSpeeds(WiredDay(Wired(ClientConnectionEventType.Connected, 1)), [Step(0, 1000, OtherSwitch)]);
+
+        r.Segments.Should().ContainSingle().Which.LinkMbps.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_ports_speed_counts_only_while_the_client_was_on_it()
+    {
+        var stays = ClientConnectionTimeline.PortStays(
+            [(Start.AddHours(1), Switch, 3, 50), (Start.AddHours(2), Switch, 3, 50), (Start.AddHours(2), Switch, 7, 4), (Start.AddHours(5), Switch, 7, 50)],
+            Start, TimeSpan.FromHours(1), []);
+        stays.Select(s => (s.From, s.Port)).Should().Equal((Start, 3), (Start.AddHours(5), 7));
+
+        var steps = ClientConnectionTimeline.LinkSteps(stays, s => s.Port == 3
+            ? [(Start, 1000), (Start.AddHours(3), 100), (Start.AddHours(8), 10)]
+            : [(Start, 2500), (Start.AddHours(9), 1000)]);
+
+        steps.Select(s => (s.At, s.Mbps, s.OtherPort)).Should().Equal(
+            (Start, 1000, false), (Start.AddHours(3), 100, false), (Start.AddHours(5), 2500, true), (Start.AddHours(9), 1000, false));
+        // The move to the other port is a new link, not a change of speed.
+        ClientConnectionTimeline.LinkSpeedEvents(steps, _ => "Rack").Select(e => (e.PreviousLinkSpeedMbps, e.LinkSpeedMbps))
+            .Should().Equal((1000, 100), (2500, 1000));
+    }
+
+    [Fact]
+    public void A_link_speed_event_never_opens_or_closes_a_stretch()
+    {
+        var change = ClientConnectionTimeline.LinkSpeedEvents([Step(-3, 1000), Step(-2, 100), Step(4, 1000)], _ => "Rack");
+
+        WiredDay(change.Append(Wired(ClientConnectionEventType.Connected, 6)).ToArray()).Segments
+            .Should().ContainSingle().Which.Start.Should().Be(Start.AddHours(6));
+    }
+
+    [Fact]
+    public void Phy_rates_average_the_stretchs_own_ap_and_band()
+    {
+        var day = ClientConnectionTimeline.Build([Connected(2, "Office"), Roamed(6, "Office", "Hall")], Start, End, connectedNow: true);
+        day = day with { Segments = [day.Segments[0] with { ApMac = Switch }, day.Segments[1] with { ApMac = OtherSwitch }] };
+        ClientConnectionTimeline.BandSample Reading(double hour, string ap, string band, long? tx, long? rx) => new(Start.AddHours(hour), ap, band, tx, rx);
+
+        var r = ClientConnectionTimeline.WithPhyRates(day,
+        [
+            Reading(3, Switch, "na", 1_000_000, 800_000), Reading(4, Switch, "na", 2_000_000, null), Reading(5, Switch, "ng", 50_000, 50_000),
+            Reading(5, OtherSwitch, "na", 9_000_000, 9_000_000), Reading(4.5, Switch, "na", null, null),
+        ]);
+
+        r.Segments.Select(s => (s.AvgTxKbps, s.AvgRxKbps)).Should().Equal((1_500_000L, 800_000L), ((long?)null, (long?)null));
+    }
+
+    [Fact]
+    public void A_move_to_another_port_dates_from_the_connect_not_the_window()
+    {
+        (DateTime, string, int, long)[] seen = [(Start.AddHours(1), Switch, 3, 60), (Start.AddHours(5), Switch, 7, 40)];
+
+        ClientConnectionTimeline.PortStays(seen, Start, TimeSpan.FromHours(1), [Start.AddHours(1.5), Start.AddHours(5.3), Start.AddHours(9)])[1]
+            .From.Should().Be(Start.AddHours(5.3));
+        ClientConnectionTimeline.PortStays(seen, Start, TimeSpan.FromHours(1), [Start.AddHours(9)])[1]
+            .From.Should().Be(Start.AddHours(5));
+    }
+
+    [Fact]
+    public void Time_before_the_first_known_speed_claims_none()
+    {
+        var r = ClientConnectionTimeline.WithLinkSpeeds(WiredDay(Wired(ClientConnectionEventType.Connected, 1)), [Step(5, 1000)]);
+
+        r.Segments.Select(s => (s.Start, s.LinkMbps)).Should().Equal((Start.AddHours(1), (int?)null), (Start.AddHours(5), 1000));
+    }
+
+    [Fact]
+    public void Without_speeds_or_rates_the_history_is_what_it_was()
+    {
+        var day = ClientConnectionTimeline.Build([Connected(2, "Office"), Roamed(6, "Office", "Hall")], Start, End, connectedNow: true);
+
+        ClientConnectionTimeline.WithLinkSpeeds(day, []).Should().BeSameAs(day);
+        ClientConnectionTimeline.WithPhyRates(day, []).Should().BeEquivalentTo(day, o => o.WithStrictOrdering());
+    }
+
+    [Fact]
+    public void Averaging_rates_never_moves_or_drops_a_stretch()
+    {
+        var day = ClientConnectionTimeline.Build([Connected(2, "Office"), Roamed(6, "Office", "Hall")], Start, End, connectedNow: true);
+
+        var r = ClientConnectionTimeline.WithPhyRates(day, [new(Start.AddHours(3), null, day.Segments[0].Band!, 500_000, 400_000)]);
+
+        r.Segments.Select(s => s with { AvgTxKbps = null, AvgRxKbps = null }).Should().Equal(day.Segments);
+        (r.Disconnects, r.Roams, r.LongestOffline).Should().Be((day.Disconnects, day.Roams, day.LongestOffline));
+    }
 }

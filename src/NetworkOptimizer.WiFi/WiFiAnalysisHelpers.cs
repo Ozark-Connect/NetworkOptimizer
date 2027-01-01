@@ -34,6 +34,41 @@ public static class WiFiAnalysisHelpers
     }
 
     /// <summary>
+    /// Each radio's TX retry percentage over a set of per-AP report rows, and its highest single row.
+    /// Retries over attempts, never the mean of the rows' percentages: a nearly idle five minutes with a
+    /// few failed frames would count as much as a busy one.
+    /// </summary>
+    public static Dictionary<(string Mac, RadioBand Band), (double Pct, double Peak)> TxRetriesByRadio(
+        IEnumerable<SiteWiFiMetrics> rows)
+    {
+        var result = new Dictionary<(string, RadioBand), (double, double)>();
+        var counts = rows.Where(r => !string.IsNullOrEmpty(r.ApMac))
+            .SelectMany(r => r.ByBand.Select(b => (Radio: (r.ApMac!.ToLowerInvariant(), b.Key), Row: b.Value)))
+            .Where(x => x.Row is { TxRetries: >= 0, WifiTxAttempts: > 0 });
+        foreach (var radio in counts.GroupBy(x => x.Radio))
+        {
+            static double Pct(double retries, double attempts) => Math.Min(100, 100 * retries / attempts);
+            result[radio.Key] = (
+                Pct(radio.Sum(x => (double)x.Row.TxRetries!.Value), radio.Sum(x => (double)x.Row.WifiTxAttempts!.Value)),
+                radio.Max(x => Pct(x.Row.TxRetries!.Value, x.Row.WifiTxAttempts!.Value)));
+        }
+        return result;
+    }
+
+    /// <summary>Each radio's utilization and TX retries over the same rows.</summary>
+    public static Dictionary<(string Mac, RadioBand Band), RadioHour> HourByRadio(IReadOnlyCollection<SiteWiFiMetrics> rows)
+    {
+        var utilization = UtilizationByRadio(rows);
+        var retries = TxRetriesByRadio(rows);
+        return utilization.Keys.Union(retries.Keys).ToDictionary(k => k, k =>
+        {
+            (double Avg, double Peak)? u = utilization.TryGetValue(k, out var uv) ? uv : null;
+            (double Pct, double Peak)? r = retries.TryGetValue(k, out var rv) ? rv : null;
+            return new RadioHour(u?.Avg, u?.Peak, r?.Pct, r?.Peak);
+        });
+    }
+
+    /// <summary>
     /// Whether UniFi's "Auto" TX power mode does real auto-power-leveling.
     /// Currently false because Auto is effectively just "High" in UniFi Network.
     /// Set to true once UniFi implements actual automatic power adjustment.

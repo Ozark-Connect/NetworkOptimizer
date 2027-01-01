@@ -400,8 +400,8 @@ public class SiteHealthScorer
         // Calculate TX retry impact from APs
         var avgTxRetries = aps
             .SelectMany(a => a.Radios)
-            .Where(r => r.TxRetriesPct.HasValue)
-            .Select(r => r.TxRetriesPct!.Value)
+            .Select(Rules.HighTxRetryRule.ScoredRate)
+            .OfType<double>()
             .DefaultIfEmpty(0)
             .Average();
 

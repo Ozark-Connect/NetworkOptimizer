@@ -1287,7 +1287,9 @@ public class ClientDashboardService
     /// <summary>
     /// The band a wireless client was on over time, from the same two sources as the merged signal
     /// history: the local log and the console's metrics. Connection History splits its bars with it,
-    /// because the console logs no event when a client changes band on the same AP.
+    /// because the console logs no event when a client changes band on the same AP. Only the console's
+    /// metrics carry PHY rates here: the local log is denser while a page is open, which would weigh an
+    /// average toward those minutes.
     /// </summary>
     public async Task<List<ClientConnectionTimeline.BandSample>> GetBandHistoryAsync(
         string mac, DateTime from, DateTime to)
@@ -1304,13 +1306,61 @@ public class ClientDashboardService
             // Never a daily point: it names the day's band, not the one at its timestamp.
             foreach (var m in await GetControllerClientMetricsAsync(mac, from, to))
                 if (!m.IsDailyFill && RadioCode(m.Band) is { } band)
-                    samples.Add(new ClientConnectionTimeline.BandSample(m.Timestamp.UtcDateTime, m.ApMac, band));
+                    samples.Add(new ClientConnectionTimeline.BandSample(m.Timestamp.UtcDateTime, m.ApMac, band, m.TxRateKbps, m.RxRateKbps));
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Band history has only the local log for {Mac}", mac);
         }
         return samples;
+    }
+
+    /// <summary>Most switch ports one client's link speed is read for, so a client that moves a lot stays cheap.</summary>
+    private const int MaxLinkSpeedPorts = 4;
+
+    /// <summary>How far back link speed is read: every reading in the range is, at about one a minute per port.</summary>
+    private static readonly TimeSpan LinkSpeedReach = TimeSpan.FromDays(30);
+
+    private static readonly TimeSpan LinkSpeedTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// A wired client's negotiated link speed over a range, following it across switch ports. Empty where
+    /// Monitoring does not collect its switch.
+    /// </summary>
+    /// <param name="connects">The client's connect times (UTC), which date a move to another port.</param>
+    public async Task<IReadOnlyList<ClientConnectionTimeline.LinkStep>> GetLinkSpeedHistoryAsync(
+        ClientIdentity client, DateTime from, DateTime to, IReadOnlyCollection<DateTime> connects)
+    {
+        if (!client.IsWired || string.IsNullOrEmpty(client.Mac)) return [];
+        try
+        {
+            if (to - from > LinkSpeedReach) from = to - LinkSpeedReach;
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_siteContext.Slug);
+            var influx = scope.ServiceProvider.GetRequiredService<NetworkOptimizer.Storage.Services.MonitoringInfluxClient>();
+
+            using var timeout = new CancellationTokenSource(LinkSpeedTimeout);
+            var span = to - from;
+            var window = span <= TimeSpan.FromDays(2) ? TimeSpan.FromMinutes(15) : span <= TimeSpan.FromDays(14) ? TimeSpan.FromHours(1) : TimeSpan.FromHours(6);
+            var stays = ClientConnectionTimeline.PortStays(
+                (await influx.QueryWiredClientPlacementsAsync(client.Mac, from, to, window, timeout.Token)).Select(p => (p.WindowStart, p.SwitchMac, p.Port, p.Rows)),
+                from, window, connects);
+            if (stays.Count == 0 && !string.IsNullOrEmpty(client.SwitchMac) && client.SwitchPort is int current)
+                stays = [new ClientConnectionTimeline.PortStay(from, client.SwitchMac.ToLowerInvariant(), current)];
+
+            // The newest ports first: those are the ones the client is most likely asked about.
+            var ports = stays.Reverse().Select(s => (s.SwitchMac, s.Port)).Distinct().Take(MaxLinkSpeedPorts).ToList();
+            var speeds = new Dictionary<(string, int), IReadOnlyList<(DateTime, int)>>();
+            foreach (var (mac, port) in ports)
+                speeds[(mac, port)] = (await influx.QueryPortLinkSpeedStepsAsync(mac, port, await PortIfNamesAsync(mac, port), from, to, timeout.Token))
+                    .Select(s => (s.At, s.Mbps)).ToList();
+            return ClientConnectionTimeline.LinkSteps(stays, s => speeds.GetValueOrDefault((s.SwitchMac, s.Port)) ?? []);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Link speed history unavailable for {Mac}", client.Mac);
+            return [];
+        }
     }
 
     /// <summary>The console's per-client metrics: 5-minute points, or hourly past 48 hours with daily ones before the first hour.</summary>

@@ -42,14 +42,14 @@ public class ChannelPlanCache
     }
 
     /// <summary>
-    /// TTL for the per-radio inputs the health score reads (the last hour's utilization and each
+    /// TTL for the per-radio inputs the health score reads (the last hour's utilization and TX retries, and each
     /// radio's quietest channel). Per site, so a busy site's sessions share one console read.
     /// </summary>
     public static readonly TimeSpan RadioInputsTtl = TimeSpan.FromMinutes(5);
 
     private readonly ConcurrentDictionary<string, Entry<Dictionary<RadioBand, ChannelPlan>>> _plans = new();
     private readonly ConcurrentDictionary<string, Entry<Dictionary<RadioBand, Dictionary<string, IReadOnlyList<ClientRateSample>>>>> _clientRates = new();
-    private readonly ConcurrentDictionary<string, Entry<IReadOnlyDictionary<(string Mac, RadioBand Band), (double Avg, double Peak)>>> _radioHours = new();
+    private readonly ConcurrentDictionary<string, Entry<IReadOnlyDictionary<(string Mac, RadioBand Band), RadioHour>>> _radioHours = new();
     private readonly ConcurrentDictionary<string, Entry<IReadOnlyDictionary<(string Mac, RadioBand Band), int>>> _quietestChannels = new();
 
     /// <summary>
@@ -110,15 +110,15 @@ public class ChannelPlanCache
     }
 
     /// <summary>
-    /// Each radio's utilization average and peak over the last hour, keyed by lowercase AP MAC and
+    /// Each radio's utilization and TX retries over the last hour, keyed by lowercase AP MAC and
     /// band. Concurrent callers for a site share one build; an empty result is cached too, so a
     /// console that cannot answer is asked once per TTL.
     /// </summary>
-    public async Task<IReadOnlyDictionary<(string Mac, RadioBand Band), (double Avg, double Peak)>> GetOrBuildRadioHoursAsync(
+    public async Task<IReadOnlyDictionary<(string Mac, RadioBand Band), RadioHour>> GetOrBuildRadioHoursAsync(
         string siteSlug,
-        Func<Task<IReadOnlyDictionary<(string Mac, RadioBand Band), (double Avg, double Peak)>>> build) =>
-        await GetOrBuildAsync(_radioHours, siteSlug, false, RadioInputsTtl, async () => (IReadOnlyDictionary<(string, RadioBand), (double, double)>?)await build())
-            ?? new Dictionary<(string, RadioBand), (double, double)>();
+        Func<Task<IReadOnlyDictionary<(string Mac, RadioBand Band), RadioHour>>> build) =>
+        await GetOrBuildAsync(_radioHours, siteSlug, false, RadioInputsTtl, async () => (IReadOnlyDictionary<(string, RadioBand), RadioHour>?)await build())
+            ?? new Dictionary<(string, RadioBand), RadioHour>();
 
     /// <summary>Each radio's quietest achievable utilization, keyed and shared like <see cref="GetOrBuildRadioHoursAsync"/>.</summary>
     public async Task<IReadOnlyDictionary<(string Mac, RadioBand Band), int>> GetOrBuildQuietestChannelsAsync(

@@ -356,9 +356,9 @@ public class WiFiOptimizerService : IWiFiScanService
     private static readonly TimeSpan RadioHourQueryTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// Sets each radio's utilization average and peak over the last hour, from the console's
-    /// 5-minute AP stats. The busy-radio issue gates on the average, never one spiky reading; a
-    /// radio the console has no rows for keeps both null and the issue falls back to its latest.
+    /// Sets each radio's utilization and TX retries over the last hour, from the console's 5-minute
+    /// AP stats. The busy-radio and retry issues gate on the hour, never one spiky reading; a radio
+    /// the console has no rows for keeps them null and the issues fall back to its latest.
     /// One report call covers every AP, and the result is shared per site for the TTL.
     /// </summary>
     private async Task ApplyRadioHourAsync(List<AccessPointSnapshot> aps)
@@ -373,12 +373,14 @@ public class WiFiOptimizerService : IWiFiScanService
                 var end = DateTimeOffset.UtcNow;
                 var rows = await CreateProvider().GetApMetricsAsync(
                     aps.Select(ap => ap.Mac).ToArray(), end.AddHours(-1), end, MetricGranularity.FiveMinutes, timeout.Token);
-                return WiFiAnalysisHelpers.UtilizationByRadio(rows);
+                var hours = WiFiAnalysisHelpers.HourByRadio(rows);
+                await AddTopRetryClientsAsync(aps, hours, end.UtcDateTime);
+                return hours;
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Last hour's radio utilization unavailable; busy-radio issues use the latest reading (site {Site})", _siteSlug);
-                return new Dictionary<(string, RadioBand), (double, double)>();
+                _logger.LogDebug(ex, "Last hour's radio stats unavailable; busy-radio and retry issues use the latest reading (site {Site})", _siteSlug);
+                return new Dictionary<(string, RadioBand), RadioHour>();
             }
         });
 
@@ -388,10 +390,52 @@ public class WiFiOptimizerService : IWiFiScanService
             {
                 if (hour.TryGetValue((ap.Mac.ToLowerInvariant(), radio.Band), out var h))
                 {
-                    radio.HourUtilizationAvg = h.Avg;
-                    radio.HourUtilizationPeak = h.Peak;
+                    radio.HourUtilizationAvg = h.UtilizationAvg;
+                    radio.HourUtilizationPeak = h.UtilizationPeak;
+                    radio.HourTxRetryPct = h.TxRetryPct;
+                    radio.HourTxRetryPeakPct = h.TxRetryPeakPct;
+                    radio.HourTopRetryClient = h.TopRetryClient is { } top ? top with { Name = ClientName(top.Mac) } : null;
                 }
             }
+        }
+
+        string? ClientName(string mac) => _cachedClients?
+            .FirstOrDefault(c => c.Mac.Equals(mac, StringComparison.OrdinalIgnoreCase))?.Name is { Length: > 0 } name ? name : null;
+    }
+
+    /// <summary>Most radios one read names a client for, worst first, so a large site's read stays bounded.</summary>
+    private const int MaxRetryRadiosRead = 20;
+
+    /// <summary>
+    /// Adds who caused the retries to each radio over its retry threshold, from the AP Agent's per-client
+    /// counters. Only those radios are read, in one query of one hour. Any failure leaves the hour as it
+    /// was: the issue is then raised without naming a client.
+    /// </summary>
+    private async Task AddTopRetryClientsAsync(
+        List<AccessPointSnapshot> aps, Dictionary<(string Mac, RadioBand Band), RadioHour> hours, DateTime end)
+    {
+        var high = aps.SelectMany(ap => ap.Radios.Select(r => (Mac: ap.Mac.ToLowerInvariant(), Radio: r)))
+            .Where(x => x.Radio.MeasuredAt.HasValue && hours.TryGetValue((x.Mac, x.Radio.Band), out var h)
+                && h.TxRetryPct > HighTxRetryRule.Thresholds(x.Radio.Band).Warning)
+            .Select(x => (x.Mac, x.Radio.Band))
+            .Distinct()
+            .OrderByDescending(r => hours[r].TxRetryPct)
+            .Take(MaxRetryRadiosRead).ToList();
+        if (high.Count == 0) return;
+        try
+        {
+            using var timeout = new CancellationTokenSource(RadioHourQueryTimeout);
+            var rows = await _influxRegistry.GetFor(_siteSlug).QueryRadioClientRetriesAsync(
+                high.Select(r => (r.Mac, ApAgent.ApAgentWidthDemand.BandTag(r.Band))).ToList(), end.AddHours(-1), end, timeout.Token);
+            foreach (var (mac, band) in high)
+            {
+                var onRadio = rows.Where(r => r.ApMac == mac && r.Band == ApAgent.ApAgentWidthDemand.BandTag(band));
+                hours[(mac, band)] = hours[(mac, band)] with { TopRetryClient = ApAgent.RadioRetryAttribution.TopClient(onRadio) };
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Per-client retries unavailable; retry issues name no client (site {Site})", _siteSlug);
         }
     }
 

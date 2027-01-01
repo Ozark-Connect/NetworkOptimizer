@@ -83,6 +83,12 @@ public class ClientConnectionEvent
     /// <summary>Data downloaded by the client (UniFi event DATA_DOWN; for disconnect events)</summary>
     public string? DataDown { get; set; }
 
+    /// <summary>A wired client's negotiated link speed from this event on (Mbps), for a link speed change</summary>
+    public int? LinkSpeedMbps { get; set; }
+
+    /// <summary>Its link speed before the change (Mbps)</summary>
+    public int? PreviousLinkSpeedMbps { get; set; }
+
     /// <summary>
     /// Get display-friendly radio band name
     /// </summary>
@@ -114,5 +120,8 @@ public enum ClientConnectionEventType
     Unknown,
     Connected,
     Disconnected,
-    Roamed
+    Roamed,
+
+    /// <summary>A wired client's port negotiated another speed. From our own port history: the console logs no event for it.</summary>
+    LinkSpeedChanged
 }

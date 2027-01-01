@@ -81,11 +81,11 @@ public class ChannelPlanCacheTests
         var cache = new ChannelPlanCache();
         var fetches = new Dictionary<string, int>();
         var release = new TaskCompletionSource();
-        Func<Task<IReadOnlyDictionary<(string Mac, RadioBand Band), (double Avg, double Peak)>>> FetchFor(string site) => async () =>
+        Func<Task<IReadOnlyDictionary<(string Mac, RadioBand Band), RadioHour>>> FetchFor(string site) => async () =>
         {
             lock (fetches) fetches[site] = fetches.GetValueOrDefault(site) + 1;
             await release.Task;
-            return new Dictionary<(string, RadioBand), (double, double)> { [("aa:bb:cc:dd:ee:01", RadioBand.Band2_4GHz)] = (site == "a" ? 70 : 20, 90) };
+            return new Dictionary<(string, RadioBand), RadioHour> { [("aa:bb:cc:dd:ee:01", RadioBand.Band2_4GHz)] = new(site == "a" ? 70 : 20, 90, null, null) };
         };
 
         var callers = Enumerable.Range(0, 5).Select(_ => cache.GetOrBuildRadioHoursAsync("a", FetchFor("a")))
@@ -95,8 +95,8 @@ public class ChannelPlanCacheTests
         var results = await Task.WhenAll(callers);
 
         fetches.Should().Equal(new Dictionary<string, int> { ["a"] = 1, ["b"] = 1 });
-        results.Take(5).Should().AllSatisfy(r => r[("aa:bb:cc:dd:ee:01", RadioBand.Band2_4GHz)].Avg.Should().Be(70));
-        results[5][("aa:bb:cc:dd:ee:01", RadioBand.Band2_4GHz)].Avg.Should().Be(20);
+        results.Take(5).Should().AllSatisfy(r => r[("aa:bb:cc:dd:ee:01", RadioBand.Band2_4GHz)].UtilizationAvg.Should().Be(70));
+        results[5][("aa:bb:cc:dd:ee:01", RadioBand.Band2_4GHz)].UtilizationAvg.Should().Be(20);
 
         // Inside the TTL a later caller gets the cached values without a fetch.
         await cache.GetOrBuildRadioHoursAsync("a", FetchFor("a"));

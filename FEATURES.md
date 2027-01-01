@@ -466,7 +466,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - **Throughput** history from 1h to 30d: average, peak (up to 24h), WAN share, and speed test marks (InfluxDB), also while the client is offline
   - Under **Live Throughput**: the client's flows through the gateway, their rate, and busiest apps ([On-Site Agent](#on-site-agent))
 - **Signal** - noise, SNR, TX power, radio peers, read-only **Signal Map**, signal history (gaps while offline) and log with TX retries
-- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band, offline gaps, disconnect and roam counts), connection events with their SSID, and trace changes
+- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band with their average PHY rates, offline gaps, disconnect and roam counts), connection events with their SSID, and trace changes. A wired client's history and events show its link speed and every change of it
 - **Data / Apps** - WAN vs LAN + WAN totals, usage chart, and per-application breakdown
   - Rolled up hourly per client and per port, with a 30-day backfill on first run
   - **Live Traffic** - the client's flows right now, ranked by rate, sortable, filterable, with per-flow detail and the destination's hover card, **Trace** included ([On-Site Agent](#on-site-agent))
@@ -622,7 +622,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, UXG-Max, and UX7 (Gateway SSH)
 - Health Issue checks:
   - Signal and coverage: weak signal, weak signal population, coverage gaps, sticky clients ([AP Telemetry](#ap-telemetry))
   - Channels: co-channel interference, high power overlap, non-standard 2.4 GHz channel, wide channel with weak clients or unused width
-  - Utilization: a busy radio over the last hour (other networks vs its own clients, with one action for the cause: a quieter channel, or **Lock to AP** in UniFi Network), raised noise floor ([AP Telemetry](#ap-telemetry)), high TX retry rates
+  - Utilization: a busy radio over the last hour (other networks vs its own clients, with one action for the cause: a quieter channel, or **Lock to AP** in UniFi Network), raised noise floor ([AP Telemetry](#ap-telemetry)), high TX retry rates over the last hour with the client behind most of them ([AP Telemetry](#ap-telemetry))
   - Load: high AP load, load imbalance, high 2.4 GHz concentration
   - Clients: legacy client airtime, IoT SSID separation, DHCP issues, high latency despite good signal ([AP Telemetry](#ap-telemetry))
   - Settings: band steering, Roaming Assistant, minimum RSSI, minimum data rates, TX power levels, MLO, 6 GHz disabled

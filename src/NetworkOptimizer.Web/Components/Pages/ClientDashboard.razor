@@ -1057,7 +1057,14 @@
                                 <span class="section-subtitle">@ConnectionSummary()</span>
                             </div>
                             <div class="conn-history-legend">
-                                @foreach (var band in _connectionTimeline!.Segments.Select(s => s.Band).Distinct().OrderBy(b => b))
+                                @if (_connectionTimeline!.Segments.Any(s => s.LinkMbps.HasValue))
+                                {
+                                    foreach (var speed in _connectionTimeline.Segments.Select(s => s.LinkMbps).Distinct().OrderByDescending(s => s ?? 0))
+                                    {
+                                        <span class="conn-legend-item"><span class="conn-legend-swatch" style="background: @LinkColor(speed)"></span>@(speed is int mbps ? DisplayFormatters.FormatLinkSpeed(mbps) : "Wired")</span>
+                                    }
+                                }
+                                else foreach (var band in _connectionTimeline.Segments.Select(s => s.Band).Distinct().OrderBy(b => b))
                                 {
                                     <span class="conn-legend-item"><span class="conn-legend-swatch" style="background: @BandColor(band)"></span>@(BandLabel(band) is { Length: > 0 } l ? l : (_client?.IsWired == true ? "Wired" : "Unknown band"))</span>
                                 }
@@ -1145,9 +1152,24 @@
                                                     {
                                                         <span data-tooltip="Signal before roam">@evt.PreviousSignal dBm → @evt.Signal dBm</span>
                                                     }
+                                                    else if (evt.Type == ClientConnectionEventType.LinkSpeedChanged)
+                                                    {
+                                                        <span>@DisplayFormatters.FormatLinkSpeed(evt.PreviousLinkSpeedMbps ?? 0) → @DisplayFormatters.FormatLinkSpeed(evt.LinkSpeedMbps ?? 0)</span>
+                                                    }
                                                     else if (evt.Type == ClientConnectionEventType.Disconnected && evt.Duration != null)
                                                     {
                                                         <span data-tooltip="Session duration">@evt.Duration</span>
+                                                    }
+                                                    @if (StretchFrom(evt) is { } stretch)
+                                                    {
+                                                        if (stretch.LinkMbps is int linkMbps)
+                                                        {
+                                                            <span data-tooltip="Negotiated link speed">@DisplayFormatters.FormatLinkSpeed(linkMbps)</span>
+                                                        }
+                                                        if (stretch.AvgTxKbps.HasValue || stretch.AvgRxKbps.HasValue)
+                                                        {
+                                                            <span class="event-phy" data-tooltip="Average PHY rate">AP TX @SpeedResultFormat.Rate(stretch.AvgTxKbps, "speed-down") · AP RX @SpeedResultFormat.Rate(stretch.AvgRxKbps, "speed-up")</span>
+                                                        }
                                                     }
                                                 </td>
                                             </tr>
@@ -3634,32 +3656,43 @@
         _connectionEvents = ClientConnectionTimeline.Listed(eventsTask.Result, from, to, connectedNow: _client?.IsOffline != true);
 
         await LoadBandHistoryAsync(from, to);
+        if (_linkSteps.Count > 0)
+            _connectionEvents = _connectionEvents
+                .Concat(ClientConnectionTimeline.LinkSpeedEvents(_linkSteps, SwitchNameFor))
+                .OrderByDescending(e => e.Timestamp).ToList();
 
         // Build connection history chart data
         BuildConnectionChartData();
     }
 
+    // A change is listed on the switch the events name, or the one the client is on now.
+    private string? SwitchNameFor(string mac) =>
+        _connectionEvents.FirstOrDefault(e => string.Equals(e.ApMac, mac, StringComparison.OrdinalIgnoreCase) && e.ApName != null)?.ApName
+        ?? (string.Equals(_client?.SwitchMac, mac, StringComparison.OrdinalIgnoreCase) ? _client?.SwitchName : null);
+
+    private IReadOnlyList<ClientConnectionTimeline.LinkStep> _linkSteps = [];
     private List<ClientConnectionTimeline.BandSample> _bandHistory = new();
     private string? _bandHistoryKey;
     private DateTime _bandHistoryAt;
 
-    // The band readings Connection History splits its bars by. The tab refreshes every few seconds;
-    // the readings come from the console's 5-minute metrics, so a minute between reads loses nothing.
+    // The readings Connection History splits its bars by: a Wi-Fi client's band (and its PHY rates), a
+    // wired one's link speed. The tab refreshes every few seconds; the readings are a minute apart at
+    // best, so a minute between reads loses nothing.
     // Past a day each read covers days of the store, and a range change still reads at once.
     private async Task LoadBandHistoryAsync(DateTime from, DateTime to)
     {
-        if (_client == null || _client.IsWired || _client.IsVpn)
-        {
-            _bandHistory = new();
-            return;
-        }
-        var key = $"{_client.Mac}|{_selectedTimeFilter}";
+        if (_client is not { IsWired: true }) _linkSteps = [];
+        if (_client is not { IsWired: false }) _bandHistory = new();
+        if (_client == null || _client.IsVpn) return;
+        var key = $"{_client.Mac}|{_client.IsWired}|{_selectedTimeFilter}";
         var pace = TimeSpan.FromMinutes(_selectedTimeFilter is > 0 and <= 24 ? 1 : 5);
         if (key == _bandHistoryKey && DateTime.UtcNow - _bandHistoryAt < pace) return;
         // "All" has no start of its own: the earliest event stands in, as on the chart.
         if (from == DateTime.MinValue)
             from = _connectionEvents.Count > 0 ? _connectionEvents.Min(e => e.Timestamp.UtcDateTime) : to;
-        _bandHistory = await DashboardService.GetBandHistoryAsync(_client.Mac, from, to);
+        if (_client.IsWired) _linkSteps = await DashboardService.GetLinkSpeedHistoryAsync(_client, from, to,
+            _connectionEvents.Where(e => e.Type == ClientConnectionEventType.Connected).Select(e => e.Timestamp.UtcDateTime).ToList());
+        else _bandHistory = await DashboardService.GetBandHistoryAsync(_client.Mac, from, to);
         _bandHistoryKey = key;
         _bandHistoryAt = DateTime.UtcNow;
     }
@@ -4193,6 +4226,7 @@
         ClientConnectionEventType.Connected => "event-connected",
         ClientConnectionEventType.Disconnected => "event-disconnected",
         ClientConnectionEventType.Roamed => "event-roamed",
+        ClientConnectionEventType.LinkSpeedChanged => "event-link-speed",
         _ => ""
     };
 
@@ -4207,6 +4241,7 @@
         ClientConnectionEventType.Connected => "Connected",
         ClientConnectionEventType.Disconnected => "Disconnected",
         ClientConnectionEventType.Roamed => "Roamed",
+        ClientConnectionEventType.LinkSpeedChanged => "Link Speed",
         _ => "Unknown"
     };
 
@@ -4703,7 +4738,16 @@
         _ => "",
     };
 
+    // Wired: the fastest speed in the range takes the wired teal, any slower one amber.
+    private string LinkColor(int? mbps) =>
+        mbps is int speed && speed < _connectionTimeline?.Segments.Max(s => s.LinkMbps) ? "#f59e0b" : BandColor(null);
+
     private ClientConnectionTimeline.Result? _connectionTimeline;
+
+    // The stretch a connect or roam began, for the speed or rates it ran at.
+    private ClientConnectionTimeline.Segment? StretchFrom(ClientConnectionEvent evt) =>
+        evt.Type is ClientConnectionEventType.Connected or ClientConnectionEventType.Roamed
+            ? _connectionTimeline?.Segments.FirstOrDefault(s => s.Start == evt.Timestamp.UtcDateTime) : null;
 
     /// <summary>
     /// Connection History as a presence timeline: a lane per AP, a bar per stretch on it colored by
@@ -4717,6 +4761,9 @@
             from = _connectionEvents.Min(e => e.Timestamp.UtcDateTime);
         _connectionTimeline = ClientConnectionTimeline.Build(
             _connectionEvents, from, to, connectedNow: _client?.IsOffline != true, bands: _bandHistory);
+        _connectionTimeline = _client?.IsWired == true
+            ? ClientConnectionTimeline.WithLinkSpeeds(_connectionTimeline, _linkSteps)
+            : ClientConnectionTimeline.WithPhyRates(_connectionTimeline, _bandHistory);
         var segments = _connectionTimeline.Segments;
         if (segments.Count == 0)
         {
@@ -4731,7 +4778,7 @@
         // Both moving edges are left out: a stretch clipped at the range start begins at now - range,
         // which moves every poll as surely as an open stretch's end does.
         var key = $"{_selectedTimeFilter}|" + string.Join(";", segments.Select(s =>
-            $"{s.Ap}/{s.Band}/{(s.Start <= from ? 0 : s.Start.Ticks)}/{(s.EndedBy == null && s.BandChangedTo == null ? 0 : s.End.Ticks)}"));
+            $"{s.Ap}/{s.Band}/{s.LinkMbps}/{s.AvgTxKbps.HasValue}/{(s.Start <= from ? 0 : s.Start.Ticks)}/{(s.IsOpen ? 0 : s.End.Ticks)}"));
         if (key == _connectionChartKey) return;
         _connectionChartKey = key;
         _connectionChartData = new List<ConnectionBar>();
@@ -4740,7 +4787,7 @@
         var tips = new List<string>();
         foreach (var seg in segments)
         {
-            _connectionChartData.Add(new ConnectionBar(seg.Ap, Ms(seg.Start), Ms(seg.End), BandColor(seg.Band)));
+            _connectionChartData.Add(new ConnectionBar(seg.Ap, Ms(seg.Start), Ms(seg.End), seg.LinkMbps.HasValue ? LinkColor(seg.LinkMbps) : BandColor(seg.Band)));
             tips.Add(ConnectionTip(seg));
         }
         var lanes = segments.Select(s => s.Ap).Distinct().Count();
@@ -4790,19 +4837,22 @@
     {
         string Enc(string v) => System.Net.WebUtility.HtmlEncode(v);
         string When(DateTime utc) => utc.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture);
-        var band = BandLabel(seg.Band);
+        var band = seg.LinkMbps is int mbps ? DisplayFormatters.FormatLinkSpeed(mbps) : BandLabel(seg.Band);
         var head = $"<strong>{Enc(seg.Ap)}</strong>{(band.Length > 0 ? $" &middot; {band}" : "")}";
-        var open = seg.EndedBy == null && seg.BandChangedTo == null;
-        var span = $"{When(seg.Start)} - {(open ? "now" : When(seg.End))} ({TimeFormatHelper.FormatDuration(seg.End - seg.Start)})";
+        var span = $"{When(seg.Start)} - {(seg.IsOpen ? "now" : When(seg.End))} ({TimeFormatHelper.FormatDuration(seg.End - seg.Start)})";
         var end = seg.EndedBy switch
         {
             ClientConnectionEventType.Roamed => $"Roamed away{(seg.EndSignal is int r ? $" at {r} dBm" : "")}",
             ClientConnectionEventType.Disconnected => "Disconnected",
             _ when seg.BandChangedTo != null => $"Moved to {BandLabel(seg.BandChangedTo)}",
+            _ when seg.LinkMbps.HasValue && seg.LinkChangedTo is int next => $"Changed to {DisplayFormatters.FormatLinkSpeed(next)}",
+            _ when seg.LinkChangedTo != null => "",
             _ => "Connected now",
         };
         var start = seg.Signal is int s ? $"{s} dBm at connect &middot; " : "";
-        return $"{head}<br><span class=\"conn-tip-sub\">{span}</span><br><span class=\"conn-tip-sub\">{start}{end}</span>";
+        var phy = seg.AvgTxKbps.HasValue || seg.AvgRxKbps.HasValue
+            ? $"<br><span class=\"conn-tip-sub\">Average AP TX {DisplayFormatters.FormatRate(seg.AvgTxKbps * 1000.0)} &middot; AP RX {DisplayFormatters.FormatRate(seg.AvgRxKbps * 1000.0)}</span>" : "";
+        return $"{head}<br><span class=\"conn-tip-sub\">{span}</span>{phy}{((start + end).Length > 0 ? $"<br><span class=\"conn-tip-sub\">{start}{end}</span>" : "")}";
     }
 
     /// <summary>The line under Connection History's title: disconnects, roams, and the longest gap.</summary>
@@ -5890,12 +5940,27 @@
         background: rgba(59, 130, 246, 0.15);
         color: #3b82f6;
     }
+    .event-link-speed {
+        background: rgba(245, 158, 11, 0.15);
+        color: #f59e0b;
+    }
     .event-row-disconnect {
         opacity: 0.7;
     }
     .event-details-cell {
         font-size: 0.75rem;
         color: var(--text-secondary);
+    }
+    .event-details-cell > span {
+        display: block;
+    }
+    .event-phy {
+        white-space: nowrap;
+    }
+    @@media (max-width: 768px) {
+        .event-phy {
+            white-space: normal;
+        }
     }
 
     /* UniFi data source indicator */

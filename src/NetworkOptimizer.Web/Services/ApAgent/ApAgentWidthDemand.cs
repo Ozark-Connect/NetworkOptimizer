@@ -75,7 +75,8 @@ public static class ApAgentWidthDemand
         return set;
     }
 
-    private static string BandTag(RadioBand band) => band switch
+    /// <summary>The <c>wifi_client</c> band tag for a band.</summary>
+    internal static string BandTag(RadioBand band) => band switch
     {
         RadioBand.Band2_4GHz => "2.4ghz",
         RadioBand.Band5GHz => "5ghz",

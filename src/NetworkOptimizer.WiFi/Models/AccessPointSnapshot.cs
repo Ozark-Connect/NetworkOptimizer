@@ -321,8 +321,23 @@ public class RadioSnapshot
     /// <summary>Interference level (0-100)</summary>
     public int? Interference { get; set; }
 
-    /// <summary>TX retries as percentage</summary>
+    /// <summary>TX retries as percentage, in the console's latest reading</summary>
     public double? TxRetriesPct { get; set; }
+
+    /// <summary>
+    /// TX retries as a share of every transmit attempt over the last hour of the console's 5-minute
+    /// stats. Null when the console had no counts for it.
+    /// </summary>
+    public double? HourTxRetryPct { get; set; }
+
+    /// <summary>The highest 5-minute TX retry percentage in that hour.</summary>
+    public double? HourTxRetryPeakPct { get; set; }
+
+    /// <summary>
+    /// The client behind the most of that hour's retries, measured by the AP Agent. Read only for a
+    /// radio over its retry threshold.
+    /// </summary>
+    public RadioTopRetryClient? HourTopRetryClient { get; set; }
 
     /// <summary>Whether min RSSI steering is enabled (hard disconnect)</summary>
     public bool MinRssiEnabled { get; set; }
@@ -349,6 +364,19 @@ public class RadioSnapshot
     /// </summary>
     public string? AntennaMode { get; set; }
 }
+
+/// <summary>The client that caused the most TX retries on a radio over an hour, from per-client counters.</summary>
+/// <param name="Mac">The client's MAC.</param>
+/// <param name="Name">Its display name, or null when it is not in the client list.</param>
+/// <param name="SharePct">Its share of the radio's retries (0-100).</param>
+/// <param name="RadioPct">The radio's retry percentage by the same counters, this client included.</param>
+/// <param name="PctWithout">The radio's retry percentage without this client, or null when the others sent too little to tell.</param>
+public sealed record RadioTopRetryClient(string Mac, string? Name, double SharePct, double RadioPct, double? PctWithout);
+
+/// <summary>One radio's last hour: utilization and TX retries. Each pair is null when the console had no counts for it.</summary>
+public sealed record RadioHour(
+    double? UtilizationAvg, double? UtilizationPeak, double? TxRetryPct, double? TxRetryPeakPct,
+    RadioTopRetryClient? TopRetryClient = null);
 
 /// <summary>
 /// Radio frequency band
