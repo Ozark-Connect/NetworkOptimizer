@@ -1,0 +1,47 @@
+@using NetworkOptimizer.Web.Services.GuestWifi
+
+@* How far each network's guests got. Each guest counts once, by where they stand now. *@
+<div class="card">
+    <div class="card-header"><h2 class="card-title">Connection Success</h2></div>
+    <div class="card-body">
+        @foreach (var net in Success)
+        {
+            <section class="guest-success" @key="net.Network.Id">
+                <h3>@net.Network.Name, @(net.Network.HasLandingPage ? "landing page" : net.Network.HasPassword ? "Wi-Fi password" : "no password")</h3>
+                @if (net.Guests == 0)
+                {
+                    <p>No guests in this time range.</p>
+                }
+                else
+                {
+                    @if (net.Network.HasLandingPage)
+                    {
+                        @Bar("Joined the Wi-Fi", net.Joined, net.Guests, "var(--info-color)")
+                        @Bar("Signed in", net.GotOnline, net.Guests, "var(--success-color)")
+                        @Bar("Never signed in", net.NeverSignedIn, net.Guests, "var(--warning-color)")
+                    }
+                    else
+                    {
+                        @Bar("Connected", net.GotOnline, net.Guests, "var(--success-color)")
+                    }
+                    @foreach (var (failure, guests) in net.Failures)
+                    {
+                        @Bar(GuestWifiReport.FailureName(failure), guests, net.Guests, "var(--danger-color)")
+                    }
+                }
+            </section>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<GuestNetworkSuccess> Success { get; set; } = [];
+
+    private static RenderFragment Bar(string label, int guests, int of, string color) => __builder =>
+    {
+        <div class="guest-meter">
+            <div><span>@label</span><strong>@guests</strong></div>
+            <div class="guest-meter-track"><i style="@FormattableString.Invariant($"width: {100.0 * guests / of:0.#}%; background: {color}")"></i></div>
+        </div>
+    };
+}

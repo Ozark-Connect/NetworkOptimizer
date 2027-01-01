@@ -269,7 +269,7 @@
                             @if (!string.IsNullOrEmpty(_client.Essid))
                             {
                                 <span class="meta-sep">·</span>
-                                <span data-tooltip="SSID">@_client.Essid</span>
+                                <NetworkOptimizer.Web.Components.Shared.GuestWifi.ClientSsid Ssid="@_client.Essid" Mac="@_client.Mac" />
                             }
                             @if (!string.IsNullOrEmpty(_client.TailnetRouterBadge))
                             {

@@ -1,0 +1,423 @@
+@using System.Text.Json
+@using NetworkOptimizer.Core.Helpers
+@using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic
+@using NetworkOptimizer.Web.Services.GuestWifi
+@using NetworkOptimizer.Web.Services.Monitoring.LiveTraffic
+@using Filters = NetworkOptimizer.Web.Services.ValueFilters<NetworkOptimizer.Web.Services.GuestWifi.GuestField>
+@inject IDisplayTimeZone DisplayTime
+@inject SiteContextService SiteContext
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@inject ILogger<GuestsCard> Logger
+@inherits FilterPillBase
+
+@* The guests behind the page's numbers. Its search, filters, presets, and pager are the All Clients table's. *@
+@{
+    var pages = Math.Max(1, (_shown.Count + PageSize - 1) / PageSize);
+    var current = Math.Clamp(_page, 1, pages);
+}
+<div class="card all-clients-card guests-card" id="guests">
+    <div class="card-header device-status-header">
+        <div class="device-status-title"><h2 class="card-title">Guests</h2></div>
+        @* Kept while anything filters: a time range with no guests would otherwise hide the way to clear it. *@
+        @if (Rows.Count > 1 || AnyFilter)
+        {
+            <div class="device-status-filters">
+                <div class="all-clients-search">
+                    <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_search) ? "" : "is-active")">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                        <input class="form-control" placeholder="Filter by name, IP, MAC, status, or access point" aria-label="Filter guests"
+                               value="@_search" @oninput="e => SetSearchAsync(e.Value?.ToString())" @onkeydown="OnSearchKeyAsync" />
+                        <span class="lt-search-hint" aria-hidden="true">Name, IP, MAC, status, or access point</span>
+                        @if (!string.IsNullOrWhiteSpace(_search))
+                        {
+                            <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick="() => SetSearchAsync(null)">×</button>
+                        }
+                    </div>
+                    <button type="button" class="btn btn-sm btn-secondary all-clients-picks-toggle @(_filters.Count > 0 ? "is-active" : null)" aria-label="Filters"
+                            data-tooltip="Filters" data-tooltip-hover-only aria-controls="guests-picks" aria-expanded="@(_picksOpen ? "true" : "false")" @onclick="() => _picksOpen = !_picksOpen"><AppIcon Name="filter" /></button>
+                    <FilterPresets Scope="@($"guest_wifi:{SiteContext.Slug}")" Slots="5" Current="PresetQuery" OnLoad="LoadPresetAsync" Describe="GuestPreset.Describe"
+                                   ApplyActiveOnStart="Guest == null && !AnyFilter" />
+                </div>
+                <div id="guests-picks" class="all-clients-picks @(_picksOpen ? "is-open" : null)">
+                    @foreach (var field in new[] { GuestField.Network, GuestField.Status, GuestField.AccessPoint, GuestField.GuestType })
+                    {
+                        var id = $"guests-pick-{field}";
+                        <button type="button" id="@id" class="form-control all-clients-pick @(_filters.Any(f => f.Field == field) ? "is-active" : null)"
+                                aria-haspopup="dialog" aria-expanded="@(_editorAnchor == id ? "true" : "false")" @onclick="() => OpenFromHeader(field, id)">@GuestTable.FieldLabel(field)</button>
+                    }
+                </div>
+                @* Phones only: rows stack there, so the headers that sort are not shown. *@
+                <div class="guests-sort">
+                    <label for="guests-sort">Sort by</label>
+                    <select id="guests-sort" class="form-control" value="@_sort" @onchange="e => SortByAsync(Enum.Parse<GuestSort>(e.Value!.ToString()!))">
+                        @foreach (var (sort, label) in Columns)
+                        {
+                            <option value="@sort">@label</option>
+                        }
+                    </select>
+                    <button type="button" class="btn btn-sm btn-secondary" aria-label="Reverse the order" @onclick="() => SortByAsync(_sort)"><AppIcon Name="chevron-right" Class="@(_descending ? "guests-sort-down" : "guests-sort-up")" /></button>
+                </div>
+            </div>
+        }
+    </div>
+    <div class="card-body" @onpointerenter="_hold.PointerIn" @onpointerleave="_hold.PointerOut" @ontouchstart="_hold.Touched">
+        @if (ChipKeys().Any())
+        {
+            <div class="lt-filterbar">
+                @foreach (var key in ChipKeys())
+                {
+                    var id = ChipId(key);
+                    <span @key="key" class="lt-chip-anchor">
+                        @EditableChip(id, GuestTable.FieldLabel(key.Field), _filters.Where(f => f.Field == key.Field && f.Exclude == key.Exclude).Select(f => f.Value).ToList(),
+                            key.Exclude, _editor == key, () => OpenEditor(key, id), "Remove filter", () => RemoveFiltersAsync(key))
+                    </span>
+                }
+                @if (_filters.Count > 0)
+                {
+                    <ClearFiltersLink OnClear="ClearFiltersAsync" />
+                }
+            </div>
+        }
+        @if (Loading)
+        {
+            <div class="loading-state"><span class="spinner-sm"></span><span>Loading guests...</span></div>
+        }
+        else if (Rows.Count == 0)
+        {
+            <div class="empty-state"><p>No guests in this time range.</p></div>
+        }
+        else if (_shown.Count == 0)
+        {
+            <div class="empty-state"><p>No guests match.</p></div>
+        }
+        else
+        {
+            <div class="table-scroll-top" style="display: none;" @ref="_topScroll"><div></div></div>
+            <div class="table-responsive" @ref="_tableBox">
+                <table class="data-table all-clients-table guests-table">
+                    <thead>
+                        <tr>
+                            @Header(GuestSort.Guest, GuestField.Guest)
+                            @Header(GuestSort.Network, GuestField.Network)
+                            @Header(GuestSort.Status, GuestField.Status)
+                            @Header(GuestSort.AccessPoint, GuestField.AccessPoint)
+                            @Header(GuestSort.SignedIn)
+                            @Header(GuestSort.AccessEnds)
+                            @Header(GuestSort.Data)
+                            @Header(GuestSort.GuestType, GuestField.GuestType)
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in _shown.Skip((current - 1) * PageSize).Take(PageSize))
+                        {
+                            var href = ClientPerformanceLink.Href(row.Mac, row.Ip);
+                            <tr @key="row.Key" id="@RowId(row)" class="@(href == null ? "all-clients-no-page" : null)" @onclick="() => Open(href)">
+                                <td class="all-clients-name">
+                                    <span class="status-dot @(row.Online ? "online" : "offline")" data-tooltip="@(row.Online ? "Online" : "Offline")" data-tooltip-hover-only></span>
+                                    <ClientIcon Url="@Icons.UrlFor(row.Mac)" Size="20" Class="client-icon-inline" />
+                                    @if (href != null)
+                                    {
+                                        <a href="@href" data-tooltip="View in Client Performance" data-tooltip-hover-only @onclick:stopPropagation>@row.Name</a>
+                                    }
+                                    else
+                                    {
+                                        @row.Name
+                                    }
+                                </td>
+                                <td data-label="Wi-Fi Network" class="@Blank(row.Network == null)">@Pill(GuestField.Network, row)</td>
+                                <td data-label="Status">@StatusPill(row)</td>
+                                <td data-label="Access Point" class="@Blank(row.AccessPoint == null)">@Pill(GuestField.AccessPoint, row)</td>
+                                <td data-label="Signed In" class="@Blank(row.SignedInAt == null)">@When(row.SignedInAt)</td>
+                                <td data-label="Access Ends" class="@Blank(row.AccessEnds == null && !row.NoLimit)">@(row.NoLimit ? "No limit" : When(row.AccessEnds))</td>
+                                <td data-label="Data" class="@Blank(row.Bytes == null)">@(row.Bytes is { } bytes ? DisplayFormatters.FormatBytes(bytes) : "-")</td>
+                                <td data-label="Guest Type">@Pill(GuestField.GuestType, row)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (pages > 1)
+            {
+                <div class="all-clients-footer">
+                    <div class="pagination">
+                        <button class="btn btn-sm btn-secondary" disabled="@(current <= 1)" @onclick="() => _page = current - 1"><AppIcon Name="chevron-left" /> Prev</button>
+                        <span class="pagination-info">Page @current of @pages (@_shown.Count total)</span>
+                        <button class="btn btn-sm btn-secondary" disabled="@(current >= pages)" @onclick="() => _page = current + 1">Next <AppIcon Name="chevron-right" /></button>
+                    </div>
+                </div>
+            }
+        }
+        @if (!Loading && Note != null)
+        {
+            <small class="form-help guests-note">@Note</small>
+        }
+    </div>
+    @if (_editor is { } open && _editorAnchor != null)
+    {
+        <FilterChipEditor @key="_editorAnchor" Label="@GuestTable.FieldLabel(open.Field)" AnchorId="@_editorAnchor" AllowTyped="false" MaxShown="LiveTrafficStore.MaxFacetValues" Exclude="open.Exclude"
+                          Selected="Filters.Selected(_filters, open.Field, open.Exclude)"
+                          Facets="GuestTable.Facets(Rows, _search, _filters, open.Field)" Loading="Loading"
+                          OnToggle="v => EditAsync(() => Filters.Toggle(_filters, new GuestFilter(open.Field, v, open.Exclude)))"
+                          OnSetExclude="ex => SwitchKindAsync(open, ex)"
+                          OnSelectMany="vs => EditAsync(() => { foreach (var v in vs) Filters.Add(_filters, new GuestFilter(open.Field, v, open.Exclude)); })"
+                          OnClearMany="vs => EditAsync(() => Filters.Clear(_filters, open.Field, open.Exclude, vs))"
+                          OnClose="CloseEditor" />
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<GuestRow> Rows { get; set; } = [];
+    [Parameter] public ClientIconMap Icons { get; set; } = ClientIconMap.Empty;
+    [Parameter] public bool Loading { get; set; }
+
+    /// <summary>A device to land on (<c>?guest=</c>), by MAC. Filters are cleared for it: they could hide its row.</summary>
+    [Parameter] public string? Guest { get; set; }
+
+    /// <summary>Shown under the table: how far back the list can go.</summary>
+    [Parameter] public string? Note { get; set; }
+
+    private const int PageSize = 25;
+
+    private static readonly (GuestSort Sort, string Label)[] Columns =
+    [
+        (GuestSort.Guest, "Guest"), (GuestSort.Network, "Wi-Fi Network"), (GuestSort.Status, "Status"), (GuestSort.AccessPoint, "Access Point"),
+        (GuestSort.SignedIn, "Signed In"), (GuestSort.AccessEnds, "Access Ends"), (GuestSort.Data, "Data"), (GuestSort.GuestType, "Guest Type"),
+    ];
+
+    private List<GuestRow> _shown = new();
+    private string? _search;
+    private readonly List<GuestFilter> _filters = new();
+    private GuestSort _sort = GuestSort.SignedIn;
+    private bool _descending = true;
+    private int _page = 1;
+    private bool _picksOpen;
+    private bool _landed;
+    private bool _restored;
+    private readonly LiveOrderHold _hold = new();
+
+    private ElementReference _topScroll;
+    private ElementReference _tableBox;
+    private string? _topScrollFor;
+
+    private sealed record ViewState(string? Search, GuestSort Sort, bool Descending, List<GuestFilter>? Filters);
+
+    private bool AnyFilter => _filters.Count > 0 || !string.IsNullOrWhiteSpace(_search);
+
+    protected override void OnParametersSet() => Rebuild();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await SyncTopScrollAsync();
+        if (firstRender)
+        {
+            // The browser's sort first, then this tab's own view, so Back keeps what the tab showed.
+            await RestoreSortAsync();
+            if (Guest == null) await RestoreViewAsync();
+            _restored = true;
+            Rebuild();
+            StateHasChanged();
+        }
+        if (_restored && !_landed && Guest is { } mac && !Loading) await LandAsync(mac);
+    }
+
+    private async Task LandAsync(string mac)
+    {
+        _landed = true;
+        mac = ClientIconMap.NormalizeMac(mac);
+        // A guest of two networks lands on the one seen last.
+        if (Rows.Where(r => r.Mac == mac).MaxBy(r => r.LastSeenAt) is not { } row) return;
+        _page = _shown.FindIndex(r => r.Key == row.Key) / PageSize + 1;
+        StateHasChanged();
+        await Task.Yield();
+        try { await JS.InvokeVoidAsync("noLandOnRow", RowId(row)); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guests: could not land on the row"); }
+    }
+
+    private static string RowId(GuestRow row) => $"guest-{row.Mac.Replace(":", "")}-{row.NetworkId}";
+
+    private void Rebuild()
+    {
+        var sorted = GuestTable.Sort(GuestTable.Filter(Rows, _search, _filters), _sort, _descending);
+        // Held while the pointer is on the table: a refresh never moves the row about to be clicked.
+        _shown = _hold.Apply(sorted, r => r.Key, $"{_sort}|{_descending}|{_search}|{string.Join(",", _filters)}");
+    }
+
+    private async Task SyncTopScrollAsync()
+    {
+        if (_tableBox.Id == null || _tableBox.Id == _topScrollFor) return;
+        _topScrollFor = _tableBox.Id;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/table-top-scroll.js?v=3");
+            await module.InvokeVoidAsync("syncTopScroll", _topScroll, _tableBox);
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guests: the scrollbar above the table did not load"); }
+    }
+
+    /// <summary>Marks a cell with no value, which a phone leaves out.</summary>
+    private static string? Blank(bool blank) => blank ? "is-blank" : null;
+
+    private string When(DateTime? utc) => utc is { } at ? TimeFormatHelper.FormatLocalDateTime(at, DisplayTime.Zone, DisplayTime.Format) : "-";
+
+    private void Open(string? href)
+    {
+        if (href != null) Nav.NavigateTo(href);
+    }
+
+    private RenderFragment Pill(GuestField field, GuestRow row) => __builder =>
+    {
+        if (GuestTable.ValueOf(row, field) is { Length: > 0 } value)
+        {
+            @ValuePill(field, value, value, null)
+        }
+        else
+        {
+            <text>-</text>
+        }
+    };
+
+    private RenderFragment StatusPill(GuestRow row) =>
+        ValuePill(GuestField.Status, row.StatusName, row.FailureCount > 1 ? $"{row.StatusName} ({row.FailureCount})" : row.StatusName, $"status-badge {StatusClass(row)}");
+
+    private static string StatusClass(GuestRow row) => row.Status switch
+    {
+        GuestStatus.SignedIn or GuestStatus.Connected => "status-connected",
+        GuestStatus.NeverSignedIn => "status-warning",
+        GuestStatus.Failed => "status-error",
+        _ => "badge-muted",
+    };
+
+    private RenderFragment ValuePill(GuestField field, string value, string text, string? css) =>
+        PillButton(text, GuestTable.FieldLabel(field), _filters.Any(f => !f.Exclude && f.Field == field && Filters.Same(f.Value, value)),
+            e => e.AltKey ? HideAsync(field, value) : EditAsync(() => Filters.Toggle(_filters, new GuestFilter(field, value))), () => HideAsync(field, value), css);
+
+    private Task HideAsync(GuestField field, string value) => EditAsync(() => Filters.Add(_filters, new GuestFilter(field, value, Exclude: true)));
+
+    private RenderFragment Header(GuestSort sort, GuestField? filter = null) => __builder =>
+    {
+        <th class="sortable @(_sort == sort ? (_descending ? "sort-desc" : "sort-asc") : null)" @onclick="() => SortByAsync(sort)">
+            @Columns.First(c => c.Sort == sort).Label
+            @if (filter is { } field)
+            {
+                var id = $"guests-column-{field}";
+                <ColumnFilterButton Id="@id" Label="@GuestTable.FieldLabel(field)" Active="_filters.Any(f => f.Field == field)" Open="_editorAnchor == id"
+                                    OnOpen="() => OpenFromHeader(field, id)" />
+            }
+        </th>
+    };
+
+    private async Task SortByAsync(GuestSort sort)
+    {
+        _descending = _sort == sort ? !_descending : GuestTable.StartsDescending(sort);
+        _sort = sort;
+        await ViewChangedAsync();
+        // By name, never by number: a column added to the enum would shift every saved sort.
+        try { await JS.InvokeVoidAsync("localStorage.setItem", SortKey, $"{_sort}:{(_descending ? "desc" : "asc")}"); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guests: could not save the sort"); }
+    }
+
+    private Task SetSearchAsync(string? search)
+    {
+        _search = search;
+        return ViewChangedAsync();
+    }
+
+    private Task OnSearchKeyAsync(KeyboardEventArgs e) =>
+        e.Key == "Escape" && !string.IsNullOrEmpty(_search) ? SetSearchAsync(null) : Task.CompletedTask;
+
+    /// <summary>The chip whose editor is open, and the id of the control it is pinned to. Null when none is.</summary>
+    private (GuestField Field, bool Exclude)? _editor;
+    private string? _editorAnchor;
+
+    private static string ChipId((GuestField Field, bool Exclude) key) => $"guests-chip-{key.Field}-{(key.Exclude ? "not" : "is")}";
+
+    /// <summary>In column order. A chip being edited stays when its last value is unticked: its editor is pinned to it.</summary>
+    private IEnumerable<(GuestField Field, bool Exclude)> ChipKeys()
+    {
+        var keys = _filters.Select(f => (f.Field, f.Exclude));
+        if (_editor is { } open && _editorAnchor == ChipId(open)) keys = keys.Append(open);
+        return keys.Distinct().Order();
+    }
+
+    private void OpenEditor((GuestField Field, bool Exclude) key, string anchor) => (_editor, _editorAnchor) = (key, anchor);
+
+    private void OpenFromHeader(GuestField field, string id) => OpenEditor((field, Filters.OpensExcluding(_filters, field)), id);
+
+    private void CloseEditor() => (_editor, _editorAnchor) = (null, null);
+
+    private Task EditAsync(Action edit)
+    {
+        edit();
+        return ViewChangedAsync();
+    }
+
+    private Task SwitchKindAsync((GuestField Field, bool Exclude) open, bool exclude)
+    {
+        if (open.Exclude == exclude) return Task.CompletedTask;
+        Filters.SwitchKind(_filters, open.Field, exclude, (field, value, ex) => new GuestFilter(field, value, ex));
+        var key = (open.Field, exclude);
+        OpenEditor(key, _editorAnchor == ChipId(open) ? ChipId(key) : _editorAnchor!);
+        return ViewChangedAsync();
+    }
+
+    private Task RemoveFiltersAsync((GuestField Field, bool Exclude) key)
+    {
+        if (_editor == key) CloseEditor();
+        return EditAsync(() => Filters.Clear(_filters, key.Field, key.Exclude));
+    }
+
+    private Task ClearFiltersAsync()
+    {
+        _filters.Clear();
+        _search = null;
+        return ViewChangedAsync();
+    }
+
+    private string PresetQuery() => new GuestPreset(_search, _filters).ToQuery();
+
+    private Task LoadPresetAsync(string saved)
+    {
+        CloseEditor();
+        (_search, var filters) = GuestPreset.Parse(saved);
+        _filters.Clear();
+        _filters.AddRange(filters);
+        return ViewChangedAsync();
+    }
+
+    private async Task ViewChangedAsync()
+    {
+        _page = 1;
+        Rebuild();
+        try { await JS.InvokeVoidAsync("sessionStorage.setItem", ViewKey, JsonSerializer.Serialize(new ViewState(_search, _sort, _descending, _filters))); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guests: could not save the view"); }
+    }
+
+    // This tab only, so Back from a guest returns to the same search and filters. The sort stays with the browser.
+    private string ViewKey => SiteContext.ScopeStorageKey("guestsView");
+    private string SortKey => SiteContext.ScopeStorageKey("guestsSort");
+
+    private async Task RestoreSortAsync()
+    {
+        try
+        {
+            var saved = (await JS.InvokeAsync<string?>("localStorage.getItem", SortKey))?.Split(':');
+            if (saved is [var name, var direction] && Enum.TryParse<GuestSort>(name, out var sort) && Enum.IsDefined(sort))
+                (_sort, _descending) = (sort, direction == "desc");
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guests: could not restore the sort"); }
+    }
+
+    private async Task RestoreViewAsync()
+    {
+        try
+        {
+            var saved = await JS.InvokeAsync<string?>("sessionStorage.getItem", ViewKey);
+            if (string.IsNullOrEmpty(saved) || JsonSerializer.Deserialize<ViewState>(saved) is not { } view) return;
+            (_search, _sort, _descending, var filters) = view;
+            _filters.Clear();
+            _filters.AddRange(filters ?? []);
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guests: could not restore the view"); }
+    }
+}

@@ -2,6 +2,7 @@ using System.Text.Json;
 using NetworkOptimizer.Audit.Analyzers;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Helpers;
+using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.WiFi;
 using NetworkOptimizer.WiFi.Analyzers;
 using NetworkOptimizer.WiFi.Helpers;
@@ -623,6 +624,65 @@ public class WiFiOptimizerService : IWiFiScanService
         return summary;
     }
 
+    /// <summary>
+    /// The site's networks with the purpose Security Audit gives each one, the user's overrides included. Reads only the
+    /// network list, never the APs and clients a refresh reads. Null when the console did not answer.
+    /// </summary>
+    public async Task<List<AuditNetworkInfo>?> GetClassifiedNetworksAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_connectionService.IsConnected || _connectionService.Client is not { } client) return null;
+        var configs = await client.GetNetworkConfigsAsync(cancellationToken);
+        // Every console has a network: an empty list is a read that failed.
+        return configs.Count == 0 ? null : await ClassifyNetworksAsync(configs);
+    }
+
+    private async Task<List<AuditNetworkInfo>> ClassifyNetworksAsync(List<UniFiNetworkConfig> networkConfigs)
+    {
+        var networks = networkConfigs
+            .Where(n => !n.Purpose.Equals("wan", StringComparison.OrdinalIgnoreCase))
+            .Select(n => new AuditNetworkInfo
+            {
+                Id = n.Id,
+                Name = n.Name,
+                VlanId = n.Vlan ?? 1,
+                Purpose = _vlanAnalyzer.ClassifyNetwork(n.Name, n.Purpose, n.Vlan ?? 1,
+                    n.DhcpdEnabled, null, n.InternetAccessEnabled, n.FirewallZoneId, null),
+                Subnet = n.IpSubnet,
+                DhcpEnabled = n.DhcpdEnabled,
+                InternetAccessEnabled = n.InternetAccessEnabled,
+                Enabled = n.Enabled,
+                FirewallZoneId = n.FirewallZoneId,
+                NetworkGroup = n.Networkgroup
+            })
+            .ToList();
+
+        // Apply user purpose overrides (same overrides used by Security Audit).
+        // Per-site key, read via a scope pinned to this service's site: the
+        // singleton settings service resolves the ambient context internally,
+        // which is absent when this runs inside a background collection loop.
+        string? overridesJson;
+        using (var overridesScope = _serviceScopeFactory.CreateScope())
+        {
+            overridesScope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_siteSlug);
+            overridesJson = await overridesScope.ServiceProvider
+                .GetRequiredService<NetworkOptimizer.Storage.Interfaces.ISettingsRepository>()
+                .GetSystemSettingAsync("audit:networkPurposeOverrides");
+        }
+        if (!string.IsNullOrEmpty(overridesJson))
+        {
+            try
+            {
+                var overrides = JsonSerializer.Deserialize<Dictionary<string, string>>(overridesJson);
+                _vlanAnalyzer.ApplyPurposeOverrides(networks, overrides);
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "Failed to parse network purpose overrides");
+            }
+        }
+        return networks;
+    }
+
     private async Task RefreshDataAsync(bool bypassClientCache = false)
     {
         if (_connectionService.Client == null)
@@ -706,49 +766,7 @@ public class WiFiOptimizerService : IWiFiScanService
             // Convert UniFi network configs to classified NetworkInfo using VlanAnalyzer
             if (networkTask.IsCompletedSuccessfully)
             {
-                var networkConfigs = networkTask.Result;
-                _cachedNetworks = networkConfigs
-                    .Where(n => !n.Purpose.Equals("wan", StringComparison.OrdinalIgnoreCase))
-                    .Select(n => new AuditNetworkInfo
-                    {
-                        Id = n.Id,
-                        Name = n.Name,
-                        VlanId = n.Vlan ?? 1,
-                        Purpose = _vlanAnalyzer.ClassifyNetwork(n.Name, n.Purpose, n.Vlan ?? 1,
-                            n.DhcpdEnabled, null, n.InternetAccessEnabled, n.FirewallZoneId, null),
-                        Subnet = n.IpSubnet,
-                        DhcpEnabled = n.DhcpdEnabled,
-                        InternetAccessEnabled = n.InternetAccessEnabled,
-                        Enabled = n.Enabled,
-                        FirewallZoneId = n.FirewallZoneId,
-                        NetworkGroup = n.Networkgroup
-                    })
-                    .ToList();
-
-                // Apply user purpose overrides (same overrides used by Security Audit).
-                // Per-site key, read via a scope pinned to this service's site: the
-                // singleton settings service resolves the ambient context internally,
-                // which is absent when this runs inside a background collection loop.
-                string? overridesJson;
-                using (var overridesScope = _serviceScopeFactory.CreateScope())
-                {
-                    overridesScope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_siteSlug);
-                    overridesJson = await overridesScope.ServiceProvider
-                        .GetRequiredService<NetworkOptimizer.Storage.Interfaces.ISettingsRepository>()
-                        .GetSystemSettingAsync("audit:networkPurposeOverrides");
-                }
-                if (!string.IsNullOrEmpty(overridesJson))
-                {
-                    try
-                    {
-                        var overrides = JsonSerializer.Deserialize<Dictionary<string, string>>(overridesJson);
-                        _vlanAnalyzer.ApplyPurposeOverrides(_cachedNetworks, overrides);
-                    }
-                    catch (JsonException ex)
-                    {
-                        _logger.LogWarning(ex, "Failed to parse network purpose overrides");
-                    }
-                }
+                _cachedNetworks = await ClassifyNetworksAsync(networkTask.Result);
             }
             else if (networkTask.IsFaulted)
             {

@@ -717,6 +717,19 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, UXG-Max, and UX7 (Gateway SSH)
   - Simulate TX power, antenna mode, or a disabled AP before changing anything
   - Walk-test signal markers over the heatmap
 
+### Guest Wi-Fi
+
+A page under Wi-Fi Optimizer, listed when the site has an enabled guest Wi-Fi network: a UniFi Hotspot network, or one on a network classified as Guest.
+
+- **Guests Now**, **Signed In**, **Returning**, and **Could Not Connect** counts for 24 hours, 7 days, or 30 days, for all guest networks or one
+- **Connection Details** - each guest network's security, Wi-Fi password, landing page password (shown or copied in one click), other sign-in methods, how long access lasts, and a QR code that joins it
+  - **Print Card** - a 5 x 7 in card with the QR code and sign-in details, in the UniFi landing page's own colors, logo, background, and welcome text, or plain; the password can be left off
+- **Guest Sign-ins** - new and returning guests per day, or per hour over 24 hours
+- **Connection Success** - how many guests joined, signed in, and never signed in, and what stopped the others (Wi-Fi password, IP address, DNS, RADIUS)
+- **Guests** table - each guest's network, status, access point, sign-in, end of access, and data, with search, column filters, presets, and sorting; a name opens Client Performance, which links back from the client's SSID
+- Banner for a guest network the Security Audit finds unencrypted, with **Fix it for me** and **View Finding**; the finding links back with **View Guests**
+- Keeps 180 days of connection attempts and sign-ins; UniFi Network keeps attempts for about two days
+
 ### AP Telemetry
 
 Opt-in data straight from the access points, turned on in **Settings - AP Telemetry** (Device SSH; Gateway SSH for a gateway). Supports U6 and U7 access points, MIPS

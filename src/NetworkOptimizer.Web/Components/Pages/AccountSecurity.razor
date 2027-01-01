@@ -140,7 +140,7 @@
         {
             <p class="account-note">Scan this code in your authenticator app, then enter the 6-digit code to finish.</p>
             <div class="account-qr">
-                <img src="@AuthenticatorQrCode.ToPngDataUri(_setup.OtpAuthUri)" alt="" width="200" height="200" />
+                <img src="@QrCodeImage.ToPngDataUri(_setup.OtpAuthUri)" alt="" width="200" height="200" />
             </div>
             <p class="account-note">Can't scan it? Copy this key into the app instead.</p>
             @* Grouped for reading; the copy button strips the spaces, so what reaches the clipboard is

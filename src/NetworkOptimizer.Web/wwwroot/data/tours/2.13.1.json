@@ -1,0 +1,21 @@
+{
+  "id": "2.13.1",
+  "kind": "whats-new",
+  "title": "What's new in v2.13.1",
+  "summary": "A page for your guest network",
+  "steps": [
+    {
+      "id": "guest-wifi",
+      "level": "major",
+      "url": "/guest-wifi",
+      "selector": "[data-tour=\"guest-wifi-connection-details\"]",
+      "title": "Guest Wi-Fi",
+      "listLabel": "See who got online, who couldn't, and hand out the password",
+      "body": "The guest password is **one click** away, and **Print Card** makes a card with a QR code in your UniFi landing page's style.\n\nBelow it, see how many guests signed in, and who gave up at the Wi-Fi password or the landing page.",
+      "placement": "bottom",
+      "waitMs": 12000,
+      "scroll": "top",
+      "optional": true
+    }
+  ]
+}

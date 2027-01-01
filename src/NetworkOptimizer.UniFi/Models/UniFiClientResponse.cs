@@ -24,6 +24,11 @@ public class UniFiClientResponse
     [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool IsGuest { get; set; }
 
+    /// <summary>A guest's landing page sign-in: false until they sign in. Null on a client that needs none.</summary>
+    [JsonPropertyName("authorized")]
+    [JsonConverter(typeof(FlexibleNullableBoolConverter))]
+    public bool? Authorized { get; set; }
+
     [JsonPropertyName("is_wired")]
     [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool IsWired { get; set; }

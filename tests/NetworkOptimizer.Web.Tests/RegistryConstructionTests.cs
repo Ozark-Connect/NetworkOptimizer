@@ -34,6 +34,8 @@ public class RegistryConstructionTests
         // ChannelMemoryRegistry / ChannelMemoryCollectionService / Program.cs
         { typeof(ChannelMemoryCollectionService), new[] { typeof(string) } },
         { typeof(ChannelMemoryRepository), new[] { typeof(string), typeof(bool) } },
+        // GuestWifiRegistry
+        { typeof(NetworkOptimizer.Web.Services.GuestWifi.GuestWifiCollector), new[] { typeof(string) } },
         // ModemMonitorRegistry
         { typeof(QmicliModemProvider), new[] { typeof(UniFiSshService) } },
         { typeof(NetgearNighthawkHotspotProvider), Array.Empty<Type>() },

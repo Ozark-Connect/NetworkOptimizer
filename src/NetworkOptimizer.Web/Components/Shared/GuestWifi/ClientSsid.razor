@@ -1,0 +1,30 @@
+@using NetworkOptimizer.Web.Services.GuestWifi
+@inject GuestWifiRegistry Guests
+@inject SiteContextService SiteContext
+@inject ILogger<ClientSsid> Logger
+
+@* A client's SSID. On a guest Wi-Fi network it opens the client's own row on the Guest Wi-Fi page. *@
+@if (_guest)
+{
+    <a href="@SiteContextService.WithSiteParam($"/guest-wifi?guest={Uri.EscapeDataString(Mac)}", SiteContext.Slug)" data-tooltip="SSID: View in Guest Wi-Fi">@Ssid</a>
+}
+else
+{
+    <span data-tooltip="SSID">@Ssid</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Ssid { get; set; } = "";
+    [Parameter, EditorRequired] public string Mac { get; set; } = "";
+
+    private bool _guest;
+    private string? _checked;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_checked == Ssid) return;
+        _checked = Ssid;
+        try { _guest = (await Guests.GetFor(SiteContext.Slug).GetNetworksAsync()).Any(n => n.Name == Ssid); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Could not tell whether the SSID is a guest network"); }
+    }
+}

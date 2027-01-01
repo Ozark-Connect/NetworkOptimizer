@@ -15,6 +15,18 @@ public static class GuestWifiEncryptionAnalyzer
     /// <summary>Metadata key holding the Wi-Fi network's ID.</summary>
     public const string WlanIdKey = "wlan_id";
 
+    /// <summary>Open security without OWE. On a password network <c>wpa3_support</c> means WPA3, so security is read first.</summary>
+    public static bool IsUnencrypted(UniFiWlanConfig wlan) =>
+        string.Equals(wlan.Security, "open", StringComparison.OrdinalIgnoreCase) && wlan.Wpa3Support != true;
+
+    /// <summary>A UniFi guest (Hotspot) network, or one that sits on a network classified as Guest. The Guest Wi-Fi page lists the same ones.</summary>
+    public static bool IsGuest(UniFiWlanConfig wlan, IReadOnlyList<NetworkInfo> networks) =>
+        wlan.IsGuest || NetworkOf(wlan, networks)?.Purpose == NetworkPurpose.Guest;
+
+    private static NetworkInfo? NetworkOf(UniFiWlanConfig wlan, IReadOnlyList<NetworkInfo> networks) =>
+        string.IsNullOrEmpty(wlan.NetworkConfId) ? null
+            : networks.FirstOrDefault(n => string.Equals(n.Id, wlan.NetworkConfId, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// One issue per enabled Open Wi-Fi network without OWE that is a UniFi guest (Hotspot) network or sits on a network
     /// classified as Guest.
@@ -24,14 +36,10 @@ public static class GuestWifiEncryptionAnalyzer
         var issues = new List<AuditIssue>();
         foreach (var wlan in wlans ?? [])
         {
-            // OWE only applies to Open security: on a password network wpa3_support means WPA3.
-            if (!wlan.Enabled || wlan.Wpa3Support == true
-                || !string.Equals(wlan.Security, "open", StringComparison.OrdinalIgnoreCase))
-                continue;
+            if (!wlan.Enabled || !IsUnencrypted(wlan)) continue;
 
-            var network = string.IsNullOrEmpty(wlan.NetworkConfId) ? null
-                : networks.FirstOrDefault(n => string.Equals(n.Id, wlan.NetworkConfId, StringComparison.OrdinalIgnoreCase));
-            if (!wlan.IsGuest && network?.Purpose != NetworkPurpose.Guest) continue;
+            var network = NetworkOf(wlan, networks);
+            if (!IsGuest(wlan, networks)) continue;
 
             issues.Add(new AuditIssue
             {
