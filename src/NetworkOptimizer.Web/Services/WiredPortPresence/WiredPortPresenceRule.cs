@@ -33,6 +33,22 @@ public static class WiredPortPresenceRule
     /// </summary>
     public const long UnicastFloorPackets = 20;
 
+    /// <summary>How recent the client's last listing on its own port has to be to stand in for a pass-through port.</summary>
+    public static readonly TimeSpan OwnPortLookback = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// Where a client listed on one of <paramref name="notClientPorts"/> really sits: the newest port of its
+    /// own within <see cref="OwnPortLookback"/>. Null when the listed port can be its own, or none is known.
+    /// </summary>
+    public static PortSighting? OwnPort(
+        IEnumerable<PortSighting> sightings, string clientMac, (string SwitchMac, int Port) listed,
+        IReadOnlySet<(string Mac, int Port)> notClientPorts, DateTime now) =>
+        !notClientPorts.Contains(listed)
+            ? null
+            : sightings.Where(s => string.Equals(s.ClientMac, clientMac, StringComparison.OrdinalIgnoreCase)
+                    && now - s.LastSeen <= OwnPortLookback && !notClientPorts.Contains((s.SwitchMac, s.Port)))
+                .MaxBy(s => s.LastSeen);
+
     /// <summary>
     /// Every client present by port. <paramref name="sightings"/> is the newest sighting per
     /// (switch, port, client); <paramref name="listedClientMacs"/> and <paramref name="occupiedPorts"/>

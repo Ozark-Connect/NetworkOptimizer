@@ -89,6 +89,23 @@ public class WiredPortPresenceService : IWiredPortPresenceService
         return macs;
     }
 
+    public async Task<PortSighting?> ResolveOwnPortAsync(string clientMac, string switchMac, int port)
+    {
+        if (!_connection.IsConnected || _connection.Client == null) return null;
+        var notClientPorts = NonClientPorts(await _connection.Client.GetDevicesAsync() ?? new List<UniFiDeviceResponse>());
+        var listed = (NormalizeMac(switchMac), port);
+        if (!notClientPorts.Contains(listed)) return null;
+
+        var live = _liveStats.GetFor(_siteContext.Slug);
+        var now = DateTime.UtcNow;
+        await SeedAsync(live, now);
+        return WiredPortPresenceRule.OwnPort(Sightings(live), NormalizeMac(clientMac), listed, notClientPorts, now);
+    }
+
+    private static List<PortSighting> Sightings(MonitoringLiveStats live) => live.GetPortOccupants()
+        .Select(o => new PortSighting(o.DeviceMac, o.Port, o.ClientMac, o.LastSeen, o.Ip, o.Name))
+        .ToList();
+
     private async Task<IReadOnlySet<string>> BuildLinkDownAsync()
     {
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -136,9 +153,7 @@ public class WiredPortPresenceService : IWiredPortPresenceService
             var now = DateTime.UtcNow;
             await SeedAsync(live, now);
 
-            var sightings = live.GetPortOccupants()
-                .Select(o => new PortSighting(o.DeviceMac, o.Port, o.ClientMac, o.LastSeen, o.Ip, o.Name))
-                .ToList();
+            var sightings = Sightings(live);
             if (sightings.Count == 0) return Array.Empty<WiredPortPresence>();
 
             var devices = await _connection.Client.GetDevicesAsync() ?? new List<UniFiDeviceResponse>();

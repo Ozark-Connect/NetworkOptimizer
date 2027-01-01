@@ -27,4 +27,11 @@ public interface IWiredPortPresenceService
     /// </summary>
     [RequireRole(Roles.Viewer)]
     Task<IReadOnlySet<string>> ListLinkDownAsync();
+
+    /// <summary>
+    /// The client's own port when the console lists it on one its traffic only passes through (the gateway
+    /// port its switch hangs from). Null when the listed port can be its own, or no other one is known.
+    /// </summary>
+    [RequireRole(Roles.Viewer)]
+    Task<PortSighting?> ResolveOwnPortAsync(string clientMac, string switchMac, int port);
 }

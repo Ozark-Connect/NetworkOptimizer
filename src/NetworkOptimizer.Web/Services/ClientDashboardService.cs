@@ -261,6 +261,23 @@ public class ClientDashboardService
         return true;
     }
 
+    /// <summary>Puts a wired client the console lists on a port it only passes through back on its own switch.</summary>
+    private async Task CorrectPassThroughPortAsync(ClientIdentity identity)
+    {
+        if (_portPresence == null || !identity.IsWired || string.IsNullOrEmpty(identity.SwitchMac)
+            || identity.SwitchPort is not int port) return;
+        try
+        {
+            if (await _portPresence.ResolveOwnPortAsync(identity.Mac, identity.SwitchMac, port) is not { } own) return;
+            identity.SwitchMac = own.SwitchMac;
+            identity.SwitchPort = own.Port;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Own port unavailable for {Mac}; the console's stands", identity.Mac);
+        }
+    }
+
     /// <summary>Listed wired clients whose port is down by the switch's own sample; empty where nothing monitors.</summary>
     private async Task<IReadOnlySet<string>> LinkDownMacsAsync()
     {
@@ -611,6 +628,7 @@ public class ClientDashboardService
                     return await IdentifyLegacyClientAsync(listed, listedIp);
                 var addressless = MapClientToIdentity(listed);
                 addressless.Ip = "";
+                await CorrectPassThroughPortAsync(addressless);
                 return addressless;
             }
 
@@ -688,6 +706,8 @@ public class ClientDashboardService
         var wifiManIp = WiFiManIpFor(clientIp, consoleIp);
         if (wifiManIp != clientIp)
             _consoleIpFor[clientIp] = wifiManIp;
+
+        await CorrectPassThroughPortAsync(identity);
 
         // The console keeps a wired client listed for minutes after its link drops. The
         // switch's own sample says the port is down, and a down port has nobody on it.

@@ -125,4 +125,28 @@ public class WiredPortPresenceRuleTests
         var p = Assert.Single(Run(sightings));
         Assert.Equal(1, p.Port);
     }
+
+    private static (string, int)? OwnPortOf(int listedPort, params (string Mac, int Port, double HoursAgo)[] seen)
+    {
+        const string client = "aa:bb:cc:dd:ee:01", gateway = "aa:bb:cc:dd:ee:10";
+        var now = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
+        // Another client on the gateway's own LAN port is never an answer for this one.
+        var sightings = seen.Select(s => new PortSighting(s.Mac, s.Port, client, now.AddHours(-s.HoursAgo), null, null))
+            .Append(new PortSighting(gateway, 5, "aa:bb:cc:dd:ee:02", now, null, null));
+        var own = WiredPortPresenceRule.OwnPort(sightings, client, (gateway, listedPort), new HashSet<(string, int)> { (gateway, 4) }, now);
+        return own == null ? null : (own.SwitchMac, own.Port);
+    }
+
+    [Fact]
+    public void A_client_listed_on_an_uplink_port_sits_on_its_own_newest_port()
+    {
+        const string gateway = "aa:bb:cc:dd:ee:10", sw = "aa:bb:cc:dd:ee:20";
+
+        Assert.Equal((sw, 2), OwnPortOf(4, (gateway, 4, 0), (sw, 2, 0.1), (sw, 7, 5)));
+        // Nothing of its own, or too long ago: the console's listing stands.
+        Assert.Null(OwnPortOf(4, (gateway, 4, 0)));
+        Assert.Null(OwnPortOf(4, (gateway, 4, 0), (sw, 2, 30)));
+        // Really moved to a client port on the gateway.
+        Assert.Null(OwnPortOf(5, (gateway, 5, 0), (sw, 2, 0.1)));
+    }
 }
