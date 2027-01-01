@@ -340,7 +340,9 @@ public static class ClientConnectionTimeline
     /// console keeps a client's events for about a week, and its readings for longer. A stretch the events
     /// only assume back to <paramref name="rangeStart"/> stays whole unless the readings show otherwise.
     /// </summary>
-    public static Result WithOlderStays(Result result, IReadOnlyList<BandSample> readings, DateTime rangeStart, DateTime eventsFrom)
+    /// <param name="offlineUntil">The range's end when the client is offline now, which counts its time away since its last stay.</param>
+    public static Result WithOlderStays(
+        Result result, IReadOnlyList<BandSample> readings, DateTime rangeStart, DateTime eventsFrom, DateTime? offlineUntil = null)
     {
         var stays = new List<(DateTime Start, DateTime End, string ApMac, List<BandSample> Readings)>();
         foreach (var reading in readings.Where(s => s.ApMac != null && s.At >= rangeStart && s.At < eventsFrom).OrderBy(s => s.At))
@@ -358,8 +360,9 @@ public static class ClientConnectionTimeline
 
         var segments = result.Segments.ToList();
         var newest = stays[^1];
-        // Whether the stretch the events begin in is the newest stay, still going.
-        var joins = segments.FirstOrDefault(s => s.End > eventsFrom) is { } open && open.Start <= eventsFrom
+        // Whether the stretch the events begin in is the newest stay, still going. One that starts right at the
+        // first event is its own: the stay before it is kept.
+        var joins = segments.FirstOrDefault(s => s.End > eventsFrom) is { } open && open.Start < eventsFrom
             && SameAp(open.ApMac, newest.ApMac) && eventsFrom - newest.End <= ReadingGap;
         if (joins && stays.Count == 1) return result;
 
@@ -372,7 +375,23 @@ public static class ClientConnectionTimeline
             ?? own.Select(s => s.ApName).LastOrDefault(n => !string.IsNullOrEmpty(n)) ?? mac;
         var older = stays.SelectMany(s => SplitByBand(
             new Segment(NameOf(s.ApMac, s.Readings), null, s.Start, s.End, null, null, null, s.ApMac, FromReadings: true), false, s.Readings));
-        return result with { Segments = older.Concat(segments).ToList() };
+        var all = older.Concat(segments).ToList();
+        return result with { Segments = all, LongestOffline = LongestWithOlder(result.LongestOffline, all, offlineUntil) };
+    }
+
+    /// <summary>
+    /// The longest offline time with the gaps after the older stays counted too. Only those: a later gap is
+    /// the events' own. One within <see cref="ReadingGap"/> can be a missing reading, so it is not counted.
+    /// </summary>
+    private static TimeSpan? LongestWithOlder(TimeSpan? longest, IReadOnlyList<Segment> segments, DateTime? offlineUntil)
+    {
+        for (var i = 0; i < segments.Count; i++)
+        {
+            if (!segments[i].FromReadings) continue;
+            var next = i + 1 < segments.Count ? segments[i + 1].Start : offlineUntil;
+            if (next - segments[i].End is { } gap && gap > ReadingGap && (longest == null || gap > longest)) longest = gap;
+        }
+        return longest;
     }
 
     /// <summary>

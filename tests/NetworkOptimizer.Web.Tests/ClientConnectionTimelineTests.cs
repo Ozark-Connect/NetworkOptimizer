@@ -385,6 +385,12 @@ public class ClientConnectionTimelineTests
     }
 
     [Fact]
+    public void A_visit_that_runs_up_to_the_first_event_is_kept()
+    {
+        Filled([On(Up, 12)], Hours(Switch, 6, 12)).Should().Equal((6, 12, "Office", true), (12, 24, "Office", false));
+    }
+
+    [Fact]
     public void One_missing_hour_is_not_a_gap_and_a_band_change_splits_an_older_visit()
     {
         Filled([On(ClientConnectionEventType.Connected, 20)], Hours(Switch, 1, 3).Concat(Hours(Switch, 4, 6)))
@@ -394,13 +400,13 @@ public class ClientConnectionTimelineTests
     }
 
     [Fact]
-    public void An_older_visit_changes_no_count()
+    public void An_older_visit_changes_neither_the_disconnects_nor_the_roams()
     {
         var day = ClientConnectionTimeline.Build([On(ClientConnectionEventType.Connected, 20)], Start, End, connectedNow: true);
 
         var r = ClientConnectionTimeline.WithOlderStays(day, Hours(Switch, 1, 3).ToList(), Start, EventsBegin);
 
-        (r.Disconnects, r.Roams, r.LongestOffline).Should().Be((day.Disconnects, day.Roams, day.LongestOffline));
+        (r.Disconnects, r.Roams).Should().Be((day.Disconnects, day.Roams));
         r.Segments[0].IsOpen.Should().BeFalse();
     }
 
@@ -451,5 +457,30 @@ public class ClientConnectionTimelineTests
         var events = new[] { Wired(Up, 1), Wired(Down, 2) };
 
         ClientConnectionTimeline.WithoutPassThrough(events, ClientConnectionTimeline.WiredHistory.None).Should().Equal(events);
+    }
+
+    private static double? LongestHours(
+        ClientConnectionEvent[] events, IEnumerable<ClientConnectionTimeline.BandSample> readings, bool online = true) =>
+        ClientConnectionTimeline.WithOlderStays(
+            ClientConnectionTimeline.Build(events, Start, End, online), readings.ToList(), Start, EventsBegin, online ? null : End)
+            .LongestOffline?.TotalHours;
+
+    [Fact]
+    public void The_longest_time_offline_counts_the_gaps_after_older_visits()
+    {
+        // Between two older visits, and from the last one to the first event.
+        LongestHours([On(Up, 13)], Hours(Switch, 0, 1).Concat(Hours(Switch, 9, 11))).Should().Be(8);
+        LongestHours([On(Up, 20)], Hours(Switch, 1, 3)).Should().Be(17);
+        // The events' own gap stays when it is the longer one.
+        LongestHours([On(Up, 12.5), On(Down, 13), On(Up, 23)], Hours(Switch, 8, 11)).Should().Be(10);
+        // Gone since an older visit, with no event to say so.
+        LongestHours([], Hours(Switch, 1, 3), online: false).Should().Be(21);
+        LongestHours([], Hours(Switch, 1, 3)).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_missing_reading_between_two_access_points_is_not_time_offline()
+    {
+        LongestHours([On(Up, 12)], Hours(OtherSwitch, 1, 5).Concat(Hours(Switch, 6, 12))).Should().BeNull();
     }
 }

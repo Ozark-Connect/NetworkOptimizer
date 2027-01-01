@@ -4773,7 +4773,8 @@
         _connectionTimeline = _client?.IsWired == true
             ? ClientConnectionTimeline.WithLinkSpeeds(_connectionTimeline, _wired.Links)
             : ClientConnectionTimeline.WithPhyRates(
-                ClientConnectionTimeline.WithOlderStays(_connectionTimeline, _bandHistory, from, _connectionEventsFrom), _bandHistory);
+                ClientConnectionTimeline.WithOlderStays(_connectionTimeline, _bandHistory, from, _connectionEventsFrom,
+                    offlineUntil: _client is { IsOffline: true } ? to : null), _bandHistory);
         var segments = _connectionTimeline.Segments;
         if (segments.Count == 0)
         {
