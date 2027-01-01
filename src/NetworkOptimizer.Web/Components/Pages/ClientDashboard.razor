@@ -3653,6 +3653,7 @@
 
         _traceHistory = traceTask.Result;
 
+        _connectionEventsFrom = ClientConnectionTimeline.EventsFrom(eventsTask.Result, DateTime.UtcNow);
         _connectionEvents = ClientConnectionTimeline.Listed(eventsTask.Result, from, to, connectedNow: _client?.IsOffline != true);
 
         await LoadBandHistoryAsync(from, to);
@@ -3673,6 +3674,7 @@
     private IReadOnlyList<ClientConnectionTimeline.LinkStep> _linkSteps = [];
     private List<ClientConnectionTimeline.BandSample> _bandHistory = new();
     private string? _bandHistoryKey;
+    private DateTime _connectionEventsFrom;
     private DateTime _bandHistoryAt;
 
     // The readings Connection History splits its bars by: a Wi-Fi client's band (and its PHY rates), a
@@ -3687,9 +3689,14 @@
         var key = $"{_client.Mac}|{_client.IsWired}|{_selectedTimeFilter}";
         var pace = TimeSpan.FromMinutes(_selectedTimeFilter is > 0 and <= 24 ? 1 : 5);
         if (key == _bandHistoryKey && DateTime.UtcNow - _bandHistoryAt < pace) return;
-        // "All" has no start of its own: the earliest event stands in, as on the chart.
+        // "All" has no start of its own: the earliest event stands in, and a Wi-Fi client's readings go back
+        // at least as far as the longest range.
         if (from == DateTime.MinValue)
+        {
             from = _connectionEvents.Count > 0 ? _connectionEvents.Min(e => e.Timestamp.UtcDateTime) : to;
+            var longest = to.AddHours(-_timeFilters.Max(f => f.hours));
+            if (!_client.IsWired && from > longest) from = longest;
+        }
         if (_client.IsWired) _linkSteps = await DashboardService.GetLinkSpeedHistoryAsync(_client, from, to,
             _connectionEvents.Where(e => e.Type == ClientConnectionEventType.Connected).Select(e => e.Timestamp.UtcDateTime).ToList());
         else _bandHistory = await DashboardService.GetBandHistoryAsync(_client.Mac, from, to);
@@ -4756,14 +4763,15 @@
     private void BuildConnectionChartData()
     {
         var (from, to) = GetTimeRange();
-        // "All" has no start of its own: the earliest event stands in.
-        if (from == DateTime.MinValue && _connectionEvents.Count > 0)
-            from = _connectionEvents.Min(e => e.Timestamp.UtcDateTime);
+        // "All" has no start of its own: the earliest event or reading stands in.
+        if (from == DateTime.MinValue)
+            from = _connectionEvents.Select(e => e.Timestamp.UtcDateTime).Concat(_bandHistory.Select(b => b.At)).DefaultIfEmpty(to).Min();
         _connectionTimeline = ClientConnectionTimeline.Build(
             _connectionEvents, from, to, connectedNow: _client?.IsOffline != true, bands: _bandHistory);
         _connectionTimeline = _client?.IsWired == true
             ? ClientConnectionTimeline.WithLinkSpeeds(_connectionTimeline, _linkSteps)
-            : ClientConnectionTimeline.WithPhyRates(_connectionTimeline, _bandHistory);
+            : ClientConnectionTimeline.WithPhyRates(
+                ClientConnectionTimeline.WithOlderStays(_connectionTimeline, _bandHistory, from, _connectionEventsFrom), _bandHistory);
         var segments = _connectionTimeline.Segments;
         if (segments.Count == 0)
         {
@@ -4847,6 +4855,7 @@
             _ when seg.BandChangedTo != null => $"Moved to {BandLabel(seg.BandChangedTo)}",
             _ when seg.LinkMbps.HasValue && seg.LinkChangedTo is int next => $"Changed to {DisplayFormatters.FormatLinkSpeed(next)}",
             _ when seg.LinkChangedTo != null => "",
+            _ when seg.FromReadings => "Times are to the nearest hour",
             _ => "Connected now",
         };
         var start = seg.Signal is int s ? $"{s} dBm at connect &middot; " : "";

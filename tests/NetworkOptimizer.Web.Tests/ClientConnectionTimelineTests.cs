@@ -343,4 +343,64 @@ public class ClientConnectionTimelineTests
             [new(Start.AddHours(3), null, band, 1_300_000, null, 60), new(Start.AddHours(5), null, band, 650_000, null)])
             .Segments[0].AvgTxKbps.Should().Be(1_250_000);
     }
+
+    // A range whose first 12 hours are older than the console's events.
+    private static readonly DateTime EventsBegin = Start.AddHours(12);
+
+    private static IEnumerable<ClientConnectionTimeline.BandSample> Hours(string ap, int from, int to, string band = "na", string? name = null) =>
+        Enumerable.Range(from, to - from).Select(h => new ClientConnectionTimeline.BandSample(Start.AddHours(h), ap, band, 500_000, 400_000, 60, name));
+
+    private static ClientConnectionEvent On(ClientConnectionEventType type, double hour) => new()
+    {
+        Type = type, Timestamp = Start.AddHours(hour), ApName = "Office", ApMac = Switch, RadioBand = "na",
+    };
+
+    private static List<(double From, double To, string Ap, bool Older)> Filled(
+        ClientConnectionEvent[] events, IEnumerable<ClientConnectionTimeline.BandSample> readings) =>
+        ClientConnectionTimeline.WithOlderStays(
+            ClientConnectionTimeline.Build(events, Start, End, connectedNow: true), readings.ToList(), Start, EventsBegin)
+            .Segments.Select(s => ((s.Start - Start).TotalHours, (s.End - Start).TotalHours, s.Ap, s.FromReadings)).ToList();
+
+    [Fact]
+    public void Visits_from_before_the_events_are_drawn_from_the_readings()
+    {
+        Filled([On(ClientConnectionEventType.Connected, 20)], Hours(Switch, 1, 3).Concat(Hours(OtherSwitch, 6, 8, name: "Hall")))
+            .Should().Equal((1, 3, "Office", true), (6, 8, "Hall", true), (20, 24, "Office", false));
+    }
+
+    [Fact]
+    public void A_client_that_never_left_keeps_its_one_whole_stretch()
+    {
+        // Readings that begin late are how far back they are kept, not when the client arrived.
+        Filled([On(ClientConnectionEventType.Connected, -5)], Hours(Switch, 4, 12)).Should().Equal((0, 24, "Office", false));
+        Filled([On(ClientConnectionEventType.Connected, -5)], []).Should().Equal((0, 24, "Office", false));
+    }
+
+    [Fact]
+    public void A_stretch_assumed_back_to_the_range_start_gives_way_to_what_the_readings_show()
+    {
+        // The first event is a disconnect: the client was on, but only since hour 9.
+        Filled([On(ClientConnectionEventType.Disconnected, 15)], Hours(Switch, 1, 3).Concat(Hours(Switch, 9, 12)))
+            .Should().Equal((1, 3, "Office", true), (9, 15, "Office", false));
+    }
+
+    [Fact]
+    public void One_missing_hour_is_not_a_gap_and_a_band_change_splits_an_older_visit()
+    {
+        Filled([On(ClientConnectionEventType.Connected, 20)], Hours(Switch, 1, 3).Concat(Hours(Switch, 4, 6)))
+            .Should().Equal((1, 6, "Office", true), (20, 24, "Office", false));
+        Filled([On(ClientConnectionEventType.Connected, 20)], Hours(Switch, 1, 3).Concat(Hours(Switch, 3, 5, "6e")))
+            .Should().Equal((1, 3, "Office", true), (3, 5, "Office", true), (20, 24, "Office", false));
+    }
+
+    [Fact]
+    public void An_older_visit_changes_no_count()
+    {
+        var day = ClientConnectionTimeline.Build([On(ClientConnectionEventType.Connected, 20)], Start, End, connectedNow: true);
+
+        var r = ClientConnectionTimeline.WithOlderStays(day, Hours(Switch, 1, 3).ToList(), Start, EventsBegin);
+
+        (r.Disconnects, r.Roams, r.LongestOffline).Should().Be((day.Disconnects, day.Roams, day.LongestOffline));
+        r.Segments[0].IsOpen.Should().BeFalse();
+    }
 }

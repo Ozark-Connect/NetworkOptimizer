@@ -466,7 +466,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - **Throughput** history from 1h to 30d: average, peak (up to 24h), WAN share, and speed test marks (InfluxDB), also while the client is offline
   - Under **Live Throughput**: the client's flows through the gateway, their rate, and busiest apps ([On-Site Agent](#on-site-agent))
 - **Signal** - noise, SNR, TX power, radio peers, read-only **Signal Map**, signal history (gaps while offline) and log with TX retries
-- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band with their average PHY rates, offline gaps, disconnect and roam counts), connection events with their SSID, and trace changes. A wired client's history and events show its link speed and every change of it
+- **Connection** - **Network Path** with bottleneck, **Connection History** timeline (a lane per AP, stretches colored by band with their average PHY rates, offline gaps, disconnect and roam counts, visits from before the UniFi Console's events), connection events with their SSID, and trace changes. A wired client's history and events show its link speed and every change of it
 - **Data / Apps** - WAN vs LAN + WAN totals, usage chart, and per-application breakdown
   - Rolled up hourly per client and per port, with a 30-day backfill on first run
   - **Live Traffic** - the client's flows right now, ranked by rate, sortable, filterable, with per-flow detail and the destination's hover card, **Trace** included ([On-Site Agent](#on-site-agent))

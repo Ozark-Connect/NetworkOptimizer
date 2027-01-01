@@ -1301,8 +1301,10 @@ public class ClientDashboardService
             .ToListAsync();
         var samples = local.Select(l => new ClientConnectionTimeline.BandSample(l.Timestamp, l.ApMac, l.Band!)).ToList();
 
+        IReadOnlyDictionary<string, string> names = new Dictionary<string, string>();
         try
         {
+            names = await CurrentDeviceNamesAsync();
             // Two reads past 48 hours, on purpose: an hourly point is stamped at the top of its hour, so a stay
             // that began inside the hour would have no reading, and the newest stays are the ones looked at.
             var fineFrom = to - FineMetricsSpan;
@@ -1326,7 +1328,7 @@ public class ClientDashboardService
         void Add(IEnumerable<ClientWiFiMetrics> metrics, int minutes) => samples.AddRange(metrics
             .Where(m => !m.IsDailyFill && RadioCode(m.Band) != null)
             .Select(m => new ClientConnectionTimeline.BandSample(
-                m.Timestamp.UtcDateTime, m.ApMac, RadioCode(m.Band)!, m.TxRateKbps, m.RxRateKbps, minutes)));
+                m.Timestamp.UtcDateTime, m.ApMac, RadioCode(m.Band)!, m.TxRateKbps, m.RxRateKbps, minutes, CurrentName(names, m.ApMac))));
     }
 
     /// <summary>Most switch ports one client's link speed is read for, so a client that moves a lot stays cheap.</summary>

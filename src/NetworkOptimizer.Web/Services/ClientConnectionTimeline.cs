@@ -22,14 +22,16 @@ public static class ClientConnectionTimeline
     /// <param name="AvgRxKbps">The AP's average RX PHY rate from it.</param>
     /// <param name="LinkMbps">A wired client's negotiated link speed, when known.</param>
     /// <param name="LinkChangedTo">The speed the link changed to, when that ended the stretch.</param>
+    /// <param name="FromReadings">Drawn from readings, from before the console's events: its ends are only as close as they are.</param>
     public sealed record Segment(
         string Ap, string? Band, DateTime Start, DateTime End,
         int? Signal, int? EndSignal, ClientConnectionEventType? EndedBy,
         string? ApMac = null, string? BandChangedTo = null,
-        long? AvgTxKbps = null, long? AvgRxKbps = null, int? LinkMbps = null, int? LinkChangedTo = null)
+        long? AvgTxKbps = null, long? AvgRxKbps = null, int? LinkMbps = null, int? LinkChangedTo = null,
+        bool FromReadings = false)
     {
         /// <summary>Whether the stretch runs to the end of the range, with nothing that ended it.</summary>
-        public bool IsOpen => EndedBy == null && BandChangedTo == null && LinkChangedTo == null;
+        public bool IsOpen => EndedBy == null && BandChangedTo == null && LinkChangedTo == null && !FromReadings;
     }
 
     /// <summary>
@@ -37,7 +39,8 @@ public static class ClientConnectionTimeline
     /// A PHY rate is the average over the <paramref name="Minutes"/> from <paramref name="At"/>, which weigh it.
     /// </summary>
     public sealed record BandSample(
-        DateTime At, string? ApMac, string Band, long? TxKbps = null, long? RxKbps = null, int Minutes = 5);
+        DateTime At, string? ApMac, string Band, long? TxKbps = null, long? RxKbps = null, int Minutes = 5,
+        string? ApName = null);
 
     /// <summary>A stay of a wired client on one switch port, from <paramref name="From"/> until the next one.</summary>
     public sealed record PortStay(DateTime From, string SwitchMac, int Port);
@@ -251,6 +254,49 @@ public static class ClientConnectionTimeline
                 };
             }
         }
+    }
+
+    // One missing hourly reading is not a visit's end.
+    private static readonly TimeSpan ReadingGap = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// The stretches with the stays from before <paramref name="eventsFrom"/> added, out of the readings: the
+    /// console keeps a client's events for about a week, and its readings for longer. A stretch the events
+    /// only assume back to <paramref name="rangeStart"/> stays whole unless the readings show otherwise.
+    /// </summary>
+    public static Result WithOlderStays(Result result, IReadOnlyList<BandSample> readings, DateTime rangeStart, DateTime eventsFrom)
+    {
+        var stays = new List<(DateTime Start, DateTime End, string ApMac, List<BandSample> Readings)>();
+        foreach (var reading in readings.Where(s => s.ApMac != null && s.At >= rangeStart && s.At < eventsFrom).OrderBy(s => s.At))
+        {
+            var end = reading.At.AddMinutes(reading.Minutes);
+            if (end > eventsFrom) end = eventsFrom;
+            if (stays.Count > 0 && stays[^1] is var last && SameAp(last.ApMac, reading.ApMac) && reading.At - last.End <= ReadingGap)
+            {
+                last.Readings.Add(reading);
+                stays[^1] = last with { End = end > last.End ? end : last.End };
+            }
+            else stays.Add((reading.At, end, reading.ApMac!, [reading]));
+        }
+        if (stays.Count == 0) return result;
+
+        var segments = result.Segments.ToList();
+        var newest = stays[^1];
+        // Whether the stretch the events begin in is the newest stay, still going.
+        var joins = segments.FirstOrDefault(s => s.End > eventsFrom) is { } open && open.Start <= eventsFrom
+            && SameAp(open.ApMac, newest.ApMac) && eventsFrom - newest.End <= ReadingGap;
+        if (joins && stays.Count == 1) return result;
+
+        var knownFrom = joins ? newest.Start : eventsFrom;
+        if (joins) stays.RemoveAt(stays.Count - 1);
+        segments = segments.Where(s => s.End > knownFrom).Select(s => s.Start < knownFrom ? s with { Start = knownFrom } : s).ToList();
+
+        string NameOf(string mac, List<BandSample> own) =>
+            result.Segments.FirstOrDefault(s => s.ApMac != null && SameAp(s.ApMac, mac))?.Ap
+            ?? own.Select(s => s.ApName).LastOrDefault(n => !string.IsNullOrEmpty(n)) ?? mac;
+        var older = stays.SelectMany(s => SplitByBand(
+            new Segment(NameOf(s.ApMac, s.Readings), null, s.Start, s.End, null, null, null, s.ApMac, FromReadings: true), false, s.Readings));
+        return result with { Segments = older.Concat(segments).ToList() };
     }
 
     /// <summary>
