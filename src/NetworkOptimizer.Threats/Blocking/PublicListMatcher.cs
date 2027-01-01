@@ -66,4 +66,15 @@ public interface IPublicListLookup
 {
     /// <summary>The site's enabled lists as of the last blocking cycle (null site = default site).</summary>
     PublicListMatcher For(string? site);
+
+    /// <summary>Completes once every site's lists have been built, or tried, since the app started. <see cref="For"/> is empty until then.</summary>
+    Task Loaded { get; }
+
+    /// <summary>
+    /// The traffic-flows reads that find every allowed flow from a device to an address in <paramref name="lists"/>
+    /// (what <see cref="For"/> returned) since <paramref name="start"/>: none while the site's gateway agent blocked
+    /// them all, and otherwise what could have got through. Null when only a read of every flow finds them. The
+    /// gateway's own connections are never blocked, and are not covered.
+    /// </summary>
+    IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? ContactReads(string? site, PublicListMatcher lists, DateTime start);
 }

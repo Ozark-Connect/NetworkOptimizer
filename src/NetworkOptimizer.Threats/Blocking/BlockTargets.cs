@@ -159,6 +159,12 @@ public interface IGatewayAgentBlocklist
     /// <summary>Whether a gateway agent of the site has applied <paramref name="fingerprint"/> with its rules in place.</summary>
     bool IsEnforcing(string? site, string fingerprint);
 
+    /// <summary>
+    /// Since when every connected gateway agent of the site has reported its rules in place without a break, or null
+    /// when one has not, or has not applied <paramref name="fingerprint"/>.
+    /// </summary>
+    DateTime? EnforcingSince(string? site, string fingerprint) => null;
+
     /// <summary>What is wrong with the site's connected gateway agent, or null when nothing is.</summary>
     string? Problem(string? site, string fingerprint);
 

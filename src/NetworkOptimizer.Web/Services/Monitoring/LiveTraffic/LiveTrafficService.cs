@@ -71,6 +71,9 @@ public sealed class LiveTrafficService : ILiveTrafficService
     /// <summary>Pages per older ten-minute window: a busy site writes more than one page in ten minutes.</summary>
     private const int BackfillWindowPages = 4;
 
+    private static DateTime Oldest(IEnumerable<UniFiTrafficFlow> read) =>
+        DateTimeOffset.FromUnixTimeMilliseconds(read.Min(f => f.Time)).UtcDateTime;
+
     private readonly LiveTrafficRegistry _registry;
     private readonly AgentTunnelRegistry _tunnels;
     private readonly SiteContextService _site;
@@ -251,10 +254,13 @@ public sealed class LiveTrafficService : ILiveTrafficService
         if (client == null) return cache.BuildView(query, LiveHistoryState.NoConsole, now);
         if (client.TrafficFlowsUnsupported) return cache.BuildView(query, LiveHistoryState.Unsupported, now);
 
-        if (cache.RefreshDue(now))
+        // The first load is awaited so the page opens on data: a client's records whole, the site's newest page.
+        // Later refreshes run behind the view.
+        if (!clientOnly && !cache.Loaded)
+            await cache.OpenAsync(now, newestIn => RefreshHistoryAsync(slug, cache, client, null, CancellationToken.None, newestIn)).WaitAsync(ct);
+        else if (cache.RefreshDue(now))
         {
             var filter = clientOnly ? mac : null;
-            // The first load is awaited so the page opens on data; later refreshes run behind the view.
             if (!cache.Loaded) await RefreshHistoryAsync(slug, cache, client, filter, ct);
             else _ = Task.Run(() => RefreshHistoryAsync(slug, cache, client, filter, CancellationToken.None));
         }
@@ -322,7 +328,8 @@ public sealed class LiveTrafficService : ILiveTrafficService
 
     /// <param name="mac">One client's MAC: only its records are read (as either end), and nothing is
     /// recorded in the console client's shared cache, which stands for the whole site.</param>
-    private async Task RefreshHistoryAsync(string slug, FlowHistoryCache cache, UniFiApiClient client, string? mac, CancellationToken ct)
+    private async Task RefreshHistoryAsync(string slug, FlowHistoryCache cache, UniFiApiClient client, string? mac, CancellationToken ct,
+        Action? newestIn = null)
     {
         var ok = true;
         var generation = cache.Generation;
@@ -378,6 +385,9 @@ public sealed class LiveTrafficService : ILiveTrafficService
                     var result = await client.GetTrafficFlowPageAsync(from, to, page, FlowHistoryCache.PageSize, ct, sourceMac, destinationMac);
                     if (result == null) return (false, false, read);
                     cache.Merge(result.Data, DateTime.UtcNow, generation);
+                    newestIn?.Invoke();
+                    // The last viewer left: the rest of the window is for nobody.
+                    if (cache.Generation != generation) return (true, false, read);
                     read.AddRange(result.Data);
                     if (result.Data.Count < FlowHistoryCache.PageSize) return (true, true, read);
                 }
@@ -398,7 +408,8 @@ public sealed class LiveTrafficService : ILiveTrafficService
                 ok = asSource.Answered && asDestination.Answered;
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // A request timeout is an OperationCanceledException too.
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             ok = false;
             _logger.LogDebug(ex, "Live Traffic: History refresh failed for site {Slug}", slug);
@@ -489,34 +500,47 @@ public sealed class LiveTrafficService : ILiveTrafficService
                 store.SetTunnelNames(WireGuardClientNames(networks));
             }
 
-            if (flows)
+            // While the first read runs and nothing has come of it yet, a second would only read the same pages.
+            if (flows && store.BeginFirstRead() is var first && (first || !store.UniFiBackfilling))
             {
                 var to = DateTime.UtcNow;
                 var from = store.UniFiFetchFrom(to);
-                // A first read takes what the client's shared cache already covers (Threat Intelligence
-                // reads every record each minute) and asks the console only for what is newer.
-                if (store.UniFiBackfilling && client.FlowCache.Covered is { } covered
-                    && covered.From <= from && covered.To > from)
+                // Until the first read gets further back, so one that fails leaves no gap.
+                var oldest = to;
+                try
                 {
-                    store.MergeUniFiFlows(client.FlowCache.Since(from));
-                    from = (covered.To - TimeSpan.FromSeconds(30)).UtcDateTime;
-                }
-                var pages = store.UniFiBackfilling ? BackfillPages : MaxPages;
-                var read = new List<UniFiTrafficFlow>();
-                var complete = false;
-                for (var page = 0; page < pages; page++)
-                {
-                    var result = await client.GetTrafficFlowPageAsync(from, to, page, PageSize);
-                    if (result == null) break;
-                    store.MergeUniFiFlows(result.Data);
-                    read.AddRange(result.Data);
-                    if (result.Data.Count < PageSize)
+                    var asked = from;
+                    // A first read takes what the client's shared cache already covers (Threat Intelligence
+                    // sometimes reads every record) and asks the console only for what is newer.
+                    if (first && client.FlowCache.Covered is { } covered
+                        && covered.From <= from && covered.To > from)
                     {
-                        complete = true;
-                        break;
+                        store.MergeUniFiFlows(client.FlowCache.Since(from));
+                        from = (covered.To - TimeSpan.FromSeconds(30)).UtcDateTime;
                     }
+                    var pages = first ? BackfillPages : MaxPages;
+                    var read = new List<UniFiTrafficFlow>();
+                    var complete = false;
+                    for (var page = 0; page < pages; page++)
+                    {
+                        var result = await client.GetTrafficFlowPageAsync(from, to, page, PageSize);
+                        if (result == null) break;
+                        store.MergeUniFiFlows(result.Data);
+                        read.AddRange(result.Data);
+                        if (result.Data.Count < PageSize)
+                        {
+                            complete = true;
+                            break;
+                        }
+                    }
+                    if (complete) client.FlowCache.Record(from, to, read, DateTimeOffset.UtcNow);
+                    if (complete) oldest = asked;
+                    else if (read.Count > 0) oldest = Oldest(read);
                 }
-                if (complete) client.FlowCache.Record(from, to, read, DateTimeOffset.UtcNow);
+                finally
+                {
+                    if (first) store.EndFirstRead(oldest);
+                }
 
                 // One older window per refresh, until long-running flows have found their records.
                 if (store.NextBackfillWindow(to) is { } window)
@@ -527,6 +551,7 @@ public sealed class LiveTrafficService : ILiveTrafficService
                         if (result == null) break;
                         store.MergeBackfill(result.Data);
                         if (result.Data.Count < PageSize) break;
+                        if (page == BackfillWindowPages - 1) store.ContinueBackfillFrom(Oldest(result.Data));
                     }
                 }
 

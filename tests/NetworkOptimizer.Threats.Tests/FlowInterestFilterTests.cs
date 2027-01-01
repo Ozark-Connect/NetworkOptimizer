@@ -201,4 +201,32 @@ public class FlowInterestFilterTests
         Assert.False(FlowInterestFilter.IsReplyTo(Blocked("203.0.113.7", 80, 54321), outgoing));
         Assert.False(FlowInterestFilter.IsReplyTo(Blocked("203.0.113.50", 443, 54321), outgoing));
     }
+
+    /// <summary>
+    /// The console side of a filtered read: parts are combined, values within a part are alternatives.
+    /// </summary>
+    private static bool ConsoleReturns(FlowInterestFilter.FlowReadFilter filter, string action, string risk, string direction, int port) =>
+        (filter.Action?.Contains(action) ?? true) && (filter.Risk?.Contains(risk) ?? true)
+        && (filter.Direction?.Contains(direction) ?? true) && (filter.DestinationPorts?.Contains(port.ToString()) ?? true);
+
+    [Fact]
+    public void FilteredReads_ReturnExactlyWhatTheFullReadKeeps()
+    {
+        FlowInterestFilter.FlowReadFilter[] reads = [.. FlowInterestFilter.AllowedReads, FlowInterestFilter.BlockedRead];
+        var kept = 0;
+        foreach (var action in new[] { "allowed", "blocked" })
+        foreach (var risk in new[] { "low", "medium", "high" })
+        foreach (var direction in new[] { "incoming", "outgoing", "local" })
+        foreach (var port in Enumerable.Range(0, 65536))
+        {
+            var filtered = reads.Any(r => ConsoleReturns(r, action, risk, direction, port));
+            // Everything but these is decided by the port, so one port stands for the rest.
+            if ((action == "blocked" || risk != "low" || direction == "local") && port > 0) break;
+            var full = FlowInterestFilter.IsInteresting(Parse(
+                $$$"""{"action": "{{{action}}}", "risk": "{{{risk}}}", "direction": "{{{direction}}}", "destination": {"port": {{{port}}}}}"""));
+            Assert.True(filtered == full, $"{action} {risk} {direction} {port}: filtered {filtered}, full {full}");
+            if (full) kept++;
+        }
+        Assert.True(kept > 0);
+    }
 }

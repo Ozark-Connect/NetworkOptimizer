@@ -348,9 +348,27 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         }, ct);
     }
 
+    private readonly TaskCompletionSource _firstCycle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <inheritdoc />
+    public Task Loaded => _firstCycle.Task;
+
     internal async Task RunCycleAsync(DateTime now, CancellationToken ct)
     {
+        try
+        {
+            await CycleAsync(now, ct);
+        }
+        finally
+        {
+            _firstCycle.TrySetResult();
+        }
+    }
+
+    private async Task CycleAsync(DateTime now, CancellationToken ct)
+    {
         if (_startedAt == DateTime.MinValue) _startedAt = now;
+        _cycleClock.Restart();
         CheckIpsCorroboration(now);
         var sites = await SitesAsync(ct);
         await MarkReleasedConsolesAsync(sites, now, ct);
@@ -578,10 +596,25 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             : [];
         _agentInputs[Key(site)] = (feeds, feedsOut, exceptions);
         // An IPS block since this cycle read its blocks already went out with a newer set; the cycle it triggered follows.
+        bool pushed;
         lock (_pushGate)
         {
-            if (version == Volatile.Read(ref _ipsVersion))
+            pushed = version == Volatile.Read(ref _ipsVersion);
+            if (pushed)
                 PushToGatewayAgent(site, settings, desired, feeds, feedsOut, exceptions, now);
+        }
+        if (pushed && settings is { Mode: BlockingMode.Enforce, TargetGateway: true, FeedsOutbound: true })
+        {
+            // Starts over after a missed cycle or a lapse.
+            var last = _outboundCoverage.TryGetValue(Key(site), out var previous) && now - previous.At <= BlockedOutboundStale
+                && AgentsEnforcingSince(site) != null ? previous : null;
+            // Blocked from when the set went out, which other sites and list downloads can hold back.
+            _outboundCoverage[Key(site)] = OutboundListCoverage.Next(last, For(site), feedsOut, exceptions, now,
+                now + _cycleClock.Elapsed + AgentConfirmsWithin);
+        }
+        else
+        {
+            _outboundCoverage.TryRemove(Key(site), out _);
         }
         if (_gatewayResyncRequested.TryRemove(Key(site), out _))
             ForgetGatewayWrites(site);
@@ -628,6 +661,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         }
         var sentExceptions = enabled ? exceptions : [];
         var fingerprint = AgentFingerprint(enabled, desired, feeds, outbound.Count > 0, outbound.Select(o => o.Address), sentExceptions);
+        _agentFingerprint[Key(site)] = fingerprint;
         var connected = _agents.Push(site, enabled, entries, outbound, fingerprint, feedEntries, sentExceptions);
         var held = entries.Count + feedEntries.Count;
         // An agent that was enforcing and dropped off is most often restarting. Its rules stay on the gateway
@@ -1139,6 +1173,39 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
     /// <inheritdoc />
     public PublicListMatcher For(string? site) =>
         _listMatchers.TryGetValue(Key(site), out var matcher) ? matcher : PublicListMatcher.Empty;
+
+    // A changed set still counts as enforced while its confirmation is awaited, so blocking is counted from after that.
+    private static readonly TimeSpan AgentConfirmsWithin = TimeSpan.FromMinutes(2);
+    // Cycles run every minute; without one for this long, nobody has checked the settings or the lists.
+    private static readonly TimeSpan BlockedOutboundStale = TimeSpan.FromMinutes(5);
+
+    private readonly System.Diagnostics.Stopwatch _cycleClock = new();
+
+    // Per site, what its outbound lists have let through as of its last cycle.
+    private readonly ConcurrentDictionary<string, OutboundListCoverage> _outboundCoverage = new();
+    // The set each site's gateway agents were last sent.
+    private readonly ConcurrentDictionary<string, string> _agentFingerprint = new();
+
+    private DateTime? AgentsEnforcingSince(string? site) =>
+        _agentFingerprint.TryGetValue(Key(site), out var fingerprint) ? _agents?.EnforcingSince(site, fingerprint) : null;
+
+    /// <inheritdoc />
+    public IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? ContactReads(string? site, PublicListMatcher lists, DateTime start) =>
+        ContactReads(site, lists, start, DateTime.UtcNow);
+
+    internal IReadOnlyList<Analysis.FlowInterestFilter.FlowReadFilter>? ContactReads(string? site, PublicListMatcher lists, DateTime start, DateTime now) =>
+        // The lists are replaced a moment before their coverage is: a caller holding one without the other reads everything.
+        _outboundCoverage.TryGetValue(Key(site), out var coverage) && ReferenceEquals(coverage.Lists, lists)
+            && BlockedOutboundSince(site, now) <= start ? coverage.Reads(start) : null;
+
+    // Since when the site's outbound lists are blocked but for what the coverage itself looks up; null while they are not.
+    internal DateTime? BlockedOutboundSince(string? site, DateTime now)
+    {
+        if (!_outboundCoverage.TryGetValue(Key(site), out var blocked) || now - blocked.At > BlockedOutboundStale
+            || AgentsEnforcingSince(site) is not { } agents)
+            return null;
+        return agents > blocked.Since ? agents : blocked.Since;
+    }
 
     // When each site's detected-attacker Network List last changed on the console, i.e. last reprovisioned the gateway.
     private readonly Dictionary<string, DateTime> _blocksWrittenAt = new();

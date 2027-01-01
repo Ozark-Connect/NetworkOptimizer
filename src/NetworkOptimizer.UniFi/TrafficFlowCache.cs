@@ -4,7 +4,7 @@ namespace NetworkOptimizer.UniFi;
 
 /// <summary>
 /// The console's recent traffic-flows records, kept per <see cref="UniFiApiClient"/> so its readers share
-/// them: Threat Intelligence's collector reads every record each minute, and Live Traffic's views open
+/// them: Threat Intelligence's collector sometimes reads every record, and Live Traffic's views open
 /// from here instead of reading the last hour again. On a Cloud Gateway the console is the gateway, so
 /// every repeated read is load on it.
 /// Only a complete, unfiltered read (every page, to a short one) is recorded, and the span it covers is
@@ -22,7 +22,8 @@ public sealed class TrafficFlowCache
 
     /// <summary>
     /// Records one complete, unfiltered read of [<paramref name="from"/>, <paramref name="to"/>]. A read
-    /// that meets or overlaps the covered span extends it; one with a gap before it starts a new span.
+    /// that meets or overlaps the covered span extends it; one with a gap before it starts a new span, which
+    /// takes over once it is the longer: until then a view reads only what came after the covered one.
     /// </summary>
     public void Record(DateTimeOffset from, DateTimeOffset to, IEnumerable<UniFiTrafficFlow> records, DateTimeOffset now)
     {
@@ -31,19 +32,33 @@ public sealed class TrafficFlowCache
             foreach (var r in records)
                 if (!string.IsNullOrEmpty(r.Id)) _byId[r.Id] = r;
 
-            if (_coveredTo is { } coveredTo && _coveredFrom is { } coveredFrom && from <= coveredTo && to >= coveredFrom)
-            {
-                _coveredFrom = from < coveredFrom ? from : coveredFrom;
-                _coveredTo = to > coveredTo ? to : coveredTo;
-            }
-            else if (_coveredTo == null || to > _coveredTo)
-            {
-                _coveredFrom = from;
-                _coveredTo = to;
-            }
+            var read = (From: from, To: to);
+            if (_later is { } later && Meets(later, read)) read = Join(later, read);
+            if (_coveredFrom is not { } coveredFrom || _coveredTo is not { } coveredTo)
+                Cover(read);
+            else if (Meets((coveredFrom, coveredTo), read))
+                Cover(Join((coveredFrom, coveredTo), read));
+            else if (to > coveredTo)
+                _later = read;
             Prune(now);
+            if (_later is { } l && (_coveredTo is not { } t || _coveredFrom is not { } f || l.To - l.From >= t - f)) Cover(l);
         }
     }
+
+    // The span being read since a gap, while it is the shorter one.
+    private (DateTimeOffset From, DateTimeOffset To)? _later;
+
+    private void Cover((DateTimeOffset From, DateTimeOffset To) span)
+    {
+        (_coveredFrom, _coveredTo) = span;
+        _later = null;
+    }
+
+    private static bool Meets((DateTimeOffset From, DateTimeOffset To) a, (DateTimeOffset From, DateTimeOffset To) b) =>
+        b.From <= a.To && b.To >= a.From;
+
+    private static (DateTimeOffset From, DateTimeOffset To) Join((DateTimeOffset From, DateTimeOffset To) a, (DateTimeOffset From, DateTimeOffset To) b) =>
+        (a.From < b.From ? a.From : b.From, a.To > b.To ? a.To : b.To);
 
     /// <summary>The span complete reads have covered, or null before the first one.</summary>
     public (DateTimeOffset From, DateTimeOffset To)? Covered
@@ -70,6 +85,7 @@ public sealed class TrafficFlowCache
         {
             _byId.Clear();
             _coveredFrom = _coveredTo = null;
+            _later = null;
         }
     }
 

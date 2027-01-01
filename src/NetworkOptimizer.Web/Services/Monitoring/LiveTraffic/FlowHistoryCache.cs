@@ -19,7 +19,8 @@ public sealed class FlowHistoryCache
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(60);
     private static readonly TimeSpan ViewerTimeout = TimeSpan.FromMinutes(2);
     public const int PageSize = 500;
-    public const int MaxPages = 40;
+    /// <summary>As many as the records kept: a first load reads all it can hold.</summary>
+    public const int MaxPages = MaxRecords / PageSize;
     private const int MaxRecords = 25_000;
 
     private readonly object _gate = new();
@@ -86,6 +87,25 @@ public sealed class FlowHistoryCache
     }
 
     // ---------------------------------------------------------------- refresh
+
+    private Task _firstLoad = Task.CompletedTask;
+
+    /// <summary>
+    /// Runs the first load, one at a time however many viewers wait, and returns once it has the newest records: the
+    /// rest of the window can take a slow console minutes, and fills in behind the view. <paramref name="load"/> is
+    /// given what to call when those records are in.
+    /// </summary>
+    public Task OpenAsync(DateTime now, Func<Action, Task> load)
+    {
+        var newest = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (_loaded || !_firstLoad.IsCompleted || now - _lastRefresh < RefreshEvery) return Task.CompletedTask;
+            _lastRefresh = now;
+            _firstLoad = Task.Run(() => load(() => newest.TrySetResult()));
+            return Task.WhenAny(_firstLoad, newest.Task);
+        }
+    }
 
     /// <summary>True at most once per <see cref="RefreshEvery"/>: the caller then runs one refresh.</summary>
     public bool RefreshDue(DateTime now)

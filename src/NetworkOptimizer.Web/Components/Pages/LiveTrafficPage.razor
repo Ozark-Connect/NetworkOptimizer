@@ -1547,7 +1547,7 @@
 
         var h = _history;
         @* Some Gateways (a UDR7, for one) log only what they block: History then holds no allowed flows at all. *@
-        if (h.TotalFlows > 0 && h.TotalBlocked == h.TotalFlows)
+        if (h.State != LiveHistoryState.Loading && h.TotalFlows > 0 && h.TotalBlocked == h.TotalFlows)
         {
             <div class="connection-banner pwa-banner">
                 <div class="banner-content">
@@ -1605,7 +1605,11 @@
                 }
             </div>
             <div class="card-body">
-                @if (_groupBy != LiveTrafficGroupBy.Flows)
+                @if (h.State == LiveHistoryState.Loading && h.MatchingFlows == 0)
+                {
+                    <div class="loading-container"><div class="spinner"></div></div>
+                }
+                else if (_groupBy != LiveTrafficGroupBy.Flows)
                 {
                     @GroupTable(h.Groups, history: true)
                 }
@@ -1676,7 +1680,7 @@
     }
 
     private static string RetentionLabel(LiveHistoryView h) =>
-        h.Oldest is { } oldest ? $"about the last {TimeFormatHelper.FormatDuration(DateTime.UtcNow - oldest)}" : "a short window";
+        h.State != LiveHistoryState.Loading && h.Oldest is { } oldest ? $"about the last {TimeFormatHelper.FormatDuration(DateTime.UtcNow - oldest)}" : "a short window";
 
     // ---------------------------------------------------------------- rendering helpers
 

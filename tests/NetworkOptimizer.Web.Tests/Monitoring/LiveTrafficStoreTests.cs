@@ -1011,6 +1011,41 @@ public class LiveTrafficStoreTests
     }
 
     [Fact]
+    public void BackfillContinuesWhereAReadStoppedShort()
+    {
+        var store = SeededStore();
+        var old = Flow("vpn", Nas, "192.0.2.10", "203.0.113.9", 51820, "eth4", 1000, 1000, proto: "udp");
+        old.AgeSeconds = (long)TimeSpan.FromMinutes(55).TotalSeconds;
+        store.Ingest(Batch(old));
+        var now = DateTime.UtcNow;
+        store.MergeUniFiFlows([new UniFiTrafficFlow { Time = new DateTimeOffset(now).ToUnixTimeMilliseconds() }]);
+
+        store.ContinueBackfillFrom(now.AddMinutes(-12));
+
+        store.NextBackfillWindow(now)!.Value.To.Should().Be(now.AddMinutes(-12));
+    }
+
+    /// <summary>A slow console's first read outlasts the refresh interval: the next refreshes must not read its pages again.</summary>
+    [Fact]
+    public void FirstRead_RunsOnce_AndHoldsBackOlderWindows()
+    {
+        var store = SeededStore();
+        var old = Flow("vpn", Nas, "192.0.2.10", "203.0.113.9", 51820, "eth4", 1000, 1000, proto: "udp");
+        old.AgeSeconds = (long)TimeSpan.FromMinutes(55).TotalSeconds;
+        store.Ingest(Batch(old));
+        var now = DateTime.UtcNow;
+
+        store.BeginFirstRead().Should().BeTrue();
+        store.BeginFirstRead().Should().BeFalse();
+        store.MergeUniFiFlows([new UniFiTrafficFlow { Time = new DateTimeOffset(now).ToUnixTimeMilliseconds() }]);
+        store.NextBackfillWindow(now).Should().BeNull();
+
+        store.EndFirstRead(now.AddMinutes(-12));
+        store.BeginFirstRead().Should().BeFalse("records are in");
+        store.NextBackfillWindow(now)!.Value.To.Should().Be(now.AddMinutes(-12));
+    }
+
+    [Fact]
     public void ParallelStreamsToOneDestinationAreOneRow()
     {
         var store = SeededStore();

@@ -253,4 +253,47 @@ public class FlowHistoryCacheTests
             Filters = filter == null ? Array.Empty<LiveTrafficFilter>() : [filter],
             Sort = sort,
         }, LiveHistoryState.Ready, now);
+
+    [Fact]
+    public async Task FirstLoad_ReturnsOnTheNewestRecords_AndRunsOnce()
+    {
+        var cache = new FlowHistoryCache();
+        var now = DateTime.UtcNow;
+        var rest = new TaskCompletionSource();
+        var loads = 0;
+        Task Load(Action newestIn)
+        {
+            loads++;
+            newestIn();
+            return rest.Task;
+        }
+
+        await cache.OpenAsync(now, Load).WaitAsync(TimeSpan.FromSeconds(5));
+        cache.Loaded.Should().BeFalse("the rest of the hour is still being read");
+
+        await cache.OpenAsync(now.AddMinutes(1), Load).WaitAsync(TimeSpan.FromSeconds(5));
+        loads.Should().Be(1, "a second viewer waits on the same load, however long it takes");
+        rest.SetResult();
+    }
+
+    [Fact]
+    public async Task FirstLoad_ThatFails_ReturnsAndIsTriedAgain()
+    {
+        var cache = new FlowHistoryCache();
+        var now = DateTime.UtcNow;
+        var loads = 0;
+        Task Load(Action _)
+        {
+            loads++;
+            cache.MarkRefreshed(false, cache.Generation);
+            return Task.CompletedTask;
+        }
+
+        await cache.OpenAsync(now, Load).WaitAsync(TimeSpan.FromSeconds(5));
+        cache.Failed.Should().BeTrue();
+        await cache.OpenAsync(now.AddSeconds(5), Load);
+        loads.Should().Be(1);
+        await cache.OpenAsync(now + FlowHistoryCache.RefreshEvery, Load).WaitAsync(TimeSpan.FromSeconds(5));
+        loads.Should().Be(2);
+    }
 }

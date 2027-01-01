@@ -43,6 +43,44 @@ public class GatewayAgentBlocklistTests
     }
 
     [Fact]
+    public void EnforcingSince_NeedsEveryGatewayAgent_AndStartsOverAfterALapse()
+    {
+        var registry = new AgentTunnelRegistry(new AgentTunnelOptions(Enabled: true, Port: 0));
+        var agents = new[] { registry.Register(1, "site", "a"), registry.Register(2, "site", "b") };
+        foreach (var agent in agents)
+        {
+            agent.OnGateway = true;
+            agent.Capabilities = [GatewayAgentBlocklist.Capability];
+        }
+        var blocklist = new GatewayAgentBlocklist(registry, Mock.Of<ILogger<GatewayAgentBlocklist>>(), Mock.Of<IServiceProvider>());
+        var good = new GatewayBlocklistStatus { Fingerprint = "fp", Ok = true, HookPresent = true };
+
+        blocklist.OnStatus(agents[0], good);
+        blocklist.IsEnforcing("site", "fp").Should().BeTrue();
+        blocklist.EnforcingSince("site", "fp").Should().BeNull("the other gateway agent has confirmed nothing");
+
+        blocklist.OnStatus(agents[1], good);
+        var since = blocklist.EnforcingSince("site", "fp");
+        since.Should().NotBeNull();
+        Thread.Sleep(20);
+        blocklist.Push("site", true, [], [], "fp");
+        blocklist.OnStatus(agents[0], good);
+        blocklist.OnStatus(agents[1], good);
+        blocklist.EnforcingSince("site", "fp").Should().Be(since, "the agents only confirmed what they were sent");
+        blocklist.Push("site", true, [], [], "fp2");
+        blocklist.EnforcingSince("site", "fp2").Should().Be(since, "a change is awaited for a while");
+        foreach (var agent in agents) blocklist.OnStatus(agent, new GatewayBlocklistStatus { Fingerprint = "fp2", Ok = true, HookPresent = true });
+        blocklist.EnforcingSince("site", "fp2").Should().Be(since);
+
+        blocklist.OnStatus(agents[0], new GatewayBlocklistStatus { Fingerprint = "fp2", Ok = true, HookPresent = true });
+        blocklist.EnforcingSince("site", "fp2").Should().BeAfter(since!.Value, "an unasked report means the rules had gone");
+        blocklist.OnStatus(agents[1], new GatewayBlocklistStatus { Fingerprint = "fp2", Ok = true, HookPresent = false });
+        blocklist.EnforcingSince("site", "fp2").Should().BeNull();
+        blocklist.OnStatus(agents[1], new GatewayBlocklistStatus { Fingerprint = "fp2", Ok = true, HookPresent = true });
+        blocklist.EnforcingSince("site", "fp2").Should().BeAfter(since!.Value);
+    }
+
+    [Fact]
     public void LastSent_CountsEntriesAsTheAgentAppliesThem()
     {
         var registry = new AgentTunnelRegistry(new AgentTunnelOptions(Enabled: true, Port: 0));
