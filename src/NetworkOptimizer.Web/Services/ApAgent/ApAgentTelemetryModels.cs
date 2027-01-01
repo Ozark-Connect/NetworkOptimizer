@@ -330,6 +330,14 @@ public sealed class ApAgentClient
     [JsonPropertyName("authorized")]
     public bool Authorized { get; set; }
 
+    /// <summary>
+    /// On a network without a password: true on Enhanced Open (OWE), false on plain open. Null on any other network, and
+    /// from an agent too old to say.
+    /// </summary>
+    [JsonPropertyName("owe")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableBoolConverter))]
+    public bool? Owe { get; set; }
+
     /// <summary>Active link's band, as the agent's "2.4" / "5" / "6" token.</summary>
     [JsonPropertyName("band")]
     public string? Band { get; set; }

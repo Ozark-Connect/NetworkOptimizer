@@ -2627,6 +2627,10 @@ namespace NetworkOptimizer.Storage.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Security")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(48)
@@ -2679,6 +2683,10 @@ namespace NetworkOptimizer.Storage.Migrations
 
                     b.Property<bool>("IsReturning")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Security")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("SignInId")
                         .IsRequired()

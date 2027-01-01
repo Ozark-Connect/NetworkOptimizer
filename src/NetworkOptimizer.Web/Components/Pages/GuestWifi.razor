@@ -241,7 +241,10 @@ else
         await LoadAsync(everything: true);
     }
 
-    private string? Note
+    private string? Note => string.Join(" ", new[] { HistoryNote, _activity?.SecurityNeedsTelemetry == true
+        ? "Turn on AP Telemetry to see which guests use Enhanced Open." : null }.OfType<string>()) is { Length: > 0 } note ? note : null;
+
+    private string? HistoryNote
     {
         get
         {

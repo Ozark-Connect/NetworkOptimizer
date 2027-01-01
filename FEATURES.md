@@ -726,7 +726,7 @@ A page under Wi-Fi Optimizer, listed when the site has an enabled guest Wi-Fi ne
   - **Print Card** - a 5 x 7 in card with the QR code and sign-in details, in the UniFi landing page's own colors, logo, background, and welcome text, or plain; the password can be left off
 - **Guest Sign-ins** - new and returning guests per day, or per hour over 24 hours
 - **Connection Success** - how many guests joined, signed in, and never signed in, and what stopped the others (Wi-Fi password, IP address, DNS, RADIUS)
-- **Guests** table - each guest's network, status, access point, sign-in, end of access, and data, with search, column filters, presets, and sorting; a name opens Client Performance, which links back from the client's SSID
+- **Guests** table - each guest's network, security (Open or Enhanced Open per device where the network offers both, with AP Telemetry on), status, access point, sign-in, end of access, and data, with search, column filters, presets, and sorting; a name opens Client Performance, which links back from the client's SSID
 - Banner for a guest network the Security Audit finds unencrypted, with **Fix it for me** and **View Finding**; the finding links back with **View Guests**
 - Keeps 180 days of connection attempts and sign-ins; UniFi Network keeps attempts for about two days
 

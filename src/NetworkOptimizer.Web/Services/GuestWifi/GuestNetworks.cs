@@ -14,7 +14,8 @@ namespace NetworkOptimizer.Web.Services.GuestWifi;
 /// <param name="HasLandingPage">Guests go through the landing page before they reach the internet.</param>
 /// <param name="HasPassword">Joining takes a Wi-Fi password.</param>
 /// <param name="Wpa3">Joins use WPA3, where a wrong password fails one step earlier than on WPA2.</param>
-public sealed record GuestNetwork(string Id, string Name, bool HasLandingPage, bool HasPassword, bool Wpa3 = false);
+/// <param name="Security">What every guest on it uses. Null on Enhanced Open with Transition, where it is each device's choice.</param>
+public sealed record GuestNetwork(string Id, string Name, bool HasLandingPage, bool HasPassword, bool Wpa3 = false, string? Security = null);
 
 /// <summary>
 /// What a guest needs to get online on one network. A class and never a record: a record prints its passwords when it is
@@ -62,7 +63,7 @@ public static class GuestNetworks
     /// <param name="access">The landing page setting. UniFi shows the page only on its own guest networks.</param>
     public static GuestNetwork Describe(UniFiWlanConfig wlan, UniFiGuestAccess? access) =>
         new(wlan.Id, wlan.Name, wlan.IsGuest && access?.PortalEnabled == true, Is(wlan.Security, "wpapsk"),
-            Is(wlan.Security, "wpapsk") && wlan.Wpa3Support == true);
+            Is(wlan.Security, "wpapsk") && wlan.Wpa3Support == true, GuestSecurity.OfNetwork(wlan));
 
     public static GuestNetworkDetails Details(UniFiWlanWithPassword wlan, UniFiGuestAccess? access)
     {
@@ -86,7 +87,7 @@ public static class GuestNetworks
     }
 
     /// <summary>The security mode as UniFi Network's own Wi-Fi settings name it.</summary>
-    public static string SecurityName(UniFiWlanWithPassword wlan)
+    public static string SecurityName(UniFiWlanConfig wlan)
     {
         if (Is(wlan.Security, "open"))
             return wlan.Wpa3Support != true ? "Open" : wlan.Wpa3Transition == true ? "Enhanced Open with Transition" : "Enhanced Open (OWE)";

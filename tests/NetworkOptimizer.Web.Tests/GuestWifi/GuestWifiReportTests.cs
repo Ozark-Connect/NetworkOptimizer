@@ -38,6 +38,26 @@ public class GuestWifiReportTests
     }
 
     [Fact]
+    public void Security_IsWhatTheGuestUsed_ThenTheNetworksOwn()
+    {
+        var earlier = Attempt(A, "portal", Now.AddHours(-5));
+        earlier.Security = "Open";
+        var later = Attempt(A, "portal", Now.AddHours(-2));
+        Only(Activity([earlier, later])).Security.Should().Be("Open", "the later visit's is not known");
+        later.Security = "Enhanced Open";
+        Only(Activity([earlier, later])).Security.Should().Be("Enhanced Open");
+        Only(Activity([earlier, later], online: [On(A, "portal") with { Security = "Open" }])).Security.Should().Be("Open");
+
+        var signIn = SignIn(A, Now.AddHours(-1), null);
+        signIn.Security = "Open";
+        Only(Activity(signIns: [signIn])).Security.Should().Be("Open");
+
+        Only(Activity([Attempt(A, "portal", Now.AddHours(-1))])).Security.Should().BeNull();
+        var wpa = Activity([Attempt(A, "psk", Now.AddHours(-1))]) with { Networks = [Password with { Security = "WPA2" }] };
+        Only(wpa).Security.Should().Be("WPA2");
+    }
+
+    [Fact]
     public void JoinedWithoutSigningIn_IsNeverSignedIn_OnlyWhereThereIsALandingPage()
     {
         Only(Activity([Attempt(A, "portal", Now.AddHours(-1))])).Status.Should().Be(GuestStatus.NeverSignedIn);

@@ -4,6 +4,7 @@ using NetworkInfo = NetworkOptimizer.Audit.Models.NetworkInfo;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
+using NetworkOptimizer.Web.Services.ApAgent;
 
 namespace NetworkOptimizer.Web.Services.GuestWifi;
 
@@ -31,6 +32,7 @@ public class GuestWifiCollector : BackgroundService
     private readonly IServiceScopeFactory _scopes;
     private readonly UniFiConnectionService _connection;
     private readonly GuestWifiRepository _repository;
+    private readonly ApAgentTelemetryRegistry _apTelemetry;
     private readonly ILogger<GuestWifiCollector> _logger;
     private readonly string _siteSlug;
     private readonly SemaphoreSlim _collecting = new(1, 1);
@@ -41,12 +43,13 @@ public class GuestWifiCollector : BackgroundService
     private IReadOnlyList<GuestNetwork>? _networks;
 
     public GuestWifiCollector(IServiceScopeFactory scopes, SiteConnectionRegistry connections, SiteDbContextFactory siteDb,
-        ILogger<GuestWifiCollector> logger, string siteSlug)
+        ApAgentTelemetryRegistry apTelemetry, ILogger<GuestWifiCollector> logger, string siteSlug)
     {
         _scopes = scopes;
         _siteSlug = siteSlug;
         _connection = connections.GetFor(siteSlug);
         _repository = new GuestWifiRepository(siteDb, siteSlug);
+        _apTelemetry = apTelemetry;
         _logger = logger;
     }
 
@@ -63,6 +66,10 @@ public class GuestWifiCollector : BackgroundService
     public async Task<IReadOnlyList<GuestNetwork>> GetNetworksAsync(CancellationToken ct = default) =>
         // Stored ones are not kept in memory: this run's first read of the console still has to compare with them.
         _networks ?? await _repository.GetNetworksAsync(ct) ?? (IReadOnlyList<GuestNetwork>)[];
+
+    /// <summary>What each guest's security was, by what the access points have seen up to now.</summary>
+    public GuestSecurity SecurityOf(IReadOnlyList<GuestNetwork> networks) =>
+        new(networks, networks.Any(n => n.Security == null) ? _apTelemetry.GetFor(_siteSlug).OpenNetworkSightings() : []);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -108,11 +115,13 @@ public class GuestWifiCollector : BackgroundService
         var wlans = await client.GetWlansOrThrowAsync(ct);
         var guest = await GuestWlansAsync(wlans, ct);
         var access = guest.Any(w => w.IsGuest) ? await client.GetGuestAccessAsync(ct) : null;
-        await PublishAsync(guest.Select(w => GuestNetworks.Describe(w, access)).ToList(), ct);
+        var networks = guest.Select(w => GuestNetworks.Describe(w, access)).ToList();
+        await PublishAsync(networks, ct);
         if (guest.Count == 0) return;
 
-        await CollectConnectionsAsync(client, guest, now, ct);
-        await CollectSignInsAsync(client, guest, now, ct);
+        var security = SecurityOf(networks);
+        await CollectConnectionsAsync(client, guest, security, now, ct);
+        await CollectSignInsAsync(client, guest, security, now, ct);
 
         if (now - _prunedAt >= PruneEvery)
         {
@@ -121,7 +130,7 @@ public class GuestWifiCollector : BackgroundService
         }
     }
 
-    private async Task CollectConnectionsAsync(UniFiApiClient client, List<UniFiWlanConfig> guest, DateTime now, CancellationToken ct)
+    private async Task CollectConnectionsAsync(UniFiApiClient client, List<UniFiWlanConfig> guest, GuestSecurity security, DateTime now, CancellationToken ct)
     {
         var earliest = now - ConsoleHistory;
         var latest = await _repository.GetLatestConnectionAsync(ct) - Overlap;
@@ -140,11 +149,13 @@ public class GuestWifiCollector : BackgroundService
             AttemptsUnavailable = true;
             return;
         }
-        await _repository.SaveConnectionsAsync(events.Select(GuestWifiRepository.ToConnection).OfType<Storage.Models.GuestWifiConnection>().ToList(), ct);
+        var connections = events.Select(GuestWifiRepository.ToConnection).OfType<Storage.Models.GuestWifiConnection>().ToList();
+        foreach (var c in connections) c.Security = security.Of(c.ClientMac, c.WlanId, c.At, c.Success);
+        await _repository.SaveConnectionsAsync(connections, ct);
         if (await _repository.GetHistorySinceAsync(ct) == null) await _repository.SetHistorySinceAsync(earliest, ct);
     }
 
-    private async Task CollectSignInsAsync(UniFiApiClient client, List<UniFiWlanConfig> guest, DateTime now, CancellationToken ct)
+    private async Task CollectSignInsAsync(UniFiApiClient client, List<UniFiWlanConfig> guest, GuestSecurity security, DateTime now, CancellationToken ct)
     {
         // The long read keeps the data use and end of accesses that last for days; the short one, every time, finds new sign-ins.
         var longRead = now - _longSignInReadAt >= LongSignInReadEvery;
@@ -156,7 +167,7 @@ public class GuestWifiCollector : BackgroundService
             var joins = portals.Count > 1 ? await _repository.GetConnectionsAsync(signIns.Min(s => s.StartedAt).AddDays(-1), ct) : [];
             var online = portals.Count > 1 ? await client.GetClientsAsync(ct) : [];
             var resolver = new SignInNetworkResolver(portals, joins, online);
-            await _repository.SaveSignInsAsync(signIns, resolver.NetworkOf, ct);
+            await _repository.SaveSignInsAsync(signIns, resolver.NetworkOf, s => security.Of(s.ClientMac, s.WlanId, s.StartedAt), ct);
         }
         if (longRead) _longSignInReadAt = now;
     }

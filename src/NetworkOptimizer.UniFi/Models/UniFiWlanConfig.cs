@@ -31,6 +31,15 @@ public class UniFiWlanConfig
     [JsonConverter(typeof(FlexibleNullableBoolConverter))]
     public bool? Wpa3Support { get; set; }
 
+    [JsonPropertyName("wpa_mode")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? WpaMode { get; set; }
+
+    /// <summary>WPA2/WPA3 on a password network, Enhanced Open with Transition on an open one.</summary>
+    [JsonPropertyName("wpa3_transition")]
+    [JsonConverter(typeof(FlexibleNullableBoolConverter))]
+    public bool? Wpa3Transition { get; set; }
+
     /// <summary>
     /// MLO (Multi-Link Operation) - Wi-Fi 7 feature that allows simultaneous
     /// transmission across multiple bands for improved throughput.

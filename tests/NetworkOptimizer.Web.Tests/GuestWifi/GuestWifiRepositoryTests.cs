@@ -53,6 +53,19 @@ public sealed class GuestWifiRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Security_IsFilledInLater_AndThenStands()
+    {
+        GuestWifiConnection Joined(string? security) { var a = Attempt("a", At, success: true); a.Security = security; return a; }
+        foreach (var security in new[] { null, "Enhanced Open", "Open", null }) await _repository.SaveConnectionsAsync([Joined(security)]);
+        (await _repository.GetConnectionsAsync(At)).Should().ContainSingle().Which.Security.Should().Be("Enhanced Open");
+
+        GuestWifiSignIn SignIn() => new() { SignInId = "s", ClientMac = Mac, StartedAt = At };
+        foreach (var security in new[] { null, "Open", "Enhanced Open" })
+            await _repository.SaveSignInsAsync([SignIn()], _ => "w1", s => s.WlanId == "w1" ? security : "no network yet");
+        (await _repository.GetSignInsAsync(At)).Should().ContainSingle().Which.Security.Should().Be("Open");
+    }
+
+    [Fact]
     public async Task AnAttemptWhoseTimeMoved_IsMoved_NeverAddedTwice()
     {
         (await _repository.GetFirstConnectionsAsync()).Should().BeEmpty();

@@ -12,15 +12,6 @@ public sealed class UniFiWlanWithPassword : UniFiWlanConfig
     [JsonPropertyName("x_passphrase")]
     [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Passphrase { get; set; }
-
-    [JsonPropertyName("wpa_mode")]
-    [JsonConverter(typeof(FlexibleScalarStringConverter))]
-    public string? WpaMode { get; set; }
-
-    /// <summary>WPA2/WPA3 on a password network, Enhanced Open with Transition on an open one.</summary>
-    [JsonPropertyName("wpa3_transition")]
-    [JsonConverter(typeof(FlexibleNullableBoolConverter))]
-    public bool? Wpa3Transition { get; set; }
 }
 
 /// <summary>The <c>guest_access</c> setting: the landing page, how guests sign in on it, and its style.</summary>

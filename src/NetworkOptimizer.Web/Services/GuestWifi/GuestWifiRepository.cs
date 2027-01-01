@@ -95,6 +95,8 @@ public sealed class GuestWifiRepository(SiteDbContextFactory siteDb, string site
                 known.At = row.At;
                 (known.Status, known.Success, known.ClientName, known.ClientIp) =
                     (row.Status, row.Success, row.ClientName ?? known.ClientName, row.ClientIp ?? known.ClientIp);
+                // The first answer stands: a later one can be about the device's next visit, or the network's new setting.
+                known.Security ??= row.Security;
             }
         }
         await db.SaveChangesAsync(ct);
@@ -112,9 +114,10 @@ public sealed class GuestWifiRepository(SiteDbContextFactory siteDb, string site
 
     /// <summary>
     /// Stores new sign-ins and updates the end and data of known ones. <paramref name="networkOf"/> names the guest
-    /// network of a sign-in that has none yet.
+    /// network of a sign-in that has none yet, and <paramref name="securityOf"/> then its security.
     /// </summary>
-    public async Task SaveSignInsAsync(IReadOnlyList<GuestWifiSignIn> read, Func<GuestWifiSignIn, string?> networkOf, CancellationToken ct = default)
+    public async Task SaveSignInsAsync(IReadOnlyList<GuestWifiSignIn> read, Func<GuestWifiSignIn, string?> networkOf,
+        Func<GuestWifiSignIn, string?>? securityOf = null, CancellationToken ct = default)
     {
         if (read.Count == 0) return;
         await using var db = Open();
@@ -129,10 +132,12 @@ public sealed class GuestWifiRepository(SiteDbContextFactory siteDb, string site
                 (known.StartedAt, known.EndsAt, known.Bytes, known.IsReturning) = (row.StartedAt, row.EndsAt, row.Bytes, row.IsReturning);
                 known.ClientName = row.ClientName ?? known.ClientName;
                 known.WlanId ??= networkOf(known);
+                known.Security ??= securityOf?.Invoke(known);
             }
             else
             {
                 row.WlanId = networkOf(row);
+                row.Security = securityOf?.Invoke(row);
                 db.GuestWifiSignIns.Add(row);
             }
         }

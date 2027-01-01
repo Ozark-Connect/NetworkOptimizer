@@ -37,6 +37,17 @@ public class GuestTableTests
         Names(search).Should().Equal(expected == null ? [] : [expected]);
 
     [Fact]
+    public void Security_FiltersSearchesAndSorts_WithUnknownLast()
+    {
+        GuestRow[] rows = [Rows[0] with { Security = "Open" }, Rows[1], Rows[2] with { Security = "Enhanced Open" }];
+        GuestTable.Filter(rows, null, [new(GuestField.Security, "Open")]).Select(r => r.Name).Should().Equal("Phone");
+        GuestTable.Filter(rows, "enhanced", []).Select(r => r.Name).Should().Equal("Laptop 1");
+        GuestTable.Sort(rows, GuestSort.Security, false).Select(r => r.Name).Should().Equal("Laptop 1", "Phone", "Tablet");
+        GuestTable.Sort(rows, GuestSort.Security, true).Select(r => r.Name).Should().Equal("Phone", "Laptop 1", "Tablet");
+        GuestPreset.Parse("security=Open").Filters.Should().Equal(new GuestFilter(GuestField.Security, "Open"));
+    }
+
+    [Fact]
     public void AFailuresCount_IsNoPartOfItsFilterValue() =>
         GuestTable.Facets(Rows, null, [], GuestField.Status).Select(f => f.Value).Should().Contain("Wi-Fi password failed");
 

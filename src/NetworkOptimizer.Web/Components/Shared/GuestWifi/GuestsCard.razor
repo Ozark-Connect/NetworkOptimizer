@@ -40,7 +40,7 @@
                                    ApplyActiveOnStart="Guest == null && !AnyFilter" />
                 </div>
                 <div id="guests-picks" class="all-clients-picks @(_picksOpen ? "is-open" : null)">
-                    @foreach (var field in new[] { GuestField.Network, GuestField.Status, GuestField.AccessPoint, GuestField.GuestType })
+                    @foreach (var field in FieldOrder.Where(f => f != GuestField.Guest))
                     {
                         var id = $"guests-pick-{field}";
                         <button type="button" id="@id" class="form-control all-clients-pick @(_filters.Any(f => f.Field == field) ? "is-active" : null)"
@@ -100,6 +100,7 @@
                         <tr>
                             @Header(GuestSort.Guest, GuestField.Guest)
                             @Header(GuestSort.Network, GuestField.Network)
+                            @Header(GuestSort.Security, GuestField.Security)
                             @Header(GuestSort.Status, GuestField.Status)
                             @Header(GuestSort.AccessPoint, GuestField.AccessPoint)
                             @Header(GuestSort.SignedIn)
@@ -126,6 +127,7 @@
                                     }
                                 </td>
                                 <td data-label="Wi-Fi Network" class="@Blank(row.Network == null)">@Pill(GuestField.Network, row)</td>
+                                <td data-label="Security" class="@Blank(row.Security == null)">@Pill(GuestField.Security, row)</td>
                                 <td data-label="Status">@StatusPill(row)</td>
                                 <td data-label="Access Point" class="@Blank(row.AccessPoint == null)">@Pill(GuestField.AccessPoint, row)</td>
                                 <td data-label="Signed In" class="@Blank(row.SignedInAt == null)">@When(row.SignedInAt)</td>
@@ -181,9 +183,13 @@
 
     private static readonly (GuestSort Sort, string Label)[] Columns =
     [
-        (GuestSort.Guest, "Guest"), (GuestSort.Network, "Wi-Fi Network"), (GuestSort.Status, "Status"), (GuestSort.AccessPoint, "Access Point"),
+        (GuestSort.Guest, "Guest"), (GuestSort.Network, "Wi-Fi Network"), (GuestSort.Security, "Security"), (GuestSort.Status, "Status"), (GuestSort.AccessPoint, "Access Point"),
         (GuestSort.SignedIn, "Signed In"), (GuestSort.AccessEnds, "Access Ends"), (GuestSort.Data, "Data"), (GuestSort.GuestType, "Guest Type"),
     ];
+
+    /// <summary>The filters in column order. The enum's own order is the order they were added in.</summary>
+    private static readonly GuestField[] FieldOrder =
+        [GuestField.Guest, GuestField.Network, GuestField.Security, GuestField.Status, GuestField.AccessPoint, GuestField.GuestType];
 
     private List<GuestRow> _shown = new();
     private string? _search;
@@ -337,7 +343,7 @@
     {
         var keys = _filters.Select(f => (f.Field, f.Exclude));
         if (_editor is { } open && _editorAnchor == ChipId(open)) keys = keys.Append(open);
-        return keys.Distinct().Order();
+        return keys.Distinct().OrderBy(k => Array.IndexOf(FieldOrder, k.Field)).ThenBy(k => k.Exclude);
     }
 
     private void OpenEditor((GuestField Field, bool Exclude) key, string anchor) => (_editor, _editorAnchor) = (key, anchor);

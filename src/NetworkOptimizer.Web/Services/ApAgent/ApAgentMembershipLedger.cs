@@ -10,6 +10,11 @@ namespace NetworkOptimizer.Web.Services.ApAgent;
 /// <param name="Ip">IPv4 address from the agent's identity poll, when it has run.</param>
 public sealed record ApAgentKnownClient(string ClientMac, string ApMac, string? Hostname, string? Ip);
 
+/// <summary>How a client was last connected to a network without a password.</summary>
+/// <param name="Owe">True on Enhanced Open (OWE), false on plain open.</param>
+/// <param name="LastSeenAt">When an access point last vouched for it there, UTC.</param>
+public sealed record OpenNetworkSighting(string ClientMac, string Ssid, bool Owe, DateTime LastSeenAt);
+
 /// <summary>Who joined and left one access point's answer since the previous one.</summary>
 public sealed record MembershipDelta(IReadOnlyList<string> Joined, IReadOnlyList<string> Left)
 {
@@ -66,6 +71,12 @@ public sealed class ApAgentMembershipLedger
     private static TimeSpan CounterMovementWindow(bool agentMeasured) => TimeSpan.FromSeconds(
         agentMeasured ? ClientPresence.MaxAgentIdleSeconds : ClientPresence.MaxIdleSeconds);
 
+    /// <summary>
+    /// How long a sighting outlives the client. Guest Wi-Fi stores them every few minutes, so this only has to outlast a
+    /// console that is offline for a while.
+    /// </summary>
+    private static readonly TimeSpan SightingRetention = TimeSpan.FromHours(24);
+
     private sealed record ApAnswer(
         DateTime At,
         bool NamedAnyClient,
@@ -80,6 +91,7 @@ public sealed class ApAgentMembershipLedger
     private readonly ConcurrentDictionary<string, ApAnswer> _answers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _superseded = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CounterTrack> _counters = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<(string Mac, string Ssid), OpenNetworkSighting> _openNetworks = new();
 
     /// <summary>
     /// Records one access point's answer. Returns whether the member set changed against the
@@ -140,6 +152,7 @@ public sealed class ApAgentMembershipLedger
 
             if (!vouched) continue;
 
+            NoteOpenNetwork(key, c, at);
             keys.Add(key);
             members.Add(new ApAgentKnownClient(
                 key, ap,
@@ -157,6 +170,21 @@ public sealed class ApAgentMembershipLedger
                 previous.MemberKeys.Except(keys, StringComparer.OrdinalIgnoreCase).ToList());
         _answers[ap] = new ApAnswer(at, clients.Count > 0, macs, absentMacs, members, keys, claimIdleByKey);
         return changed;
+    }
+
+    private void NoteOpenNetwork(string key, ApAgentClient client, DateTime at)
+    {
+        if (client.Owe is not { } owe) return;
+        var link = client.Links.FirstOrDefault(l => l.Active) ?? client.Links.FirstOrDefault();
+        if (link?.Ssid is { Length: > 0 } ssid) _openNetworks[(key, ssid)] = new OpenNetworkSighting(key, ssid, owe, at);
+    }
+
+    /// <summary>Everyone seen on a network without a password in the last day, gone or not.</summary>
+    public IReadOnlyList<OpenNetworkSighting> OpenNetworkSightings(DateTime now)
+    {
+        foreach (var (key, seen) in _openNetworks)
+            if (now - seen.LastSeenAt > SightingRetention) _openNetworks.TryRemove(key, out _);
+        return _openNetworks.Values.ToList();
     }
 
     /// <summary>

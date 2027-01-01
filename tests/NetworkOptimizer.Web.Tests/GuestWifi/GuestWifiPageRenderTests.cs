@@ -216,6 +216,7 @@ public class GuestWifiPageRenderTests
             Attempt(n, $"Guest Phone {n}", Lake, n % 2 == 0 ? "Dock" : "Great Room", at);
             SignIn(n, $"Guest Phone {n}", at, 48, n * 7_000_000, n % 3 == 0);
         }
+        foreach (var a in attempts.Where(a => a.WlanId == Lake.Id && a.ClientMac != MacOf(3))) a.Security = a.ClientIp!.EndsWith('7') ? "Open" : "Enhanced Open";
         return new GuestWifiActivity([Lake, Boat], attempts.OrderBy(a => a.At).ToList(), signIns, new Dictionary<string, DateTime> { [MacOf(5)] = now.AddDays(-6) },
             online, new Dictionary<string, string>(), now.AddDays(-3), false);
     }

@@ -58,11 +58,11 @@
                                 }
                             </dl>
                             <p>@Note(net)</p>
-                            @if (net.QrText != null)
-                            {
-                                <button type="button" class="btn btn-contrast btn-sm" @onclick="() => _printing = net">Print Card</button>
-                            }
                         </div>
+                        @if (net.QrText != null)
+                        {
+                            <button type="button" class="btn btn-contrast btn-sm" @onclick="() => _printing = net">Print Card</button>
+                        }
                     </div>
                 }
             </div>

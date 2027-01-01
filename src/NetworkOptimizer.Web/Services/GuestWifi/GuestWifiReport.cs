@@ -4,9 +4,12 @@ namespace NetworkOptimizer.Web.Services.GuestWifi;
 
 /// <summary>A client on a guest network right now.</summary>
 /// <param name="Authorized">The console's own answer for a landing page guest; null where it gives none.</param>
-public sealed record GuestOnline(string Mac, string Name, string? Ip, string NetworkId, string? ApName, bool? Authorized, long Bytes, DateTime? ConnectedAt);
+/// <param name="Security">Null when nothing says which of a transition network's two it is on.</param>
+public sealed record GuestOnline(string Mac, string Name, string? Ip, string NetworkId, string? ApName, bool? Authorized, long Bytes, DateTime? ConnectedAt,
+    string? Security = null);
 
 /// <summary>Everything one Guest Wi-Fi page load reads: the stored history and who is on now.</summary>
+/// <param name="SecurityNeedsTelemetry">A network lets each device choose, and AP Telemetry, which sees the choice, is off.</param>
 public sealed record GuestWifiActivity(
     IReadOnlyList<GuestNetwork> Networks,
     IReadOnlyList<GuestWifiConnection> Connections,
@@ -15,7 +18,8 @@ public sealed record GuestWifiActivity(
     IReadOnlyList<GuestOnline>? Online,
     IReadOnlyDictionary<string, string> ApNames,
     DateTime? HistorySince,
-    bool AttemptsUnavailable)
+    bool AttemptsUnavailable,
+    bool SecurityNeedsTelemetry = false)
 {
     public static readonly GuestWifiActivity Empty = new([], [], [], new Dictionary<string, DateTime>(), null, new Dictionary<string, string>(), null, false);
 }
@@ -29,9 +33,11 @@ public enum GuestFailure { WifiPassword, CouldNotJoin, NoIpAddress, NoDns, NoTra
 /// <summary>One guest on one guest network.</summary>
 /// <param name="NetworkId">Empty for a sign-in whose network nothing recorded.</param>
 /// <param name="SignedInAt">The landing page sign-in, or the latest connection to a network without a landing page.</param>
+/// <param name="Security">What the device used: one of a transition network's two, or the network's own. Null when nothing says.</param>
 /// <param name="LastSeenAt">The latest thing known to have happened, which orders guests who never signed in.</param>
 public sealed record GuestRow(string Mac, string Name, string? Ip, string NetworkId, string? Network, GuestStatus Status, GuestFailure? Failure,
-    int FailureCount, string? AccessPoint, DateTime? SignedInAt, DateTime? AccessEnds, bool NoLimit, long? Bytes, bool Returning, bool Online, DateTime LastSeenAt)
+    int FailureCount, string? AccessPoint, DateTime? SignedInAt, DateTime? AccessEnds, bool NoLimit, long? Bytes, bool Returning, bool Online, DateTime LastSeenAt,
+    string? Security = null)
 {
     public string Key => $"{Mac}|{NetworkId}";
 
@@ -187,8 +193,14 @@ public sealed record GuestWifiReport(IReadOnlyList<GuestRow> Rows, IReadOnlyList
             landingPage ? signIns.Any(s => s.IsReturning) || signIn == null && CameBefore(mac, activity.FirstConnections, latest?.At ?? nowUtc, zone)
                 : CameBefore(mac, activity.FirstConnections, latest?.At ?? nowUtc, zone),
             now != null,
-            new[] { latest?.At, signIn?.StartedAt, now != null ? nowUtc : null, from }.Max()!.Value);
+            new[] { latest?.At, signIn?.StartedAt, now != null ? nowUtc : null, from }.Max()!.Value,
+            now?.Security ?? LastSecurity(connections, signIns.Where(s => s.WlanId == null || s.WlanId == networkId)) ?? network?.Security);
     }
+
+    /// <summary>The latest stored answer. What was used then, never the network's setting now: it may have changed since.</summary>
+    private static string? LastSecurity(IEnumerable<GuestWifiConnection> connections, IEnumerable<GuestWifiSignIn> signIns) =>
+        connections.Select(c => (c.At, c.Security)).Concat(signIns.Select(s => (At: s.StartedAt, s.Security)))
+            .Where(s => s.Security != null).OrderByDescending(s => s.At).Select(s => s.Security).FirstOrDefault();
 
     /// <summary>The device's first stored connection was on an earlier day than this one.</summary>
     private static bool CameBefore(string mac, IReadOnlyDictionary<string, DateTime> first, DateTime at, TimeZoneInfo zone) =>

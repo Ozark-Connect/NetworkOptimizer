@@ -1,6 +1,7 @@
 using NetworkOptimizer.Audit;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.UniFi;
+using NetworkOptimizer.Web.Services.ApAgent;
 using NetworkOptimizer.Web.Services.ChangeControl;
 using NetworkOptimizer.Web.Services.ClientIcons;
 using NetworkOptimizer.Web.Services.Gates;
@@ -40,7 +41,7 @@ public interface IGuestWifiService
 /// <inheritdoc cref="IGuestWifiService" />
 public sealed class GuestWifiService(
     GuestWifiRegistry registry, SiteContextService site, UniFiConnectionService connection, WiFiOptimizerService wifi, AuditService audits,
-    ILogger<GuestWifiService> logger) : IGuestWifiService
+    ApAgentTargetDirectory apAgents, ILogger<GuestWifiService> logger) : IGuestWifiService
 {
     private GuestWifiCollector Collector => registry.GetFor(site.Slug);
 
@@ -78,7 +79,8 @@ public sealed class GuestWifiService(
         var store = collector.Repository;
         return new GuestWifiActivity(networks,
             await store.GetConnectionsAsync(sinceUtc, ct), await store.GetSignInsAsync(sinceUtc, ct), await store.GetFirstConnectionsAsync(ct),
-            await OnlineAsync(networks, ct), ApNames(), await store.GetHistorySinceAsync(ct), collector.AttemptsUnavailable);
+            await OnlineAsync(networks, ct), ApNames(), await store.GetHistorySinceAsync(ct), collector.AttemptsUnavailable,
+            networks.Any(n => n.Security == null) && !await apAgents.IsSiteEnabledAsync(site.Slug, ct));
     }
 
     private Dictionary<string, string> ApNames() =>
@@ -93,12 +95,15 @@ public sealed class GuestWifiService(
             var clients = await client.GetOnlineClientsOrThrowAsync(ct);
             var bySsid = networks.DistinctBy(n => n.Name).ToDictionary(n => n.Name, n => n.Id);
             var aps = ApNames();
+            var security = Collector.SecurityOf(networks);
+            var now = DateTime.UtcNow;
             return clients.Where(c => !c.IsWired && !string.IsNullOrEmpty(c.Mac) && c.Essid != null && bySsid.ContainsKey(c.Essid))
                 .Select(c => new GuestOnline(ClientIconMap.NormalizeMac(c.Mac),
                     ClientNames.Choose(c.DisplayName, c.Name, null, c.Hostname, isUniFiDevice: false) ?? c.Mac,
                     string.IsNullOrEmpty(c.Ip) ? null : c.Ip, bySsid[c.Essid!],
                     string.IsNullOrEmpty(c.ApMac) ? null : aps.GetValueOrDefault(ClientIconMap.NormalizeMac(c.ApMac)),
-                    c.Authorized, c.TxBytes + c.RxBytes, c.Uptime > 0 ? DateTime.UtcNow.AddSeconds(-c.Uptime) : null))
+                    c.Authorized, c.TxBytes + c.RxBytes, c.Uptime > 0 ? now.AddSeconds(-c.Uptime) : null,
+                    security.Of(ClientIconMap.NormalizeMac(c.Mac), bySsid[c.Essid!], now)))
                 .ToList();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

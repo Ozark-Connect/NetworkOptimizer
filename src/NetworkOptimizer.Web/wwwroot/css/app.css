@@ -36199,7 +36199,7 @@ tr:hover .hop-loc-edit,
         padding-right: 102px;
     }
 
-    .guest-net-info > .btn {
+    .guest-net > .btn {
         position: absolute;
         top: 1rem;
         right: 1rem;
@@ -36307,12 +36307,17 @@ tr:hover .hop-loc-edit,
 
 .guests-table .filter-pill.status-badge.badge-muted { color: var(--text-secondary); }
 
-/* All eight columns fit beside the sidebar on a laptop. */
+/* All nine columns fit beside the sidebar on a laptop. */
 @container (max-width: 1080px) {
     .guests-table th,
     .guests-table td {
         padding-left: 0.25rem;
         padding-right: 0.25rem;
+    }
+
+    .guests-table th {
+        white-space: normal;
+        vertical-align: bottom;
     }
 }
 
@@ -36366,8 +36371,26 @@ tr:hover .hop-loc-edit,
         gap: 0;
     }
 
-    .guest-net-info > .btn {
-        margin-top: 0.6rem;
+    /* The button goes under the code, where there is room beside the details. */
+    .guest-net:has(> .guest-net-qr) {
+        display: grid;
+        grid-template-columns: 96px minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
+        gap: 0.5rem 0.75rem;
+    }
+
+    .guest-net-qr + .guest-net-info {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+
+    .guest-net > .btn {
+        grid-column: 1;
+        align-self: start;
+        width: 100%;
+        min-width: 0;
+        padding-left: 0;
+        padding-right: 0;
     }
 
     .guests-sort {
@@ -36394,7 +36417,7 @@ tr:hover .hop-loc-edit,
         min-width: 0;
     }
 
-    /* Eight columns do not fit a phone: each guest is a block of labeled values instead. */
+    /* Nine columns do not fit a phone: each guest is a block of labeled values instead. */
     .guests-table,
     .guests-table tbody,
     .guests-table tr {

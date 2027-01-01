@@ -45,6 +45,10 @@ public class GuestWifiConnection
     public string Status { get; set; } = "";
 
     public bool Success { get; set; }
+
+    /// <summary>The security it used, as the Guests table names it. Null when nothing said which.</summary>
+    [MaxLength(32)]
+    public string? Security { get; set; }
 }
 
 /// <summary>One landing page sign-in, updated while its access lasts.</summary>
@@ -82,4 +86,8 @@ public class GuestWifiSignIn
 
     /// <summary>The console had seen this device sign in before.</summary>
     public bool IsReturning { get; set; }
+
+    /// <summary>The security it used, as the Guests table names it. Null when nothing said which.</summary>
+    [MaxLength(32)]
+    public string? Security { get; set; }
 }

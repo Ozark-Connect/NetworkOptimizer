@@ -4,11 +4,11 @@ using NetworkOptimizer.Web.Services.Monitoring.LiveTraffic;
 namespace NetworkOptimizer.Web.Services.GuestWifi;
 
 /// <summary>The Guests table's columns.</summary>
-public enum GuestSort { Guest, Network, Status, AccessPoint, SignedIn, AccessEnds, Data, GuestType }
+public enum GuestSort { Guest, Network, Status, AccessPoint, SignedIn, AccessEnds, Data, GuestType, Security }
 
 /// <summary>What the Guests table filters by value.</summary>
 // New fields go last: a tab saves its filters by number, and one added earlier would shift them.
-public enum GuestField { Guest, Network, Status, AccessPoint, GuestType }
+public enum GuestField { Guest, Network, Status, AccessPoint, GuestType, Security }
 
 /// <summary>One picked value: keep only matching guests, or with <see cref="Exclude"/>, drop them.</summary>
 public sealed record GuestFilter(GuestField Field, string Value, bool Exclude = false) : IValueFilter<GuestField>;
@@ -31,6 +31,7 @@ public static class GuestTable
         GuestField.Network => row.Network,
         GuestField.Status => row.StatusName,
         GuestField.AccessPoint => row.AccessPoint,
+        GuestField.Security => row.Security,
         _ => row.GuestType,
     };
 
@@ -45,7 +46,7 @@ public static class GuestTable
     }
 
     private static bool Matches(GuestRow r, ClientSearch query) =>
-        query.Matches(r.Name, r.Mac, null, r.Ip, r.Network, r.StatusName, r.AccessPoint, r.GuestType);
+        query.Matches(r.Name, r.Mac, null, r.Ip, r.Network, r.StatusName, r.AccessPoint, r.GuestType, r.Security);
 
     /// <summary>What a column's editor offers, each value counted under the other columns' filters.</summary>
     public static List<LiveFacetValue> Facets(IReadOnlyList<GuestRow> rows, string? search, IReadOnlyCollection<GuestFilter> filters, GuestField field) =>
@@ -74,6 +75,7 @@ public static class GuestTable
             GuestSort.SignedIn => By(r => (DateTime?)(r.SignedInAt ?? r.LastSeenAt)),
             GuestSort.AccessEnds => By(r => r.AccessEnds ?? (r.NoLimit ? DateTime.MaxValue : null)),
             GuestSort.Data => By(r => r.Bytes),
+            GuestSort.Security => By(r => r.Security, text),
             GuestSort.GuestType => By<string>(r => r.GuestType, text),
             _ => By<string>(r => r.Name, text),
         };
