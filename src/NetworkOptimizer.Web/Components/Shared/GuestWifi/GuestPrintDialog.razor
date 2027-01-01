@@ -77,7 +77,7 @@
 
     private ElementReference _dialog;
     private ElementReference _card;
-    private IJSObjectReference? _module;
+    private Task<IJSObjectReference>? _printer;
     private string _qr = "";
     private bool _useStyle = true;
     private bool _showPassword = true;
@@ -123,6 +123,23 @@
         if (!firstRender) return;
         try { await _dialog.FocusAsync(preventScroll: true); }
         catch (Exception ex) { Logger.LogDebug(ex, "Guest card: could not focus the dialog"); }
+        try { await PrinterAsync(); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guest card: the print script did not load"); }
+    }
+
+    /// <summary>The print script, already holding the card. Loaded with the dialog, so the browser's own Print works too.</summary>
+    private Task<IJSObjectReference> PrinterAsync()
+    {
+        // One load, shared: Print pressed while it runs must not start another. A failed one is tried again.
+        if (_printer is null or { IsFaulted: true } or { IsCanceled: true }) _printer = LoadAsync();
+        return _printer;
+
+        async Task<IJSObjectReference> LoadAsync()
+        {
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/guest-card-print.js?v=2");
+            await module.InvokeVoidAsync("watch", _card);
+            return module;
+        }
     }
 
     private async Task PrintAsync()
@@ -130,8 +147,7 @@
         (_printing, _error) = (true, null);
         try
         {
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/guest-card-print.js?v=1");
-            await _module.InvokeVoidAsync("printCard", _card);
+            await (await PrinterAsync()).InvokeVoidAsync("printCard");
         }
         catch (Exception ex)
         {
@@ -152,11 +168,12 @@
 
     public async ValueTask DisposeAsync()
     {
-        if (_module == null) return;
+        if (_printer == null) return;
         try
         {
-            await _module.InvokeVoidAsync("clear");
-            await _module.DisposeAsync();
+            // Waited for when still loading: closed that early, it would otherwise set the card up after this.
+            await using var module = await _printer;
+            await module.InvokeVoidAsync("clear");
         }
         catch { /* circuit going away */ }
     }
