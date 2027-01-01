@@ -658,6 +658,12 @@
                         <strong>Note:</strong> Removal will briefly stop UniFi Network while copying the PostgreSQL data back from SSD to eMMC, then restart it. The SSD copy and the backups are kept.
                     </div>
                 }
+                else if (_status?.SfpPppoeTweakIds.Contains(_pendingRemoveTweakId) == true)
+                {
+                    <div class="alert alert-warning" style="margin-top: 0.75rem;">
+                        <strong>PPPoE WAN on this port:</strong> The WAN drops during the removal and redials at 1 G. It stays down if the SFP stick is locked at 2.5 G.
+                    </div>
+                }
             </div>
             <div class="pt-modal-footer">
                 <button class="btn btn-secondary btn-sm" @onclick="CancelRemove">Cancel</button>
