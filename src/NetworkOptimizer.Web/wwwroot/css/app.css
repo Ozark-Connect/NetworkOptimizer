@@ -36536,27 +36536,40 @@ tr:hover .hop-loc-edit,
     --card-radius: 0;
 }
 
+/* When a long welcome or password needs the height, the code gives way first. Past that, guest-card-print.js lowers
+   --fit until all of it is inside: what is past the edge does not print. */
 .guest-card-box {
+    --u: calc(var(--fit, 1) * 1cqw);
+    display: flex;
+    flex-direction: column;
     box-sizing: border-box;
     width: 84%;
     max-height: 96%;
-    padding: 5cqw 6cqw;
+    padding: calc(5 * var(--u)) calc(6 * var(--u));
     border-radius: var(--card-radius);
     background: color-mix(in srgb, var(--card-box) var(--card-box-opacity), transparent);
     color: var(--card-text);
     text-align: center;
 }
 
+.guest-card-box > * {
+    flex: none;
+}
+
+.guest-card-logo {
+    display: flex;
+}
+
 .guest-card-logo img {
-    display: inline-block;
-    max-width: var(--card-logo);
-    max-height: 22cqw;
+    object-fit: contain;
+    max-width: calc(var(--card-logo) * var(--u));
+    max-height: calc(22 * var(--u));
 }
 
 .guest-card h2 {
-    margin: 1cqw 0;
+    margin: calc(1 * var(--u)) 0;
     font-family: inherit;
-    font-size: 5.6cqw;
+    font-size: calc(5.6 * var(--u));
     line-height: 1.2;
     color: inherit;
     overflow-wrap: anywhere;
@@ -36564,7 +36577,7 @@ tr:hover .hop-loc-edit,
 
 .guest-card p {
     margin: 0;
-    font-size: 2.9cqw;
+    font-size: calc(2.9 * var(--u));
     line-height: 1.4;
     color: inherit;
 }
@@ -36575,13 +36588,19 @@ tr:hover .hop-loc-edit,
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 4;
+    /* The same four lines again: Safari ignores the clamp in the image of the card. */
+    max-height: 5.6em;
     white-space: pre-line;
 }
 
-.guest-card-qr {
+.guest-card-box > .guest-card-qr {
+    flex: 0 4 auto;
+    align-self: center;
+    min-height: calc(24 * var(--u));
     display: block;
-    width: 42cqw;
-    margin: 3cqw auto 1cqw;
+    height: calc(42 * var(--u));
+    aspect-ratio: 1;
+    margin: calc(3 * var(--u)) auto calc(1 * var(--u));
     background: #fff;
     image-rendering: pixelated;
 }
@@ -36593,8 +36612,8 @@ tr:hover .hop-loc-edit,
 .guest-card-info {
     display: flex;
     flex-wrap: wrap;
-    gap: 2.5cqw;
-    margin: 3.5cqw 0;
+    gap: calc(2.5 * var(--u));
+    margin: calc(3.5 * var(--u)) 0;
     text-align: left;
 }
 
@@ -36602,19 +36621,19 @@ tr:hover .hop-loc-edit,
 .guest-card-info > div {
     flex: 1 1 auto;
     min-width: 0;
-    padding: 2cqw 2.5cqw;
+    padding: calc(2 * var(--u)) calc(2.5 * var(--u));
     border: 2px solid var(--card-accent);
     border-radius: 10px;
 }
 
 .guest-card-info small {
     display: block;
-    font-size: 2.3cqw;
+    font-size: calc(2.3 * var(--u));
     color: inherit;
 }
 
 .guest-card-info b {
-    font-size: 3.3cqw;
+    font-size: calc(3.3 * var(--u));
     overflow-wrap: anywhere;
 }
 

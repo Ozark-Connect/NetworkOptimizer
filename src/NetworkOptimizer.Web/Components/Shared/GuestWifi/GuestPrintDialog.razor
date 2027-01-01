@@ -16,7 +16,7 @@
                 <div class="guest-card-box">
                     @if (Look?.LogoFile is { } logo)
                     {
-                        <div class="guest-card-logo" style="text-align: @Look.LogoPosition"><img src="@ImageUrl("logo", logo)" alt="" onerror="this.style.display='none'" /></div>
+                        <div class="guest-card-logo" style="justify-content: @Look.LogoPosition"><img src="@ImageUrl("logo", logo)" alt="" onerror="this.parentElement.style.display='none'" /></div>
                     }
                     <h2>@(Look?.Title ?? "Guest Wi-Fi")</h2>
                     @if (Look?.Welcome is { } welcome)
@@ -55,7 +55,7 @@
                 }
                 <small class="form-help">Prints on 5 x 7 in paper.</small>
                 <div class="action-buttons">
-                    <button type="button" class="btn btn-primary" disabled="@_printing" @onclick="PrintAsync">Print</button>
+                    <button @ref="_print" type="button" class="btn btn-primary" disabled="@_printing" @onclick="PrintAsync">Print</button>
                     <button type="button" class="btn btn-secondary" @onclick="() => OnClose.InvokeAsync()">Cancel</button>
                 </div>
                 @if (_error != null)
@@ -77,6 +77,7 @@
 
     private ElementReference _dialog;
     private ElementReference _card;
+    private ElementReference _print;
     private Task<IJSObjectReference>? _printer;
     private string _qr = "";
     private bool _useStyle = true;
@@ -96,7 +97,7 @@
         {
             if (Look is not { } look) return null;
             var css = FormattableString.Invariant(
-                $"--card-bg: {look.Background}; --card-box: {look.Box}; --card-box-opacity: {look.BoxOpacity}%; --card-text: {look.BoxText}; --card-accent: {look.Accent}; --card-radius: {look.BoxRadius}px; --card-logo: {Math.Clamp(look.LogoSize / 4.8, 12, 60):0.#}cqw;");
+                $"--card-bg: {look.Background}; --card-box: {look.Box}; --card-box-opacity: {look.BoxOpacity}%; --card-text: {look.BoxText}; --card-accent: {look.Accent}; --card-radius: {look.BoxRadius}px; --card-logo: {Math.Clamp(look.LogoSize / 4.8, 12, 60):0.#};");
             var image = look.BackgroundFile is { } file ? ImageUrl("background", file) : look.BackgroundUrl;
             return image == null ? css : $"{css} background-image: url('{image}');";
         }
@@ -136,8 +137,8 @@
 
         async Task<IJSObjectReference> LoadAsync()
         {
-            var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/guest-card-print.js?v=2");
-            await module.InvokeVoidAsync("watch", _card);
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/guest-card-print.js?v=3");
+            await module.InvokeVoidAsync("watch", _card, _print);
             return module;
         }
     }
