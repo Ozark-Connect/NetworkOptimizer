@@ -422,7 +422,179 @@ public sealed class TourStateServiceTests : IDisposable
         (await StoredDismissedAsync(Alice)).Should().BeEmpty();
     }
 
+    // ---- one history across preview, release and source builds ----
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("dev:")]
+    public async Task HistoryFromAnyBuildIsReadByThisOne(string prefix)
+    {
+        await SeedUsersAsync(Alice, Bob);
+        await StoreRowAsync(Alice,
+            seen: $"[\"{prefix}step-a\"]",
+            dismissed: $"[\"{prefix}tour-x\"]",
+            offers: $"{{\"{prefix}tour-y\":[\"2.11.0\"]}}");
+
+        var snapshot = await _state.GetSnapshotAsync(Alice);
+
+        snapshot.SeenStepIds.Should().BeEquivalentTo(["step-a"]);
+        snapshot.DismissedTourIds.Should().BeEquivalentTo(["tour-x"]);
+        snapshot.Offers.Should().ContainKey("tour-y").WhoseValue.Should().BeEquivalentTo(["2.11.0"]);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("dev:")]
+    public async Task ATourPutOffOnOneBuildIsNotOfferedAgainOnAnother(string prefix)
+    {
+        await SeedUsersAsync(Alice, Bob);
+        var offers = new[] { CurrentMinorFirst, CurrentMinorLatest }.Distinct()
+            .Select(id => $"\"{prefix}{id}\":[\"{CurrentMinorFirst}\"]");
+        await StoreRowAsync(Alice, dismissed: $"[\"{prefix}{OldTour}\",\"{prefix}{OlderPatchTour}\"]",
+            offers: $"{{{string.Join(",", offers)}}}");
+
+        (await Tours(Alice).GetDueOfferAsync()).Should().BeNull("Later holds for the whole minor line, whatever build recorded it");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("dev:")]
+    public async Task AFinishedTourIsNotOfferedAgainOnAnotherBuild(string prefix)
+    {
+        await SeedUsersAsync(Alice, Bob);
+        var steps = new[] { OldTour, OlderPatchTour, CurrentMinorFirst, CurrentMinorLatest }.Distinct()
+            .Select(id => $"\"{prefix}step-{id}\"");
+        await StoreRowAsync(Alice, seen: $"[{string.Join(",", steps)}]");
+
+        (await Tours(Alice).GetDueOfferAsync()).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ATourNoBuildHasOfferedIsStillOffered()
+    {
+        await SeedUsersAsync(Alice, Bob);
+        await StoreRowAsync(Alice, seen: $"[\"dev:step-{OldTour}\",\"step-{OlderPatchTour}\"]");
+
+        (await Tours(Alice).GetDueOfferAsync())!.TourIds.Should()
+            .BeEquivalentTo(new[] { CurrentMinorFirst, CurrentMinorLatest }.Distinct());
+    }
+
+    [Fact]
+    public async Task AWriteKeepsBothHistoriesUnderPlainIds()
+    {
+        await SeedUsersAsync(Alice, Bob);
+        await StoreRowAsync(Alice, seen: "[\"dev:step-a\",\"step-b\"]",
+            offers: "{\"dev:tour-y\":[\"2.12.0\"],\"tour-y\":[\"2.11.0\"]}");
+
+        await _state.RecordStepSeenAsync(Alice, "step-c");
+        await _state.RecordOfferAsync(Alice, ["tour-z"], "2.12.0");
+
+        var row = await RowAsync(Alice);
+        row.SeenTourSteps.Should().NotContain("dev:");
+        row.TourOffers.Should().NotContain("dev:");
+        var snapshot = await _state.GetSnapshotAsync(Alice);
+        snapshot.SeenStepIds.Should().BeEquivalentTo(["step-a", "step-b", "step-c"]);
+        snapshot.Offers["tour-y"].Should().BeEquivalentTo(["2.11.0", "2.12.0"]);
+        snapshot.Offers.Keys.Should().BeEquivalentTo(["tour-y", "tour-z"]);
+    }
+
+    [Fact]
+    public async Task TwoOffersInOneMinorSpendOneCarry()
+    {
+        await SeedUsersAsync(Alice, Bob);
+        await SetFirstSeenAsync(null); // no floor, or it hides the old tour by itself
+        // A preview and its release each offered the tour: three entries, two minor lines.
+        await StoreRowAsync(Alice, dismissed: $"[\"{OlderPatchTour}\"]",
+            offers: $"{{\"dev:{OldTour}\":[\"1.8.0\",\"1.9.0\"],\"{OldTour}\":[\"1.8.1\"]}}");
+
+        (await Tours(Alice).GetDueOfferAsync())!.TourIds.Should().Contain(OldTour);
+    }
+
+    [Fact]
+    public async Task ATourOfferedInThreeMinorsIsNotOfferedAgain()
+    {
+        await SeedUsersAsync(Alice, Bob);
+        await SetFirstSeenAsync(null); // no floor, or it hides the old tour by itself
+        await StoreRowAsync(Alice, offers: $"{{\"dev:{OldTour}\":[\"1.8.0\"],\"{OldTour}\":[\"1.9.0\",\"1.10.0\"]}}");
+
+        (await Tours(Alice).GetDueOfferAsync())!.TourIds.Should().NotContain(OldTour);
+    }
+
+    // ---- steps added to a tour after its offer ----
+
+    [Theory]
+    [InlineData("later")]
+    [InlineData("finished")]
+    [InlineData("skipped")]
+    public async Task AStepAddedAfterTheOfferIsOfferedOnceAndAlone(string answer)
+    {
+        await SeedUsersAsync(Alice, Bob);
+        var tours = Tours(Alice);
+        var first = (await tours.GetDueOfferAsync())!;
+        await tours.RecordOfferShownAsync(first);
+        if (answer == "finished")
+            foreach (var step in first.Steps)
+                await tours.RecordStepSeenAsync(step.Step.Id);
+        if (answer == "skipped")
+            await tours.RecordSkippedAsync(first);
+        (await tours.GetDueOfferAsync()).Should().BeNull("the tour has not changed since its offer");
+
+        var next = ToursAfterAddingAStep(Alice);
+        var second = await next.GetDueOfferAsync();
+
+        second!.Steps.Select(s => s.Step.Id).Should().BeEquivalentTo(["step-added"], "the other steps were already offered");
+        await next.RecordOfferShownAsync(second);
+        (await next.GetDueOfferAsync()).Should().BeNull();
+        (await _state.GetSnapshotAsync(Alice)).Offers[CurrentMinorLatest].Should().ContainSingle("one minor line spends one carry");
+    }
+
+    [Fact]
+    public async Task AnOfferWithNoStepRecordReadsAsTheWholeTour()
+    {
+        await SeedUsersAsync(Alice, Bob);
+        var offers = new[] { CurrentMinorFirst, CurrentMinorLatest }.Distinct().Select(id => $"\"{id}\":[\"{CurrentMinorFirst}\"]");
+        await StoreRowAsync(Alice, dismissed: $"[\"{OldTour}\",\"{OlderPatchTour}\"]", offers: $"{{{string.Join(",", offers)}}}");
+
+        (await ToursAfterAddingAStep(Alice).GetDueOfferAsync()).Should()
+            .BeNull("which steps an older build offered is unknown, and a repeat is worse");
+    }
+
+    [Fact]
+    public async Task ANewAccountIsNotOfferedAStepAddedToABaselineTour()
+    {
+        await SeedUsersAsync(Alice, Bob);
+        await SetFirstSeenAsync(null); // no floor, or it hides the old tour by itself
+        var tours = Tours(Bob);
+        await tours.RecordOfferShownAsync((await tours.GetDueOfferAsync())!);
+
+        (await ToursAfterAddingAStep(Bob, OldTour).GetDueOfferAsync()).Should().BeNull();
+    }
+
     // ---- helpers ----
+
+    /// <summary>The same store under a later build whose <paramref name="tourId"/> tour carries one more step.</summary>
+    private TourService ToursAfterAddingAStep(string userId, string? tourId = null)
+    {
+        var grown = new[] { OldTour, OlderPatchTour, CurrentMinorFirst, CurrentMinorLatest }.Distinct().Select(Tour).ToList();
+        grown.Single(t => t.Id == (tourId ?? CurrentMinorLatest)).Steps
+            .Add(new TourStep { Id = "step-added", Url = "/", Selector = "[data-tour=\"x\"]" });
+        var definitions = new TourDefinitionService(grown, NullLogger<TourDefinitionService>.Instance);
+        return Tours(userId, definitions: definitions, state: new TourStateService(
+            new MainFactory(_mainDbPath), new AuthFactory(_authDbPath), definitions, NullLogger<TourStateService>.Instance));
+    }
+
+    private async Task StoreRowAsync(string subject, string seen = "[]", string dismissed = "[]", string offers = "{}")
+    {
+        await using var db = new MainFactory(_mainDbPath).CreateDbContext();
+        db.TourStates.Add(new TourState { Subject = subject, SeenTourSteps = seen, DismissedTours = dismissed, TourOffers = offers });
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<TourState> RowAsync(string subject)
+    {
+        await using var db = new MainFactory(_mainDbPath).CreateDbContext();
+        return await db.TourStates.SingleAsync(t => t.Subject == subject);
+    }
 
     private static TourDefinition Tour(string id) => new()
     {
@@ -432,7 +604,8 @@ public sealed class TourStateServiceTests : IDisposable
     };
 
     /// <summary>A real TourService for <paramref name="userId"/>; predicates and URL tokens stand idle.</summary>
-    private TourService Tours(string? userId, bool authDisabled = false)
+    private TourService Tours(string? userId, bool authDisabled = false,
+        TourDefinitionService? definitions = null, TourStateService? state = null)
     {
         var caller = new CallerContext();
         caller.SetUser(authDisabled
@@ -440,7 +613,7 @@ public sealed class TourStateServiceTests : IDisposable
             : CallerInfo.ForUser(Principal(userId!), null, null, null));
         var site = new NetworkOptimizer.Web.Services.SiteContextService(null!, null!);
         site.UseSite(null);
-        return new TourService(_definitions, _state, new IdlePredicates(), site,
+        return new TourService(definitions ?? _definitions, state ?? _state, new IdlePredicates(), site,
             new TourUrlTokenResolver(null!, site, null!, null!, null!, NullLoggerFactory.Instance),
             caller, NullLogger<TourService>.Instance);
     }

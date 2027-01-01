@@ -29,8 +29,8 @@ public class TourState
     /// JSON array of step ids actually rendered to this subject. The source of truth
     /// for "has this subject been shown feature X" - steps dropped by the cap, filtered
     /// by a predicate, or skipped as optional are NOT recorded and stay eligible.
-    /// Source builds record ids prefixed with "dev:" so a test site never consumes
-    /// the state a release install would read.
+    /// Preview and source builds up to v2.13.0 prefixed their ids with "dev:", here and in the
+    /// two columns below; readers fold those into the plain ids.
     /// </summary>
     public string SeenTourSteps { get; set; } = "[]";
 
@@ -40,7 +40,8 @@ public class TourState
     /// <summary>
     /// JSON object mapping tour id to the list of app versions in which the tour was
     /// included in an automatic modal offer. Drives both "Later never re-prompts within
-    /// a release" and the two-carry limit on deferred tours.
+    /// a release" and the two-carry limit on deferred tours. A "steps:" + tour id key lists the
+    /// steps the tour held at that time, so a step a later build adds is still offered.
     /// </summary>
     public string TourOffers { get; set; } = "{}";
 

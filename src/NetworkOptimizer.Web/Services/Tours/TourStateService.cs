@@ -10,8 +10,8 @@ namespace NetworkOptimizer.Web.Services.Tours;
 /// Reads and writes per-subject tour state (TourStates) and the install-level version
 /// stamps on AdminSettings. Always the main database via the singleton context factory:
 /// a tour is about the product, not a site.
-/// Source builds namespace every recorded id with "dev:" so a source-built test site
-/// records and reads its own state without consuming what a release install would see.
+/// Every build reads and writes one history. The :preview image moves between previews and
+/// releases, so a history per build flavor offers the same tour again after each move.
 /// A null subject (anonymous or system caller) reads an empty snapshot and writes nothing.
 /// </summary>
 public class TourStateService
@@ -52,24 +52,27 @@ public class TourStateService
         return string.IsNullOrEmpty(caller.UserId) ? null : caller.UserId;
     }
 
+    /// <summary>
+    /// Marks ids recorded by preview and source builds up to v2.13.0. Never drop the strip: those
+    /// installs hold history only under it, and would be offered every tour again.
+    /// </summary>
     private const string DevPrefix = "dev:";
 
-    private static string Ns(string id) => TourVersions.IsSourceBuild ? DevPrefix + id : id;
+    /// <summary>TourOffers key prefix for the step ids a tour held when it was offered or skipped.</summary>
+    private const string StepsPrefix = "steps:";
 
-    private static string? StripNs(string id)
-    {
-        if (TourVersions.IsSourceBuild)
-            return id.StartsWith(DevPrefix, StringComparison.Ordinal) ? id[DevPrefix.Length..] : null;
-        return id.StartsWith(DevPrefix, StringComparison.Ordinal) ? null : id;
-    }
+    private static string StripDev(string id) =>
+        id.StartsWith(DevPrefix, StringComparison.Ordinal) ? id[DevPrefix.Length..] : id;
 
-    /// <summary>Snapshot of the subject's state with ids de-namespaced for the current build flavor.</summary>
+    /// <summary>Snapshot of the subject's state.</summary>
     public class Snapshot
     {
         public HashSet<string> SeenStepIds { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> DismissedTourIds { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>Tour id -> app versions in which it was included in an automatic modal offer.</summary>
         public Dictionary<string, List<string>> Offers { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Tour id -> step ids the tour held when it was offered or skipped; absent when not recorded.</summary>
+        public Dictionary<string, List<string>> OfferedSteps { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public bool ToursDisabled { get; init; }
         /// <summary>True when the subject has no state yet and reads the clean-start baseline.</summary>
         public bool CleanStart { get; init; }
@@ -95,28 +98,36 @@ public class TourStateService
             };
 
         var snapshot = new Snapshot { ToursDisabled = row.ToursDisabled };
-        foreach (var id in ParseArray(row.SeenTourSteps))
-            if (StripNs(id) is { } s) snapshot.SeenStepIds.Add(s);
-        foreach (var id in ParseArray(row.DismissedTours))
-            if (StripNs(id) is { } s) snapshot.DismissedTourIds.Add(s);
-        foreach (var (key, versions) in ParseMap(row.TourOffers))
-            if (StripNs(key) is { } s) snapshot.Offers[s] = versions;
+        snapshot.SeenStepIds.UnionWith(ParseArray(row.SeenTourSteps));
+        snapshot.DismissedTourIds.UnionWith(ParseArray(row.DismissedTours));
+        foreach (var (key, values) in ParseMap(row.TourOffers))
+        {
+            if (key.StartsWith(StepsPrefix, StringComparison.Ordinal))
+                snapshot.OfferedSteps[key[StepsPrefix.Length..]] = values;
+            else
+                snapshot.Offers[key] = values;
+        }
         return snapshot;
     }
 
     public Task RecordStepSeenAsync(string? subject, string stepId) => MutateAsync(subject, row =>
     {
         var seen = ParseArray(row.SeenTourSteps);
-        if (seen.Add(Ns(stepId)))
+        if (seen.Add(stepId))
             row.SeenTourSteps = JsonSerializer.Serialize(seen);
     });
 
     public Task RecordToursDismissedAsync(string? subject, IEnumerable<string> tourIds) => MutateAsync(subject, row =>
     {
         var dismissed = ParseArray(row.DismissedTours);
+        var offers = ParseMap(row.TourOffers);
         foreach (var id in tourIds)
-            dismissed.Add(Ns(id));
+        {
+            dismissed.Add(id);
+            RecordSteps(offers, id);
+        }
         row.DismissedTours = JsonSerializer.Serialize(dismissed);
+        row.TourOffers = JsonSerializer.Serialize(offers);
     });
 
     public Task RecordOfferAsync(string? subject, IEnumerable<string> tourIds, string version) => MutateAsync(subject, row =>
@@ -124,14 +135,27 @@ public class TourStateService
         var offers = ParseMap(row.TourOffers);
         foreach (var id in tourIds)
         {
-            var key = Ns(id);
-            if (!offers.TryGetValue(key, out var versions))
-                offers[key] = versions = new List<string>();
-            if (!versions.Contains(version, StringComparer.OrdinalIgnoreCase))
+            if (!offers.TryGetValue(id, out var versions))
+                offers[id] = versions = new List<string>();
+            if (!versions.Contains(version, StringComparer.OrdinalIgnoreCase)
+                && !versions.Any(v => TourVersions.SameMinorLine(TourVersions.Parse(v), TourVersions.Parse(version))))
                 versions.Add(version);
+            RecordSteps(offers, id);
         }
         row.TourOffers = JsonSerializer.Serialize(offers);
     });
+
+    /// <summary>
+    /// Records every step the tour holds now, steps dropped by the cap or a predicate included: those
+    /// wait for the next minor with the rest of the tour. Only a step a later build adds is new.
+    /// </summary>
+    private void RecordSteps(Dictionary<string, List<string>> offers, string tourId)
+    {
+        if (_definitions.GetTour(tourId) is not { } tour)
+            return;
+        var key = StepsPrefix + tourId;
+        offers[key] = offers.GetValueOrDefault(key, []).Union(tour.Steps.Select(s => s.Id), StringComparer.OrdinalIgnoreCase).ToList();
+    }
 
     public Task SetToursDisabledAsync(string? subject, bool disabled) =>
         MutateAsync(subject, row => row.ToursDisabled = disabled);
@@ -205,7 +229,7 @@ public class TourStateService
                 row = new TourState
                 {
                     Subject = subject,
-                    DismissedTours = JsonSerializer.Serialize(BaselineDismissedTourIds(subject).Select(Ns)),
+                    DismissedTours = JsonSerializer.Serialize(BaselineDismissedTourIds(subject)),
                 };
                 db.TourStates.Add(row);
             }
@@ -336,27 +360,37 @@ public class TourStateService
         return await auth.Users.AsNoTracking().AnyAsync(u => u.Id == subject && u.CreatedAt <= sharedRowWritten);
     }
 
+    /// <summary>The stored ids, with "dev:" entries folded into the plain ones.</summary>
     private static HashSet<string> ParseArray(string json)
     {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            return JsonSerializer.Deserialize<HashSet<string>>(json) ?? new HashSet<string>();
+            ids.UnionWith((JsonSerializer.Deserialize<List<string>>(json) ?? []).Select(StripDev));
         }
         catch
         {
-            return new HashSet<string>();
+            // Unreadable state reads as none.
         }
+        return ids;
     }
 
+    /// <summary>The stored map, with each "dev:" key's values folded into the plain key's.</summary>
     private static Dictionary<string, List<string>> ParseMap(string json)
     {
+        var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            return JsonSerializer.Deserialize<Dictionary<string, List<string>>>(json) ?? new Dictionary<string, List<string>>();
+            foreach (var (key, values) in JsonSerializer.Deserialize<Dictionary<string, List<string>>>(json) ?? [])
+            {
+                var id = StripDev(key);
+                map[id] = map.GetValueOrDefault(id, []).Union(values ?? [], StringComparer.OrdinalIgnoreCase).ToList();
+            }
         }
         catch
         {
-            return new Dictionary<string, List<string>>();
+            // Unreadable state reads as none.
         }
+        return map;
     }
 }

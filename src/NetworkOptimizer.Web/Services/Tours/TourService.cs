@@ -67,12 +67,14 @@ public class TourService
         var current = _definitions.CurrentEffectiveVersion();
         var firstSeen = TourVersions.Parse(await _state.GetFirstSeenVersionAsync());
 
+        bool IsDue(TourDefinition t) =>
+            !snapshot.DismissedTourIds.Contains(t.Id) && IsStillOfferable(snapshot, t.Id, current);
+
         var eligible = tours.Where(t =>
                 !t.IsHighlights
                 && t.ParsedVersion <= current
                 && (firstSeen == null || t.ParsedVersion > firstSeen)
-                && !snapshot.DismissedTourIds.Contains(t.Id)
-                && IsStillOfferable(snapshot, t.Id, current))
+                && (IsDue(t) || t.Steps.Any(s => IsAddedSinceOffer(snapshot, t, s))))
             .ToList();
         // New installs (they have a FirstSeenVersion) are offered Highlights once,
         // and never what's-new for releases that predate them.
@@ -100,6 +102,7 @@ public class TourService
 
         var plan = TourMergePlanner.Build(eligible, (tour, step) =>
             IsUnseen(step, snapshot.SeenStepIds)
+            && (IsDue(tour) || IsAddedSinceOffer(snapshot, tour, step))
             && ctx.Satisfies(step.Requires, _siteContext.Slug, out _));
         if (plan.Steps.Count == 0)
         {
@@ -312,10 +315,18 @@ public class TourService
         // re-arming the modal on each would both nag and burn the carry budget before
         // the next feature release. A deferred tour comes back folded into the next
         // minor's merged tour, and carry-forward stops after two carries.
-        return versions.Count < MaxAutomaticOffers
-            && !versions.Any(v => SameMinorLine(TourVersions.Parse(v), current));
+        var offered = versions.Select(TourVersions.Parse).ToList();
+        // Counts minor lines, never entries: a preview and its release can each have recorded one.
+        return offered.Select(v => (v?.Major, v?.Minor)).Distinct().Count() < MaxAutomaticOffers
+            && !offered.Any(v => TourVersions.SameMinorLine(v, current));
     }
 
-    private static bool SameMinorLine(Version? offered, Version current) =>
-        offered != null && offered.Major == current.Major && offered.Minor == current.Minor;
+    /// <summary>
+    /// A step a later build added to a tour already offered or skipped: a tour grows from preview to
+    /// preview, and the earlier answer never covered this step. False when the offer recorded no
+    /// steps, because what it covered is then unknown and a repeat is worse.
+    /// </summary>
+    private static bool IsAddedSinceOffer(TourStateService.Snapshot snapshot, TourDefinition tour, TourStep step) =>
+        snapshot.OfferedSteps.TryGetValue(tour.Id, out var steps)
+        && !steps.Contains(step.Id, StringComparer.OrdinalIgnoreCase);
 }
