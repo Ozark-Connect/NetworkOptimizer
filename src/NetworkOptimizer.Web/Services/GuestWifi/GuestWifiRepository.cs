@@ -11,7 +11,7 @@ namespace NetworkOptimizer.Web.Services.GuestWifi;
 public sealed class GuestWifiRepository(SiteDbContextFactory siteDb, string siteSlug)
 {
     /// <summary>The site's guest networks, kept so the menu and the page are right before the console answers.</summary>
-    private const string NetworksKey = "guest_wifi.networks";
+    internal const string NetworksKey = "guest_wifi.networks";
 
     /// <summary>The start of the stored history: two days before the first read, which is how far back the console goes.</summary>
     private const string SinceKey = "guest_wifi.history_since";
@@ -30,6 +30,12 @@ public sealed class GuestWifiRepository(SiteDbContextFactory siteDb, string site
     public async Task<List<GuestNetwork>?> GetNetworksAsync(CancellationToken ct = default)
     {
         await using var db = Open();
+        return await ReadNetworksAsync(db, ct);
+    }
+
+    /// <summary>As <see cref="GetNetworksAsync"/>, from a site database already open.</summary>
+    internal static async Task<List<GuestNetwork>?> ReadNetworksAsync(NetworkOptimizerDbContext db, CancellationToken ct = default)
+    {
         var value = await db.SystemSettings.AsNoTracking().Where(s => s.Key == NetworksKey).Select(s => s.Value).FirstOrDefaultAsync(ct);
         try { return string.IsNullOrEmpty(value) ? null : JsonSerializer.Deserialize<List<GuestNetwork>>(value); }
         catch (JsonException) { return null; }

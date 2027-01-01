@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi.Models;
+using NetworkOptimizer.Web.Services.GuestWifi;
 
 namespace NetworkOptimizer.Web.Services.Tours;
 
@@ -97,6 +98,12 @@ public class TourPredicateResolver
     /// </summary>
     public const string SfpUnmonitored = "sfp-unmonitored";
 
+    /// <summary>
+    /// The site has an enabled guest Wi-Fi network. Without one the Guest Wi-Fi page is not in the menu and has nothing
+    /// to show, so a step pointing at it must be filtered out BEFORE the driver navigates.
+    /// </summary>
+    public const string GuestWifi = "guest-wifi";
+
     private readonly SiteManagementService _siteManagement;
     private readonly GatewaySshRegistry _gatewaySshRegistry;
     private readonly SiteConnectionRegistry _siteConnections;
@@ -135,6 +142,7 @@ public class TourPredicateResolver
         (RealtekOnt, HasStandaloneRealtekOntAsync),
         (ApTelemetry, HasApTelemetryAsync),
         (SfpUnmonitored, HasUnmonitoredSfpAsync),
+        (GuestWifi, HasGuestWifiAsync),
     };
 
     public class PredicateContext
@@ -402,6 +410,10 @@ public class TourPredicateResolver
             .FirstOrDefaultAsync(s => s.Key == ApAgent.ApAgentDeploymentService.SiteEnabledSettingKey);
         return bool.TryParse(setting?.Value, out var enabled) && enabled;
     }
+
+    /// <summary>Whether the site had an enabled guest Wi-Fi network when last read: what the menu goes by.</summary>
+    private static async Task<bool> HasGuestWifiAsync(NetworkOptimizerDbContext db) =>
+        (await GuestWifiRepository.ReadNetworksAsync(db))?.Count > 0;
 
     /// <summary>
     /// Whether the site has UniFi's Smart Queues turned on for at least one enabled WAN. This one
