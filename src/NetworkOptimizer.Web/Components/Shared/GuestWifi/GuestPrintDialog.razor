@@ -79,6 +79,7 @@
     private ElementReference _card;
     private ElementReference _print;
     private Task<IJSObjectReference>? _printer;
+    private DotNetObjectReference<GuestPrintDialog>? _self;
     private string _qr = "";
     private bool _useStyle = true;
     private bool _showPassword = true;
@@ -137,8 +138,8 @@
 
         async Task<IJSObjectReference> LoadAsync()
         {
-            var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/guest-card-print.js?v=6");
-            await module.InvokeVoidAsync("watch", _card, _print);
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/guest-card-print.js?v=7");
+            await module.InvokeVoidAsync("watch", _card, _print, _self ??= DotNetObjectReference.Create(this));
             return module;
         }
     }
@@ -157,6 +158,10 @@
         }
         finally { _printing = false; }
     }
+
+    /// <summary>What the Home Screen app saw while its print sheet was open. iOS cannot be debugged from here, so the log is the only view of it.</summary>
+    [JSInvokable]
+    public void LogPrintSign(string sign) => Logger.LogDebug("Guest card print: {Sign}", sign.Length > 120 ? sign[..120] : sign);
 
     private async Task BackdropClickAsync()
     {
@@ -177,5 +182,6 @@
             await module.InvokeVoidAsync("clear");
         }
         catch { /* circuit going away */ }
+        finally { _self?.Dispose(); }
     }
 }

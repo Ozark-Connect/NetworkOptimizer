@@ -4,8 +4,7 @@
 const WIDTH = 480, HEIGHT = 672;    // 5 x 7 in, in CSS pixels
 
 // The iPhone or iPad Home Screen app prints the card from a frame that holds nothing else. Once the print sheet closes, iOS
-// leaves the app on a blank screen until it is reopened, from the page or the frame alike. Accepted on purpose: the way
-// around it is the share sheet, which takes a second tap to print.
+// leaves the app on a blank screen, from the page or the frame alike, so the page reloads itself then (reloadOnceClosed).
 const printsFrame = navigator.standalone === true;
 
 let open = null;
@@ -15,7 +14,7 @@ function onBeforePrint() {
     if (open) place();
 }
 
-export function watch(card, button) {
+export function watch(card, button, log) {
     clear();
     const style = document.createElement('style');
     style.textContent = '@page { size: 5in 7in; margin: 0; }'
@@ -27,7 +26,7 @@ export function watch(card, button) {
     const host = document.createElement('div');
     host.className = 'guest-card-print-host';
     document.body.appendChild(host);
-    const current = { card, button, host, style, html: null, frame: null };
+    const current = { card, button, log, host, style, html: null, frame: null };
     open = current;
     current.changes = new MutationObserver(() => update(current));
     // A logo has no height until it loads, and load events do not bubble.
@@ -83,7 +82,40 @@ function prepare(current) {
 function onPrintClick(e) {
     if (!open?.frame?.ready) return;
     e.stopPropagation();
-    open.frame.element.contentWindow.print();
+    printFrame(open);
+}
+
+function printFrame(current) {
+    const frame = current.frame.element.contentWindow;
+    reloadOnceClosed(current, frame);
+    frame.print();
+    current.report('print() returned');
+}
+
+// Nothing says directly that the print sheet closed. Each sign of it counts only some time after the press: iOS can send
+// afterprint while the sheet still draws, and a reload then would end the print.
+function reloadOnceClosed(current, frame) {
+    current.signs?.abort();
+    const signs = current.signs = new AbortController();
+    const start = performance.now();
+    const elapsed = () => Math.round(performance.now() - start);
+    const report = current.report = name =>
+        current.log?.invokeMethodAsync('LogPrintSign', `${name} at ${elapsed()} ms, ${document.visibilityState}, focus ${document.hasFocus()}`).catch(() => { });
+    let reloading = false;
+    const listen = (target, type, earliest) => target.addEventListener(type, () => {
+        report(`${target === frame ? 'frame ' : ''}${type}`);
+        if (reloading || elapsed() < earliest || document.visibilityState !== 'visible') return;
+        reloading = true;
+        report('reloading');
+        setTimeout(() => location.reload(), 300);    // The report goes out first
+    }, { signal: signs.signal, capture: true });
+    for (const target of [window, frame]) listen(target, 'afterprint', 3000);
+    for (const type of ['focus', 'pageshow', 'touchstart']) listen(window, type, 1500);
+    listen(document, 'visibilitychange', 1500);
+    for (const type of ['blur', 'resize', 'pagehide']) listen(window, type, Infinity);
+    // Shows in the log whether the page still runs behind a blank screen.
+    const ticks = setInterval(() => elapsed() > 90000 ? clearInterval(ticks) : report('running'), 5000);
+    signs.signal.addEventListener('abort', () => clearInterval(ticks));
 }
 
 async function asDataUrl(url) {
@@ -158,6 +190,7 @@ export function clear() {
     if (!open) return;
     window.removeEventListener('beforeprint', onBeforePrint);
     open.button?.removeEventListener('click', onPrintClick);
+    open.signs?.abort();
     open.frame?.element.remove();
     open.card.removeEventListener('load', open.onLoad, true);
     open.changes.disconnect();
@@ -173,7 +206,7 @@ export async function printCard() {
     if (printsFrame) {
         try { await current.frame.loading; }
         catch { prepare(current); await current.frame.loading; }
-        if (open === current) current.frame.element.contentWindow.print();
+        if (open === current) printFrame(current);
         return;
     }
     // A print started before an image is decoded leaves it out. One that cannot load prints without it.
