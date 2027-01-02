@@ -73,6 +73,8 @@ public static class ImpactAnalyzer
             DeviceDataJson = OverlayDevices(state, liveDevicesJson, moves),
             MapClientIp = moves is { Count: > 0 } ? ip => MapAddress(ip, moves) : null,
             SettingsData = Element(new JsonObject { ["meta"] = new JsonObject { ["rc"] = "ok" }, ["data"] = Array(state.Get("setting")) }),
+            SwitchAclRules = state.Collections.ContainsKey("acl_rule") ? Element(Array(state.Get("acl_rule"))) : null,
+            WlanConfigs = Typed<UniFiWlanConfig>(state, "wlanconf"),
             FirewallPoliciesData = state.Collections.ContainsKey("firewall_policy") ? Element(Array(state.Get("firewall_policy"))) : null,
             LegacyFirewallRulesData = state.Collections.ContainsKey("firewallrule") ? Element(Array(state.Get("firewallrule"))) : null,
             FirewallGroups = FirewallGroups(state, liveGroups, moves),
@@ -312,7 +314,9 @@ public static class ImpactAnalyzer
 
     /// <summary>Issue identity across two runs: title and what it is about.</summary>
     public static string IssueKey(AuditIssue issue) =>
-        $"{issue.Title}|{issue.DeviceMac ?? issue.DeviceName}|{issue.Port}|{issue.CurrentNetwork}|{issue.ClientMac}{WifiNetwork(issue)}";
+        issue.Title == AuditService.SwitchAclCoverageGapTitle && !string.IsNullOrEmpty(issue.DismissalScope)
+            ? $"{issue.Title}|{issue.DeviceMac ?? issue.DeviceName}|{issue.DismissalScope}"
+            : $"{issue.Title}|{issue.DeviceMac ?? issue.DeviceName}|{issue.Port}|{issue.CurrentNetwork}|{issue.ClientMac}{WifiNetwork(issue)}";
 
     /// <summary>The Wi-Fi network a finding is about, by ID: several can share one network, so the title and network do not tell them apart.</summary>
     private static string WifiNetwork(AuditIssue issue) =>
@@ -328,6 +332,8 @@ public static class ImpactAnalyzer
     {
         var device = issue.DeviceMac ?? (string.IsNullOrEmpty(issue.ClientMac) ? issue.DeviceName : null);
         var net = issue.CurrentNetwork;
+        if (issue.Title == AuditService.SwitchAclCoverageGapTitle && !string.IsNullOrEmpty(issue.DismissalScope))
+            return IssueKey(issue);
         if (string.IsNullOrEmpty(net) || !idByName.TryGetValue(net, out var id))
             return $"{issue.Title}|{device}|{issue.Port}|{net}|{issue.ClientMac}{WifiNetwork(issue)}";
         var title = issue.Title.Replace(net, "#" + id, StringComparison.Ordinal);
@@ -341,8 +347,8 @@ public static class ImpactAnalyzer
             .Where(g => g.Count() == 1)
             .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal);
 
-    /// <summary>Regressions (issues added) and fixes (issues removed) between two audit results.</summary>
-    public static ImpactResult Compare(AuditResult before, AuditResult after)
+    /// <summary>Regressions and fixes between two audit results.</summary>
+    public static ImpactResult Compare(AuditResult before, AuditResult after, IReadOnlyList<UniFiNetworkConfig>? plannedNetworks = null)
     {
         // Informational findings are not issues: they are counted and compared nowhere.
         var beforeIssues = before.Issues.Where(i => i.Severity != AuditSeverity.Informational).ToList();
@@ -362,7 +368,11 @@ public static class ImpactAnalyzer
             if (result.WorstRegression == null || issue.Severity > result.WorstRegression) result.WorstRegression = issue.Severity;
         }
         foreach (var issue in beforeIssues.DistinctBy(IssueKey).Where(i => !afterKeys.Contains(MatchKey(i, beforeIds))))
-            result.Fixes.Add(Line(issue, "Fix"));
+        {
+            // A proposed VLAN move can make the old live attachment unusable without fixing the gap.
+            if (!HasChangedAclAttachment(issue, after, plannedNetworks))
+                result.Fixes.Add(Line(issue, "Fix"));
+        }
         return result;
     }
 
@@ -410,6 +420,27 @@ public static class ImpactAnalyzer
             line.Detail = readErrors.ContainsKey("nat") && DnsRedirectTypes.Contains(line.Type)
                 ? $"{cause} The DNS redirects may not survive the next provision."
                 : $"{cause} {line.Detail}".Trim();
+    }
+
+    private static bool HasChangedAclAttachment(AuditIssue issue, AuditResult after, IReadOnlyList<UniFiNetworkConfig>? plannedNetworks)
+    {
+        if (issue.Type != NetworkOptimizer.Audit.IssueTypes.SwitchAclCoverageGap || issue.AclAttachments == null)
+            return false;
+
+        foreach (var (mac, index, networkId, vlan) in issue.AclAttachments)
+        {
+            var port = after.Switches.FirstOrDefault(s => string.Equals(s.Mac, mac, StringComparison.OrdinalIgnoreCase))
+                ?.Ports.FirstOrDefault(p => p.PortIndex == index);
+            if (port == null)
+                continue;
+            if (!string.Equals(port.NativeNetworkId, networkId, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var planned = plannedNetworks?.FirstOrDefault(n => string.Equals(n.Id, networkId, StringComparison.OrdinalIgnoreCase));
+            if ((planned != null ? planned.Vlan ?? 1 : port.NativeVlan ?? vlan) != vlan)
+                return true;
+        }
+        return false;
     }
 
     private static ImpactLine Line(AuditIssue issue, string kind) => new()

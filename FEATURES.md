@@ -763,11 +763,13 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Cameras and security systems that need the internet (Ring, Nest, LiftMaster, Honeywell alarm panels, and more) go to an IoT VLAN, not a Security VLAN; add vendors in Settings
   - Covers zone-based firewalls, L3 switch-routed VLANs, and IPv4 and IPv6 separately
   - Networks that should be isolated or have no internet; management devices without fixed IPs
+  - WLANs that serve a VLAN with Device Isolation enabled but have AP Client Device Isolation turned off
   - **Fix with zones** on isolation findings opens Set Up Zones in [Change Control](#change-control)
 - **Port Security** - MAC restriction, port lock, unused ports, port isolation, excessive tagged VLANs, subnet mismatches
   - Port Automations that put a device on a trusted network by its vendor or MAC OUI
   - UniFi Express 7 in AP mode, whose ports only the UniFi mobile app can change
   - UniFi Express as the gateway, whose LAN port has no VLAN settings: findings point to a managed switch instead
+  - Switch ACL hardware limits, likely enforcement gaps on wired paths, and fully shadowed custom ACLs
 - **DNS Security** - DoH setup, DNS leak prevention, DoT, DoQ, and DoH bypass, WAN DNS provider (any of your enabled DoH providers) and order, DNAT coverage
   - Third-party DNS detection (Pi-hole, AdGuard Home, Technitium, NextDNS, ControlD), IPv6 DNS bypass
   - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included, over IPv4 and IPv6

@@ -45,6 +45,17 @@ public class PortInfo
     public string? TaggedVlanMgmt { get; init; }
 
     /// <summary>
+    /// Spanning Tree Protocol state from the UniFi API's stp_state field.
+    /// Null if the controller does not report a state.
+    /// </summary>
+    public string? StpState { get; init; }
+
+    /// <summary>
+    /// Whether the port or its assigned profile reported a forward mode, rather than using the audit default.
+    /// </summary>
+    internal bool HasReportedForwardMode { get; init; }
+
+    /// <summary>
     /// Port operational mode from the UniFi API's op_mode field.
     /// Values include "switch" (normal switching), "mirror" (mirror destination),
     /// "aggregate" (LAG parent), and others. Null if not present in the API response.
@@ -235,4 +246,15 @@ public class PortInfo
     /// (like unused port detection) should evaluate LAG child ports.
     /// </summary>
     public bool IsLagChild { get; init; }
+
+    /// <summary>
+    /// Parent port index reported for a LAG member; null when unknown or not a member.
+    /// </summary>
+    internal int? LagParentIndex { get; init; }
+
+    /// <summary>
+    /// Member port indices reported active by LACP. Null means the aggregate state is unavailable or incomplete;
+    /// an empty list means no members were reported active.
+    /// </summary>
+    internal IReadOnlyList<int>? ActiveLagMembers { get; init; }
 }
