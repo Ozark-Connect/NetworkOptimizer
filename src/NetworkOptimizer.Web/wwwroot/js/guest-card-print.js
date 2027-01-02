@@ -93,7 +93,8 @@ function printFrame(current) {
 }
 
 // Nothing says directly that the print sheet closed. iOS sends focus while the sheet opens, one afterprint once its preview
-// is drawn, and another when it closes. Never reload on the first: it would end the print.
+// is drawn. A beforeprint and afterprint pair later is the preview drawn again, the sheet still open. Never reload on
+// either: it could end the print. A tap that reaches the page means the sheet is gone.
 function reloadOnceClosed(current, frame) {
     current.signs?.abort();
     const signs = current.signs = new AbortController();
@@ -101,15 +102,20 @@ function reloadOnceClosed(current, frame) {
     const elapsed = () => Math.round(performance.now() - start);
     const report = current.report = name =>
         current.log?.invokeMethodAsync('LogPrintSign', `${name} at ${elapsed()} ms, ${document.visibilityState}, focus ${document.hasFocus()}`).catch(() => { });
-    let reloading = false, drawnAt = null;
+    let reloading = false, drawing = false, drawnAt = null;
     const isClosed = type => {
+        if (type === 'beforeprint') drawing = true;
+        if (type === 'afterprint' && drawing) {
+            drawing = false;
+            drawnAt = elapsed();
+        }
         if (drawnAt !== null) return elapsed() - drawnAt > 1500;
         if (type === 'afterprint') drawnAt = elapsed();
         return type !== 'afterprint' && elapsed() > 8000;    // A sheet that never drew its preview
     };
     const listen = (target, type, counts = true) => target.addEventListener(type, () => {
         report(`${target === frame ? 'frame ' : ''}${type}`);
-        if (!counts || reloading || !isClosed(type) || document.visibilityState !== 'visible') return;
+        if (reloading || !isClosed(type) || !counts || document.visibilityState !== 'visible') return;
         reloading = true;
         report('reloading');
         setTimeout(() => location.reload(), 300);    // The report goes out first
