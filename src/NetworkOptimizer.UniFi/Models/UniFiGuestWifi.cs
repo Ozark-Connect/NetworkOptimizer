@@ -51,12 +51,12 @@ public sealed class UniFiGuestAccess
     [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool FacebookEnabled { get; set; }
 
-    /// <summary>How long a sign-in lasts, in minutes.</summary>
+    /// <summary>How long a sign-in lasts, in minutes. Null for "custom", where <see cref="ExpireNumber"/> and <see cref="ExpireUnit"/> say it.</summary>
     [JsonPropertyName("expire")]
     [JsonConverter(typeof(FlexibleIntConverter))]
     public int? ExpireMinutes { get; set; }
 
-    /// <summary>With <see cref="ExpireUnit"/>, the same time as the console shows it; newer consoles can send only these.</summary>
+    /// <summary>With <see cref="ExpireUnit"/>, the User-defined time. Left over from earlier when <see cref="ExpireMinutes"/> is set.</summary>
     [JsonPropertyName("expire_number")]
     [JsonConverter(typeof(FlexibleIntConverter))]
     public int? ExpireNumber { get; set; }

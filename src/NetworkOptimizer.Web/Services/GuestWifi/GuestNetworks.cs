@@ -113,8 +113,9 @@ public static class GuestNetworks
 
     private static TimeSpan? AccessLasts(UniFiGuestAccess access)
     {
+        // Never the number and unit first: a console set to one of its preset times keeps old ones beside it.
         // Widened first: a console holds any number here, and the product can pass what an int does.
-        var minutes = access is { ExpireNumber: > 0, ExpireUnit: > 0 } ? (long)access.ExpireNumber.Value * access.ExpireUnit.Value : access.ExpireMinutes ?? 0;
+        var minutes = access.ExpireMinutes ?? (long)(access.ExpireNumber ?? 0) * (access.ExpireUnit ?? 0);
         return minutes is > 0 and < 60L * 24 * 365 * 100 ? TimeSpan.FromMinutes(minutes) : null;
     }
 

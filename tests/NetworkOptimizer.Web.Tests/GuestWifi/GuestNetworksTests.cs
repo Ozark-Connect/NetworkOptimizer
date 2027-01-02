@@ -39,6 +39,19 @@ public class GuestNetworksTests
     }
 
     [Theory]
+    [InlineData("2880", 48)]
+    [InlineData("\"2880\"", 48)]
+    [InlineData("480", 8)]
+    [InlineData("\"custom\"", 72)]
+    [InlineData("null", 72)]
+    public void AccessLasts_IsThePresetTime_AndTheNumberAndUnitOnlyWhenUserDefined(string expire, int hours)
+    {
+        var access = System.Text.Json.JsonSerializer.Deserialize<UniFiGuestAccess>(
+            $$"""{"portal_enabled":true,"auth":"hotspot","expire":{{expire}},"expire_number":3,"expire_unit":1440}""")!;
+        GuestNetworks.Details(Wlan("open"), access).AccessLasts.Should().Be(TimeSpan.FromHours(hours));
+    }
+
+    [Theory]
     [InlineData("none")]
     [InlineData("custom")]
     public void AStoredLandingPagePassword_IsLeftOut_WhereNothingAsksForIt(string auth) =>
