@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using NetworkOptimizer.Monitoring.Models;
 using NetworkOptimizer.Monitoring.Providers;
@@ -6,7 +7,7 @@ using NetworkOptimizer.Web.Services.Monitoring;
 namespace NetworkOptimizer.Web.Services.OntProviders;
 
 /// <summary>
-/// Scrapes AT&amp;T residential gateways (BGW210, BGW320-500/505) that expose
+/// Scrapes AT&amp;T residential gateways (BGW210, BGW320-500/505, BGW620-700) that expose
 /// fiber stats via unauthenticated HTTP pages. No login required.
 /// Tries port-based scheme first, falls back to the opposite with self-signed cert bypass.
 /// </summary>
@@ -19,7 +20,12 @@ public class AttGatewayOntProvider : IOntProvider
     private readonly ILogger<AttGatewayOntProvider> _logger;
 
     private static readonly Regex DdmRegex = new(
-        @"<h1>([^<]+?)&nbsp;&nbsp;Currently\s+(-?\d+)</h1>",
+        @"<h1>([^<]+?)&nbsp;&nbsp;Currently\s+(-?\d+(?:\.\d+)?)\s*</h1>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // The BGW620's help text for Tx/Rx Power. The BGW320's says "one-tenth of a dBm".
+    private static readonly Regex PowerInWattsRegex = new(
+        @"Power in\s+W(?:atts)?\s*/\s*10,000,000",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly Regex KeyValueRegex = new(
@@ -124,14 +130,19 @@ public class AttGatewayOntProvider : IOntProvider
         }
     }
 
-    private void ParseFiberStat(string html, OntStats stats)
+    internal static void ParseFiberStat(string html, OntStats stats)
     {
         // Parse DDM values from <h1>MetricName&nbsp;&nbsp;Currently VALUE</h1>
         var ddmMatches = DdmRegex.Matches(html);
+
+        // Both signs on purpose: a page of whole numbers stays in tenths of a dBm whatever its help text says.
+        var powerInWatts = PowerInWattsRegex.IsMatch(html)
+            && ddmMatches.Any(m => m.Groups[2].Value.Contains('.'));
+
         foreach (Match match in ddmMatches)
         {
             var metricName = match.Groups[1].Value.Trim();
-            if (!int.TryParse(match.Groups[2].Value, out var rawValue))
+            if (!double.TryParse(match.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var rawValue))
                 continue;
 
             if (metricName.Contains("Temperature", StringComparison.OrdinalIgnoreCase))
@@ -144,15 +155,18 @@ public class AttGatewayOntProvider : IOntProvider
             }
             else if (metricName.Contains("Tx Bias", StringComparison.OrdinalIgnoreCase))
             {
-                stats.BiasMa = rawValue;
+                // Left unset on purpose on the BGW620: its bias scale is unconfirmed, and its readings
+                // are too high to be plain mA.
+                if (!powerInWatts)
+                    stats.BiasMa = rawValue;
             }
             else if (metricName.Contains("Tx Power", StringComparison.OrdinalIgnoreCase))
             {
-                stats.TxPowerDbm = rawValue / 10.0;
+                stats.TxPowerDbm = ToDbm(rawValue, powerInWatts);
             }
             else if (metricName.Contains("Rx Power", StringComparison.OrdinalIgnoreCase))
             {
-                stats.RxPowerDbm = rawValue / 10.0;
+                stats.RxPowerDbm = ToDbm(rawValue, powerInWatts);
             }
         }
 
@@ -181,7 +195,19 @@ public class AttGatewayOntProvider : IOntProvider
         }
     }
 
-    private void ParseBroadbandStatistics(string html, OntStats stats)
+    /// <summary>
+    /// A power reading in dBm. The BGW620 names the SFP's raw 0.1 uW unit but prints it divided by
+    /// 1,000, which makes the printed number tenths of a mW. Null for zero light, which has no dBm value.
+    /// </summary>
+    private static double? ToDbm(double reading, bool powerInWatts)
+    {
+        if (!powerInWatts)
+            return reading / 10.0;
+
+        return reading > 0 ? 10 * Math.Log10(reading / 10.0) : null;
+    }
+
+    internal static void ParseBroadbandStatistics(string html, OntStats stats)
     {
         var kvMatches = KeyValueLooseRegex.Matches(html);
         foreach (Match match in kvMatches)
@@ -212,7 +238,7 @@ public class AttGatewayOntProvider : IOntProvider
     /// Derive PON type from the SFP wavelength.
     /// Called after both pages are parsed so wavelength is available.
     /// </summary>
-    private static void DerivePonTypeFromWavelength(OntStats stats)
+    internal static void DerivePonTypeFromWavelength(OntStats stats)
     {
         if (string.IsNullOrWhiteSpace(stats.WaveLength))
             return;
@@ -223,7 +249,8 @@ public class AttGatewayOntProvider : IOntProvider
 
         if (nm is 1490 or 1550)
             stats.PonType = "GPON";
-        else if (nm == 1577)
+        // 1577 is the downstream wavelength; the BGW620 reports its 1270 nm upstream laser.
+        else if (nm is 1577 or 1270)
             stats.PonType = "XGS-PON";
     }
 
