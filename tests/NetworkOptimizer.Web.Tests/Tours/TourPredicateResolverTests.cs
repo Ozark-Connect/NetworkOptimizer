@@ -10,6 +10,7 @@ using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.Authorization;
 using NetworkOptimizer.Web.Services.Tours;
 using Xunit;
+using NetworkOptimizer.Web.Services.GuestWifi;
 using R = NetworkOptimizer.Web.Services.Tours.TourPredicateResolver;
 
 namespace NetworkOptimizer.Web.Tests.Tours;
@@ -172,8 +173,9 @@ public class TourPredicateResolverTests : IDisposable
     public async Task EveryPredicateHoldsExactlyWhereItsDataSays()
     {
         await SeedSitesAsync(multiSite: true);
-        await SeedSiteDbAsync(Main, ispHealth: true, sqm: true, realtekStandalone: true, apTelemetry: "False", sfps: [true]);
-        await SeedSiteDbAsync(SiteA, monitoringOnWithTarget: true, starlink: true, realtekAttached: true, apTelemetry: "True");
+        await SeedSiteDbAsync(Main, ispHealth: true, sqm: true, realtekStandalone: true, apTelemetry: "False", sfps: [true], guestNetworks: []);
+        await SeedSiteDbAsync(SiteA, monitoringOnWithTarget: true, starlink: true, realtekAttached: true, apTelemetry: "True",
+            guestNetworks: [new("w1", "Guest", true, false)]);
         await SeedSiteDbAsync(SiteB, monitoringOffWithTarget: true, cellular: true, cableModem: true, sfps: [true, false]);
         await SeedAgentAsync(SiteA);
         var resolver = Resolver(new SubsetAccess(null));
@@ -200,6 +202,7 @@ public class TourPredicateResolverTests : IDisposable
             [R.SmartQueues] = [Main],
             [R.ApTelemetry] = [SiteA], // Main's setting is present but off; SiteB has none
             [R.SfpUnmonitored] = [SiteB], // Main's only module is monitored; SiteA has none
+            [R.GuestWifi] = [SiteA], // Main was read and has none; SiteB was never read
         }.ToDictionary(kv => kv.Key, kv => kv.Value.ToHashSet(StringComparer.OrdinalIgnoreCase)));
         ctx.Satisfies([R.Starlink], Main, out var slug).Should().BeTrue();
         slug.Should().Be(SiteA, "the active site does not qualify, so the first qualifying visible site is used");
@@ -300,7 +303,7 @@ public class TourPredicateResolverTests : IDisposable
 
     private async Task SeedSiteDbAsync(string slug, bool ispHealth = false, bool monitoringOnWithTarget = false,
         bool monitoringOffWithTarget = false, bool sqm = false, bool starlink = false, bool cellular = false,
-        bool cableModem = false, bool realtekStandalone = false, bool realtekAttached = false,
+        bool cableModem = false, bool realtekStandalone = false, bool realtekAttached = false, GuestNetwork[]? guestNetworks = null,
         string? apTelemetry = null, bool[]? sfps = null)
     {
         await using var db = _siteDbFactory.CreateForSite(slug, slug == Main);
@@ -309,6 +312,8 @@ public class TourPredicateResolverTests : IDisposable
             db.MonitoredSfps.Add(new MonitoredSfp { DeviceMac = "aa:bb:cc:dd:ee:ff", PortName = (i + 1).ToString(), IsMonitoredOnt = monitored });
         if (apTelemetry != null)
             db.SystemSettings.Add(new SystemSetting { Key = NetworkOptimizer.Web.Services.ApAgent.ApAgentDeploymentService.SiteEnabledSettingKey, Value = apTelemetry });
+        if (guestNetworks != null)
+            db.SystemSettings.Add(new SystemSetting { Key = GuestWifiRepository.NetworksKey, Value = System.Text.Json.JsonSerializer.Serialize(guestNetworks) });
         if (realtekStandalone || realtekAttached)
             db.OntConfigurations.Add(new OntConfiguration
             {

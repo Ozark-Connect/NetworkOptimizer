@@ -834,8 +834,10 @@
         // again on the new chip under the pointer. The address or link of the chip just clicked: its card stays
         // away until the pointer moves off that chip.
         var clickedChipDest = null;
+        // A device's filter chip, and its filter pill in a table: a click filters, the card opens its page.
+        var LINK_CHIP = '.wan-filter-badge[data-client-link], .filter-pill[data-client-link]';
         document.addEventListener('click', function (e) {
-            var chip = e.target.closest && e.target.closest('.wan-filter-badge[data-dest-ip], .stat-filter-badge[data-dest-ip], .wan-filter-badge[data-client-link]');
+            var chip = e.target.closest && e.target.closest('.wan-filter-badge[data-dest-ip], .stat-filter-badge[data-dest-ip], ' + LINK_CHIP);
             if (!chip) return;
             clickedChipDest = chip.getAttribute('data-dest-ip') || chip.getAttribute('data-client-link');
             if (chip._tippy) chip._tippy.hide();
@@ -1056,7 +1058,7 @@
                 var anyDest = e.target.closest('[data-dest-ip]');
                 var anyDestIp = anyDest && anyDest.getAttribute('data-dest-ip');
                 // A clicked filter chip stays quiet until the pointer has left it (see clickedChipDest).
-                var linkChip = e.target.closest('.wan-filter-badge[data-client-link]');
+                var linkChip = e.target.closest(LINK_CHIP);
                 var chipLink = linkChip && linkChip.getAttribute('data-client-link');
                 if (clickedChipDest && (anyDestIp || chipLink) !== clickedChipDest) clickedChipDest = null;
                 if (chipLink) { if (chipLink !== clickedChipDest) showLinkCard(linkChip, clientHtml); return; }

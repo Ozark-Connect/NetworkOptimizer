@@ -351,6 +351,10 @@
                                                     Fix it for me
                                                 </button></SiteOperatorOnly>
                                             }
+                                            @if (_pastAudit == null && issue.Type == NetworkOptimizer.Audit.IssueTypes.GuestWifiNotEncrypted && issue.FixTarget is { } guestWlan)
+                                            {
+                                                <a class="btn btn-sm btn-ghost issue-action" data-tooltip="View in Guest Wi-Fi" href="@SiteContextService.WithSiteParam($"/guest-wifi?network={Uri.EscapeDataString(guestWlan)}", SiteContext.Slug)" @onclick:stopPropagation="true">View Guests</a>
+                                            }
                                             @if (_pastAudit == null)
                                             {
                                                 <SiteAdminOnly><button class="btn btn-sm btn-ghost issue-action" @onclick="() => DismissIssue(issue)" @onclick:stopPropagation="true" title="Hide this issue - still scored">

@@ -36054,3 +36054,608 @@ tr:hover .hop-loc-edit,
         padding-right: 1rem;
     }
 }
+
+/* ---------------------------------------------------------------- Guest Wi-Fi (/guest-wifi) */
+
+.guest-wifi-filters {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.guest-wifi-range {
+    margin-left: auto;
+}
+
+/* Many or long network names scroll inside their own row. */
+.guest-wifi-networks {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.guest-wifi-networks .time-btn {
+    flex: none;
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.guest-nets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+}
+
+.guest-nets.is-single {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.guest-net {
+    position: relative;
+    display: flex;
+    gap: 1rem;
+    min-width: 0;
+    padding: 1rem;
+    border-radius: var(--border-radius);
+    background: var(--bg-tertiary);
+}
+
+.guest-net-qr {
+    flex: none;
+    width: 112px;
+    height: 112px;
+    border-radius: var(--border-radius);
+    background: #fff;
+    image-rendering: pixelated;
+}
+
+.guest-net-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.guest-net-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    min-height: 28px;
+    overflow-wrap: anywhere;
+}
+
+.guest-net dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.25rem 0.75rem;
+    align-items: center;
+    margin: 0.6rem 0;
+    font-size: 0.875rem;
+}
+
+.guest-net dt {
+    color: var(--text-secondary);
+    font-weight: 400;
+}
+
+.guest-net dd {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+    min-height: 28px;
+    margin: 0;
+}
+
+.guest-net-info > p {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.guest-secret {
+    margin-right: 0.25rem;
+    overflow-wrap: anywhere;
+    font-family: monospace;
+    color: var(--text-primary);
+}
+
+.guest-copy {
+    display: inline-flex;
+}
+
+.guest-icon-btn {
+    display: inline-flex;
+    flex: none;
+    padding: 4px;
+    border: 0;
+    border-radius: var(--border-radius);
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.guest-icon-btn:hover {
+    color: var(--text-primary);
+}
+
+.guest-icon-btn .line-icon {
+    width: 18px;
+    height: 18px;
+}
+
+.guest-icon-btn .copy-icon {
+    display: inline-flex;
+}
+
+.guest-icon-btn .copy-check {
+    color: var(--success-color);
+}
+
+@media (min-width: 769px) {
+    .guest-net-head {
+        padding-right: 102px;
+    }
+
+    .guest-net > .btn {
+        position: absolute;
+        top: 1rem;
+        right: 1rem;
+    }
+}
+
+.guest-wifi-charts {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 1.5rem;
+    margin: 1.5rem 0;
+}
+
+.guest-wifi-charts > .card {
+    margin: 0;
+    min-width: 0;
+}
+
+.guest-chart-legend {
+    display: flex;
+    gap: 1rem;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.guest-chart-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.guest-chart-legend i {
+    width: 12px;
+    height: 12px;
+    -webkit-mask: var(--meter-face);
+    mask: var(--meter-face);
+}
+
+.guest-success + .guest-success {
+    margin-top: 1.25rem;
+}
+
+.guest-success h3 {
+    margin: 0 0 0.6rem;
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.guest-success p {
+    margin: 0;
+    font-size: 0.875rem;
+}
+
+.guest-meter {
+    font-size: 0.875rem;
+}
+
+.guest-meter + .guest-meter {
+    margin-top: 0.8rem;
+}
+
+.guest-meter > div:first-child {
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-secondary);
+}
+
+.guest-meter strong {
+    color: var(--text-primary);
+}
+
+.guest-meter-track {
+    height: 8px;
+    margin-top: 0.3rem;
+    overflow: hidden;
+    border-radius: 0 var(--border-radius) var(--border-radius) 0;
+    background: var(--bg-inset);
+}
+
+.guest-meter-track i {
+    display: block;
+    height: 100%;
+    border-radius: 0 var(--border-radius) var(--border-radius) 0;
+    -webkit-mask: var(--meter-face);
+    mask: var(--meter-face);
+}
+
+.guests-note {
+    display: block;
+    margin-top: 1rem;
+}
+
+/* A status filters as the other values do, in its own badge color: the pill's border comes out of the badge's padding. */
+.guests-table .filter-pill.status-badge {
+    gap: 0;
+    padding: calc(0.25rem - 1px) calc(0.75rem - 1px);
+    font-size: 0.75rem;
+}
+
+.guests-table .filter-pill.status-badge.status-connected { background: rgba(36, 188, 112, 0.2); color: var(--success-color); }
+.guests-table .filter-pill.status-badge.status-warning { background: rgba(231, 150, 19, 0.2); color: var(--warning-color); }
+.guests-table .filter-pill.status-badge.status-error { background: rgba(239, 68, 68, 0.2); color: var(--danger-color); }
+
+.guests-table .filter-pill.status-badge.badge-muted { color: var(--text-secondary); }
+
+/* All nine columns fit beside the sidebar on a laptop. */
+@container (max-width: 1080px) {
+    .guests-table th,
+    .guests-table td {
+        padding-left: 0.25rem;
+        padding-right: 0.25rem;
+    }
+
+    .guests-table th {
+        white-space: normal;
+        vertical-align: bottom;
+    }
+}
+
+.guests-table .filter-pill.status-badge:hover,
+.guests-table .filter-pill.status-badge.active {
+    border-color: currentColor;
+}
+
+.guests-sort {
+    display: none;
+}
+
+.guests-sort-down {
+    transform: rotate(90deg);
+}
+
+.guests-sort-up {
+    transform: rotate(-90deg);
+}
+
+@media (max-width: 768px) {
+    .guest-nets,
+    .guest-wifi-charts {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .guest-wifi-filters {
+        flex-direction: column;
+    }
+
+    .guest-wifi-range {
+        margin-left: 0;
+    }
+
+    .guest-wifi-networks .time-btn {
+        flex: 1 0 auto;
+    }
+
+    .guest-net {
+        gap: 0.75rem;
+        padding: 0.75rem;
+    }
+
+    .guest-net-qr {
+        width: 96px;
+        height: 96px;
+    }
+
+    .guest-net dl {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    /* The button goes under the code, where there is room beside the details. */
+    .guest-net:has(> .guest-net-qr) {
+        display: grid;
+        grid-template-columns: 96px minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
+        gap: 0.5rem 0.75rem;
+    }
+
+    .guest-net-qr + .guest-net-info {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+
+    .guest-net > .btn {
+        grid-column: 1;
+        align-self: start;
+        width: 100%;
+        min-width: 0;
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .guests-sort {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex: 1 1 100%;
+        font-size: 0.875rem;
+        color: var(--text-secondary);
+    }
+
+    .guests-sort label {
+        flex: none;
+    }
+
+    .guests-sort .form-control {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .guests-sort .btn {
+        flex: none;
+        width: auto;
+        min-width: 0;
+    }
+
+    /* Nine columns do not fit a phone: each guest is a block of labeled values instead. */
+    .guests-table,
+    .guests-table tbody,
+    .guests-table tr {
+        display: block;
+        width: 100%;
+    }
+
+    .guests-table thead {
+        display: none;
+    }
+
+    .guests-table tbody tr {
+        padding: 0.6rem 0;
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .data-table.guests-table tbody td {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.2rem 0.25rem;
+        border: 0;
+        font-size: 0.875rem;
+    }
+
+    .data-table.guests-table tbody td.all-clients-name {
+        justify-content: flex-start;
+        gap: 0;
+        max-width: none;
+    }
+
+    .guests-table td[data-label]::before {
+        content: attr(data-label);
+        flex: none;
+        color: var(--text-secondary);
+    }
+
+    .data-table.guests-table tbody td.is-blank {
+        display: none;
+    }
+
+    .guests-table .lt-pill {
+        min-width: 0;
+    }
+
+    /* Nothing hovers here, and the button would sit past the card's edge. */
+    .guests-table .lt-pill-hide {
+        display: none;
+    }
+}
+
+.custom-apps-dialog.guest-print-dialog {
+    max-width: 860px;
+}
+
+.custom-apps-dialog.guest-print-dialog:focus {
+    outline: none;
+}
+
+.guest-print-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 250px;
+    gap: 1.5rem;
+}
+
+.guest-print-options h3 {
+    margin: 0 2.5rem 1rem 0;
+    font-size: 1.1rem;
+}
+
+.guest-print-options .checkbox-label {
+    margin-bottom: 0.75rem;
+}
+
+.guest-print-options .form-help {
+    display: block;
+    margin-bottom: 0.75rem;
+}
+
+@media (max-width: 768px) {
+    .guest-print-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* The options first: under the card they would be a screen away. */
+    .guest-print-options {
+        order: -1;
+    }
+}
+
+/* Sized in cqw, a share of the card's own width, so the preview is the printed card at another scale. */
+.guest-card {
+    container-type: inline-size;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 100%;
+    aspect-ratio: 5 / 7;
+    overflow: hidden;
+    background-color: var(--card-bg);
+    background-position: center;
+    background-size: cover;
+    font-family: system-ui, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+}
+
+.guest-card.is-plain {
+    --card-bg: #fff;
+    --card-box: #fff;
+    --card-box-opacity: 100%;
+    --card-text: #000;
+    --card-accent: #000;
+    --card-radius: 0;
+}
+
+/* When a long welcome or password needs the height, the code gives way first. Past that, guest-card-print.js lowers
+   --fit until all of it is inside: what is past the edge does not print. */
+.guest-card-box {
+    --u: calc(var(--fit, 1) * 1cqw);
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: 84%;
+    max-height: 96%;
+    padding: calc(5 * var(--u)) calc(6 * var(--u));
+    border-radius: var(--card-radius);
+    background: color-mix(in srgb, var(--card-box) var(--card-box-opacity), transparent);
+    color: var(--card-text);
+    text-align: center;
+}
+
+.guest-card-box > * {
+    flex: none;
+}
+
+.guest-card-logo {
+    display: flex;
+}
+
+.guest-card-logo img {
+    object-fit: contain;
+    max-width: calc(var(--card-logo) * var(--u));
+    max-height: calc(22 * var(--u));
+}
+
+.guest-card h2 {
+    margin: calc(1 * var(--u)) 0;
+    font-family: inherit;
+    font-size: calc(5.6 * var(--u));
+    line-height: 1.2;
+    color: inherit;
+    overflow-wrap: anywhere;
+}
+
+.guest-card p {
+    margin: 0;
+    font-size: calc(2.9 * var(--u));
+    line-height: 1.4;
+    color: inherit;
+}
+
+/* A long welcome text gives way to the code and the password under it. */
+.guest-card .guest-card-welcome {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    /* The same four lines again: Safari loses the clamp in the copy that guest-card-print.js makes. */
+    max-height: 5.6em;
+    white-space: pre-line;
+}
+
+.guest-card-box > .guest-card-qr {
+    flex: 0 4 auto;
+    align-self: center;
+    min-height: calc(24 * var(--u));
+    display: block;
+    height: calc(42 * var(--u));
+    aspect-ratio: 1;
+    margin: calc(3 * var(--u)) auto calc(1 * var(--u));
+    background: #fff;
+    image-rendering: pixelated;
+}
+
+.guest-card .guest-card-scan {
+    font-weight: 600;
+}
+
+/* Into the box's side padding, to stay on one line. A font too wide for that splits it evenly, never one word on its own. */
+.guest-card .guest-card-steps {
+    margin: 0 calc(-4.5 * var(--u));
+    font-size: calc(2.75 * var(--u));
+    text-wrap: balance;
+}
+
+.guest-card-info {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(2.5 * var(--u));
+    margin: calc(3.5 * var(--u)) 0;
+    text-align: left;
+}
+
+/* As wide as its text, and on its own row when both do not fit: a password broken over two lines gets typed wrong. */
+.guest-card-info > div {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: calc(2 * var(--u)) calc(2.5 * var(--u));
+    border: 2px solid var(--card-accent);
+    border-radius: 10px;
+}
+
+.guest-card-info small {
+    display: block;
+    font-size: calc(2.3 * var(--u));
+    color: inherit;
+}
+
+.guest-card-info b {
+    font-size: calc(3.3 * var(--u));
+    overflow-wrap: anywhere;
+}
+
+/* A font that tells 1, l, and I apart: a guest types this from paper. */
+.guest-card-info .is-password {
+    font-family: Consolas, Menlo, monospace;
+}
+
+/* Filled by guest-card-print.js, and shown on paper alone. */
+.guest-card-print-host {
+    display: none;
+}
+
+.guest-card-print-host .guest-card {
+    width: 5in;
+    height: 7in;
+    aspect-ratio: auto;
+}

@@ -269,7 +269,7 @@
                             @if (!string.IsNullOrEmpty(_client.Essid))
                             {
                                 <span class="meta-sep">·</span>
-                                <span data-tooltip="SSID">@_client.Essid</span>
+                                <NetworkOptimizer.Web.Components.Shared.GuestWifi.ClientSsid Ssid="@_client.Essid" Mac="@_client.Mac" />
                             }
                             @if (!string.IsNullOrEmpty(_client.TailnetRouterBadge))
                             {
@@ -1134,7 +1134,7 @@
                                                 </td>
                                                 @if (!(_client?.IsWired == true))
                                                 {
-                                                    <td>@(evt.WlanName ?? "—")</td>
+                                                    <td>@if (string.IsNullOrEmpty(evt.WlanName)) { <text>—</text> } else { <NetworkOptimizer.Web.Components.Shared.GuestWifi.ClientSsid Ssid="@evt.WlanName" Mac="@(_client?.Mac ?? "")" InTable /> }</td>
                                                     <td>
                                                         @if (GetBandClass(evt.RadioBand) is { Length: > 0 } bandClass)
                                                         {

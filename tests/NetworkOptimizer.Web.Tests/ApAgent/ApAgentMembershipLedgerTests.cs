@@ -53,6 +53,25 @@ public class ApAgentMembershipLedgerTests
         };
 
     [Fact]
+    public void OpenNetworkSightings_OutliveTheClient_AndSkipWhatIsNotVouchedFor()
+    {
+        ApAgentClient On(string mac, bool? owe, bool authorized = true)
+        {
+            var c = Client(mac, authorized: authorized);
+            c.Owe = owe;
+            c.Links[0].Ssid = "Guest";
+            return c;
+        }
+        var ledger = new ApAgentMembershipLedger();
+        ledger.Record(Ap1, [On("AA:BB:CC:DD:EE:01", true), On("aa:bb:cc:dd:ee:02", false), On("aa:bb:cc:dd:ee:03", null), On("aa:bb:cc:dd:ee:04", true, authorized: false)], Now);
+        ledger.Record(Ap1, [], Now.AddMinutes(1));
+
+        ledger.OpenNetworkSightings(Now.AddHours(2)).Should().BeEquivalentTo(new OpenNetworkSighting[]
+            { new("aa:bb:cc:dd:ee:01", "Guest", true, Now), new("aa:bb:cc:dd:ee:02", "Guest", false, Now) });
+        ledger.OpenNetworkSightings(Now.AddHours(25)).Should().BeEmpty();
+    }
+
+    [Fact]
     public void AQuietDevice_StaysPresent_WhileTheAccessPointStillHearsIt()
     {
         // Measured: a TV associated for three days, answering keepalives every couple of seconds

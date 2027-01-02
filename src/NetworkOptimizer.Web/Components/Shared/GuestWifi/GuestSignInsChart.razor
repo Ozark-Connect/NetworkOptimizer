@@ -1,0 +1,122 @@
+@using NetworkOptimizer.Web.Services.GuestWifi
+@inject IDisplayTimeZone DisplayTime
+@inject IJSRuntime JS
+@inject ILogger<GuestSignInsChart> Logger
+@implements IAsyncDisposable
+
+@* Guests signing in per day, or per hour of a 24-hour view: new ones under returning ones, the total on top. *@
+<div class="guest-chart-legend">
+    <span><i style="background: @NewColor"></i>New</span>
+    <span><i style="background: @ReturningColor"></i>Returning</span>
+</div>
+<div @ref="_chart" class="guest-chart">
+    @* Keyed by its data: ApexCharts keeps the options object it was given, so changed bars get a chart of their own. *@
+    <ApexChart @key="_drawn" TItem="GuestSignInBucket" Options="_options" Height="@("260px")">
+        <ApexPointSeries TItem="GuestSignInBucket" Items="Buckets" Name="New" SeriesType="SeriesType.Bar"
+                         XValue="b => DisplayTime.ToChart(b.StartUtc)" YValue="b => b.New" OrderBy="p => p.X" />
+        <ApexPointSeries TItem="GuestSignInBucket" Items="Buckets" Name="Returning" SeriesType="SeriesType.Bar"
+                         XValue="b => DisplayTime.ToChart(b.StartUtc)" YValue="b => b.Returning" OrderBy="p => p.X" />
+    </ApexChart>
+</div>
+
+@code {
+    private const string NewColor = "#2ba89a";
+    private const string ReturningColor = "#a78bfa";
+
+    [Parameter, EditorRequired] public IReadOnlyList<GuestSignInBucket> Buckets { get; set; } = [];
+
+    /// <summary>Each bar is an hour, never a day.</summary>
+    [Parameter] public bool Hourly { get; set; }
+
+    private ApexChartOptions<GuestSignInBucket> _options = new();
+    private string? _drawn;
+    private ElementReference _chart;
+    private IJSObjectReference? _barEnds;
+    private bool _disposed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/stacked-bar-ends.js?v=1");
+            _barEnds = await module.InvokeAsync<IJSObjectReference>("roundBarEnds", _chart);
+            if (_disposed) await StopAsync();
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guest Sign-Ins: the bar ends stay square"); }
+    }
+
+    private async Task StopAsync()
+    {
+        if (_barEnds is not { } ends) return;
+        _barEnds = null;
+        try
+        {
+            await ends.InvokeVoidAsync("stop");
+            await ends.DisposeAsync();
+        }
+        catch { /* circuit going away */ }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        await StopAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        var drawn = $"{Hourly}|{DisplayTime.Zone.Id}|{DisplayTime.Format}|{string.Join(",", Buckets.Select(b => $"{b.StartUtc.Ticks}:{b.New}:{b.Returning}"))}";
+        if (drawn == _drawn) return;
+        _drawn = drawn;
+        _options = CreateOptions(Hourly, Buckets.Count <= 8);
+        ChartTimeFormat.ApplyTimeAxis(_options.Xaxis.Labels, DisplayTime);
+    }
+
+    private static ApexChartOptions<GuestSignInBucket> CreateOptions(bool hourly, bool roomForZero) => new()
+    {
+        Chart = new Chart
+        {
+            Background = "transparent",
+            Stacked = true,
+            Toolbar = new Toolbar { Show = false },
+            Zoom = new Zoom { Enabled = false },
+            Animations = new Animations { Enabled = false }
+        },
+        Theme = new Theme { Mode = Mode.Dark },
+        PlotOptions = new PlotOptions
+        {
+            Bar = new PlotOptionsBar
+            {
+                ColumnWidth = "70%",
+                // Square on purpose: stacked-bar-ends.js rounds the top. ApexCharts would round the base of a stacked bar too.
+                BorderRadius = 0,
+                DataLabels = new PlotOptionsBarDataLabels
+                {
+                    Total = new BarTotalDataLabels
+                    {
+                        Enabled = true,
+                        Formatter = roomForZero ? "function (v) { return v; }" : "function (v) { return v > 0 ? v : ''; }",
+                        Style = new BarDataLabelsStyle { Color = "#ededef", FontSize = "12px", FontWeight = 400 }
+                    }
+                }
+            }
+        },
+        // The meter face (app.css --meter-face): a full-strength 1px edge around the series color at 42%.
+        Stroke = new Stroke { Show = true, Width = 1 },
+        Fill = new Fill { Type = new List<FillType> { FillType.Solid }, Opacity = new List<double> { 0.42 } },
+        Colors = new List<string> { NewColor, ReturningColor },
+        Xaxis = new XAxis { Type = XAxisType.Datetime, Labels = new XAxisLabels(), Crosshairs = new AxisCrosshairs { Show = false } },
+        Yaxis = new List<YAxis> { new() { Show = false, Min = 0 } },
+        DataLabels = new DataLabels { Enabled = false },
+        Grid = new Grid { BorderColor = "rgba(255,255,255,0.08)" },
+        Legend = new Legend { Show = false },
+        Tooltip = new Tooltip
+        {
+            Theme = Mode.Dark,
+            Shared = true,
+            Intersect = false,
+            X = new TooltipX { Formatter = hourly ? ChartTimeFormat.TooltipMinutes : ChartTimeFormat.TooltipDay }
+        }
+    };
+}

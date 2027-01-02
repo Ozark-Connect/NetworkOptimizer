@@ -113,6 +113,8 @@ type Client struct {
 	Vap                   string             `json:"vap,omitempty"`
 	Ssid                  string             `json:"ssid,omitempty"`
 	Bssid                 string             `json:"bssid,omitempty"`
+	// Owe is set only on a network without a password: true on Enhanced Open, false on plain open.
+	Owe                   *bool              `json:"owe,omitempty"`
 	Radio                 string             `json:"radio,omitempty"`
 	Band                  string             `json:"band,omitempty"`
 	Channel               int                `json:"channel,omitempty"`
@@ -254,6 +256,9 @@ type Table struct {
 	// fabricVaps are uplink VAPs found by SSID on the last mca-dump pass (fabricVapsBySsid). Always
 	// empty on an AP that names its uplink vwire*, where isFabricVap already covers it.
 	fabricVaps map[string]bool
+
+	// oweVaps is parseOweVaps of the current config. Nil when it could not be read.
+	oweVaps map[string]bool
 
 	pendingJoin map[string]pendingJoin
 }
@@ -552,6 +557,13 @@ func (t *Table) rebuildRadiosLocked() {
 	t.applyCentersLocked()
 }
 
+// SetOweVaps replaces which password-free VAPs are encrypted. The map is never modified afterwards.
+func (t *Table) SetOweVaps(vaps map[string]bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.oweVaps = vaps
+}
+
 // SetRadioCenters records one `iw dev` pass and applies it to the radio table. An empty pass keeps
 // the previous answer: iw failing once must not flap the field off and on.
 func (t *Table) SetRadioCenters(centers map[string]iwChannel, now time.Time) {
@@ -778,6 +790,9 @@ func (t *Table) Clients(now time.Time) []Client {
 			}
 		}
 		applyActiveLinkToClient(&c, active)
+		if owe, ok := t.oweVaps[active.Vap]; ok {
+			c.Owe = &owe
+		}
 
 		if id, ok := t.identity[key]; ok {
 			c.Hostname, c.IP, c.IPv6 = id.Hostname, id.IP, id.IPv6

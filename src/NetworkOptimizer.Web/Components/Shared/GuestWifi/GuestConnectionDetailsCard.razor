@@ -1,0 +1,103 @@
+@using NetworkOptimizer.Web.Services.GuestWifi
+@inject SiteContextService SiteContext
+
+@* How a guest gets online on each guest network, with the code and the passwords an operator is asked for. *@
+<div class="card" data-tour="guest-wifi-connection-details">
+    <div class="card-header"><h2 class="card-title">Connection Details</h2></div>
+    <div class="card-body">
+        @if (Details == null)
+        {
+            @if (Loading)
+            {
+                <div class="loading-state"><span class="spinner-sm"></span><span>Loading connection details...</span></div>
+            }
+            else
+            {
+                <div class="empty-state"><p>Connection details come from the UniFi Console, which is not answering.</p></div>
+            }
+        }
+        else
+        {
+            <div class="guest-nets @(Shown.Count == 1 ? "is-single" : null)">
+                @foreach (var net in Shown)
+                {
+                    <div class="guest-net" @key="net.Network.Id">
+                        @if (net.QrText != null)
+                        {
+                            <img class="guest-net-qr" src="@QrFor(net.QrText)" alt="@($"QR code that joins {net.Network.Name}")" />
+                        }
+                        <div class="guest-net-info">
+                            <div class="guest-net-head">
+                                <strong>@net.Network.Name</strong>
+                                <span class="status-badge @(net.Encrypted ? "status-connected" : "status-warning")">@net.Security</span>
+                            </div>
+                            <dl>
+                                @if (net.WifiPassword != null)
+                                {
+                                    <dt>Wi-Fi password</dt><dd><GuestSecret @key="net.WifiPassword" Value="@net.WifiPassword" Name="Wi-Fi password" /></dd>
+                                }
+                                @if (net.LandingPagePassword != null)
+                                {
+                                    <dt>Landing page password</dt><dd><GuestSecret @key="net.LandingPagePassword" Value="@net.LandingPagePassword" Name="landing page password" /></dd>
+                                }
+                                @if (net.OtherSignIns != null)
+                                {
+                                    <dt>@(net.LandingPagePassword != null ? "Other sign-ins" : "Landing page")</dt><dd>@net.OtherSignIns</dd>
+                                }
+                                else if (net.Network.HasLandingPage && net.LandingPagePassword == null)
+                                {
+                                    <dt>Landing page</dt><dd>No password</dd>
+                                }
+                                @if (net.AccessLasts is { } lasts)
+                                {
+                                    <dt>Access lasts</dt><dd>@TimeFormatHelper.FormatDurationExact(lasts)</dd>
+                                }
+                                @if (!net.Network.HasLandingPage)
+                                {
+                                    <dt>Landing page</dt><dd>None</dd>
+                                }
+                            </dl>
+                            <p>@Note(net)</p>
+                        </div>
+                        @if (net.QrText != null)
+                        {
+                            <button type="button" class="btn btn-contrast btn-sm" @onclick="() => _printing = net">Print Card</button>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+@if (_printing is { } card && Details != null)
+{
+    <GuestPrintDialog Network="card" Style="Details.Style" OnClose="() => _printing = null" />
+}
+
+@code {
+    /// <summary>The guest networks. Null until read, and while the console cannot be read.</summary>
+    [Parameter] public GuestWifiDetails? Details { get; set; }
+
+    /// <summary>The network picked above, or null for all.</summary>
+    [Parameter] public string? NetworkId { get; set; }
+
+    [Parameter] public bool Loading { get; set; }
+
+    private IReadOnlyList<GuestNetworkDetails> Shown => Details!.Networks.Where(n => NetworkId == null || n.Network.Id == NetworkId).ToList();
+
+    private GuestNetworkDetails? _printing;
+
+    // Drawn once per text: the page renders again on every refresh.
+    private readonly Dictionary<string, string> _codes = new();
+
+    private string QrFor(string text) => _codes.TryGetValue(text, out var code) ? code : _codes[text] = QrCodeImage.ToPngDataUri(text);
+
+    private static string Note(GuestNetworkDetails net)
+    {
+        if (net.PasswordMissing) return "UniFi Network did not return this network's password.";
+        if (net.QrText == null) return "Each guest has their own sign-in here, so one QR code cannot join them all.";
+        if (net.LandingPagePassword != null) return "Scan to join, then enter the landing page password.";
+        if (net.Network.HasLandingPage) return "Scan to join, then continue on the landing page.";
+        return "Scan to join. No password to type.";
+    }
+}

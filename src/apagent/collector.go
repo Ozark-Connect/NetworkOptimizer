@@ -132,6 +132,9 @@ type Collector struct {
 	mcaCost       time.Duration
 	centersReadAt time.Time
 
+	// owe re-reads the provisioned config when it changes. Only runBytes touches it.
+	owe oweReader
+
 	// silentRadios tracks radios the counter tools answered nothing for. Only runSlow touches it.
 	silentRadios map[string]silentRadio
 
@@ -144,7 +147,7 @@ type Collector struct {
 }
 
 func NewCollector(cfg *Config, table *Table, ring *EventRing) *Collector {
-	c := &Collector{cfg: cfg, table: table, ring: ring}
+	c := &Collector{cfg: cfg, table: table, ring: ring, owe: oweReader{path: systemCfgPath}}
 	c.events = NewEventSource(cfg.HostapdDir, ring, table.ApplyEvent)
 	// stahtd's association quality and hostapd's UBNT_ROAM peer gossip only reach syslog, never
 	// the control socket, so the roam phase timing and auth_rssi need this second source.
@@ -327,6 +330,7 @@ func (c *Collector) runBytes(ctx context.Context) {
 
 	previous := c.table.Radios()
 	c.table.ApplySlow(snap, now)
+	c.table.SetOweVaps(c.owe.Read())
 	c.table.ApplyBytes(readings, now)
 	// A channel change leaves the held iw answer a pass stale, and the slow tier's counter
 	// tools can push its next read minutes out during a reprovision. Re-read here, on this

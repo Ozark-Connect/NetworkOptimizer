@@ -1,0 +1,295 @@
+@page "/guest-wifi"
+@attribute [Authorize(Policy = Policies.RequireViewer)]
+@using NetworkOptimizer.Web.Components.Shared.GuestWifi
+@using NetworkOptimizer.Web.Services.ChangeControl
+@using NetworkOptimizer.Web.Services.GuestWifi
+@inject IGuestWifiService Guests
+@inject IClientIcons ClientIcons
+@inject UniFiConnectionService ConnectionService
+@inject NetworkOptimizer.Web.Services.ChangeControl.IChangeControlService ChangeControl
+@inject NetworkOptimizer.Web.Services.Identity.IUserPreferences UserPreferences
+@inject IDisplayTimeZone DisplayTime
+@inject SiteContextService SiteContext
+@inject CircuitLink CircuitLink
+@inject PullToRefreshState PtrState
+@inject NavigationManager Nav
+@inject ILogger<GuestWifi> Logger
+@implements IDisposable
+
+<PageTitle>Guest Wi-Fi - Network Optimizer</PageTitle>
+
+<WideContent />
+<div class="page-header">
+    <h1>Guest Wi-Fi</h1>
+    <p class="page-description">Guest sign-ins, connection problems, and the details guests need to get online</p>
+</div>
+
+<ConsoleConnectionBanner />
+
+@foreach (var finding in _findings)
+{
+    if (_details?.Networks.FirstOrDefault(n => n.Network.Id == finding.NetworkId) is not { } open) continue;
+    <div class="connection-banner pwa-banner" @key="finding.NetworkId">
+        <div class="banner-content">
+            <span class="banner-icon" style="background: var(--info-color); color: white;"><AppIcon Name="unlock" /></span>
+            <div class="banner-text">
+                <strong>@open.Network.Name is not encrypted</strong>
+                <span>It is an Open guest Wi-Fi network without Enhanced Open (OWE), so anyone in range can capture its traffic.</span>
+            </div>
+            <div class="banner-actions">
+                <SiteOperatorOnly><button type="button" class="btn-pwa-action" disabled="@(_fixing != null)" @onclick="() => FixForMeAsync(finding.NetworkId)">
+                    @if (_fixing == finding.NetworkId)
+                    {
+                        <span class="spinner spinner-sm"></span>
+                    }
+                    Fix it for me
+                </button></SiteOperatorOnly>
+                @if (finding.Url != null)
+                {
+                    <a class="btn-pwa-action" href="@SiteContextService.WithSiteParam(finding.Url, SiteContext.Slug)" data-tooltip="View in Security Audit" data-tooltip-hover-only>View Finding</a>
+                }
+            </div>
+        </div>
+    </div>
+    @if (_fixError is { } error && error.NetworkId == finding.NetworkId)
+    {
+        <div class="alert alert-danger">@error.Message</div>
+    }
+}
+
+@if (_activity == null)
+{
+    <div class="loading-state"><span class="spinner"></span><span>Loading guests...</span></div>
+}
+else if (_activity.Networks.Count == 0)
+{
+    @* With no console the banner above says why nothing is listed. *@
+    @if (ConnectionService.IsConnected)
+    {
+        <div class="empty-state"><p>No guest Wi-Fi network is enabled. Create a Hotspot Wi-Fi SSID in UniFi Network, or put an SSID on a guest network.</p></div>
+    }
+}
+else
+{
+    <div class="guest-wifi-filters">
+        @if (_activity.Networks.Count > 1)
+        {
+            <div class="time-range-selector guest-wifi-networks" role="group" aria-label="Wi-Fi Network">
+                <button class="time-btn @(NetworkId == null ? "active" : "")" @onclick="() => SetNetwork(null)">All</button>
+                @foreach (var net in _activity.Networks)
+                {
+                    <button class="time-btn @(NetworkId == net.Id ? "active" : "")" data-network="@net.Id" @onclick="() => SetNetwork(net.Id)">@net.Name</button>
+                }
+            </div>
+        }
+        <div class="time-range-selector guest-wifi-range">
+            @foreach (var (hours, label) in Ranges)
+            {
+                <button class="time-btn @(_hours == hours ? "active" : "")" @onclick="() => SetRangeAsync(hours)">@label</button>
+            }
+        </div>
+    </div>
+
+    <div class="stats-row">
+        @Stat("clients", _report.Now?.ToString() ?? "-", "Guests Now", "Devices on a guest Wi-Fi network right now")
+        @Stat("check", _report.SignedIn.ToString(), "Signed In", "Guests who signed in on the landing page, or connected to a network that has none")
+        @Stat("user", _report.Returning.ToString(), "Returning", "Signed-in guests who were also here on an earlier day. A phone that changes its private Wi-Fi address counts as new.")
+        @Stat("warning", _report.CouldNotConnect.ToString(), "Could Not Connect", "Guests who tried to join and never got online, those who never signed in on the landing page included", _report.CouldNotConnect > 0 ? "stat-warning" : null)
+    </div>
+
+    <GuestConnectionDetailsCard Details="_details" NetworkId="@NetworkId" Loading="!_detailsRead" />
+
+    <div class="guest-wifi-charts">
+        <div class="card">
+            <div class="card-header"><h2 class="card-title">Guest Sign-ins</h2></div>
+            <div class="card-body">
+                @if (_report.Buckets.Any(b => b.Total > 0))
+                {
+                    <GuestSignInsChart Buckets="_report.Buckets" Hourly="_hours <= 24" />
+                }
+                else
+                {
+                    <div class="empty-state"><p>No sign-ins in this time range.</p></div>
+                }
+            </div>
+        </div>
+        <GuestConnectionSuccessCard Success="_report.Success" />
+    </div>
+
+    <GuestsCard Rows="_report.Rows" Icons="_icons" Guest="@Guest" Note="@Note" />
+}
+
+@code {
+    /// <summary>A device to land on in the Guests table, by MAC.</summary>
+    [SupplyParameterFromQuery(Name = "guest")] public string? Guest { get; set; }
+
+    /// <summary>A guest network to open on, by ID.</summary>
+    [SupplyParameterFromQuery(Name = "network")] public string? Network { get; set; }
+
+    private const string RangeKey = "guest_wifi.range_hours";
+    private static readonly (int Hours, string Label)[] Ranges = [(24, "24h"), (168, "7d"), (720, "30d")];
+    private static readonly TimeSpan RefreshEvery = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan DetailsEvery = TimeSpan.FromMinutes(5);
+
+    private int _hours = 168;
+    private string? _network;
+    private GuestWifiActivity? _activity;
+    private GuestWifiReport _report = GuestWifiReport.Empty;
+    private GuestWifiDetails? _details;
+    private bool _detailsRead;
+    private DateTime _detailsAt = DateTime.MinValue;
+    private IReadOnlyList<GuestWifiFinding> _findings = [];
+    private ClientIconMap _icons = ClientIconMap.Empty;
+    private System.Threading.Timer? _timer;
+    private readonly SemaphoreSlim _loading = new(1, 1);
+    private bool _disposed;
+    private string? _fixing;
+    private (string NetworkId, string Message)? _fixError;
+
+    /// <summary>The picked network while it exists: one turned off since is no filter.</summary>
+    private string? NetworkId => _activity?.Networks.Any(n => n.Id == _network) == true ? _network : null;
+
+    protected override void OnParametersSet() => _network ??= Network;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _disposed) return;
+        PtrState.Register("/guest-wifi", () => LoadAsync(everything: true), StateHasChanged);
+        ConnectionService.OnConnectionChanged += OnConnectionChanged;
+        try
+        {
+            if (int.TryParse(await UserPreferences.GetAsync(RangeKey), out var saved) && Ranges.Any(r => r.Hours == saved)) _hours = saved;
+        }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guest Wi-Fi: could not read the time range"); }
+        // A guest arrived at from a link may have been here any time in the month.
+        if (Guest != null) _hours = Ranges[^1].Hours;
+        await ConnectionService.WaitForConnectionAsync();
+        await LoadAsync(everything: true);
+        // Checked after the awaits: a timer armed on a page already disposed would poll forever.
+        if (_disposed) return;
+        _timer = new System.Threading.Timer(_ =>
+        {
+            if (_disposed || !CircuitLink.IsConnected) return;
+            try { _ = InvokeAsync(() => LoadAsync(everything: false)); }
+            catch { /* circuit going away */ }
+        }, null, RefreshEvery, RefreshEvery);
+    }
+
+    private void OnConnectionChanged()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(() => LoadAsync(everything: true));
+    }
+
+    /// <param name="everything">Reads the connection details too, which a refresh otherwise does every few minutes.</param>
+    private async Task LoadAsync(bool everything)
+    {
+        // A refresh is skipped while another load runs; a change of range waits its turn.
+        if (!await _loading.WaitAsync(everything ? Timeout.InfiniteTimeSpan : TimeSpan.Zero)) return;
+        try
+        {
+            if (_disposed) return;
+            var hours = _hours;
+            var activity = await Guests.GetActivityAsync(GuestWifiReport.From(hours, DateTime.UtcNow, DisplayTime.Zone));
+            if (_disposed) return;
+            // The range changed while this was read: the load waiting for it has the right one.
+            if (hours == _hours)
+            {
+                _activity = activity;
+                Rebuild();
+                StateHasChanged();
+            }
+            if (everything || DateTime.UtcNow - _detailsAt >= DetailsEvery)
+            {
+                var details = await Guests.GetDetailsAsync();
+                _detailsRead = true;
+                // What was read stays through a failed read while connected; a console gone away may have changed since.
+                if (details != null || !ConnectionService.IsConnected) _details = details;
+                if (details != null)
+                {
+                    _detailsAt = DateTime.UtcNow;
+                    _findings = await Guests.GetFindingsAsync(details.Networks);
+                }
+            }
+            _icons = await ClientIcons.GetMapAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Guest Wi-Fi: could not load the page");
+            _activity ??= GuestWifiActivity.Empty;
+            _detailsRead = true;
+        }
+        finally { _loading.Release(); }
+        if (!_disposed) StateHasChanged();
+    }
+
+    private void Rebuild() =>
+        _report = _activity == null ? GuestWifiReport.Empty : GuestWifiReport.Build(_activity, NetworkId, _hours, DateTime.UtcNow, DisplayTime.Zone);
+
+    private void SetNetwork(string? id)
+    {
+        _network = id ?? "";
+        Rebuild();
+    }
+
+    private async Task SetRangeAsync(int hours)
+    {
+        if (_hours == hours) return;
+        _hours = hours;
+        try { await UserPreferences.SetAsync(RangeKey, hours.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guest Wi-Fi: could not save the time range"); }
+        await LoadAsync(everything: true);
+    }
+
+    private string? Note => string.Join(" ", new[] { HistoryNote, _activity?.SecurityNeedsTelemetry == true
+        ? "Turn on AP Telemetry to see which guests use Enhanced Open." : null }.OfType<string>()) is { Length: > 0 } note ? note : null;
+
+    private string? HistoryNote
+    {
+        get
+        {
+            if (_activity == null) return null;
+            if (_activity.AttemptsUnavailable)
+                return "This version of UniFi Network does not report connection attempts, so failed ones are not listed.";
+            return _activity.HistorySince is { } since && since > GuestWifiReport.From(_hours, DateTime.UtcNow, DisplayTime.Zone)
+                ? $"Connection attempts are recorded from {TimeFormatHelper.FormatLocalDateTime(since, DisplayTime.Zone, DisplayTime.Format)} on. UniFi Network keeps only the last two days."
+                : null;
+        }
+    }
+
+    // Builds the plan from live config and opens Review Plan; nothing is written until apply.
+    private async Task FixForMeAsync(string networkId)
+    {
+        (_fixing, _fixError) = (networkId, null);
+        try
+        {
+            var planId = await ChangeControl.BuildAuditFixPlanAsync(GuestWifiFix.Type, networkId);
+            Nav.NavigateTo(SiteContextService.WithSiteParam($"/change-control/plans/{planId}", SiteContext.Slug));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+        {
+            _fixError = (networkId, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Fix it for me failed for {IssueType}", GuestWifiFix.Type);
+            _fixError = (networkId, "The plan could not be built. Check the UniFi Console connection and try again.");
+        }
+        finally { _fixing = null; }
+    }
+
+    private static RenderFragment Stat(string icon, string value, string label, string tooltip, string? css = null) => __builder =>
+    {
+        <div class="stat-card @css" data-tooltip="@tooltip">
+            <AppIcon Name="@icon" Class="stat-icon-svg stat-icon-sm" />
+            <div class="stat-content"><div class="stat-value">@value</div><div class="stat-label">@label</div></div>
+        </div>
+    };
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ConnectionService.OnConnectionChanged -= OnConnectionChanged;
+        _timer?.Dispose();
+    }
+}

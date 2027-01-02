@@ -444,6 +444,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - **Type**, **Network Device**, **Network**, and **Band** (2.4, 5, or 6 GHz) filters, folded behind a filter icon on a phone: include or exclude any number of values; click a type, AP or switch, network, or band in the table to filter by it; hide a type, AP or switch, or network from the table; a filter icon on the **Type**, **Via**, **Network**, and **Name** columns opens its editor
   - Offline clients stay listed for a time range you set with a slider, 1 hour to all time (30 days by default); a row opens the client (not for Teleport and VPN server clients)
   - Save the search and filters to presets **1** to **5** (**1** to **3** on a phone) and load one with a click, or clear it with another, remembered per user and site
+  - A network device under **Via** filters on click, and its hover card opens **Device Details**
   - **Default View** - open Client Performance to **This device** or **All Clients**, per browser for every site, in Settings - Application - **UI / Display Settings** or on the account page
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on
 - **Network Path** pings the client every 5 seconds while you watch, from the site's probe vantage, and records it for later diagnosis
@@ -716,6 +717,19 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, UXG-Max, and UX7 (Gateway SSH)
     - Right-click an AP, or use its popup, to move it or remove it; Delete removes the AP whose popup is open
   - Simulate TX power, antenna mode, or a disabled AP before changing anything
   - Walk-test signal markers over the heatmap
+
+### Guest Wi-Fi
+
+A page under Wi-Fi Optimizer, listed when the site has an enabled guest Wi-Fi network: a UniFi Hotspot network, or one on a network classified as Guest.
+
+- **Guests Now**, **Signed In**, **Returning**, and **Could Not Connect** counts for 24 hours, 7 days, or 30 days, for all guest networks or one
+- **Connection Details** - each guest network's security, Wi-Fi password, landing page password (shown or copied in one click), other sign-in methods, how long access lasts, and a QR code that joins it
+  - **Print Card** - a 5 x 7 in card with the QR code and sign-in details, in the UniFi landing page's own colors, logo, background, and welcome text, or plain; the password can be left off
+- **Guest Sign-ins** - new and returning guests per day, or per hour over 24 hours
+- **Connection Success** - how many guests joined, signed in, and never signed in, and what stopped the others (Wi-Fi password, IP address, DNS, RADIUS)
+- **Guests** table - each guest's network, security (Open or Enhanced Open per device where the network offers both, with AP Telemetry on), status, access point, sign-in, end of access, and data, with search, column filters, presets, and sorting; a name opens Client Performance, which links back from the client's SSID
+- Banner for a guest network the Security Audit finds unencrypted, with **Fix it for me** and **View Finding**; the finding links back with **View Guests**
+- Keeps 180 days of connection attempts and sign-ins; UniFi Network keeps attempts for about two days
 
 ### AP Telemetry
 

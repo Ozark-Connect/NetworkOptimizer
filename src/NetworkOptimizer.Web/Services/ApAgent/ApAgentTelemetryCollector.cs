@@ -242,6 +242,9 @@ public sealed class ApAgentTelemetryCollector
         return known != null && _coverage.Covers(known.ApMac, DateTime.UtcNow) ? known : null;
     }
 
+    /// <summary>Who used Enhanced Open and who plain open, for Guest Wi-Fi: the console does not tell them apart.</summary>
+    public IReadOnlyList<OpenNetworkSighting> OpenNetworkSightings() => _membership.OpenNetworkSightings(DateTime.UtcNow);
+
     /// <summary>Roster-refresh hints for consumers caching the Console's client list.</summary>
     public ConsoleRosterNudge RosterNudge { get; } = new();
 

@@ -93,6 +93,8 @@ public class NetworkOptimizerDbContext : DbContext
     public DbSet<DeviceSshRoute> DeviceSshRoutes { get; set; }
     public DbSet<ApRoamRecord> ApRoamRecords { get; set; }
     public DbSet<ApRadioHealthSample> ApRadioHealthSamples { get; set; }
+    public DbSet<GuestWifiConnection> GuestWifiConnections { get; set; }
+    public DbSet<GuestWifiSignIn> GuestWifiSignIns { get; set; }
     public DbSet<ApChannelOutcome> ApChannelOutcomes { get; set; }
     public DbSet<ApChannelChange> ApChannelChanges { get; set; }
     public DbSet<ApNeighborSighting> ApNeighborSightings { get; set; }
@@ -288,6 +290,23 @@ public class NetworkOptimizerDbContext : DbContext
             entity.HasIndex(e => e.RoamedAt);
             entity.HasIndex(e => new { e.ClientMac, e.RoamedAt });
             entity.HasIndex(e => new { e.ToApMac, e.RoamedAt });
+        });
+
+        // Guest Wi-Fi reads both over a time range, and prunes both by age.
+        modelBuilder.Entity<GuestWifiConnection>(entity =>
+        {
+            entity.ToTable("GuestWifiConnections");
+            entity.HasIndex(e => e.EventId).IsUnique();
+            entity.HasIndex(e => e.At);
+            entity.HasIndex(e => new { e.ClientMac, e.At });
+        });
+
+        modelBuilder.Entity<GuestWifiSignIn>(entity =>
+        {
+            entity.ToTable("GuestWifiSignIns");
+            entity.HasIndex(e => e.SignInId).IsUnique();
+            entity.HasIndex(e => e.StartedAt);
+            entity.HasIndex(e => e.EndsAt);
         });
 
         // Radio health is read per access point over a window, and pruned by age.

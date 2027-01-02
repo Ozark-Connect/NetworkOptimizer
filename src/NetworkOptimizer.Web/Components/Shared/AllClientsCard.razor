@@ -283,6 +283,7 @@
     private string? _gatewayMac;
     private string? _gatewayName;
     private Dictionary<string, string?> _viaIcons = new();
+    private Dictionary<string, string?> _viaPages = new();
     private List<string> _wanIfNames = new();
 
     private string? _search;
@@ -301,6 +302,8 @@
     private List<string>? _spot;
 
     private readonly LiveOrderHold _hold = new();
+    /// <summary>The sort whose column has had values. It stays set when a refresh fails: rows under the pointer keep their places.</summary>
+    private AllClientsSort? _orderedBy;
     private System.Threading.Timer? _timer;
     private DateTime _rosterAt = DateTime.MinValue;
     private int _refreshing;
@@ -477,8 +480,11 @@
     {
         _rows = AllClientsTable.Build(_clients, _live, _icons, OuiDatabase.GetVendor, _tunnels, _gatewayName);
         _viaIcons = _rows.Where(r => r.Live?.ViaDevice != null).DistinctBy(r => r.Live!.ViaDevice).ToDictionary(r => r.Live!.ViaDevice!, r => ViaIconUrl(r.Live!));
+        _viaPages = _viaIcons.Keys.ToDictionary(name => name, name => DeviceHref(ConnectionService.CachedDevices, name));
         var sorted = AllClientsTable.Sort(AllClientsTable.Filter(_rows, _wired, _search, _filters, _online), _sort, _descending);
-        _shown = _hold.Apply(sorted, r => r.Key, $"{_listedWindow}|{_sort}|{_descending}|{_wired}|{_online}|{_search}|{string.Join(",", _filters)}");
+        // Part of the query on purpose: a pointer already on the table would hold the order from before the rates came.
+        if (AllClientsTable.HasOrder(_rows, _sort)) _orderedBy = _sort;
+        _shown = _hold.Apply(sorted, r => r.Key, $"{_orderedBy == _sort}|{_listedWindow}|{_sort}|{_descending}|{_wired}|{_online}|{_search}|{string.Join(",", _filters)}");
     }
 
     private void Open(string? href)
@@ -571,7 +577,8 @@
         var kept = _filters.Any(f => !f.Exclude && f.Field == field && Filters.Same(f.Value, value));
         @PillButton(value, FieldLabel(field), kept,
             e => e.AltKey ? HideAsync(field, value) : EditAsync(() => Filters.Toggle(_filters, new AllClientsFilter(field, value))),
-            canHide ? () => HideAsync(field, value) : null, css, ValueIcon(field, value))
+            canHide ? () => HideAsync(field, value) : null, css, ValueIcon(field, value),
+            field == AllClientsField.Via ? _viaPages.GetValueOrDefault(value) : null)
     };
 
     /// <summary>A network device's image, or the client icon of an exit node, which is a client itself.</summary>

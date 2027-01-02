@@ -24,6 +24,7 @@ using NetworkOptimizer.Web.Services.CableModemProviders;
 using NetworkOptimizer.Web.Services.CellularModemProviders;
 using NetworkOptimizer.Web.Services.DeviceRestart;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.Web.Services.GuestWifi;
 using NetworkOptimizer.Web.Services.Identity;
 using NetworkOptimizer.Web.Services.Licensing;
 using NetworkOptimizer.Web.Services.OntProviders;
@@ -1104,6 +1105,11 @@ builder.Services.AddScoped<NetworkOptimizer.Storage.Interfaces.IChannelMemoryRep
         sp.GetRequiredService<SiteContextService>().IsDefault));
 builder.Services.AddSiteScopedRegistry<ChannelMemoryRegistry>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ChannelMemoryRegistry>());
+
+// Guest Wi-Fi history: one collector per site, since the console drops connection attempts after about two days.
+builder.Services.AddSiteScopedRegistry<GuestWifiRegistry>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<GuestWifiRegistry>());
+builder.Services.AddMutatingService<IGuestWifiService, GuestWifiService>();
 
 // What the operator told the Wi-Fi Optimizer: acknowledged issues and kept radios, per site.
 // The repository is ungated (the optimizer reads it while building a score or plan); the two

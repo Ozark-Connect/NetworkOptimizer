@@ -34,6 +34,7 @@ public static class ApiEndpoints
         StepUpEndpoints.Map(app);
         LanFlowMapEndpoints.Map(app);
         ClientIconEndpoints.Map(app);
+        GuestWifiEndpoints.Map(app);
         SiteAgentEndpoints.Map(app);
         MonitoringChartEndpoints.Map(app);
         IspHealthEndpoints.Map(app);

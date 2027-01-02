@@ -3,6 +3,9 @@
 @inject NetworkOptimizer.Web.Services.Authorization.ISiteAccessFilter SiteAccess
 @inject NetworkOptimizer.Web.Services.Authorization.IEffectiveSiteRoleResolver SiteRoles
 @inject NetworkOptimizer.Web.Services.SiteRegistryChangeNotifier ChangeNotifier
+@inject NetworkOptimizer.Web.Services.GuestWifi.GuestWifiRegistry GuestWifi
+@inject NetworkOptimizer.Web.Services.SiteContextService SiteContext
+@inject ILogger<NavMenu> Logger
 @inject AuthenticationStateProvider AuthStateProvider
 @implements IDisposable
 
@@ -77,6 +80,15 @@
                 <span class="nav-text">Wi-Fi Optimizer</span>
             </NavLink>
         </li>
+        @if (_showGuestWifi)
+        {
+            <li class="nav-item nav-sub-item" @onclick="HandleNavClick" data-tour="nav-guest-wifi">
+                <NavLink class="nav-link" href="/guest-wifi">
+                    <span class="nav-sub-icon">└</span>
+                    <span class="nav-text">Guest Wi-Fi</span>
+                </NavLink>
+            </li>
+        }
         <li class="nav-item" @onclick="HandleNavClick">
             <NavLink class="nav-link" href="/audit">
                 <img src="/icons/shield-v2.png" alt="" class="nav-icon-img" />
@@ -177,9 +189,16 @@
 
     private bool _showSites;
 
+    /// <summary>Guest Wi-Fi is listed only on a site that has a guest Wi-Fi network.</summary>
+    private bool _showGuestWifi;
+    private NetworkOptimizer.Web.Services.GuestWifi.GuestWifiCollector? _guests;
+
     protected override async Task OnInitializedAsync()
     {
         ChangeNotifier.SitesChanged += OnSitesChanged;
+        _guests = GuestWifi.GetFor(SiteContext.Slug);
+        _guests.PresenceChanged += OnGuestWifiChanged;
+        await LoadGuestWifiAsync();
         await LoadSitesVisibilityAsync();
     }
 
@@ -231,6 +250,26 @@
         });
     }
 
+    /// <summary>Never fails: the menu is on every page.</summary>
+    private async Task LoadGuestWifiAsync()
+    {
+        try { _showGuestWifi = (await _guests!.GetNetworksAsync()).Count > 0; }
+        catch (Exception ex) { Logger.LogDebug(ex, "Could not tell whether the site has guest Wi-Fi"); }
+    }
+
+    private void OnGuestWifiChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                await LoadGuestWifiAsync();
+                StateHasChanged();
+            }
+            catch (ObjectDisposedException) { /* circuit torn down */ }
+        });
+    }
+
     private void HandleNavClick()
     {
         OnNavigate?.Invoke();
@@ -239,5 +278,6 @@
     public void Dispose()
     {
         ChangeNotifier.SitesChanged -= OnSitesChanged;
+        if (_guests != null) _guests.PresenceChanged -= OnGuestWifiChanged;
     }
 }

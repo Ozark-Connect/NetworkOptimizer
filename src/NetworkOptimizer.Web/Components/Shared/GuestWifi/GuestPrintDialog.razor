@@ -1,0 +1,187 @@
+@using NetworkOptimizer.Web.Services.GuestWifi
+@inject SiteContextService SiteContext
+@inject IJSRuntime JS
+@inject ILogger<GuestPrintDialog> Logger
+@implements IAsyncDisposable
+
+@* The card an operator prints for guests: 5 x 7 in, previewed as it prints. *@
+<div class="custom-apps-backdrop" @onmousedown="() => _pressOnBackdrop = true" @onclick="BackdropClickAsync">
+    <div @ref="_dialog" class="custom-apps-dialog guest-print-dialog" role="dialog" aria-modal="true" aria-labelledby="guest-print-title" tabindex="-1"
+         @onmousedown="() => _pressOnBackdrop = false" @onmousedown:stopPropagation @onclick:stopPropagation @onkeydown="OnKeyAsync">
+        <button type="button" class="custom-apps-close" aria-label="Close" @onclick="() => OnClose.InvokeAsync()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+        </button>
+        <div class="guest-print-layout">
+            <section @ref="_card" class="guest-card @(Look == null ? "is-plain" : null)" style="@CardStyle">
+                <div class="guest-card-box">
+                    @if (Look?.LogoFile is { } logo)
+                    {
+                        <div class="guest-card-logo" style="justify-content: @Look.LogoPosition"><img src="@ImageUrl("logo", logo)" alt="" onerror="this.parentElement.style.display='none'" /></div>
+                    }
+                    <h2>@(Look?.Title ?? "Guest Wi-Fi")</h2>
+                    @if (Look?.Welcome is { } welcome)
+                    {
+                        <p class="guest-card-welcome">@welcome</p>
+                    }
+                    <img class="guest-card-qr" src="@_qr" alt="" />
+                    <p class="guest-card-scan">Scan with your phone's camera</p>
+                    <div class="guest-card-info">
+                        <div><small>Wi-Fi Network</small><b>@Network.Network.Name</b></div>
+                        @if (_showPassword && Network.WifiPassword is { } wifi)
+                        {
+                            <div><small>@(Network.LandingPagePassword != null ? "Wi-Fi Password" : "Password")</small><b class="is-password">@wifi</b></div>
+                        }
+                        @if (_showPassword && Network.LandingPagePassword is { } portal)
+                        {
+                            <div><small>@(Network.WifiPassword != null ? "Landing Page Password" : "Password")</small><b class="is-password">@portal</b></div>
+                        }
+                    </div>
+                    <p class="guest-card-steps">@Steps</p>
+                </div>
+            </section>
+            <div class="guest-print-options">
+                <h3 id="guest-print-title">Print Card</h3>
+                @if (Style != null)
+                {
+                    <label class="checkbox-label"><input type="checkbox" @bind="_useStyle" /><span>Use landing page style</span></label>
+                }
+                @if (HasPassword)
+                {
+                    <label class="checkbox-label"><input type="checkbox" @bind="_showPassword" /><span>Show password</span></label>
+                    @if (!_showPassword && Network.WifiPassword != null)
+                    {
+                        <small class="form-help">The QR code still holds the Wi-Fi password.</small>
+                    }
+                }
+                <small class="form-help">Prints on 5 x 7 in paper.</small>
+                <div class="action-buttons">
+                    <button @ref="_print" type="button" class="btn btn-primary" disabled="@_printing" @onclick="PrintAsync">Print</button>
+                    <button type="button" class="btn btn-secondary" @onclick="() => OnClose.InvokeAsync()">Cancel</button>
+                </div>
+                @if (_error != null)
+                {
+                    <div class="alert alert-danger">@_error</div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GuestNetworkDetails Network { get; set; } = null!;
+
+    /// <summary>The landing page's look. Null when the site has no landing page.</summary>
+    [Parameter] public LandingPageStyle? Style { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference _dialog;
+    private ElementReference _card;
+    private ElementReference _print;
+    private Task<IJSObjectReference>? _printer;
+    private DotNetObjectReference<GuestPrintDialog>? _self;
+    private string _qr = "";
+    private bool _useStyle = true;
+    private bool _showPassword = true;
+    private bool _pressOnBackdrop;
+    private bool _printing;
+    private string? _error;
+
+    private LandingPageStyle? Look => _useStyle ? Style : null;
+
+    private bool HasPassword => Network.WifiPassword != null || Network.LandingPagePassword != null;
+
+    /// <summary>Every value is checked or a number (<see cref="LandingPageStyle"/>), so nothing a landing page holds can add a rule of its own.</summary>
+    private string? CardStyle
+    {
+        get
+        {
+            if (Look is not { } look) return null;
+            var css = FormattableString.Invariant(
+                $"--card-bg: {look.Background}; --card-box: {look.Box}; --card-box-opacity: {look.BoxOpacity}%; --card-text: {look.BoxText}; --card-accent: {look.Accent}; --card-radius: {look.BoxRadius}px; --card-logo: {Math.Clamp(look.LogoSize / 4.8, 12, 60):0.#};");
+            var image = look.BackgroundFile is { } file ? ImageUrl("background", file) : look.BackgroundUrl;
+            return image == null ? css : $"{css} background-image: url('{image}');";
+        }
+    }
+
+    /// <summary>The file ID only keeps the browser from showing an image that was replaced.</summary>
+    private string ImageUrl(string image, string file) =>
+        SiteContextService.WithSiteParam($"/api/guest-wifi/landing-page/images/{image}?file={Uri.EscapeDataString(file)}", SiteContext.Slug);
+
+    private string Steps
+    {
+        get
+        {
+            if (Network.LandingPagePassword != null) return "After you join, enter the password on the page that opens.";
+            if (Network.Network.HasLandingPage) return "After you join, continue on the page that opens.";
+            return Network.WifiPassword != null ? "Joining by hand? Choose the network, then enter the password." : "Joining by hand? Choose the network. It has no password.";
+        }
+    }
+
+    protected override void OnInitialized() => _qr = QrCodeImage.ToPngDataUri(Network.QrText ?? "");
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { await _dialog.FocusAsync(preventScroll: true); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guest card: could not focus the dialog"); }
+        try { await PrinterAsync(); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Guest card: the print script did not load"); }
+    }
+
+    /// <summary>The print script, already holding the card. Loaded with the dialog, so the browser's own Print works too.</summary>
+    private Task<IJSObjectReference> PrinterAsync()
+    {
+        // One load, shared: Print pressed while it runs must not start another. A failed one is tried again.
+        if (_printer is null or { IsFaulted: true } or { IsCanceled: true }) _printer = LoadAsync();
+        return _printer;
+
+        async Task<IJSObjectReference> LoadAsync()
+        {
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/guest-card-print.js?v=9");
+            await module.InvokeVoidAsync("watch", _card, _print, _self ??= DotNetObjectReference.Create(this));
+            return module;
+        }
+    }
+
+    private async Task PrintAsync()
+    {
+        (_printing, _error) = (true, null);
+        try
+        {
+            await (await PrinterAsync()).InvokeVoidAsync("printCard");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Guest card: could not print");
+            _error = "The card could not be printed. Try again.";
+        }
+        finally { _printing = false; }
+    }
+
+    /// <summary>What the Home Screen app saw while its print sheet was open. iOS cannot be debugged from here, so the log is the only view of it.</summary>
+    [JSInvokable]
+    public void LogPrintSign(string sign) => Logger.LogDebug("Guest card print: {Sign}", sign.Length > 120 ? sign[..120] : sign);
+
+    private async Task BackdropClickAsync()
+    {
+        // A press that began inside the dialog, such as a text selection, never closes it.
+        if (_pressOnBackdrop) await OnClose.InvokeAsync();
+        _pressOnBackdrop = false;
+    }
+
+    private Task OnKeyAsync(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_printer == null) return;
+        try
+        {
+            // Waited for when still loading: closed that early, it would otherwise set the card up after this.
+            await using var module = await _printer;
+            await module.InvokeVoidAsync("clear");
+        }
+        catch { /* circuit going away */ }
+        finally { _self?.Dispose(); }
+    }
+}
