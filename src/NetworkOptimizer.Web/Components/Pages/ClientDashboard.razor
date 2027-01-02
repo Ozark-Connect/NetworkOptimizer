@@ -1134,7 +1134,7 @@
                                                 </td>
                                                 @if (!(_client?.IsWired == true))
                                                 {
-                                                    <td>@(evt.WlanName ?? "—")</td>
+                                                    <td>@if (string.IsNullOrEmpty(evt.WlanName)) { <text>—</text> } else { <NetworkOptimizer.Web.Components.Shared.GuestWifi.ClientSsid Ssid="@evt.WlanName" Mac="@(_client?.Mac ?? "")" InTable /> }</td>
                                                     <td>
                                                         @if (GetBandClass(evt.RadioBand) is { Length: > 0 } bandClass)
                                                         {

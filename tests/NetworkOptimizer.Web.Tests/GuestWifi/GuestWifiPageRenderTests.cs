@@ -118,6 +118,30 @@ public class GuestWifiPageRenderTests
         Assert.DoesNotContain("Welcome to the Lakehouse", html);
     }
 
+    [Theory]
+    [InlineData("Boathouse Guest", true, """<a class="device-name-link" href="/guest-wifi?guest=aa%3Abb%3Acc%3Add%3Aee%3A01&amp;network=boat&amp;site=main" data-tooltip="View in Guest Wi-Fi" data-tooltip-hover-only>Boathouse Guest</a>""")]
+    [InlineData("Boathouse Guest", false, """<a href="/guest-wifi?guest=aa%3Abb%3Acc%3Add%3Aee%3A01&amp;site=main" data-tooltip="SSID: View in Guest Wi-Fi">Boathouse Guest</a>""")]
+    [InlineData("Home", true, "Home")]
+    [InlineData("Home", false, """<span data-tooltip="SSID">Home</span>""")]
+    public async Task AClientsSsid_LinksOnlyAGuestNetwork_AndNamesItFromAHistoryRow(string ssid, bool inTable, string markup)
+    {
+        await using var renderer = Create();
+        await renderer.RenderAsync<ClientSsid>(new() { ["Ssid"] = ssid, ["Mac"] = "aa:bb:cc:dd:ee:01", ["InTable"] = inTable });
+        Assert.Equal(markup, Regex.Replace(await renderer.HtmlAsync(), "<!--!-->", "").Trim());
+    }
+
+    /// <summary>A registry whose main site has read its guest networks.</summary>
+    private static GuestWifiRegistry Registry()
+    {
+        static void Set(object on, string field, object value) =>
+            on.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(on, value);
+        var collector = (GuestWifiCollector)RuntimeHelpers.GetUninitializedObject(typeof(GuestWifiCollector));
+        Set(collector, "_networks", new List<GuestNetwork> { Lake, Boat });
+        var registry = (GuestWifiRegistry)RuntimeHelpers.GetUninitializedObject(typeof(GuestWifiRegistry));
+        Set(registry, "_instances", new System.Collections.Concurrent.ConcurrentDictionary<string, GuestWifiCollector> { ["main"] = collector });
+        return registry;
+    }
+
     private static async Task KeepAsync(string file, string html)
     {
         if (Environment.GetEnvironmentVariable("GUEST_WIFI_RENDER_DIR") is { Length: > 0 } dir)
@@ -134,6 +158,7 @@ public class GuestWifiPageRenderTests
         services.AddSingleton(Mock.Of<IJSRuntime>());
         services.AddSingleton(Mock.Of<IClientIcons>());
         services.AddSingleton(Mock.Of<IGuestWifiService>());
+        services.AddSingleton(Registry());
         services.AddSingleton(Mock.Of<IChangeControlService>());
         services.AddSingleton(Mock.Of<IUserPreferences>());
         services.AddSingleton(Mock.Of<Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider>());

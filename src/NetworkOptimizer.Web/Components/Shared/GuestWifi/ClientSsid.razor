@@ -4,7 +4,15 @@
 @inject ILogger<ClientSsid> Logger
 
 @* A client's SSID. On a guest Wi-Fi network it opens the client's own row on the Guest Wi-Fi page. *@
-@if (_guest)
+@if (_guest && InTable)
+{
+    <a class="device-name-link" href="@SiteContextService.WithSiteParam($"/guest-wifi?guest={Uri.EscapeDataString(Mac)}{(_networkId != null ? $"&network={Uri.EscapeDataString(_networkId)}" : "")}", SiteContext.Slug)" data-tooltip="View in Guest Wi-Fi" data-tooltip-hover-only>@Ssid</a>
+}
+else if (InTable)
+{
+    @Ssid
+}
+else if (_guest)
 {
     <a href="@SiteContextService.WithSiteParam($"/guest-wifi?guest={Uri.EscapeDataString(Mac)}", SiteContext.Slug)" data-tooltip="SSID: View in Guest Wi-Fi">@Ssid</a>
 }
@@ -17,14 +25,26 @@ else
     [Parameter, EditorRequired] public string Ssid { get; set; } = "";
     [Parameter, EditorRequired] public string Mac { get; set; } = "";
 
+    /// <summary>
+    /// In a history table: the column already says SSID, and the row can be about a guest network the client has left
+    /// since, so the link names the network.
+    /// </summary>
+    [Parameter] public bool InTable { get; set; }
+
     private bool _guest;
+    private string? _networkId;
     private string? _checked;
 
     protected override async Task OnParametersSetAsync()
     {
         if (_checked == Ssid) return;
         _checked = Ssid;
-        try { _guest = (await Guests.GetFor(SiteContext.Slug).GetNetworksAsync()).Any(n => n.Name == Ssid); }
+        try
+        {
+            var named = (await Guests.GetFor(SiteContext.Slug).GetNetworksAsync()).Where(n => n.Name == Ssid).ToList();
+            _guest = named.Count > 0;
+            _networkId = named.Count == 1 ? named[0].Id : null;
+        }
         catch (Exception ex) { Logger.LogDebug(ex, "Could not tell whether the SSID is a guest network"); }
     }
 }
