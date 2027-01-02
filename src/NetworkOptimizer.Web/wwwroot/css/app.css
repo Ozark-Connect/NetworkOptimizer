@@ -36609,6 +36609,13 @@ tr:hover .hop-loc-edit,
     font-weight: 600;
 }
 
+/* Into the box's side padding, to stay on one line. A font too wide for that splits it evenly, never one word on its own. */
+.guest-card .guest-card-steps {
+    margin: 0 calc(-4.5 * var(--u));
+    font-size: calc(2.75 * var(--u));
+    text-wrap: balance;
+}
+
 .guest-card-info {
     display: flex;
     flex-wrap: wrap;
