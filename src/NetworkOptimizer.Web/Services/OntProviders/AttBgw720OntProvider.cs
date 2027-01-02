@@ -12,7 +12,7 @@ using NetworkOptimizer.Web.Services.Monitoring;
 namespace NetworkOptimizer.Web.Services.OntProviders;
 
 /// <summary>
-/// Reads the AT&amp;T BGW720 gateway's built-in ONT. Unlike the BGW320 and BGW210
+/// Reads the AT&amp;T BGW720 gateway's built-in ONT. Unlike the BGW620, BGW320, and BGW210
 /// (<see cref="AttGatewayOntProvider"/>), it serves no fiberstat.ha page: its web UI reads the
 /// TR-181 data model as JSON from POST /seBatch, which needs no sign-in for the XPON branch.
 /// </summary>
