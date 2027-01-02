@@ -302,6 +302,8 @@
     private List<string>? _spot;
 
     private readonly LiveOrderHold _hold = new();
+    /// <summary>The sort whose column has had values. It stays set when a refresh fails: rows under the pointer keep their places.</summary>
+    private AllClientsSort? _orderedBy;
     private System.Threading.Timer? _timer;
     private DateTime _rosterAt = DateTime.MinValue;
     private int _refreshing;
@@ -480,7 +482,9 @@
         _viaIcons = _rows.Where(r => r.Live?.ViaDevice != null).DistinctBy(r => r.Live!.ViaDevice).ToDictionary(r => r.Live!.ViaDevice!, r => ViaIconUrl(r.Live!));
         _viaPages = _viaIcons.Keys.ToDictionary(name => name, name => DeviceHref(ConnectionService.CachedDevices, name));
         var sorted = AllClientsTable.Sort(AllClientsTable.Filter(_rows, _wired, _search, _filters, _online), _sort, _descending);
-        _shown = _hold.Apply(sorted, r => r.Key, $"{_listedWindow}|{_sort}|{_descending}|{_wired}|{_online}|{_search}|{string.Join(",", _filters)}");
+        // Part of the query on purpose: a pointer already on the table would hold the order from before the rates came.
+        if (AllClientsTable.HasOrder(_rows, _sort)) _orderedBy = _sort;
+        _shown = _hold.Apply(sorted, r => r.Key, $"{_orderedBy == _sort}|{_listedWindow}|{_sort}|{_descending}|{_wired}|{_online}|{_search}|{string.Join(",", _filters)}");
     }
 
     private void Open(string? href)

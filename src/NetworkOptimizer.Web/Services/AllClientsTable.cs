@@ -157,6 +157,21 @@ public static class AllClientsTable
     public static bool StartsDescending(AllClientsSort sort) => sort >= AllClientsSort.Signal;
 
     /// <summary>
+    /// Whether the column has anything to sort by yet. Before the first live rates, and while they all read zero after a
+    /// restart, a rate column leaves every client tied and the order is only their names.
+    /// A VPN client's rate says nothing about the others: it comes from the Gateway's flows, on its own.
+    /// </summary>
+    public static bool HasOrder(IEnumerable<AllClientsRow> rows, AllClientsSort sort) => sort switch
+    {
+        AllClientsSort.WanDown => rows.Any(r => r.Vpn == null && r.Live?.WanDownBps > 0),
+        AllClientsSort.WanUp => rows.Any(r => r.Vpn == null && r.Live?.WanUpBps > 0),
+        AllClientsSort.Down => rows.Any(r => r.Vpn == null && r.Live?.DownBps > 0),
+        AllClientsSort.Up => rows.Any(r => r.Vpn == null && r.Live?.UpBps > 0),
+        AllClientsSort.Via or AllClientsSort.Network or AllClientsSort.Signal or AllClientsSort.LinkSpeed => rows.Any(r => r.Live != null),
+        _ => true,
+    };
+
+    /// <summary>
     /// Sorted by the column alone, then by name. A client with no value for it comes last, either way round. Never
     /// online first, as the client selector has it: the column would then run twice, once per group.
     /// </summary>

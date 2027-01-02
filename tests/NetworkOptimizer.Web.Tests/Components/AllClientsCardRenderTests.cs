@@ -258,6 +258,52 @@ public class AllClientsCardRenderTests
             Assert.DoesNotMatch($"data-client-link[^>]*>(?:(?!</button>).)*>{name}<", html);
     }
 
+    [Fact]
+    public async Task APointerOnTheTable_HoldsTheOrder_OnlyOnceTheRatesHaveCome()
+    {
+        await using var renderer = Create();
+        LateCard? card = null;
+        await renderer.RenderAsync<LateCard>(new() { [nameof(LateCard.Ready)] = (Action<LateCard>)(c => card = c) });
+        async Task<string> FirstAsync() => System.Text.RegularExpressions.Regex.Match(
+            await renderer.HtmlAsync(), """<tbody>.*?<a href="[^"]*"[^>]*>([^<]+)</a>""", System.Text.RegularExpressions.RegexOptions.Singleline).Groups[1].Value;
+        Assert.Equal("A Client With a Really Long Descriptive Name", await FirstAsync());
+
+        await renderer.RaiseAsync("onpointerenter", new PointerEventArgs { PointerType = "mouse" }, "class", "card-body");
+        await card!.ArriveAsync(Sample.Live.ToDictionary(p => p.Key, p => p.Value with { WanDownBps = 0 }));
+        Assert.Equal("A Client With a Really Long Descriptive Name", await FirstAsync());
+        await card.ArriveAsync(Sample.Live);
+        Assert.Equal("Office Laptop", await FirstAsync());
+
+        // From here the rows keep their places, whatever the rates do, a refresh that brings none included.
+        await card.ArriveAsync(new Dictionary<string, HogClient>());
+        Assert.Equal("Office Laptop", await FirstAsync());
+        await card.ArriveAsync(Sample.Live.ToDictionary(p => p.Key, p => p.Value with { WanDownBps = 1_000_000_000 - p.Value.WanDownBps }));
+        Assert.Equal("Office Laptop", await FirstAsync());
+    }
+
+    /// <summary>The card sorted by WAN download, as it is before its first live rates.</summary>
+    private sealed class LateCard : SampleCard
+    {
+        [Parameter] public Action<LateCard>? Ready { get; set; }
+
+        protected override void OnParametersSet()
+        {
+            Set("_sort", AllClientsSort.WanDown);
+            Set("_descending", true);
+            base.OnParametersSet();
+            Ready?.Invoke(this);
+        }
+
+        protected override IReadOnlyDictionary<string, HogClient> FirstLive => new Dictionary<string, HogClient>();
+
+        public Task ArriveAsync(IReadOnlyDictionary<string, HogClient> live) => InvokeAsync(() =>
+        {
+            Set("_live", live);
+            Rebuild();
+            StateHasChanged();
+        });
+    }
+
     private static async Task KeepAsync(string file, string html)
     {
         if (Environment.GetEnvironmentVariable("ALL_CLIENTS_RENDER_DIR") is { Length: > 0 } dir)
@@ -314,11 +360,11 @@ public class AllClientsCardRenderTests
     }
 
     /// <summary>The card with rates and types in hand, as after its first refresh.</summary>
-    private sealed class SampleCard : AllClientsCard
+    private class SampleCard : AllClientsCard
     {
         protected override void OnParametersSet()
         {
-            Set("_live", Sample.Live);
+            Set("_live", FirstLive);
             Set("_icons", new ClientIconMap("main", Sample.Clients.Where(c => c.Mac != null).ToDictionary(c => c.Mac!, _ => "sample"), categoryByMac: Sample.Types, gatewayUrl: "/images/devices/ucg-fiber.png"));
             Set("_gatewayName", "Site Gateway");
             Set("_clients", Sample.Clients);
@@ -330,10 +376,15 @@ public class AllClientsCardRenderTests
             });
             Set("_loaded", true);
             Set("_liveRead", true);
-            typeof(AllClientsCard).GetMethod("Rebuild", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(this, null);
+            Rebuild();
         }
 
-        private void Set(string field, object value) =>
+        protected virtual IReadOnlyDictionary<string, HogClient> FirstLive => Sample.Live;
+
+        protected void Rebuild() =>
+            typeof(AllClientsCard).GetMethod("Rebuild", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(this, null);
+
+        protected void Set(string field, object value) =>
             typeof(AllClientsCard).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(this, value);
     }
 
