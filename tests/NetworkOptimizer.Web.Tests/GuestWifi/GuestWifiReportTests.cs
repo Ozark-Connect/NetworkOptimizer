@@ -33,6 +33,8 @@ public class GuestWifiReportTests
         Only(Activity([joined], [SignIn(A, Now.AddHours(-5), Now.AddHours(3), bytes: 42)])).Should().BeEquivalentTo(
             new { Status = GuestStatus.SignedIn, Bytes = 42L, AccessEnds = Now.AddHours(3), GotOnline = true, Online = false });
         Only(Activity([joined], [SignIn(A, Now.AddHours(-5), Now.AddHours(-1))])).Status.Should().Be(GuestStatus.AccessEnded);
+        // Signed in a moment ago: the client list has not caught up.
+        Only(Activity([Attempt(A, "portal", Now.AddMinutes(-2))], [SignIn(A, Now.AddMinutes(-1), Now.AddHours(48))], [On(A, "portal", false)])).Status.Should().Be(GuestStatus.SignedIn);
         // Ended early on the console, whatever its end time says.
         Only(Activity([joined], [SignIn(A, Now.AddHours(-5), Now.AddHours(3))], [On(A, "portal", false)])).Status.Should().Be(GuestStatus.AccessEnded);
     }

@@ -156,6 +156,9 @@ public sealed record GuestWifiReport(IReadOnlyList<GuestRow> Rows, IReadOnlyList
             rows.Select(r => r.Mac).Distinct().Count(mac => !gotOnline.Contains(mac)));
     }
 
+    /// <summary>How long the console's client list can trail a sign-in.</summary>
+    private static readonly TimeSpan ClientListLag = TimeSpan.FromMinutes(5);
+
     private static GuestRow Row(string mac, string networkId, GuestNetwork? network, List<GuestWifiConnection> connections, List<GuestWifiSignIn> signIns,
         IEnumerable<GuestWifiSignIn> anywhere, GuestOnline? now, GuestWifiActivity activity, DateTime from, DateTime nowUtc, TimeZoneInfo zone)
     {
@@ -167,9 +170,12 @@ public sealed record GuestWifiReport(IReadOnlyList<GuestRow> Rows, IReadOnlyList
         // A sign-in whose network nothing recorded still came through a landing page.
         var landingPage = network?.HasLandingPage ?? true;
 
+        // The client list still says not authorized for a while after a sign-in, so a new one stands against it.
+        var endedEarly = now?.Authorized == false && signIn != null && nowUtc - signIn.StartedAt > ClientListLag;
+
         GuestStatus status;
         if (now?.Authorized == true && landingPage) status = GuestStatus.SignedIn;
-        else if (signIn != null) status = (signIn.EndsAt is { } end && end <= nowUtc) || now?.Authorized == false ? GuestStatus.AccessEnded : GuestStatus.SignedIn;
+        else if (signIn != null) status = (signIn.EndsAt is { } end && end <= nowUtc) || endedEarly ? GuestStatus.AccessEnded : GuestStatus.SignedIn;
         else if (joined != null || now != null)
             status = landingPage ? GuestStatus.NeverSignedIn : now != null ? GuestStatus.Connected
                 // Unknown while the console is offline: the last thing it said was that they connected.
