@@ -6,6 +6,7 @@
 @using Filters = NetworkOptimizer.Web.Services.ValueFilters<NetworkOptimizer.Web.Services.GuestWifi.GuestField>
 @inject IDisplayTimeZone DisplayTime
 @inject SiteContextService SiteContext
+@inject UniFiConnectionService ConnectionService
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject ILogger<GuestsCard> Logger
@@ -296,7 +297,8 @@
 
     private RenderFragment ValuePill(GuestField field, string value, string text, string? css) =>
         PillButton(text, GuestTable.FieldLabel(field), _filters.Any(f => !f.Exclude && f.Field == field && Filters.Same(f.Value, value)),
-            e => e.AltKey ? HideAsync(field, value) : EditAsync(() => Filters.Toggle(_filters, new GuestFilter(field, value))), () => HideAsync(field, value), css);
+            e => e.AltKey ? HideAsync(field, value) : EditAsync(() => Filters.Toggle(_filters, new GuestFilter(field, value))), () => HideAsync(field, value), css,
+            deviceHref: field == GuestField.AccessPoint ? DeviceHref(ConnectionService.CachedDevices, value) : null);
 
     private Task HideAsync(GuestField field, string value) => EditAsync(() => Filters.Add(_filters, new GuestFilter(field, value, Exclude: true)));
 

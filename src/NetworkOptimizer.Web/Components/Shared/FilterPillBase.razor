@@ -1,17 +1,22 @@
 @* The filter pill and filter chip a table's values are filtered with: Live Traffic and All Clients inherit this, so
    the two read and behave the same. Fragments, not components: a Live table draws about a thousand pills. *@
+@using NetworkOptimizer.UniFi
+@using NetworkOptimizer.Web.Services.DevicePage
+@using NetworkOptimizer.Web.Services.Monitoring
 @code {
     /// <summary>
     /// A value that filters on click, with an x while it is kept and, when <paramref name="hide"/> is given, a hide
     /// button beside it on hover or focus.
-    /// No data-tooltip here: each one would be a Tippy instance.
+    /// No data-tooltip here: each one would be a Tippy instance. <paramref name="deviceHref"/> gives it the device
+    /// chips' card instead (App.razor), which is made on hover.
     /// </summary>
     protected RenderFragment PillButton(string text, string fieldLabel, bool active, Func<MouseEventArgs, Task> toggle,
-        Func<Task>? hide, string? cls = null, RenderFragment? icon = null) => __builder =>
+        Func<Task>? hide, string? cls = null, RenderFragment? icon = null, string? deviceHref = null) => __builder =>
     {
         <span class="lt-pill">
             @* Blurred on pointer up so a click leaves nothing focused in a list that redraws under it. *@
             <button type="button" class="filter-pill @cls @(active ? "active" : null)" aria-pressed="@(active ? "true" : "false")"
+                    data-filter-hint="@(deviceHref != null ? "" : null)" data-client-link="@deviceHref" data-client-name="@(deviceHref != null ? $"View {MonitoringLinks.DevicePageName}" : null)"
                     onpointerup="this.blur()" @onclick="toggle" @onclick:stopPropagation>
                 @icon<span class="filter-pill-text">@text</span>
                 @if (active)
@@ -27,6 +32,10 @@
             }
         </span>
     };
+
+    /// <summary>The Device Details page of the device a pill names. Null for a client, such as an exit node, or a name two devices share.</summary>
+    protected static string? DeviceHref(IReadOnlyList<DiscoveredDevice>? devices, string? name) =>
+        devices != null && DeviceNameLookup.Find(devices, null, name) is { Mac.Length: > 0 } device ? MonitoringLinks.Device(device.Mac) : null;
 
     /// <summary>The x that takes a chip away.</summary>
     protected RenderFragment ChipRemove(string label, Func<Task> remove) => __builder =>

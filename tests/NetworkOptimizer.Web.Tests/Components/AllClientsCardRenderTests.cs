@@ -233,6 +233,31 @@ public class AllClientsCardRenderTests
         Assert.Contains("Office Laptop", await renderer.HtmlAsync());
     }
 
+    [Fact]
+    public async Task ANetworkDevice_OpensDeviceDetailsFromItsCard_AndAnExitNodeOrASharedNameDoesNot()
+    {
+        var console = Unused<UniFiConnectionService>();
+        typeof(UniFiConnectionService).GetField("_cachedDevices", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(console, new List<NetworkOptimizer.UniFi.DiscoveredDevice>
+        {
+            new() { Mac = "00:11:22:33:44:01", Name = "Office AP" },
+            new() { Mac = "00:11:22:33:44:02", Name = "Site Gateway" },
+            new() { Mac = "00:11:22:33:44:03", Name = "Living Room AP" },
+            new() { Mac = "00:11:22:33:44:04", Name = "Living Room AP" },
+        });
+        await using var renderer = Create(console);
+        await renderer.RenderAsync<SampleCard>(new());
+        var html = await renderer.HtmlAsync();
+        await KeepAsync("device-card.html", html);
+
+        static string Card(string mac, string name) =>
+            $"""data-filter-hint="" data-client-link="{System.Text.RegularExpressions.Regex.Escape(MonitoringLinks.Device(mac))}" data-client-name="View Device Details"[^>]*>(?:(?!</button>).)*>{name}<""";
+        html = html.ReplaceLineEndings(" ");
+        Assert.Matches(Card("00:11:22:33:44:01", "Office AP"), html);
+        Assert.Matches(Card("00:11:22:33:44:02", "Site Gateway"), html);
+        foreach (var name in new[] { "Living Room AP", "File Server", "IoT" })
+            Assert.DoesNotMatch($"data-client-link[^>]*>(?:(?!</button>).)*>{name}<", html);
+    }
+
     private static async Task KeepAsync(string file, string html)
     {
         if (Environment.GetEnvironmentVariable("ALL_CLIENTS_RENDER_DIR") is { Length: > 0 } dir)
