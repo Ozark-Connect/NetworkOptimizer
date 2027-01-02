@@ -604,6 +604,61 @@ public class DeviceTypeDetectionServiceTests
 
     #endregion
 
+    #region Power and Server Management Card Tests
+
+    [Theory]
+    [InlineData(404, 49)] // CyberPower
+    [InlineData(351, 49)] // APC, Network & Peripheral
+    [InlineData(351, 7)]  // APC, UPS
+    [InlineData(336, 49)] // Eaton
+    [InlineData(805, 7)]  // Tripp Lite
+    [InlineData(408, 49)] // Digital Loggers
+    [InlineData(25, 49)]  // Dell PowerEdge, iDRAC
+    [InlineData(41, 4)]   // HP iLO
+    public void DetectDeviceType_PowerOrManagementCard_IsServerNotIoT(int vendorId, int devTypeId)
+    {
+        var autoDetected = new UniFiClientResponse
+        {
+            Mac = "aa:bb:cc:dd:ee:ff", Name = "Rack Card", DevCat = devTypeId, DevVendor = vendorId
+        };
+        var database = new UniFiFingerprintDatabase
+        {
+            DevIds = new Dictionary<string, FingerprintDeviceEntry>
+            {
+                ["5840"] = new() { Name = "Rack Card", DevTypeId = devTypeId.ToString(), VendorId = vendorId.ToString() }
+            }
+        };
+        var userSelected = new UniFiClientResponse
+        {
+            Mac = "aa:bb:cc:dd:ee:ff", Name = "Rack Card", DevIdOverride = 5840
+        };
+
+        var results = new[]
+        {
+            new DeviceTypeDetectionService().DetectDeviceType(autoDetected),
+            new DeviceTypeDetectionService(fingerprintDb: database).DetectDeviceType(userSelected)
+        };
+
+        results.Should().AllSatisfy(r =>
+        {
+            r.Category.Should().Be(ClientDeviceCategory.Server);
+            r.Category.IsIoT().Should().BeFalse();
+        });
+    }
+
+    [Fact]
+    public void DetectDeviceType_OtherVendorNetworkPeripheral_StaysIoT()
+    {
+        var client = new UniFiClientResponse
+        {
+            Mac = "aa:bb:cc:dd:ee:ff", Name = "Hallway", DevCat = 49, DevVendor = 99999
+        };
+
+        new DeviceTypeDetectionService().DetectDeviceType(client).Category.Should().Be(ClientDeviceCategory.IoTGeneric);
+    }
+
+    #endregion
+
     #region GoPro Tests
 
     [Theory]
