@@ -92,8 +92,8 @@ function printFrame(current) {
     current.report('print() returned');
 }
 
-// Nothing says directly that the print sheet closed. Each sign of it counts only some time after the press: iOS can send
-// afterprint while the sheet still draws, and a reload then would end the print.
+// Nothing says directly that the print sheet closed. iOS sends focus while the sheet opens, one afterprint once its preview
+// is drawn, and another when it closes. Never reload on the first: it would end the print.
 function reloadOnceClosed(current, frame) {
     current.signs?.abort();
     const signs = current.signs = new AbortController();
@@ -101,18 +101,26 @@ function reloadOnceClosed(current, frame) {
     const elapsed = () => Math.round(performance.now() - start);
     const report = current.report = name =>
         current.log?.invokeMethodAsync('LogPrintSign', `${name} at ${elapsed()} ms, ${document.visibilityState}, focus ${document.hasFocus()}`).catch(() => { });
-    let reloading = false;
-    const listen = (target, type, earliest) => target.addEventListener(type, () => {
+    let reloading = false, drawnAt = null;
+    const isClosed = type => {
+        if (drawnAt !== null) return elapsed() - drawnAt > 1500;
+        if (type === 'afterprint') drawnAt = elapsed();
+        return type !== 'afterprint' && elapsed() > 8000;    // A sheet that never drew its preview
+    };
+    const listen = (target, type, counts = true) => target.addEventListener(type, () => {
         report(`${target === frame ? 'frame ' : ''}${type}`);
-        if (reloading || elapsed() < earliest || document.visibilityState !== 'visible') return;
+        if (!counts || reloading || !isClosed(type) || document.visibilityState !== 'visible') return;
         reloading = true;
         report('reloading');
         setTimeout(() => location.reload(), 300);    // The report goes out first
     }, { signal: signs.signal, capture: true });
-    for (const target of [window, frame]) listen(target, 'afterprint', 3000);
-    for (const type of ['focus', 'pageshow', 'touchstart']) listen(window, type, 1500);
-    listen(document, 'visibilitychange', 1500);
-    for (const type of ['blur', 'resize', 'pagehide']) listen(window, type, Infinity);
+    for (const target of [window, frame]) {
+        listen(target, 'afterprint');
+        listen(target, 'beforeprint', false);
+    }
+    for (const type of ['focus', 'pageshow', 'touchstart']) listen(window, type);
+    listen(document, 'visibilitychange');
+    for (const type of ['blur', 'resize', 'pagehide']) listen(window, type, false);
     // Shows in the log whether the page still runs behind a blank screen.
     const ticks = setInterval(() => elapsed() > 90000 ? clearInterval(ticks) : report('running'), 5000);
     signs.signal.addEventListener('abort', () => clearInterval(ticks));
