@@ -288,9 +288,10 @@ public class AttGatewayOntProvider : IOntProvider
         if (!int.TryParse(cleaned, out var nm))
             return;
 
-        if (nm is 1490 or 1550)
+        // The page shows the gateway's own laser: 1310 nm GPON, 1550 nm AT&T Alt Optics GPON, 1270 nm
+        // XGS-PON. AT&T runs no XG-PON, which also uses 1270 nm.
+        if (nm is 1310 or 1490 or 1550)
             stats.PonType = "GPON";
-        // 1577 is the downstream wavelength; the BGW620 reports its 1270 nm upstream laser.
         else if (nm is 1577 or 1270)
             stats.PonType = "XGS-PON";
     }

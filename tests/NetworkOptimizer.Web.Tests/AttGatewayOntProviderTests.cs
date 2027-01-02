@@ -49,6 +49,18 @@ public class AttGatewayOntProviderTests
         stats.OperationalStatus.Should().Be("Up");
     }
 
+    [Theory]
+    [InlineData("1310", "GPON")]
+    [InlineData("1490", "GPON")]
+    [InlineData("1550", "GPON")]
+    [InlineData("1270", "XGS-PON")]
+    [InlineData("1577", "XGS-PON")]
+    [InlineData("0", null)]
+    public void PonType_ComesFromTheWavelength(string nm, string? expected)
+    {
+        Parse(Page("36", "3", "5", "26", "-199", nm, TenthsOfDbmHelp)).PonType.Should().Be(expected);
+    }
+
     [Fact]
     public void Bgw620_ReadsRegisterValues()
     {
