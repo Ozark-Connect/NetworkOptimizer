@@ -406,6 +406,17 @@ public class FingerprintDetector
         // Apple (vendor 320) + devTypeId 47 (Smart TV & Set-top box) = Apple TV
         // UniFi fingerprints Apple TVs as SmartTV - reclassify as StreamingDevice
         { (320, 47), new VendorOverride(ClientDeviceCategory.StreamingDevice, NetworkPurpose.IoT, "Apple Smart TV (dev_type_id 47) is typically Apple TV") },
+
+        // UPS, PDU, and server management cards control power to what they serve: Server, never IoT.
+        // Per vendor on purpose, never the whole type: 49 (Network & Peripheral) also holds smart plugs, relays, and printers.
+        { (404, 49), new VendorOverride(ClientDeviceCategory.Server, NetworkPurpose.Corporate, "CyberPower UPS or management card") },
+        { (351, 49), new VendorOverride(ClientDeviceCategory.Server, NetworkPurpose.Corporate, "APC UPS or PDU") },
+        { (351, 7), new VendorOverride(ClientDeviceCategory.Server, NetworkPurpose.Corporate, "APC UPS or PDU") },
+        { (336, 49), new VendorOverride(ClientDeviceCategory.Server, NetworkPurpose.Corporate, "Eaton UPS management card") },
+        { (805, 7), new VendorOverride(ClientDeviceCategory.Server, NetworkPurpose.Corporate, "Tripp Lite UPS") },
+        { (408, 49), new VendorOverride(ClientDeviceCategory.Server, NetworkPurpose.Corporate, "Digital Loggers PDU") },
+        { (25, 49), new VendorOverride(ClientDeviceCategory.Server, NetworkPurpose.Corporate, "Dell PowerEdge or iDRAC") },
+        { (41, 4), new VendorOverride(ClientDeviceCategory.Server, NetworkPurpose.Corporate, "HP iLO") },
     };
 
     /// <summary>
