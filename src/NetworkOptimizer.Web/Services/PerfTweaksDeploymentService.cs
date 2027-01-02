@@ -1077,7 +1077,12 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         try
         {
             if (SfpPorts.FirstOrDefault(p => p.TweakId == tweakId) is { } sfpPort)
-                return await DeploySfpTweakAsync(sfpPort, progress);
+            {
+                _logger.LogInformation("SGMII+ deploy started on {Iface}", sfpPort.Iface);
+                var sfpResult = await DeploySfpTweakAsync(sfpPort, progress);
+                LogSfpResult("deploy", sfpPort, sfpResult.success, sfpResult.message);
+                return sfpResult;
+            }
 
             if (tweakId == "postgresql-ssd")
                 return await DeployPostgresSsdAsync(progress);
@@ -1288,6 +1293,14 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         return (SfpLoaderOutcome.Running, null);
     }
 
+    private void LogSfpResult(string action, SfpPort port, bool success, string message)
+    {
+        if (success)
+            _logger.LogInformation("SGMII+ {Action} finished on {Iface}: {Result}", action, port.Iface, message);
+        else
+            _logger.LogWarning("SGMII+ {Action} failed on {Iface}: {Result}", action, port.Iface, message);
+    }
+
     /// <summary>
     /// Fresh deploy, Update, and Redeploy of one SFP port, all live. With our boot script in
     /// place and the module loaded this is an Update: write the new .ko and script, stop the running
@@ -1484,6 +1497,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             }
 
             string removeCmd;
+            var sfpPort = SfpPorts.FirstOrDefault(p => p.TweakId == tweakId);
 
             if (tweakId == "fan-control")
             {
@@ -1547,8 +1561,9 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                     "systemctl restart syslog-ng 2>/dev/null; " +
                     "echo 'removed'";
             }
-            else if (SfpPorts.FirstOrDefault(p => p.TweakId == tweakId) is { } sfpPort)
+            else if (sfpPort != null)
             {
+                _logger.LogInformation("SGMII+ remove started on {Iface}", sfpPort.Iface);
                 removeCmd = SfpRemoveCommand(sfpPort);
             }
             else
@@ -1568,6 +1583,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             }
 
             var removed = result.output.Contains("removed");
+            if (sfpPort != null)
+                LogSfpResult("remove", sfpPort, removed, removed ? "Removed" : result.output);
             if (result.output.Contains("removed_needs_reboot"))
                 return (removed, "Removed. Reboot your gateway to restore stock fan settings.");
             return (removed, removed ? "Removed" : result.output);
@@ -1583,18 +1600,20 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     /// Removes one SFP port's patch, live. Boot script first, so a loader re-exec fails; then the
     /// running loader, so it cannot load or unload meanwhile; then the pppd hangup, which reads the
     /// no-pppd-hup flags before they go; then the port's hand-set flags (NO never writes them), and
-    /// the global ones only once no SFP boot script is left. Then rmmod, the .ko and the log.
+    /// the global ones only once no SFP boot script is left. Then rmmod and the .ko. The loader log
+    /// stays as .removed.log, with any rmmod error; the next Remove overwrites it.
     /// </summary>
     internal static string SfpRemoveCommand(SfpPort port)
     {
         var other = OtherSfpPort(port);
+        var log = $"/var/log/{port.LogName}";
         return $"rm -f {OnBootDir}/{port.ScriptName} && " +
             $"{{ {StopSfpLoaderCommand(port)}{SfpPppdHangupCommand(port)}true; }} && " +
             $"rm -f {SfpModuleDir}/hold-{port.Iface} {SfpModuleDir}/no-pppd-hup-{port.Iface}; " +
             $"[ -f {OnBootDir}/{other.ScriptName} ] || rm -f {SfpModuleDir}/hold {SfpModuleDir}/no-pppd-hup; " +
-            $"rmmod {port.ModuleName} 2>/dev/null; " +
+            $"if lsmod | grep -q {port.ModuleName}; then rmmod {port.ModuleName} 2>> {log}.log; fi; " +
             $"rm -f {SfpModuleDir}/{port.ModuleName}.ko; " +
-            $"rm -f /var/log/{port.LogName}.log; " +
+            $"[ ! -f {log}.log ] || mv -f {log}.log {log}.removed.log; " +
             "echo 'removed'";
     }
 

@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NetworkOptimizer.Storage.Models;
@@ -22,6 +23,7 @@ public class PerfTweaksSfpTests : IDisposable
     private readonly SiteDbContextFactory _factory;
     private readonly SiteContextService _siteContext;
     private readonly List<string> _commands = new();
+    private readonly Mock<ILogger<PerfTweaksDeploymentService>> _logger = new();
 
     public PerfTweaksSfpTests()
     {
@@ -261,6 +263,20 @@ public class PerfTweaksSfpTests : IDisposable
         cmd.Should().NotContain("pkill");
     }
 
+    [Theory]
+    [InlineData(0, "sfp-sgmiiplus-eth5")]
+    [InlineData(1, "sfp-sgmiiplus")]
+    public void SfpRemoveCommand_KeepsTheLoaderLogWithAnyRmmodError(int port, string log)
+    {
+        var cmd = PerfTweaksDeploymentService.SfpRemoveCommand(PerfTweaksDeploymentService.SfpPorts[port]);
+
+        var rmmod = cmd.IndexOf($"2>> /var/log/{log}.log;", StringComparison.Ordinal);
+        var rename = cmd.IndexOf($"[ ! -f /var/log/{log}.log ] || mv -f /var/log/{log}.log /var/log/{log}.removed.log;", StringComparison.Ordinal);
+        rmmod.Should().BeGreaterThan(-1);
+        rename.Should().BeGreaterThan(rmmod);
+        cmd.Should().NotContain("rm -f /var/log");
+    }
+
     [Fact]
     public void SfpRemoveCommand_StopsTheLoaderThenHangsUpPppd_BeforeTheFlagsGoAndRmmod()
     {
@@ -332,7 +348,7 @@ public class PerfTweaksSfpTests : IDisposable
             Mock.Of<IDbContextFactory<NetworkOptimizerDbContext>>(), TimeProvider.System,
             NullLogger<LicenseStateService>.Instance);
         return new PerfTweaksDeploymentService(
-            NullLogger<PerfTweaksDeploymentService>.Instance, ssh.Object, _factory, _siteContext, null!, license,
+            _logger.Object, ssh.Object, _factory, _siteContext, null!, license,
             new NetworkOptimizer.Web.Services.Firmware.RolloutSuppressionRegistry())
         { SfpPollInterval = TimeSpan.Zero };
     }
@@ -468,5 +484,46 @@ public class PerfTweaksSfpTests : IDisposable
 
         success.Should().BeTrue();
         message.Should().Contain("ERROR: 2.5G mode did not stick");
+    }
+
+    // ---- Trace in the log ----
+
+    private void VerifyLogged(LogLevel level, string message) =>
+        _logger.Verify(l => l.Log(level, It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((state, _) => state.ToString() == message),
+            It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+
+    [Fact]
+    public async Task Deploy_LogsStartAndResult()
+    {
+        var service = Build(c => Gateway(c, Prereq(loaded: false, script: false)));
+
+        await service.DeployTweakAsync("sfp-sgmiiplus");
+
+        VerifyLogged(LogLevel.Information, "SGMII+ deploy started on eth6");
+        VerifyLogged(LogLevel.Information, "SGMII+ deploy finished on eth6: SFP SGMII+ patch deployed");
+    }
+
+    [Fact]
+    public async Task Deploy_Refused_LogsTheReasonAsAWarning()
+    {
+        var service = Build(c => Gateway(c, Prereq(loaded: true, script: false)));
+
+        var (_, message, _) = await service.DeployTweakAsync("sfp-sgmiiplus");
+
+        VerifyLogged(LogLevel.Warning, $"SGMII+ deploy failed on eth6: {message}");
+    }
+
+    [Theory]
+    [InlineData("removed", LogLevel.Information, "SGMII+ remove finished on eth5: Removed")]
+    [InlineData("Connection refused", LogLevel.Warning, "SGMII+ remove failed on eth5: Connection refused")]
+    public async Task Remove_LogsStartAndResult(string output, LogLevel level, string expected)
+    {
+        var service = Build(_ => (output == "removed", output));
+
+        await service.RemoveTweakAsync("sfp-sgmiiplus-port6");
+
+        VerifyLogged(LogLevel.Information, "SGMII+ remove started on eth5");
+        VerifyLogged(level, expected);
     }
 }
